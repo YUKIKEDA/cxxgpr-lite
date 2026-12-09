@@ -33,4 +33,3 @@
 ```{doxygenfile} objective.hpp
 :project: cxxgpr
 ```
-

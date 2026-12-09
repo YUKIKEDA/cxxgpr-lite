@@ -60,7 +60,6 @@ def select(paths: list[str], *, full: bool = False) -> dict[str, bool]:
         "benchmark": full,
         "format": full,
         "python": full,
-        "skills": full,
         "trace": full,
         "arch": full,
         "doc": full,
@@ -92,12 +91,6 @@ def select(paths: list[str], *, full: bool = False) -> dict[str, bool]:
         if path.endswith(".py") or path in PYTHON_CONFIG_FILES:
             flags["python"] = True
 
-        if path.startswith((".agents/skills/", ".claude/skills/")) or path in {
-            "tools/dev/sync_skills.py",
-            "skills-lock.json",
-        }:
-            flags["skills"] = True
-
         if path in {
             "docs/internal/design.md",
             "docs/internal/persist-format.md",
@@ -122,14 +115,11 @@ def select(paths: list[str], *, full: bool = False) -> dict[str, bool]:
         if path.startswith(".github/workflows/"):
             flags["format"] = True
             flags["python"] = True
-            flags["skills"] = True
             flags["trace"] = True
             flags["arch"] = True
             flags["doc"] = True
 
-    flags["checks"] = any(
-        flags[key] for key in ("format", "python", "skills", "trace", "arch", "doc")
-    )
+    flags["checks"] = any(flags[key] for key in ("format", "python", "trace", "arch", "doc"))
     return flags
 
 

@@ -24,10 +24,10 @@ class CiScopeTest(unittest.TestCase):
         self.assertTrue(flags["arch"])
         self.assertTrue(flags["checks"])
 
-    def test_skills_change_triggers_skills_only(self) -> None:
+    def test_skill_markdown_change_triggers_documentation_check(self) -> None:
         flags = select([".agents/skills/grilling/SKILL.md"])
         self.assertFalse(flags["build"])
-        self.assertTrue(flags["skills"])
+        self.assertTrue(flags["doc"])
         self.assertTrue(flags["checks"])
 
     def test_benchmark_change_triggers_benchmark_and_arch(self) -> None:

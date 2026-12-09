@@ -33,4 +33,3 @@ Umbrella header: `cxxgpr/optimizer/optimizer.hpp`.
 ```{doxygenfile} objective.hpp
 :project: cxxgpr
 ```
-

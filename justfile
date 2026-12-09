@@ -72,14 +72,6 @@ lint-python:
     uvx ruff format --check tools
     uvx pyright
 
-# Check skills mirror consistency.
-skills-check:
-    python -X utf8 tools/dev/sync_skills.py --check
-
-# Mirror .agents/skills to .claude/skills.
-skills-sync:
-    python -X utf8 tools/dev/sync_skills.py
-
 # Verify specification traceability and freshness.
 trace-check:
     python -X utf8 tools/qa/trace.py check

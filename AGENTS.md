@@ -69,7 +69,7 @@
 
 ## Skills
 
-正本は `.agents/skills/`。`.claude/skills/` は同一の複製で、Skill 変更時は両方を更新する（M0-2 の `just skills-sync` / `just skills-check`）。
+Skills の正本は `.agents/skills/` とする。
 
 - `grilling`：設計が分岐するとき、Issue の前に仕様を詰める。
 - `github-closing`：`gh pr create` 前に、PR が終えるものだけを閉じることを確かめる。

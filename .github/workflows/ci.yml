@@ -20,7 +20,6 @@ jobs:
       benchmark: ${{ steps.scope.outputs.benchmark }}
       format: ${{ steps.scope.outputs.format }}
       python: ${{ steps.scope.outputs.python }}
-      skills: ${{ steps.scope.outputs.skills }}
       trace: ${{ steps.scope.outputs.trace }}
       arch: ${{ steps.scope.outputs.arch }}
       doc: ${{ steps.scope.outputs.doc }}
@@ -208,7 +207,7 @@ jobs:
   checks:
     needs: changes
     if: needs.changes.outputs.checks == 'true'
-    name: static, docs, skills, traceability checks
+    name: static, docs, traceability checks
     runs-on: ubuntu-24.04
     env:
       CI_FORMAT_FILES: ${{ needs.changes.outputs.format_files }}
@@ -235,9 +234,6 @@ jobs:
           ruff check tools
           ruff format --check tools
           pyright
-      - name: Skills mirror check
-        if: needs.changes.outputs.skills == 'true'
-        run: python3 -X utf8 tools/dev/sync_skills.py --check
       - name: Traceability check
         if: needs.changes.outputs.trace == 'true'
         run: python3 -X utf8 tools/qa/trace.py check

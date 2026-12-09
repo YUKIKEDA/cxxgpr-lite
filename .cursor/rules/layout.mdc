@@ -17,7 +17,7 @@ cmake/                    コンパイラ方針、警告・オプション、vcp
 qa/numeric_canary/        数値環境検針カナリア実行ファイル
 qa/baselines/             プラットフォーム別 hexfloat 基準結果
 docs/                     設計書・永続化仕様・アーキテクチャ・品質計画・ADR・ロードマップ
-tools/                    開発補助（msvc.ps1 / sync_skills.py 等）と品質検査（trace / arch / doc / results）
+tools/                    開発補助（msvc.ps1 等）と品質検査（trace / arch / doc / results）
 ```
 
 - 必要になる前に空ディレクトリ・空ファイル・未実装レシピを作らない。

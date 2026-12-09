@@ -15,7 +15,6 @@ Require all repository quality gates to pass before approving:
 - `just format-check`
 - `just lint`
 - `just lint-python`
-- `just skills-check`
 - `just trace-check`
 - `just arch-check`
 - `just doc-check`

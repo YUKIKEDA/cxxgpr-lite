@@ -15,5 +15,4 @@ __pycache__/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
-.claude/settings.local.json
 *.user

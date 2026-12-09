@@ -10,4 +10,4 @@ alwaysApply: true
 - 開発手法・チェック基準：`.cursor/rules/*.mdc`（1 ファイル 1 関心事、BAD/GOOD 例と経緯を添える）。
 - API・数式・アルゴリズム仕様：`docs/internal/design.md` または `docs/internal/persist-format.md`（設計変更なら `design` Issue を先に出す）。
 - 技術選定とその理由：`docs/internal/adr/`。
-- 作業手順：`AGENTS.md` / `CONTRIBUTING.md` / `.agents/skills/`（`.claude/skills/` へ同期する）。
+- 作業手順：`AGENTS.md` / `CONTRIBUTING.md` / `.agents/skills/`。

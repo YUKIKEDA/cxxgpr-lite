@@ -21,11 +21,11 @@ The canonical source for repository layout and naming conventions. A PR that add
 | `docs/examples/` | Compiled and tested example programs that the user documentation includes |
 | `qa/numeric_canary/` | Floating-point environment canary executable (built in M0-2) |
 | `qa/baselines/` | Per-platform hexfloat baseline results (written only by `tools/qa/results.py`) |
-| `tools/dev/` | Development helpers (MSVC environment launcher, Skill sync, CI scope detection, etc.; built in M0-2) |
+| `tools/dev/` | Development helpers (MSVC environment launcher, CI scope detection, etc.; built in M0-2) |
 | `tools/qa/` | Quality gates (`trace.py`, `arch_check.py`, `doc_check.py`, `results.py`; built in M0-2) |
 | `tools/docs/` | Documentation generators (API reference pages, Doxygen input filter) |
 | `tools/release/` | Release helpers (version check, archive, checksums); see [release.md](release.md) |
-| `.agents/skills/`, `.claude/skills/` | The canonical Skills and their exact copies |
+| `.agents/skills/` | Canonical agent Skills |
 | `.cursor/rules/` | Development, design, numerical, and C++23 rules |
 | `out/` | Build artifacts and the vcpkg installation area (not tracked by git) |
 | `build/` | Temporary working area (not tracked by git) |

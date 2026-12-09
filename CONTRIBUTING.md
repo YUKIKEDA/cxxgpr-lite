@@ -40,9 +40,8 @@ Choose the checks that affect the diff and its dependents. Use local tests durin
 | `just trace-check` | Consistency of specification IDs (`REQ-`/`DES-`/`FMT-`/`QA-`) with the traceability matrix | yes |
 | `just arch-check` | Dependency direction and non-exposure of third-party headers in `include/cxxgpr/` | yes |
 | `just doc-check` | Presence of public Doxygen comments and absence of internal IDs | yes |
-| `just skills-check` | `.claude/skills` is an exact copy of `.agents/skills` | yes |
 | `just results-check` | Agreement with the baseline results (`qa/baselines/`) | yes |
-| `just format` / `just skills-sync` | Formatting; Skill copying | no |
+| `just format` | Formatting | no |
 
 ## Working in parallel
 
