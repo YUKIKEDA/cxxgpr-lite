@@ -1,6 +1,6 @@
 # cxxgpr：エージェントの入口
 
-**Exact GPR** モデルを提供する C++23 の静的ライブラリプロジェクト。品質・設計基準を学習用デモや簡易版で妥協しない。人間向けの手順は [CONTRIBUTING.md](CONTRIBUTING.md)、守るべき規則は `.cursor/rules/` にある。
+**Exact GPR** モデルを提供する C++23 の静的ライブラリプロジェクト。品質・設計基準を学習用デモや簡易版で妥協しない。人間向けの手順は [CONTRIBUTING.md](CONTRIBUTING.md)、守るべき規則は `.agents/rules/` にある。
 
 ## 正本
 

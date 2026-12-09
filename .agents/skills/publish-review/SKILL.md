@@ -22,9 +22,9 @@ Require all repository quality gates to pass before approving:
 
 ## Read first
 
-- `.cursor/rules/publish.mdc`
-- `.cursor/rules/dev-docs.mdc`
-- `.cursor/rules/api-contract.mdc`
+- `.agents/rules/publish.mdc`
+- `.agents/rules/dev-docs.mdc`
+- `.agents/rules/api-contract.mdc`
 - `docs/internal/quality/quality-plan.md` (`QA-09`)
 - `.agents/skills/natural-japanese/SKILL.md` (`score` mode, for inspecting Japanese prose in `README.ja.md`)
 

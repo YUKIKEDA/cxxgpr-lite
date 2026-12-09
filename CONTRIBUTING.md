@@ -1,6 +1,6 @@
 # Development workflow
 
-The entry point for agents is [AGENTS.md](AGENTS.md), and the rules are in `.cursor/rules/`. This document summarizes the development workflow.
+The entry point for agents is [AGENTS.md](AGENTS.md), and the rules are in `.agents/rules/`. This document summarizes the development workflow.
 
 ## Order
 
@@ -51,5 +51,5 @@ Before starting, sort out each task's prerequisites, deliverables, files to edit
 
 - **User documentation** (`docs/en/`, `docs/ja/`, `README.md`, `README.ja.md`) is bilingual: English and Japanese. Keep both languages.
 - **Developer documentation** (`docs/internal/`, `CONTRIBUTING.md`) is English only.
-- **Agent configuration** (`.cursor/rules/`, `AGENTS.md`, `CLAUDE.md`, Skills) is written in Japanese.
+- **Agent configuration** (`.agents/rules/`, `AGENTS.md`, `CLAUDE.md`, Skills) is written in Japanese.
 - Issue and PR bodies are written in Japanese (plain form, joyo style). Code, Doxygen comments, identifiers, commit subjects, and PR titles are English.

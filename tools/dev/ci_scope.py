@@ -107,7 +107,7 @@ def select(paths: list[str], *, full: bool = False) -> dict[str, bool]:
 
         if (
             path in {"docs/internal/conventions.md", "tools/qa/doc_check.py"}
-            or path.startswith(("include/", ".cursor/rules/"))
+            or path.startswith(("include/", ".agents/rules/"))
             or _is_markdown(path)
         ):
             flags["doc"] = True

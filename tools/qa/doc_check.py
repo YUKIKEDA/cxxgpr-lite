@@ -1409,7 +1409,10 @@ def _iter_doc_files() -> list[Path]:
         if not path.is_file():
             continue
         parts = path.parts
-        if any(p.startswith(".") and p not in {".github", ".cursor"} for p in parts):
+        allowed_hidden = {".github"}
+        if parts[:2] == (".agents", "rules"):
+            allowed_hidden.add(".agents")
+        if any(p.startswith(".") and p not in allowed_hidden for p in parts):
             continue
         if any(p in {"out", "build"} for p in parts):
             continue

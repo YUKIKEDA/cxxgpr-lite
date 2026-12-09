@@ -30,6 +30,12 @@ class CiScopeTest(unittest.TestCase):
         self.assertTrue(flags["doc"])
         self.assertTrue(flags["checks"])
 
+    def test_agent_rule_change_triggers_documentation_check(self) -> None:
+        flags = select([".agents/rules/api-contract.mdc"])
+        self.assertFalse(flags["build"])
+        self.assertTrue(flags["doc"])
+        self.assertTrue(flags["checks"])
+
     def test_benchmark_change_triggers_benchmark_and_arch(self) -> None:
         flags = select(["benchmarks/exact_bench.cpp"])
         self.assertTrue(flags["benchmark"])
