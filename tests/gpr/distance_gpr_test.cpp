@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+/// @file distance_gpr_test.cpp
+/// @brief Tests for DistanceGpr / FittedDistanceGpr (DistanceOnly & WithPoints) with RK and derivative-free optimizers.
+
+#include "cxxgpr/gpr/distance_gpr.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
+
+#include "allocation_audit.hpp"
+
+namespace
+{
+
+    std::vector<double> pairwise_sq_dist(
+        const std::vector<double>& a, std::size_t na, const std::vector<double>& b, std::size_t nb, std::size_t d
+    )
+    {
+        std::vector<double> d2(na * nb, 0.0);
+        for (std::size_t j = 0; j < nb; ++j)
+        {
+            for (std::size_t i = 0; i < na; ++i)
+            {
+                double s = 0.0;
+                for (std::size_t c = 0; c < d; ++c)
+                {
+                    const double diff = a[(c * na) + i] - b[(c * nb) + j];
+                    s += diff * diff;
+                }
+                d2[(j * na) + i] = s;
+            }
+        }
+        return d2;
+    }
+
+    TEST(DistanceGprTest, DistanceOnlyMatchesPointGprAndOptimizesWithNelderMeadAndFsa)
+    {
+        constexpr std::size_t n = 10U;
+        constexpr std::size_t m = 4U;
+        constexpr std::size_t d = 2U;
+        std::vector<double> x_train(n * d);
+        std::vector<double> y_train(n);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const double t = -1.5 + 3.0 * static_cast<double>(i) / static_cast<double>(n - 1U);
+            x_train[i] = t;
+            x_train[n + i] = 0.5 * std::cos(t);
+            y_train[i] = std::sin(t) + 0.3 * x_train[n + i];
+        }
+        const std::vector<double> x_query{-1.1, -0.2, 0.6, 1.3, 0.2, 0.4, 0.3, 0.1};
+
+        const auto d2_train = pairwise_sq_dist(x_train, n, x_train, n, d);
+        const auto d2_cross = pairwise_sq_dist(x_train, n, x_query, m, d);
+
+        const cxxgpr::ScalarDistance slot;
+        const auto dkernel = cxxgpr::DistanceKernel<cxxgpr::DistanceOnly>(cxxgpr::ConstantKernel::create(1.3).value())
+            * slot.rbf(cxxgpr::RbfKernel::create(0.9).value());
+
+        cxxgpr::DistanceSource train_src;
+        train_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_train.data(), n, n, n));
+        cxxgpr::DistanceSource cross_src;
+        cross_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_cross.data(), n, m, n));
+
+        // Compare DistanceGpr::factor against coordinate Gpr::factor on identical Euclidean distances.
+        auto dgpr_fixed =
+            cxxgpr::DistanceGpr(dkernel).with_optimizer(cxxgpr::optimizer::Fixed{}).with_noise_variance(0.1).value();
+        auto dfitted_fixed = dgpr_fixed.factor(train_src, y_train);
+        ASSERT_TRUE(dfitted_fixed.has_value()) << dfitted_fixed.error().message();
+
+        const auto pspec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.3).value())
+            * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.9).value());
+        auto pgpr_fixed = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(pspec).with_noise_variance(0.1).value();
+        auto pfitted_fixed = pgpr_fixed.factor(cxxgpr::MatrixRef<double>(x_train.data(), n, d, n), y_train);
+        ASSERT_TRUE(pfitted_fixed.has_value());
+
+        EXPECT_NEAR(dfitted_fixed->neg_log_marginal_likelihood(), pfitted_fixed->neg_log_marginal_likelihood(), 1e-4);
+
+        auto dpred = dfitted_fixed->predict(cross_src);
+        auto ppred = pfitted_fixed->predict(cxxgpr::MatrixRef<double>(x_query.data(), m, d, m));
+        ASSERT_TRUE(dpred.has_value() && ppred.has_value());
+        for (std::size_t j = 0; j < m; ++j)
+        {
+            EXPECT_NEAR(dpred->mean[j], ppred->mean[j], 1e-4);
+            EXPECT_NEAR(dpred->variance[j], ppred->variance[j], 1e-4);
+        }
+
+        // LOO parity.
+        auto dloo = dfitted_fixed->loo_predict();
+        auto ploo = pfitted_fixed->loo_predict();
+        ASSERT_TRUE(dloo.has_value() && ploo.has_value());
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_NEAR(dloo->mean[i], ploo->mean[i], 1e-4);
+            EXPECT_NEAR(dloo->variance[i], ploo->variance[i], 1e-4);
+        }
+
+        // Zero-allocation predict_into after warmup.
+        cxxgpr::Prediction<double> out_buf;
+        ASSERT_TRUE(dfitted_fixed->predict_into(cross_src, out_buf).has_value());
+        {
+            const cxxgpr::test_support::NoAllocationScope audit;
+            ASSERT_TRUE(dfitted_fixed->predict_into(cross_src, out_buf).has_value());
+            EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+
+        // Optimize with NelderMead and FSA.
+        auto dgpr_nm =
+            cxxgpr::DistanceGpr(dkernel)
+                .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_restarts(2U, 7ULL).with_max_iterations(200U))
+                .with_noise_variance(0.1)
+                .value();
+        auto dfitted_nm = dgpr_nm.fit(train_src, y_train);
+        ASSERT_TRUE(dfitted_nm.has_value()) << dfitted_nm.error().message();
+        EXPECT_LE(dfitted_nm->neg_log_marginal_likelihood(), dfitted_fixed->neg_log_marginal_likelihood() + 1e-6);
+
+        auto dgpr_fsa =
+            cxxgpr::DistanceGpr(dkernel)
+                .with_optimizer(
+                    cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(99ULL).with_max_iterations(200U)
+                )
+                .with_noise_variance(0.1)
+                .value();
+        auto dfitted_fsa = dgpr_fsa.fit(train_src, y_train);
+        ASSERT_TRUE(dfitted_fsa.has_value()) << dfitted_fsa.error().message();
+        EXPECT_LE(dfitted_fsa->neg_log_marginal_likelihood(), dfitted_fixed->neg_log_marginal_likelihood() + 1e-6);
+    }
+
+    TEST(DistanceGprTest, WithPointsTransformsAndNegativeControls)
+    {
+        constexpr std::size_t n = 8U;
+        constexpr std::size_t m = 3U;
+        const std::vector<double> x_train{0.0, 0.3, 0.7, 1.1, 1.5, 2.0, 2.5, 3.0};
+        const std::vector<double> x_query{0.5, 1.3, 2.2};
+        const std::vector<double> y_train{1.0, 1.4, 1.9, 1.6, 0.9, 0.2, -0.3, -0.1};
+
+        const auto d2_train = pairwise_sq_dist(x_train, n, x_train, n, 1U);
+        const auto d2_cross = pairwise_sq_dist(x_train, n, x_query, m, 1U);
+
+        const cxxgpr::ScalarDistance slot;
+        const auto dkernel =
+            slot.matern(cxxgpr::MaternKernel::create(1.0, cxxgpr::MaternNu::ThreeHalves).value())
+            + cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value());
+
+        cxxgpr::DistanceSource train_src;
+        train_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_train.data(), n, n, n));
+        cxxgpr::DistanceSource cross_src;
+        cross_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_cross.data(), n, m, n));
+
+        auto trainer = cxxgpr::DistanceGpr(dkernel)
+                           .with_input_transform(cxxgpr::transform::StandardizeInput{})
+                           .with_target_transform(cxxgpr::transform::StandardizeTarget{})
+                           .with_noise_variance(0.05)
+                           .value();
+
+        const cxxgpr::MatrixRef<double> x_ref(x_train.data(), n, 1U, n);
+        const cxxgpr::MatrixRef<double> xq_ref(x_query.data(), m, 1U, m);
+        auto fitted = trainer.fit(train_src, x_ref, y_train);
+        ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
+
+        auto pred = fitted->predict(cross_src, xq_ref);
+        ASSERT_TRUE(pred.has_value());
+        ASSERT_EQ(pred->mean.size(), m);
+        for (std::size_t j = 0; j < m; ++j)
+        {
+            EXPECT_TRUE(std::isfinite(pred->mean[j]));
+            EXPECT_GT(pred->variance[j], 0.0);
+        }
+
+        // Negative controls: empty distance source (missing slot) and negative distance.
+        cxxgpr::DistanceSource empty_src;
+        EXPECT_EQ(trainer.factor(empty_src, x_ref, y_train).error().code(), cxxgpr::GprErrorCode::DistanceSlot);
+
+        auto bad_d2 = d2_train;
+        bad_d2[1] = -0.5;
+        cxxgpr::DistanceSource neg_src;
+        neg_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(bad_d2.data(), n, n, n));
+        EXPECT_EQ(trainer.factor(neg_src, x_ref, y_train).error().code(), cxxgpr::GprErrorCode::InvalidDistance);
+    }
+
+}  // namespace

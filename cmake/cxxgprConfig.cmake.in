@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Eigen3 5.0 CONFIG)
+find_dependency(nlohmann_json 3.12 CONFIG)
+find_dependency(MKL CONFIG)
+if(@CXXGPR_HAS_OPENMP@)
+    find_dependency(OpenMP COMPONENTS CXX)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/cxxgprTargets.cmake")
+check_required_components(cxxgpr)
