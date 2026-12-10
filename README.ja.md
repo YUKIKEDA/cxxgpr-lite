@@ -39,7 +39,7 @@ English README: [README.md](README.md)
 
 ### Windows（MSVC + vcpkg + Intel oneMKL）
 
-Visual Studio の **x64 Native Tools Command Prompt** で Intel oneAPI の `setvars.bat` を読み込み、`VCPKG_ROOT` を設定した状態で実行します。
+Visual Studio の **x64 Native Tools Command Prompt** で `VCPKG_ROOT` を設定した状態で実行します（`vcpkg.json` により `intel-mkl`・`eigen3`・`nlohmann-json` が自動取得されます。別途インストールした Intel oneAPI / `MKLROOT` もフォールバックとして利用可能です）。
 
 ```powershell
 cmake --preset windows-msvc

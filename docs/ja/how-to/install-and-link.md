@@ -75,7 +75,7 @@ cmake -S . -B build -G Ninja \
 vcpkg を使わない場合は、Eigen、Intel oneMKL、nlohmann/json のインストール先も `CMAKE_PREFIX_PATH` にセミコロン区切りで加える。
 
 :::{note}
-vcpkg のマニフェストモードで自動取得したいなら、自分のプロジェクトの `vcpkg.json` に `eigen3` と `nlohmann-json` を依存として書く（Intel oneMKL は Intel oneAPI / `MKLROOT` から検出される）。cxxgpr 自体は上の手順でインストールする。vcpkg のレジストリには登録されていない。
+vcpkg のマニフェストモードですべて自動取得したいなら、自分のプロジェクトの `vcpkg.json` に `eigen3`・`intel-mkl`・`nlohmann-json` を依存として書く（`intel-mkl` を省いてシステムの Intel oneAPI / `MKLROOT` を使うこともできる）。cxxgpr 自体は上の手順でインストールする。vcpkg のレジストリには登録されていない。
 :::
 
 ## `FetchContent` で使う

@@ -74,13 +74,13 @@ All dependencies are implementation details. None appears in a public header, an
 | Dependency | Required version | Source / pin | Used for |
 |---|---|---|---|
 | Eigen (`eigen3`) | 5.0 (`find_package(Eigen3 5.0 CONFIG REQUIRED)`) | vcpkg `5.0.1` | Dense linear algebra panel fallbacks & transforms. Compiled with `EIGEN_MPL2_ONLY` and `EIGEN_DONT_PARALLELIZE` |
-| Intel oneMKL (`MKL::MKL`) | oneMKL (64-bit LP64) | System / Intel oneAPI | Dense & RFP BLAS/LAPACK (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `GEMM`, `SYRK`, `TRSM`, `GEMV`, `DOT`) |
+| Intel oneMKL (`MKL::MKL`) | oneMKL (64-bit LP64 default; ILP64 supported via `-DMKL_INTERFACE_FULL=intel_ilp64`) | vcpkg `2025.2.0#1` (or system Intel oneAPI) | Dense & RFP BLAS/LAPACK (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `GEMM`, `SYRK`, `TRSM`, `GEMV`, `DOT`) |
 | nlohmann/json (`nlohmann-json`) | 3.12 (`find_package(nlohmann_json 3.12 CONFIG REQUIRED)`) | vcpkg `3.12.0` | `config.json` of persisted models |
 | OpenMP (`OpenMP::OpenMP_CXX`) | any that the compiler provides; optional | n/a | Parallel loops. MSVC reports OpenMP 2.0 |
 | GoogleTest (`gtest`) | 1.18.0 | vcpkg `1.18.0` | Tests only, feature `tests` |
 | Google Benchmark (`benchmark`) | 1.9.5 | vcpkg `1.9.5` | Benchmarks only, feature `benchmarks` |
 
-`vcpkg.json` pins the vcpkg registry dependencies with a `builtin-baseline` commit plus explicit `overrides`. Intel oneMKL is required and discovered via `find_package(MKL CONFIG)` or `CMAKE_PREFIX_PATH` / `MKLROOT`.
+`vcpkg.json` pins all vcpkg registry dependencies (including `intel-mkl`) with a `builtin-baseline` commit plus explicit `overrides`. `cmake/Dependencies.cmake` prefers an MKL installation on `CMAKE_PREFIX_PATH` (such as vcpkg) and falls back to `MKLROOT` or standard Intel oneAPI paths.
 
 The versions of the dependencies a given library was built with are recorded in `cxxgpr::build_info()` (see below).
 

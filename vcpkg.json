@@ -5,15 +5,8 @@
   "builtin-baseline": "2ec0f1747d8186a5c9babe276e2ad57cd2b12d2a",
   "dependencies": [
     "eigen3",
-    "nlohmann-json",
-    {
-      "name": "openblas",
-      "features": [
-        "threads",
-        "dynamic-arch"
-      ],
-      "platform": "!windows | mingw"
-    }
+    "intel-mkl",
+    "nlohmann-json"
   ],
   "features": {
     "tests": {
@@ -43,12 +36,13 @@
       "version-semver": "1.18.0"
     },
     {
-      "name": "nlohmann-json",
-      "version": "3.12.0"
+      "name": "intel-mkl",
+      "version": "2025.2.0",
+      "port-version": 1
     },
     {
-      "name": "openblas",
-      "version": "0.3.34"
+      "name": "nlohmann-json",
+      "version": "3.12.0"
     }
   ]
 }

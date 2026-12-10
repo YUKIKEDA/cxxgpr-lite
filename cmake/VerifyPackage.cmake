@@ -78,7 +78,7 @@ int main() {
     const auto xq_ref = cxxgpr::MatrixRef<double>(x_test.data(), 2U, 1U, 2U);
     const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
 
-    auto trainer_res = cxxgpr::Gpr<cxxgpr::optimizer::Lbfgs>(spec).with_noise_variance(1e-4);
+    auto trainer_res = cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(spec).with_noise_variance(1e-4);
     if (!trainer_res) {
         std::cerr << "trainer config failed: " << trainer_res.error().message() << '\n';
         return 1;

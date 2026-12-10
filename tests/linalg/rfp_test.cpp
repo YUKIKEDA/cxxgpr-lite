@@ -118,7 +118,7 @@ namespace
         using Vec = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
         const double l_tol = std::is_same_v<Scalar, double> ? 1e-11 : 1e-4;
         const double s_tol = std::is_same_v<Scalar, double> ? 1e-10 : 5e-4;
-        const Scalar shift = std::is_same_v<Scalar, double> ? Scalar{0.05} : Scalar{0.1};
+        const Scalar shift = std::is_same_v<Scalar, double> ? static_cast<Scalar>(0.05) : static_cast<Scalar>(0.1);
 
         for (const std::size_t n : {1U, 2U, 3U, 4U, 5U, 15U, 16U, 33U, 64U})
         {

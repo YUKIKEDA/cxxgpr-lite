@@ -74,13 +74,13 @@ ctest --preset windows-release
 | 依存ライブラリ | 要求される版 | 取得元 / 固定版 | 用途 |
 |---|---|---|---|
 | Eigen（`eigen3`） | 5.0（`find_package(Eigen3 5.0 CONFIG REQUIRED)`） | vcpkg `5.0.1` | 密行列線形代数のパネル計算・変換。`EIGEN_MPL2_ONLY` と `EIGEN_DONT_PARALLELIZE` つきでコンパイルされる |
-| Intel oneMKL（`MKL::MKL`） | oneMKL（64-bit LP64） | システム / Intel oneAPI | 密行列・RFP BLAS/LAPACK（`dpftrf`/`spftrf`、`dtfsm`/`stfsm`、`dpftri`/`spftri`、`GEMM` / `SYRK` / `TRSM` / `GEMV` / `DOT`） |
+| Intel oneMKL（`MKL::MKL`） | oneMKL（既定 64-bit LP64。`-DMKL_INTERFACE_FULL=intel_ilp64` で ILP64 も可） | vcpkg `2025.2.0#1`（またはシステムの Intel oneAPI） | 密行列・RFP BLAS/LAPACK（`dpftrf`/`spftrf`、`dtfsm`/`stfsm`、`dpftri`/`spftri`、`GEMM` / `SYRK` / `TRSM` / `GEMV` / `DOT`） |
 | nlohmann/json（`nlohmann-json`） | 3.12（`find_package(nlohmann_json 3.12 CONFIG REQUIRED)`） | vcpkg `3.12.0` | 永続化されたモデルの `config.json` |
 | OpenMP（`OpenMP::OpenMP_CXX`） | コンパイラが提供するもの。任意 | 対象外 | 並列ループ。MSVC は OpenMP 2.0 を報告する |
 | GoogleTest（`gtest`） | 1.18.0 | vcpkg `1.18.0` | テストのみ。フィーチャー `tests` |
 | Google Benchmark（`benchmark`） | 1.9.5 | vcpkg `1.9.5` | ベンチマークのみ。フィーチャー `benchmarks` |
 
-`vcpkg.json` は vcpkg レジストリの `builtin-baseline` コミットと明示的な `overrides` でパッケージを固定している。Intel oneMKL が必須であり、`find_package(MKL CONFIG)` または `CMAKE_PREFIX_PATH` / `MKLROOT` 経由で検出される。
+`vcpkg.json` は `intel-mkl` を含むすべての vcpkg レジストリ依存を `builtin-baseline` コミットと明示的な `overrides` で固定している。`cmake/Dependencies.cmake` は `CMAKE_PREFIX_PATH`（vcpkg 等）上の MKL を優先検出し、見つからない場合に `MKLROOT` または標準の Intel oneAPI パスへフォールバックする。
 
 ライブラリがビルドされたときの依存ライブラリの版は、`cxxgpr::build_info()` に記録される（後述）。
 

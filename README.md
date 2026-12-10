@@ -37,7 +37,7 @@
 
 ### Windows (MSVC + vcpkg + Intel oneMKL)
 
-Run from a **x64 Native Tools Command Prompt for VS** with Intel oneAPI `setvars.bat` sourced and `VCPKG_ROOT` set:
+Run from a **x64 Native Tools Command Prompt for VS** with `VCPKG_ROOT` set (vcpkg installs `intel-mkl`, `eigen3`, and `nlohmann-json` automatically from `vcpkg.json`; a standalone Intel oneAPI installation via `MKLROOT` is also supported as a fallback):
 
 ```powershell
 cmake --preset windows-msvc

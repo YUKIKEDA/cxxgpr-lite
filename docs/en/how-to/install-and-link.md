@@ -75,7 +75,7 @@ cmake -S . -B build -G Ninja \
 If you do not use vcpkg, add the install prefixes of Eigen, Intel oneMKL, and nlohmann/json to `CMAKE_PREFIX_PATH` as well, separated by semicolons.
 
 :::{note}
-Add a `vcpkg.json` to your own project with `eigen3` and `nlohmann-json` as dependencies if you want vcpkg manifest mode to fetch them automatically (Intel oneMKL is discovered from your Intel oneAPI / `MKLROOT` installation). cxxgpr itself is installed as above; it is not in the vcpkg registry.
+Add a `vcpkg.json` to your own project with `eigen3`, `intel-mkl`, and `nlohmann-json` as dependencies if you want vcpkg manifest mode to fetch all of them automatically (a system Intel oneAPI / `MKLROOT` installation also works if you omit `intel-mkl`). cxxgpr itself is installed as above; it is not in the vcpkg registry.
 :::
 
 ## Use it with `FetchContent`
