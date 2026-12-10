@@ -48,6 +48,13 @@ function(cxxgpr_add_test test_name)
 
     add_test(NAME "${test_name}" COMMAND $<TARGET_FILE:${_target}>)
     set_tests_properties("${test_name}" PROPERTIES LABELS "${ARG_LABELS}")
+    if(WIN32 AND CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+        foreach(_dll_dir IN LISTS CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+            set_property(TEST "${test_name}" APPEND PROPERTY
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_dll_dir}"
+            )
+        endforeach()
+    endif()
 endfunction()
 
 cxxgpr_add_test(core.build_info
@@ -232,6 +239,13 @@ if(CXXGPR_BUILD_CANARY)
     set_tests_properties(qa.numeric_canary PROPERTIES
         LABELS "verification"
     )
+    if(WIN32 AND CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+        foreach(_dll_dir IN LISTS CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+            set_property(TEST qa.numeric_canary APPEND PROPERTY
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_dll_dir}"
+            )
+        endforeach()
+    endif()
 endif()
 
 if(CXXGPR_INSTALL)

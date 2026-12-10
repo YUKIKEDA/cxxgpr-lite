@@ -92,6 +92,13 @@ add_library(cxxgpr::cxxgpr ALIAS cxxgpr)
 add_dependencies(cxxgpr cxxgpr_git_revision)
 cxxgpr_configure_target(cxxgpr)
 
+# Public headers under include/cxxgpr/ are UTF-8 encoded; propagate /utf-8 to
+# MSVC consumers so non-UTF-8 system locales (e.g., CP932) parse them cleanly.
+target_compile_options(cxxgpr
+    PUBLIC
+        $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+)
+
 target_include_directories(cxxgpr
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

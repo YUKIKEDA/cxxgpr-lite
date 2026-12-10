@@ -35,10 +35,39 @@ if(NOT MKL_FOUND)
 endif()
 
 set(CXXGPR_BLAS_TARGET "MKL::MKL")
+set(CXXGPR_WINDOWS_RUNTIME_DLL_DIRS "")
 if(DEFINED MKL_ROOT AND NOT "${MKL_ROOT}" STREQUAL "")
     set(CXXGPR_MKL_BUILD_ROOT "${MKL_ROOT}")
     if(WIN32 AND EXISTS "${MKL_ROOT}/bin")
         set(CXXGPR_MKL_DLL_DIR "${MKL_ROOT}/bin")
+    endif()
+endif()
+
+if(WIN32)
+    set(_cxxgpr_dll_candidates "")
+    if(DEFINED MKL_ROOT AND NOT "${MKL_ROOT}" STREQUAL "")
+        list(APPEND _cxxgpr_dll_candidates
+            "${MKL_ROOT}/bin"
+            "${MKL_ROOT}/redist/intel64"
+            "${MKL_ROOT}/../../compiler/latest/bin"
+            "${MKL_ROOT}/../../compiler/latest/windows/redist/intel64_win/compiler"
+        )
+    endif()
+    if(DEFINED VCPKG_INSTALLED_DIR AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL ""
+       AND DEFINED VCPKG_TARGET_TRIPLET AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
+        list(APPEND _cxxgpr_dll_candidates
+            "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
+        )
+    endif()
+    foreach(_dir IN LISTS _cxxgpr_dll_candidates)
+        if(EXISTS "${_dir}")
+            get_filename_component(_real_dir "${_dir}" REALPATH)
+            list(APPEND CXXGPR_WINDOWS_RUNTIME_DLL_DIRS "${_real_dir}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+    if("${CXXGPR_MKL_DLL_DIR}" STREQUAL "" AND CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+        list(GET CXXGPR_WINDOWS_RUNTIME_DLL_DIRS 0 CXXGPR_MKL_DLL_DIR)
     endif()
 endif()
 

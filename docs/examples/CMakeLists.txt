@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Example programs included verbatim by the user documentation (docs/en, docs/ja).
+# Example programs included verbatim by the user documentation (docs/ja).
 #
 # Two ways to build:
 #   1. In-tree:     cmake ... -DCXXGPR_BUILD_EXAMPLES=ON   (top-level project, registers CTest tests)
@@ -31,4 +31,11 @@ foreach(_src IN LISTS CXXGPR_EXAMPLE_SOURCES)
     add_test(NAME example.${_name} COMMAND $<TARGET_FILE:cxxgpr_example_${_name}>)
     set_tests_properties(example.${_name} PROPERTIES LABELS "integration" TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    if(WIN32 AND CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+        foreach(_dll_dir IN LISTS CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
+            set_property(TEST example.${_name} APPEND PROPERTY
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_dll_dir}"
+            )
+        endforeach()
+    endif()
 endforeach()
