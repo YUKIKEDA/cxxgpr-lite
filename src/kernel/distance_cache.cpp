@@ -194,18 +194,17 @@ namespace cxxgpr
     /// @param[in] x Training input matrix of shape n x d.
     /// @param[in] cache_dist Whether to populate the dense n x n squared-distance matrix.
     /// @param[in] cache_ard Whether to populate the packed lower-triangular ARD squared-difference buffer.
-    /// @param[in] policy Caching policy governing allocation vs uncached operation.
     /// @return Populated DistanceCache<T> on success or GprError on invalid input or overflow.
     /// @retval GprErrorCode::EmptyInput When x is empty or null.
     /// @retval GprErrorCode::NonFiniteInput When any coordinate of x is NaN or infinite.
     /// @retval GprErrorCode::SizeOverflow When requested buffer size exceeds std::size_t.
     template <KernelScalarConcept T>
     std::expected<DistanceCache<T>, GprError> DistanceCache<T>::build(
-        MatrixRef<T> x, bool cache_dist, bool cache_ard, DistanceCachePolicy policy
+        MatrixRef<T> x, bool cache_dist, bool cache_ard
     )
     {
         DistanceCache<T> out;
-        if (auto ok = out.ensure(x, cache_dist, cache_ard, policy); !ok.has_value())
+        if (auto ok = out.ensure(x, cache_dist, cache_ard); !ok.has_value())
         {
             return std::unexpected(std::move(ok).error());
         }
@@ -218,14 +217,13 @@ namespace cxxgpr
     /// @param[in] x Training input matrix of shape n x d.
     /// @param[in] cache_dist Whether to populate the dense n x n squared-distance matrix.
     /// @param[in] cache_ard Whether to populate the packed lower-triangular ARD squared-difference buffer.
-    /// @param[in] policy Caching policy governing allocation vs uncached clearing.
     /// @return Empty expected on success or GprError if validation or size checks fail.
     /// @retval GprErrorCode::EmptyInput When x is empty or null.
     /// @retval GprErrorCode::NonFiniteInput When any coordinate of x is NaN or infinite.
     /// @retval GprErrorCode::SizeOverflow When requested buffer size exceeds std::size_t.
     template <KernelScalarConcept T>
     std::expected<void, GprError> DistanceCache<T>::ensure(
-        MatrixRef<T> x, bool cache_dist, bool cache_ard, DistanceCachePolicy policy
+        MatrixRef<T> x, bool cache_dist, bool cache_ard
     )
     {
         // Validate input coordinates and dimensions before computing buffer sizes or mutating state.
@@ -239,7 +237,7 @@ namespace cxxgpr
 
         std::size_t dist_len = 0;
         std::size_t ard_len = 0;
-        if (policy == DistanceCachePolicy::Cached)
+        if (cache_dist || cache_ard)
         {
             if (cache_dist)
             {
@@ -262,7 +260,6 @@ namespace cxxgpr
         }
 
         // Commit dimensions and populate or clear each cache buffer independently.
-        policy_ = policy;
         num_points_ = n;
         num_dims_ = d;
 

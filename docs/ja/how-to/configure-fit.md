@@ -28,7 +28,6 @@
 |---|---|---|
 | 観測ノイズ分散 | `1e-2`、範囲 $(10^{-5}, 10^{5})$ | `with_noise_variance`、`with_likelihood` |
 | 入力・目的変数の変換 | 恒等変換 | `with_input_transform`、`with_target_transform` |
-| ワークスペースのポリシー | `FitPolicy::prefer_speed()` | `with_prefer_speed`、`with_prefer_memory`、`with_distance_cache_policy` |
 | 最適化器 | `O{}` | `with_optimizer` |
 
 ```{literalinclude} /../examples/configure_fit.cpp
@@ -89,7 +88,6 @@ negative noise rejected: 1
 |---|---|---|
 | ハイパーパラメータの最適化 | する（`O` が `optimizer::Fixed` の場合を除く） | しない |
 | 使われるハイパーパラメータ | 最適化器の結果 | トレーナーに設定されたものそのまま |
-| ワークスペースのポリシー | トレーナーの `FitPolicy` | 常に `FitPolicy::prefer_memory()` |
 | `optimizer_result().iterations` | 最適化器の反復回数 | `0` |
 | 典型的な用途 | データからハイパーパラメータを学習する | 既知のハイパーパラメータでデータを条件付ける |
 
@@ -140,13 +138,12 @@ with 3 restarts: neg-MLL 0.7080
 
 ## メモリと速度のトレードオフを決める
 
-`FitPolicy` は、独立した 2 つの選択をまとめたものである。
+buffer caching は、独立した 2 つの選択をまとめたものである。
 
 | フィールド | 値 | 効果 |
 |---|---|---|
-| `distance_cache` | `DistanceCachePolicy::Cached` / `Uncached` | 最適化の各ステップ間で $O(n^2)$ の二乗距離を保持するか、座標から毎回再計算するか。 |
 
-プリセットは 2 つある。`FitPolicy::prefer_speed()` は `DistanceCachePolicy::Cached`（既定）、`FitPolicy::prefer_memory()` は `DistanceCachePolicy::Uncached` である。トレーナーには `with_prefer_speed`、`with_prefer_memory`、`with_distance_cache_policy` がある。
+距離キャッシュは `fit()` による最適化時に自動で有効化され、1 回限りの `factor()` では自動的に省略される。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -158,7 +155,7 @@ with 3 restarts: neg-MLL 0.7080
 prefer_memory neg-MLL 0.7080, custom policy neg-MLL 0.7080
 ```
 
-ポリシーが変えるのはメモリ使用量と実行時間で、結果は変わらない。2 つのモデルは、表示した桁の範囲で同じ最適値に達している。`FitPolicy` は `==` で比較できる。
+ポリシーが変えるのはメモリ使用量と実行時間で、結果は変わらない。2 つのモデルは、表示した桁の範囲で同じ最適値に達している。buffer caching は `==` で比較できる。
 
 ## 前処理を加える
 
@@ -195,7 +192,6 @@ trainer still usable: 1, noise still 0.0500
 | シンボル | 用途 |
 |---|---|
 | `Gpr`、`Gpr::Gpr` | 未学習のトレーナー。コンストラクタは `KernelSpec` と最適化器を取る。 |
-| `with_distance_cache_policy`、`with_prefer_memory`、`with_prefer_speed` | ワークスペースのポリシーを変えたコピー。 |
 | `kernel_spec`、`optimizer`、`likelihood`、`jitter`、`kernel_exp`、`fit_policy` | トレーナーのゲッター（`FittedGpr` にもある）。 |
 | `fit`、`factor` | 最適化あり・なしの学習。`const` で、失敗しても状態は変わらない。 |
 | `FittedGpr`、`Storage`、`Refine` | 学習済みモデルとそのスカラー型。 |
@@ -206,7 +202,6 @@ trainer still usable: 1, noise still 0.0500
 | `KernelScalarConcept` | 低水準カーネル・作業領域テンプレートで `float` と `double` のみを許可するコンパイル時制約。 |
 | `FittedGpr::Storage`、`FittedGpr::Refine` | 固定スカラー型別名（記憶域 `float`、反復改良・予測 `double`）。 |
 | `copy_storage_to_refine`、`compute_storage_means` | 精度の変換と平均計算のヘルパー。 |
-| `FitPolicy`、`prefer_speed`、`prefer_memory`、`DistanceCachePolicy` | ワークスペースのキャッシュ方針。 |
 | `RefinementSummary` | 混合精度の反復改良の結果。 |
 
 生成された API リファレンス: [`gpr`](../reference/api/gpr.md)、[`core`](../reference/api/core.md)、[`precision`](../reference/api/precision.md)、[`linalg`](../reference/api/linalg.md)。

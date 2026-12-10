@@ -84,7 +84,7 @@ Three rules follow from the table:
 - **Prediction memory is permanent but bounded.** It grows to the largest batch you ever predict, and it is never shrunk.
 - **A `FittedGpr` copy starts with an empty `QueryWorkspace`.** Its first prediction allocates again.
 
-`Gpr::factor` (no optimization) always trains with `FitPolicy::prefer_memory()` (no distance cache), whatever `with_prefer_speed()` says.
+`Gpr::factor` (no optimization) always trains with uncached single-shot buffers (no distance cache), whatever `fit()` says.
 
 ## Control the number of threads
 
@@ -133,14 +133,12 @@ cxxgpr-lite uses fixed mixed precision (`float` RFP + `double` refinement) exclu
 
 ## Trade memory for speed while fitting
 
-`DistanceCachePolicy` decides whether pairwise training distances are cached. `FitPolicy` wraps it, and `Gpr::with_distance_cache_policy`, `Gpr::with_prefer_speed`, and `Gpr::with_prefer_memory` set it.
+distance caching decides whether pairwise training distances are cached. buffer caching wraps it, and optimization always caches distances while `Gpr::factor()` skips the distance cache.
 
 | Setting | Meaning | Extra memory for `n` points |
 |---|---|---|
-| `DistanceCachePolicy::Cached` | Compute the training distances once and reuse them in every iteration | $n^2$ values for isotropic kernels, $d \cdot n(n+1)/2$ for ARD kernels, nothing for kernels that read no distances |
-| `DistanceCachePolicy::Uncached` | Recompute distances from the coordinates every time | none |
 
-`FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` and is the default. `FitPolicy::prefer_memory()` uses `DistanceCachePolicy::Uncached`.
+During `fit()` optimization, training distances are cached automatically; `factor()` skips the distance cache.
 
 Measured for one `factor_and_mll` call (`n = 1000`, four features, ARD kernel, 16 threads):
 
@@ -193,8 +191,6 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | `Prediction`, `PredictOptions`, `VarianceKind` | Result container and variance selection (`Latent`, `Observation`) |
 | `QueryWorkspace` | Query-time buffers; `ensure` sizes them |
 | `FitBuffers`, `WorkspaceCore` | Pre-allocated training buffers |
-| `FitPolicy`, `DistanceCachePolicy` | Memory and speed caching policy; `prefer_speed`, `prefer_memory` presets |
-| `Cached`, `Uncached` | `DistanceCachePolicy` enumerators |
 | `NestedBuffers<S>` | Contiguous per-level matrices for tree evaluation |
 | `LeafCache<S>`, `OptimizerTraits` | Incremental per-leaf Gram matrices for optimizers that change one coordinate at a time |
 | `FittedGpr::Storage`, `FittedGpr::Refine` | Fixed scalar aliases (`float` RFP storage, `double` refinement and predictions) |

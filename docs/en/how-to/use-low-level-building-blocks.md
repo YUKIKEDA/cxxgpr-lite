@@ -9,7 +9,6 @@ If you only want to fit and predict, stay with the high-level API ({doc}`configu
 | Header | Namespace | Contents |
 |---|---|---|
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | Area-balanced column partitioning, deterministic parallel loops and reductions |
-| `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`, `FitBuffers`, `WorkspaceCore`, `QueryWorkspace` |
 | `cxxgpr/workspace/mll.hpp` | `cxxgpr` | Negative log marginal likelihood (`factor_and_mll`) |
 | `cxxgpr/workspace/inference.hpp` | `cxxgpr` | Posterior mean, variance, covariance, samples and leave-one-out predictions |
 | `cxxgpr/workspace/leaf_cache.hpp` | `cxxgpr` | `LeafCache` and optimizer traits for incremental Gram updates |
@@ -78,7 +77,7 @@ with respect to the log-space parameters $\theta$ (all kernel parameters, then $
 :dedent: 4
 ```
 
-With `FitPolicy::prefer_memory()` the buffers omit the distance cache and recompute distances on each evaluation.
+With uncached single-shot buffers the buffers omit the distance cache and recompute distances on each evaluation.
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
@@ -97,7 +96,7 @@ same neg-MLL under both policies: 1
 
 ### The buffer types
 
-`FitPolicy` wraps `distance_cache` (`DistanceCachePolicy::Cached` for `prefer_speed()`, `Uncached` for `prefer_memory()`).
+`FitBuffers::create(n, enable_distance_cache)` defaults to `true` (cached distances); pass `false` for single-shot evaluations.
 
 `FitBuffers` has these members and functions:
 
@@ -106,7 +105,6 @@ same neg-MLL under both policies: 1
 | `create(n, cache = Cached, buffer = Retain)` and `create(n, policy)` | Allocate for $n$ points; `EmptyInput` for `n == 0`, `SizeOverflow` if $n^2$ overflows |
 | `core` | The `WorkspaceCore` described below |
 | `dist` | `std::optional<DistanceCache<Storage>>`, present when `cache_policy == Cached`, filled on first use |
-| `cache_policy` | The `DistanceCachePolicy` that was requested |
 
 `WorkspaceCore` holds the shared training scratch:
 
@@ -319,7 +317,6 @@ The tables above list every function with its role. As a checklist of the header
 | Header | Symbols |
 |---|---|
 | `linalg/parallel.hpp` | `lower_area`, `lower_block_start`, `openmp_max_threads`, `parallel_for_lower_blocks`, `parallel_for_lower_blocks_raw`, `parallel_lower_reduce_cols`, `parallel_lower_reduce_cols_raw` |
-| `workspace/buffers.hpp` | `FitPolicy`, `WorkspaceCore`, `FitBuffers`, `QueryWorkspace` |
 | `workspace/mll.hpp` | `factor_and_mll` |
 | `workspace/inference.hpp` | `predict_into`, `predict`, `loo_predict_into`, `loo_predict`, `loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`, `OptimizerTraits`, `optimizer_uses_change_indices_v`, `require_change_indices`, `LeafCache` |

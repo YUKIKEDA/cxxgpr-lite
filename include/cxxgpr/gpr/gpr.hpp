@@ -152,8 +152,6 @@ namespace cxxgpr
             const transform::UnfittedInputTransform& input_transform;
             /// @brief Unfitted target transform cloned and fitted to training targets.
             const transform::UnfittedTargetTransform& target_transform;
-            /// @brief Training workspace distance-cache and Cholesky-buffer retention policy.
-            FitPolicy fit_policy;
             /// @brief True to invoke the hyperparameter optimizer; false for single-shot factorization.
             bool optimize;
             /// @brief True if the optimizer utilizes incremental LeafCache updates via changed_indices.
@@ -333,8 +331,6 @@ namespace cxxgpr
             const KernelSpec& kernel_spec;
             /// @brief True for fit() estimation, false for factor() estimation.
             bool optimize;
-            /// @brief Training workspace distance-cache and Cholesky-buffer retention policy.
-            FitPolicy fit_policy;
             /// @brief True when the optimizer uses incremental LeafCache updates.
             bool use_change_indices;
             /// @brief True when optimization uses only objective values (no gradients or W matrix).
@@ -381,7 +377,7 @@ namespace cxxgpr
         /// @brief Constructs an unfitted GPR trainer from a kernel specification and optional optimizer.
         /// @details Initializes noise variance to 1e-2, identity input/target transforms, a fixed zero
         /// direct Cholesky factorization with automatic double-precision RFP fallback, fast exponential math,
-        /// and FitPolicy::prefer_speed().
+        /// and automatic distance caching during optimization.
         /// @param[in] kernel_spec Initial kernel expression and parameter bounds.
         /// @param[in] optimizer Optional hyperparameter optimizer configuration.
         explicit Gpr(KernelSpec kernel_spec, O optimizer = O{}) :
@@ -401,8 +397,7 @@ namespace cxxgpr
             optimizer_(other.optimizer_),
             likelihood_(other.likelihood_),
             input_transform_(other.input_transform_->clone()),
-            target_transform_(other.target_transform_->clone()),
-            fit_policy_(other.fit_policy_)
+            target_transform_(other.target_transform_->clone())
         {
         }
 
@@ -491,37 +486,6 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a copy with an updated distance cache retention policy.
-        /// @details Leaves *this unmodified.
-        /// @param[in] policy Distance matrix caching policy for training.
-        /// @return Copy of *this with updated FitPolicy::distance_cache.
-        [[nodiscard]] Gpr with_distance_cache_policy(DistanceCachePolicy policy) const
-        {
-            Gpr copy(*this);
-            copy.fit_policy_.distance_cache = policy;
-            return copy;
-        }
-
-        /// @brief Returns a copy configured for minimum memory footprint (Uncached distances).
-        /// @details Applies FitPolicy::prefer_memory() while leaving *this unmodified.
-        /// @return Copy of *this configured to minimize workspace memory.
-        [[nodiscard]] Gpr with_prefer_memory() const
-        {
-            Gpr copy(*this);
-            copy.fit_policy_ = FitPolicy::prefer_memory();
-            return copy;
-        }
-
-        /// @brief Returns a copy configured for maximum optimization speed (Cached distances).
-        /// @details Applies FitPolicy::prefer_speed() while leaving *this unmodified.
-        /// @return Copy of *this configured for maximum optimization throughput.
-        [[nodiscard]] Gpr with_prefer_speed() const
-        {
-            Gpr copy(*this);
-            copy.fit_policy_ = FitPolicy::prefer_speed();
-            return copy;
-        }
-
         /// @brief Returns the current kernel specification.
         /// @return Constant reference to the configured KernelSpec.
         [[nodiscard]] const KernelSpec& kernel_spec() const noexcept { return kernel_spec_; }
@@ -533,10 +497,6 @@ namespace cxxgpr
         /// @brief Returns the current Gaussian observation noise likelihood.
         /// @return Constant reference to the configured GaussianLikelihood.
         [[nodiscard]] const GaussianLikelihood& likelihood() const noexcept { return likelihood_; }
-
-        /// @brief Returns the current fit buffer policy.
-        /// @return Configured FitPolicy controlling distance caching and Cholesky buffer retention.
-        [[nodiscard]] FitPolicy fit_policy() const noexcept { return fit_policy_; }
 
         /// @brief Fits transforms and optimizes hyperparameters on column-major training data (x, y), leaving
         /// *this unchanged on failure.
@@ -816,7 +776,7 @@ namespace cxxgpr
         }
 
         /// @brief Estimates heap memory usage for factor() with n_samples training points and n_features columns.
-        /// @details Reflects FitPolicy::prefer_memory() and single-shot factorization without optimizer scratch.
+        /// @details Reflects single-shot factorization without distance caches or optimizer scratch.
         /// @param[in] n_samples Number of training samples n.
         /// @param[in] n_features Number of feature columns d.
         /// @return Estimated FitMemoryEstimate on success, or GprError on zero dimensions or size overflow.
@@ -847,7 +807,6 @@ namespace cxxgpr
             const detail::EstimateConfig cfg{
                 .kernel_spec = kernel_spec_,
                 .optimize = active_opt,
-                .fit_policy = fit_policy_,
                 .use_change_indices = optimizer_uses_change_indices_v<O>,
                 .value_only = value_only,
             };
@@ -860,19 +819,16 @@ namespace cxxgpr
         /// @param[in] likelihood Gaussian observation noise likelihood.
         /// @param[in] input_transform Owned unfitted input transform.
         /// @param[in] target_transform Owned unfitted target transform.
-        /// @param[in] fit_policy Workspace distance-cache and Cholesky-buffer policy.
         Gpr(KernelSpec kernel_spec,
             O optimizer,
             GaussianLikelihood likelihood,
             std::unique_ptr<transform::UnfittedInputTransform> input_transform,
-            std::unique_ptr<transform::UnfittedTargetTransform> target_transform,
-            FitPolicy fit_policy) :
+            std::unique_ptr<transform::UnfittedTargetTransform> target_transform) :
             kernel_spec_(std::move(kernel_spec)),
             optimizer_(std::move(optimizer)),
             likelihood_(likelihood),
             input_transform_(std::move(input_transform)),
-            target_transform_(std::move(target_transform)),
-            fit_policy_(fit_policy)
+            target_transform_(std::move(target_transform))
         {
         }
 
@@ -893,7 +849,6 @@ namespace cxxgpr
                 .likelihood = likelihood_,
                 .input_transform = *input_transform_,
                 .target_transform = *target_transform_,
-                .fit_policy = fit_policy_,
                 .optimize = optimize && !std::same_as<O, optimizer::Fixed>,
                 .use_change_indices = optimizer_uses_change_indices_v<O>,
                 .value_only =
@@ -912,8 +867,7 @@ namespace cxxgpr
             }
             // Only construct FittedGpr and clone unfitted transforms once payload construction succeeds.
             return FittedGpr<O, K>(
-                std::move(*payload), optimizer_, input_transform_->clone(), target_transform_->clone(),
-                fit_policy_
+                std::move(*payload), optimizer_, input_transform_->clone(), target_transform_->clone()
             );
         }
 
@@ -927,8 +881,6 @@ namespace cxxgpr
         std::unique_ptr<transform::UnfittedInputTransform> input_transform_;
         /// @brief Owned unfitted target transform prototype.
         std::unique_ptr<transform::UnfittedTargetTransform> target_transform_;
-        /// @brief Distance cache and Cholesky buffer retention policy.
-        FitPolicy fit_policy_{FitPolicy::prefer_speed()};
     };
 
     /// @brief Fitted Exact Gaussian Process Regression model providing posterior prediction, zero-allocation
@@ -975,8 +927,7 @@ namespace cxxgpr
             },
             optimizer_(other.optimizer_),
             unfitted_input_(other.unfitted_input_->clone()),
-            unfitted_target_(other.unfitted_target_->clone()),
-            fit_policy_(other.fit_policy_)
+            unfitted_target_(other.unfitted_target_->clone())
         {
         }
 
@@ -1263,7 +1214,7 @@ namespace cxxgpr
         {
             return Gpr<O, K>(
                 payload_.kernel_spec, optimizer_, payload_.likelihood, unfitted_input_->clone(),
-                unfitted_target_->clone(), fit_policy_
+                unfitted_target_->clone()
             );
         }
 
@@ -1485,10 +1436,6 @@ namespace cxxgpr
             return payload_.optimizer_result;
         }
 
-        /// @brief Returns the fit buffer policy.
-        /// @return Configured FitPolicy retained for trainer reconstruction and persistence.
-        [[nodiscard]] FitPolicy fit_policy() const noexcept { return fit_policy_; }
-
         /// @brief Returns the raw (pre-transform) column-major training features in double precision.
         /// @return Read-only span of raw training features of length n_train() * n_features().
         [[nodiscard]] std::span<const double> x_raw() const noexcept { return payload_.x_raw; }
@@ -1520,19 +1467,16 @@ namespace cxxgpr
         /// @param[in] optimizer Optimizer configuration preserved for into_trainer() and refit().
         /// @param[in] unfitted_input Cloned unfitted input transform for persistence and refit.
         /// @param[in] unfitted_target Cloned unfitted target transform for persistence and refit.
-        /// @param[in] fit_policy Workspace distance-cache and Cholesky-buffer policy.
         FittedGpr(
             detail::FittedPayload payload,
             O optimizer,
             std::unique_ptr<transform::UnfittedInputTransform> unfitted_input,
-            std::unique_ptr<transform::UnfittedTargetTransform> unfitted_target,
-            FitPolicy fit_policy
+            std::unique_ptr<transform::UnfittedTargetTransform> unfitted_target
         ) :
             payload_(std::move(payload)),
             optimizer_(std::move(optimizer)),
             unfitted_input_(std::move(unfitted_input)),
-            unfitted_target_(std::move(unfitted_target)),
-            fit_policy_(fit_policy)
+            unfitted_target_(std::move(unfitted_target))
         {
         }
 
@@ -1544,8 +1488,6 @@ namespace cxxgpr
         std::unique_ptr<transform::UnfittedInputTransform> unfitted_input_;
         /// @brief Unfitted target transform retained for persistence and refit().
         std::unique_ptr<transform::UnfittedTargetTransform> unfitted_target_;
-        /// @brief Distance cache and Cholesky buffer retention policy.
-        FitPolicy fit_policy_;
         /// @brief Mutable reusable query scratch buffers avoiding allocations during predict_into().
         mutable QueryWorkspace query_ws_;
     };

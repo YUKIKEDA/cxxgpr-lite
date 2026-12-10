@@ -183,14 +183,14 @@ namespace cxxgpr
         return std::span<const Storage>(ard_s2_storage.data() + (ard_slot * per_dim), per_dim);
     }
 
-    /// @brief Allocates training buffers for n points under the given distance cache policy.
-    /// @details Creates WorkspaceCore and optionally constructs DistanceCache when cache == Cached.
+    /// @brief Allocates training buffers for n points, optionally enabling the distance cache.
+    /// @details Creates WorkspaceCore and optionally constructs DistanceCache when enable_distance_cache is true.
     /// @param[in] n Training sample count.
-    /// @param[in] cache Distance caching policy (Cached or Uncached).
+    /// @param[in] enable_distance_cache True to construct an optional DistanceCache for repeated evaluations.
     /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
     /// @retval GprErrorCode::EmptyInput When n == 0.
     /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
-    std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, DistanceCachePolicy cache)
+    std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, bool enable_distance_cache)
     {
         auto core = WorkspaceCore::create(n);
         if (!core.has_value())
@@ -200,25 +200,12 @@ namespace cxxgpr
 
         FitBuffers out;
         out.core = std::move(*core);
-        out.cache_policy = cache;
         // Construct the optional DistanceCache lazily; actual distance matrices are filled on first fit.
-        if (cache == DistanceCachePolicy::Cached)
+        if (enable_distance_cache)
         {
             out.dist.emplace();
         }
         return out;
-    }
-
-    /// @brief Allocates training buffers for n points using a FitPolicy preset.
-    /// @details Delegates to the DistanceCachePolicy overload of FitBuffers::create().
-    /// @param[in] n Training sample count.
-    /// @param[in] policy Distance-cache preset.
-    /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
-    /// @retval GprErrorCode::EmptyInput When n == 0.
-    /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
-    std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, FitPolicy policy)
-    {
-        return create(n, policy.distance_cache);
     }
 
     /// @brief Grows the query workspace to accommodate n training points, m queries, d features, and nested depth.

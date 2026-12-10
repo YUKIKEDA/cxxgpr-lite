@@ -78,7 +78,6 @@ save() (refactorized on load): has_factor = false, max |mean difference| = 0
 | `factor_jitter` | 分解が成功したときに採用された対角ジッタ |
 | `kernel_spec` | 復元された `KernelSpec`（学習済みのハイパーパラメータを持つ） |
 | `likelihood` | 復元された `GaussianLikelihood`（ノイズ分散とその区間） |
-| `distance_cache_policy` | `DistanceCachePolicy` |
 | `has_optimizer`、`optimizer_kind`、`optimizer_config_json` | 保存された最適化器の有無、種類、ログ・監査用の JSON 表現 |
 | `custom_optimizer_persist_id`、`custom_optimizer_state_json` | 自作最適化器の識別子と状態文字列 |
 | `restore_optimizer<O>`、`into_fitted_saved<O>` | 保存された組込み最適化器の復元、およびその最適化器での型付き復元 |
@@ -293,7 +292,6 @@ if (!loaded && loaded.error().code() == cxxgpr::GprErrorCode::UnsupportedPersist
 | `RESERVED_PREFIX` | 自作の識別子に使えない接頭辞 `cxxgpr.` |
 | `save` | 因子なしでモデルを書き出す。ファイルごとに原子的 |
 | `save_with_factor` | $L$ と $\alpha$ を付けてモデルを書き出す |
-| `LoadedGpr` | 読み込んだ、型を消去したモデル。`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel_spec`、`likelihood`、`distance_cache_policy`、`predict`、`predict_into`、`loo_predict`、`into_fitted` |
 | `LoadedDistanceGpr` | 読み込んだ供給距離のモデル（モードは `DistanceOnly` か `WithPoints`）。`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel`、`likelihood`、`predict`、`loo_predict`、`into_fitted` |
 | `PersistRegistry` | 自作の構成要素のファクトリ。`register_unfitted_input`、`register_fitted_input`、`register_unfitted_target`、`register_fitted_target`、および `create_unfitted_input`、`create_fitted_input`、`create_unfitted_target`、`create_fitted_target` |
 | `validate_persist_id` | 識別子を、空文字列、予約接頭辞、UTF-8 の規則に照らして検査する |

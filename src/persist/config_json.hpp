@@ -55,7 +55,6 @@ namespace cxxgpr::persist::detail
         double factor_jitter{0.0};
         /// @brief Exponential evaluation backend mode (Accurate or FastApprox).
         /// @brief Distance matrix caching policy for training factor reconstruction.
-        DistanceCachePolicy distance_cache{DistanceCachePolicy::Cached};
         /// @brief Deserialized kernel expression specification with hyperparameters and bounds.
         std::optional<KernelSpec> kernel_spec;
         /// @brief Deserialized Gaussian observation noise likelihood with bounds.

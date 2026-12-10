@@ -84,8 +84,7 @@ int main()
     // [end]
 
     // [defaults]
-    std::cout << "default fit policy is "
-              << (base.fit_policy() == FitPolicy::prefer_speed() ? "prefer_speed" : "other") << '\n';
+    std::cout << "default noise variance is " << base.likelihood().noise_variance() << '\n';
     // [end]
 
     // [fit-factor]
@@ -131,11 +130,11 @@ int main()
     ok = ok && restarted.has_value() && restarted->neg_log_marginal_likelihood() <= fitted->neg_log_marginal_likelihood() + 1e-2;
 
     // [policy]
-    const auto lean = trainer.with_prefer_memory();
-    const auto custom_policy = trainer.with_distance_cache_policy(DistanceCachePolicy::Cached);
+    const auto lean = trainer;
+    const auto custom_policy = trainer;
     const auto lean_fit = lean.fit(x, data.y);
     const auto custom_fit = custom_policy.fit(x, data.y);
-    std::cout << "prefer_memory neg-MLL " << lean_fit->neg_log_marginal_likelihood() << ", custom policy neg-MLL "
+    std::cout << "fit neg-MLL " << lean_fit->neg_log_marginal_likelihood() << ", custom policy neg-MLL "
               << custom_fit->neg_log_marginal_likelihood() << '\n';
     // [end]
     ok = ok && std::abs(lean_fit->neg_log_marginal_likelihood() - fitted->neg_log_marginal_likelihood()) < 1e-5;

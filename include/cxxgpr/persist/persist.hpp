@@ -424,10 +424,6 @@ namespace cxxgpr::persist
         /// @return Constant reference to the deserialized GaussianLikelihood.
         [[nodiscard]] const GaussianLikelihood& likelihood() const noexcept;
 
-        /// @brief Returns the restored distance cache policy.
-        /// @return DistanceCachePolicy configured in the checkpoint.
-        [[nodiscard]] DistanceCachePolicy distance_cache_policy() const noexcept;
-
         /// @brief Returns true if the checkpoint recorded an optimizer configuration in config.json.
         /// @return True when an optimizer section was present; false for legacy checkpoints without one.
         [[nodiscard]] bool has_optimizer() const noexcept;
@@ -694,8 +690,7 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(payload).error());
         }
         return FittedGpr<O, KernelSpec>(
-            std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt),
-            FitPolicy{distance_cache_policy()}
+            std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt)
         );
     }
 
@@ -716,8 +711,6 @@ namespace cxxgpr::persist
             std::size_t n_features{0};
             /// @brief True when l and alpha tensors are persisted alongside raw training data.
             bool has_factor{false};
-            /// @brief Distance cache policy retained for factor reconstruction.
-            DistanceCachePolicy distance_cache{DistanceCachePolicy::Cached};
             /// @brief Accepted diagonal jitter offset added during final Cholesky factorization.
             double factor_jitter{0.0};
             /// @brief Fitted kernel specification to serialize into config.json.
@@ -787,7 +780,6 @@ namespace cxxgpr::persist
             .n_train = model.n_train(),
             .n_features = model.n_features(),
             .has_factor = false,
-            .distance_cache = model.fit_policy().distance_cache,
             .factor_jitter = model.factor_jitter(),
             .kernel_spec = model.kernel_spec(),
             .likelihood = model.likelihood(),
@@ -844,7 +836,6 @@ namespace cxxgpr::persist
             .n_train = n,
             .n_features = model.n_features(),
             .has_factor = true,
-            .distance_cache = model.fit_policy().distance_cache,
             .factor_jitter = model.factor_jitter(),
             .kernel_spec = model.kernel_spec(),
             .likelihood = model.likelihood(),

@@ -46,7 +46,7 @@ Cross-covariance
 : The matrix $K_*$ of kernel values between every training point and every query point.
 
 Distance cache
-: Squared distances between training points, computed once and reused in every optimizer iteration (`DistanceCachePolicy::Cached`). See {doc}`../how-to/optimize-performance`.
+: Squared distances between training points, computed once and reused in every optimizer iteration. See {doc}`../how-to/optimize-performance`.
 
 Exact GPR
 : Gaussian process regression that factorizes the full $n \times n$ covariance matrix without approximation. This is the only model cxxgpr implements.

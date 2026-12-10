@@ -9,7 +9,6 @@
 | ヘッダー | 名前空間 | 内容 |
 |---|---|---|
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | 面積で均衡させた列の分割、決定的な並列ループと縮約 |
-| `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`、`FitBuffers`、`WorkspaceCore`、`QueryWorkspace` |
 | `cxxgpr/workspace/mll.hpp` | `cxxgpr` | 負の対数周辺尤度（`factor_and_mll`） |
 | `cxxgpr/workspace/inference.hpp` | `cxxgpr` | 事後平均、分散、共分散、サンプル、1 個抜き交差検証の予測 |
 | `cxxgpr/workspace/leaf_cache.hpp` | `cxxgpr` | 増分グラム更新のための `LeafCache` と最適化器トレイト |
@@ -78,7 +77,7 @@ $$
 :dedent: 4
 ```
 
-`FitPolicy::prefer_memory()` では距離キャッシュを省略し、各評価で距離を再計算する。目的関数値は一致する。
+uncached single-shot buffers では距離キャッシュを省略し、各評価で距離を再計算する。目的関数値は一致する。
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
@@ -97,7 +96,7 @@ same neg-MLL under both policies: 1
 
 ### バッファの型
 
-`FitPolicy` は距離キャッシュ方針 `distance_cache`（`prefer_speed()` は `Cached`、`prefer_memory()` は `Uncached`）を保持する。
+buffer caching は距離キャッシュ方針 `distance_cache`（`prefer_speed()` は `Cached`、`prefer_memory()` は `Uncached`）を保持する。
 
 `FitBuffers` のメンバと関数は次のとおり。
 
@@ -106,7 +105,6 @@ same neg-MLL under both policies: 1
 | `create(n, cache = Cached, buffer = Retain)` と `create(n, policy)` | $n$ 点分を確保する。`n == 0` なら `EmptyInput`、$n^2$ がオーバーフローすれば `SizeOverflow` |
 | `core` | 後述の `WorkspaceCore` |
 | `dist` | `std::optional<DistanceCache<Storage>>`。`cache_policy == Cached` のときに存在し、最初の使用時に埋まる |
-| `cache_policy` | 要求された `DistanceCachePolicy` |
 
 `WorkspaceCore` は、学習で共有するスクラッチを持つ。
 
@@ -319,7 +317,6 @@ refine(): ||r||_inf = 1.521e-14, ||A||_inf = 2.459e+01, tolerance met: 1, error 
 | ヘッダー | シンボル |
 |---|---|
 | `linalg/parallel.hpp` | `lower_area`、`lower_block_start`、`openmp_max_threads`、`parallel_for_lower_blocks`、`parallel_for_lower_blocks_raw`、`parallel_lower_reduce_cols`、`parallel_lower_reduce_cols_raw` |
-| `workspace/buffers.hpp` | `FitPolicy`、`WorkspaceCore`、`FitBuffers`、`QueryWorkspace` |
 | `workspace/mll.hpp` | `factor_and_mll` |
 | `workspace/inference.hpp` | `predict_into`、`predict`、`loo_predict_into`、`loo_predict`、`loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`、`OptimizerTraits`、`optimizer_uses_change_indices_v`、`require_change_indices`、`LeafCache` |

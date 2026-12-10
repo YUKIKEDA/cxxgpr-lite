@@ -44,7 +44,6 @@
 | `precision` | 文字列 | いいえ | `"mixed"` | `"mixed"`（cxxgpr-lite は 固定の混合精度 のみ） |
 | `residual` | 文字列 | いいえ | `"reevaluate_kernel"` | `"reevaluate_kernel"`（固定の混合精度 のみ） |
 | `math` | 文字列 | いいえ | `"fast_approx"` | `"fast_approx"`（高速 SIMD 指数関数のみ） |
-| `distance_cache` | 文字列 | いいえ | `"always"` | `"always"` か `"never"`（`DistanceCachePolicy`） |
 | `kernel` | オブジェクト | はい | — | カーネルの木 |
 | `likelihood` | オブジェクト | はい | — | `{"noise_variance": <区間付きの数値>}` |
 | `x_unfitted` | 変換 | はい | — | 学習前の入力変換の設定 |

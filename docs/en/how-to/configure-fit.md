@@ -28,7 +28,6 @@ A new trainer starts with these settings:
 |---|---|---|
 | Observation noise variance | `1e-2`, bounds $(10^{-5}, 10^{5})$ | `with_noise_variance`, `with_likelihood` |
 | Input / target transform | identity | `with_input_transform`, `with_target_transform` |
-| Workspace policy | `FitPolicy::prefer_speed()` | `with_prefer_speed`, `with_prefer_memory`, `with_distance_cache_policy` |
 | Optimizer | `O{}` | `with_optimizer` |
 
 ```{literalinclude} /../examples/configure_fit.cpp
@@ -89,7 +88,6 @@ Noise is separate from jitter. Noise is statistical (the sensors are imprecise);
 |---|---|---|
 | Optimizes hyperparameters | yes (unless `O` is `optimizer::Fixed`) | no |
 | Hyperparameters used | optimizer result | exactly those on the trainer |
-| Workspace policy | trainer's `FitPolicy` | always `FitPolicy::prefer_memory()` |
 | `optimizer_result().iterations` | optimizer iterations | `0` |
 | Typical use | learn hyperparameters from data | condition on data at known hyperparameters |
 
@@ -140,13 +138,12 @@ Restarts guard against poor local minima: the best result over all starts is kep
 
 ## Trade memory against speed
 
-`FitPolicy` combines two independent choices:
+buffer caching combines two independent choices:
 
 | Field | Values | Effect |
 |---|---|---|
-| `distance_cache` | `DistanceCachePolicy::Cached` / `Uncached` | Keep $O(n^2)$ squared distances between optimizer steps, or recompute them from the coordinates. |
 
-Presets: `FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` (the default); `FitPolicy::prefer_memory()` uses `DistanceCachePolicy::Uncached`. The trainer offers `with_prefer_speed`, `with_prefer_memory`, and `with_distance_cache_policy`.
+Distance caching is always enabled during `fit()` optimization and automatically skipped for single-shot `factor()`.
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -158,7 +155,7 @@ Presets: `FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` (the def
 prefer_memory neg-MLL 0.7080, custom policy neg-MLL 0.7080
 ```
 
-The policy changes memory use and run time, not the result: both models reach the same optimum to the printed digits. `FitPolicy` compares with `==`.
+The policy changes memory use and run time, not the result: both models reach the same optimum to the printed digits. buffer caching compares with `==`.
 
 ## Add preprocessing
 
@@ -197,7 +194,6 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `Gpr`, `Gpr::Gpr` | Unfitted trainer; constructor takes `KernelSpec` and optimizer. |
 | `with_optimizer`, `with_likelihood`, `with_noise_variance` | Copy with changed optimizer or noise likelihood. |
 | `with_input_transform`, `with_target_transform` | Copy with changed input or target transforms. |
-| `with_distance_cache_policy`, `with_prefer_memory`, `with_prefer_speed` | Copy with changed workspace policy. |
 | `kernel_spec`, `optimizer`, `likelihood`, `jitter`, `kernel_exp`, `fit_policy` | Trainer getters (also on `FittedGpr`). |
 | `fit`, `factor` | Train with / without optimization; `const`, strong guarantee. |
 | `FittedGpr`, `Storage`, `Refine` | Trained model and its scalar types. |
@@ -208,7 +204,6 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `KernelScalarConcept` | Compile-time constraint admitting `float` and `double` for low-level kernel/workspace templates. |
 | `FittedGpr::Storage`, `FittedGpr::Refine` | Fixed scalar aliases (`float` storage, `double` refinement and predictions). |
 | `copy_storage_to_refine`, `compute_storage_means` | Precision conversion and mean helpers. |
-| `FitPolicy`, `prefer_speed`, `prefer_memory`, `DistanceCachePolicy` | Workspace caching trade-off. |
 | `RefinementSummary` | Result of mixed-precision refinement. |
 
 Generated reference: [`gpr`](../reference/api/gpr.md), [`core`](../reference/api/core.md), [`precision`](../reference/api/precision.md), [`linalg`](../reference/api/linalg.md).

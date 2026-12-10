@@ -1292,7 +1292,7 @@ namespace cxxgpr
             payload.y_transformed[i] = static_cast<Refine>(y_f64[i]);
         }
 
-        auto buffers = FitBuffers::create(n, DistanceCachePolicy::Uncached);
+        auto buffers = FitBuffers::create(n, false);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());

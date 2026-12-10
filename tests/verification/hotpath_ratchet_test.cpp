@@ -51,9 +51,9 @@ namespace
             const auto compiled = spec.compile<float>();
             const auto lik = cxxgpr::GaussianLikelihood::create(0.1).value();
             const cxxgpr::MatrixRef<float> xf(x_f32.data(), n, d, n);
-            for (const auto policy : {cxxgpr::FitPolicy::prefer_speed(), cxxgpr::FitPolicy::prefer_memory()})
+            for (const bool cache_dist : {true, false})
             {
-                auto bufs = cxxgpr::FitBuffers::create(n, policy).value();
+                auto bufs = cxxgpr::FitBuffers::create(n, cache_dist).value();
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
                 const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppAndEigen);
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());

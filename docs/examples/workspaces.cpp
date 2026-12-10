@@ -55,7 +55,7 @@ int main()
     const auto likelihood = GaussianLikelihood::create(0.01).value();
 
     // [factor]
-    auto buffers = FitBuffers::create(n, FitPolicy::prefer_speed());
+    auto buffers = FitBuffers::create(n, true);
     if (!buffers)
     {
         return fail("FitBuffers::create", buffers.error());
@@ -86,7 +86,7 @@ int main()
     // [end]
 
     // [policies]
-    auto lean = FitBuffers::create(n, FitPolicy::prefer_memory());
+    auto lean = FitBuffers::create(n, false);
     if (!lean)
     {
         return 1;
@@ -96,8 +96,8 @@ int main()
     {
         return 1;
     }
-    std::cout << "prefer_speed : distance cache " << buffers->dist.has_value() << '\n';
-    std::cout << "prefer_memory: distance cache " << lean->dist.has_value() << '\n';
+    std::cout << "cached  : distance cache " << buffers->dist.has_value() << '\n';
+    std::cout << "uncached: distance cache " << lean->dist.has_value() << '\n';
     std::cout << "same value under both policies: " << (std::abs(*nll_lean - *nll) < 1e-5) << '\n';
     if (std::abs(*nll_lean - *nll) > 1e-5)
     {

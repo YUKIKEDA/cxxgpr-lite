@@ -44,7 +44,6 @@ The file is a single JSON object. The writer emits it with two-space indentation
 | `precision` | string | no | `"mixed"` | `"mixed"` (fixed mixed precision only in cxxgpr-lite) |
 | `residual` | string | no | `"reevaluate_kernel"` | `"reevaluate_kernel"` (fixed mixed precision only) |
 | `math` | string | no | `"fast_approx"` | `"fast_approx"` (fast SIMD exponential only) |
-| `distance_cache` | string | no | `"always"` | `"always"` or `"never"` (`DistanceCachePolicy`) |
 | `kernel` | object | yes | — | the kernel tree |
 | `likelihood` | object | yes | — | `{"noise_variance": <bounded number>}` |
 | `x_unfitted` | transform | yes | — | input transform configuration before fitting |

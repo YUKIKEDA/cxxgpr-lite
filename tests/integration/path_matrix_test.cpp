@@ -42,12 +42,9 @@ namespace
                 ))
             + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(0.05).value());
 
-        for (const bool mem_mode : {false, true})
-        {
             // Fixed
             {
                 auto fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec)
-                                  .with_distance_cache_policy(mem_mode ? cxxgpr::DistanceCachePolicy::Uncached : cxxgpr::DistanceCachePolicy::Cached)
                                   .with_noise_variance(0.08)
                                   .value()
                                   .factor(x_ref, y_train);
@@ -60,7 +57,6 @@ namespace
             {
                 auto fitted = cxxgpr::Gpr(spec)
                                   .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U))
-                                  .with_distance_cache_policy(mem_mode ? cxxgpr::DistanceCachePolicy::Uncached : cxxgpr::DistanceCachePolicy::Cached)
                                   .with_input_transform(cxxgpr::transform::StandardizeInput{})
                                   .with_target_transform(cxxgpr::transform::StandardizeTarget{})
                                   .with_noise_variance(0.08)
@@ -81,7 +77,6 @@ namespace
                         .with_optimizer(
                             cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(5ULL).with_max_iterations(80U)
                         )
-                        .with_distance_cache_policy(mem_mode ? cxxgpr::DistanceCachePolicy::Uncached : cxxgpr::DistanceCachePolicy::Cached)
                         .with_noise_variance(0.08)
                         .value()
                         .fit(x_ref, y_train);
@@ -89,7 +84,6 @@ namespace
                 auto p = fitted->predict(xq_ref);
                 ASSERT_TRUE(p.has_value());
             }
-        }
     }
 
 }  // namespace

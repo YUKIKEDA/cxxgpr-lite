@@ -208,7 +208,7 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 
 パック済み ARD の配置は、特徴量ごとに $d$ 個のブロックを並べ、各ブロックが下三角を列ごとに保持する。行 $i \ge j$ の要素は、ブロック内の `j * (2n - j + 1) / 2 + (i - j)` にある。例は、$(s_1 - s_0)^2$ がこの式で求めた位置にあることを確かめている。
 
-`DistanceCachePolicy` は、メモリと速度のどちらを取るかを選ぶ。`Cached` は表を事前に計算して保持する。`Uncached` はバッファを空にしたままにし、呼び出しのたびに座標から距離を計算する。`Gpr` ではこれを `with_distance_cache_policy` と `FitPolicy` で指定する。{doc}`configure-fit` を参照。キャッシュを使うのは `CompiledKernel::apply_cached`、`grad_cached`、`hess_cached` と、{doc}`build-kernels` で説明した葉単位の版である。
+`DistanceCache` は学習点間の二乗距離を事前計算して保持し、反復評価で再利用する（`CompiledKernel::apply_cached`）。
 
 ## API 一覧
 
@@ -223,5 +223,4 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 | `DistanceSource` | `bind_scalar`（`double`/`float`）、`bind_ard`（`double`/`float`）、`tidy`、`tidy_tolerance`、`assume_valid`、`assumes_valid` |
 | `CheckedDistanceStore<T>` | コピー可能（共有不変保持・$O(1)$）かつムーブ可能な検証済みの表: `rows`、`cols`、`is_square` |
 | `CompiledDistanceKernel<T>` | `num_params`、`num_leaves`、`requires_points`、`has_custom_leaf`、`nested_depth`、`kernel_exp`、`set_kernel_exp`、`make_nested_buffers`、`make_rfp_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`slots`、`prepare_square`、`prepare_cross`、`apply`、`apply_cross`、`fill_diag`、`grad`、`hess` |
-| `DistanceCachePolicy` | `Cached`、`Uncached` |
 | `DistanceCache<T>` | `build`、`ensure`、`reset`、`policy`、`num_points`、`num_dims`、`has_dist`、`has_ard`、`dist_view`、`dist_mut`、`ard_packed`、`ard_packed_mut` |

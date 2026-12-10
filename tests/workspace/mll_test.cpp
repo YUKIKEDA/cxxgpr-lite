@@ -30,15 +30,13 @@ namespace
         EXPECT_EQ(cxxgpr::WorkspaceCore::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
         EXPECT_EQ(cxxgpr::FitBuffers::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
 
-        auto cached = cxxgpr::FitBuffers::create(4U, cxxgpr::DistanceCachePolicy::Cached);
+        auto cached = cxxgpr::FitBuffers::create(4U, true);
         ASSERT_TRUE(cached.has_value());
         EXPECT_TRUE(cached->dist.has_value());
-        EXPECT_EQ(cached->cache_policy, cxxgpr::DistanceCachePolicy::Cached);
 
-        auto uncached = cxxgpr::FitBuffers::create(4U, cxxgpr::DistanceCachePolicy::Uncached);
+        auto uncached = cxxgpr::FitBuffers::create(4U, false);
         ASSERT_TRUE(uncached.has_value());
         EXPECT_FALSE(uncached->dist.has_value());
-        EXPECT_EQ(uncached->cache_policy, cxxgpr::DistanceCachePolicy::Uncached);
 
         cxxgpr::QueryWorkspace qws;
         ASSERT_TRUE(qws.ensure(4U, 3U, 2U, 1U).has_value());
@@ -73,8 +71,8 @@ namespace
         const auto compiled = spec.compile<float>();
         const auto lik = cxxgpr::GaussianLikelihood::create(0.1).value();
 
-        auto bufs_cached = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed());
-        auto bufs_uncached = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_memory());
+        auto bufs_cached = cxxgpr::FitBuffers::create(n, true);
+        auto bufs_uncached = cxxgpr::FitBuffers::create(n, false);
         ASSERT_TRUE(bufs_cached.has_value());
         ASSERT_TRUE(bufs_uncached.has_value());
 
@@ -134,7 +132,7 @@ namespace
 #else
             (void)threads;
 #endif
-            auto bufs = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed());
+            auto bufs = cxxgpr::FitBuffers::create(n, true);
             EXPECT_TRUE(bufs.has_value());
             const auto res = cxxgpr::factor_and_mll(compiled, lik, x, y, *bufs);
             EXPECT_TRUE(res.has_value());
@@ -154,7 +152,7 @@ namespace
         EXPECT_NEAR(m1, m4, 1e-4 * std::max(1.0, std::abs(m1)));
 
         // Negative controls.
-        auto bufs = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed()).value();
+        auto bufs = cxxgpr::FitBuffers::create(n, true).value();
         std::vector<float> bad_y(n - 1U, 0.0F);
         EXPECT_EQ(cxxgpr::factor_and_mll(compiled, lik, x, bad_y, bufs).error().code(), cxxgpr::GprErrorCode::LengthMismatch);
 

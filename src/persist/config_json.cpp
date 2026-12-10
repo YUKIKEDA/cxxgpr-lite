@@ -2265,7 +2265,7 @@ namespace cxxgpr::persist::detail
             { "factor_jitter",                                                              input.factor_jitter},
             {     "precision",                                                                         prec_str},
             {          "math",                                                                    "fast_approx"},
-            {"distance_cache",       input.distance_cache == DistanceCachePolicy::Uncached ? "never" : "always"},
+            {"distance_cache",       "always"},
             {        "kernel",                                                                std::move(k_json)},
             {    "likelihood",
              {{"noise_variance", encode_bounded(input.likelihood.noise_variance(), input.likelihood.bounds())}}},
@@ -2499,15 +2499,7 @@ namespace cxxgpr::persist::detail
             return std::unexpected(dc_s_opt.error());
         }
         const std::string& dc_s = *dc_s_opt;
-        if (dc_s == "always")
-        {
-            cfg.distance_cache = DistanceCachePolicy::Cached;
-        }
-        else if (dc_s == "never")
-        {
-            cfg.distance_cache = DistanceCachePolicy::Uncached;
-        }
-        else
+        if (dc_s != "always" && dc_s != "never")
         {
             return std::unexpected(config_err("unknown distance_cache policy"));
         }

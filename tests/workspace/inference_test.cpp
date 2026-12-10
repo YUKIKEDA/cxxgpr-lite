@@ -54,7 +54,7 @@ namespace
     )
     {
         auto lik = cxxgpr::GaussianLikelihood::create(noise_sd).value();
-        auto bufs = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed());
+        auto bufs = cxxgpr::FitBuffers::create(n);
         EXPECT_TRUE(bufs.has_value());
 
         std::vector<float> x_storage(x_vals.size());

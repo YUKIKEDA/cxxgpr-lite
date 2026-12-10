@@ -78,7 +78,6 @@ A `LoadedGpr` reports what the file contained:
 | `factor_jitter` | the diagonal jitter that was accepted when the factorization succeeded |
 | `kernel_spec` | the restored `KernelSpec`, with the fitted hyperparameters |
 | `likelihood` | the restored `GaussianLikelihood` (noise variance and its interval) |
-| `distance_cache_policy` | the `DistanceCachePolicy` |
 | `has_optimizer`, `optimizer_kind`, `optimizer_config_json` | Presence, kind, and compact JSON of the saved optimizer configuration |
 | `custom_optimizer_persist_id`, `custom_optimizer_state_json` | Identifier and state string of a saved custom optimizer |
 | `restore_optimizer<O>`, `into_fitted_saved<O>` | Restore the saved built-in optimizer or extract a typed model using it |
@@ -293,7 +292,6 @@ A mixed-precision model stores its tables in single precision, which is the prec
 | `RESERVED_PREFIX` | the `cxxgpr.` prefix that custom identifiers must not use |
 | `save` | write a model without the factor; atomic per file |
 | `save_with_factor` | write a model with $L$ and $\alpha$ |
-| `LoadedGpr` | the loaded, type-erased model: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel_spec`, `likelihood`, `distance_cache_policy`, `predict`, `predict_into`, `loo_predict`, `into_fitted` |
 | `LoadedDistanceGpr` | the loaded supplied-distance model of mode `DistanceOnly` or `WithPoints`: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `predict`, `loo_predict`, `into_fitted` |
 | `PersistRegistry` | factories for custom components: `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target`, `register_optimizer`, and `create_unfitted_input`, `create_fitted_input`, `create_unfitted_target`, `create_fitted_target`, `create_optimizer` |
 | `validate_persist_id` | checks an identifier against the empty-string, reserved-prefix and UTF-8 rules |

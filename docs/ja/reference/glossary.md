@@ -46,7 +46,7 @@ ARD（automatic relevance determination、自動関連度決定）
 : すべての学習点とすべてのクエリ点の間のカーネル値の行列 $K_*$。
 
 距離キャッシュ
-: 学習点間の二乗距離を 1 回だけ計算し、最適化器の毎回の反復で再利用するもの（`DistanceCachePolicy::Cached`）。{doc}`../how-to/optimize-performance` を参照。
+: 学習点間の二乗距離を 1 回だけ計算し、最適化器の毎回の反復で再利用するもの。{doc}`../how-to/optimize-performance` を参照。
 
 Exact GPR（厳密なガウス過程回帰）
 : $n \times n$ の共分散行列全体を、近似なしで因子分解するガウス過程回帰。cxxgpr が実装するのは、このモデルだけである。

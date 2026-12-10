@@ -695,8 +695,6 @@ namespace cxxgpr::persist
         bool has_mmap_factor{false};
         /// @brief Accepted diagonal jitter offset recorded during factorization.
         double factor_jitter{0.0};
-        /// @brief Restored training distance cache policy.
-        DistanceCachePolicy distance_cache{DistanceCachePolicy::Cached};
         /// @brief Restored kernel specification and hyperparameters.
         KernelSpec kernel_spec;
         /// @brief Restored Gaussian observation noise likelihood.
@@ -806,8 +804,7 @@ namespace cxxgpr::persist
             .has_factor = cfg->has_factor,
             .has_mmap_factor = false,
             .factor_jitter = cfg->factor_jitter,
-            .distance_cache = cfg->distance_cache,
-            .kernel_spec = std::move(*cfg->kernel_spec),
+                .kernel_spec = std::move(*cfg->kernel_spec),
             .likelihood = *cfg->likelihood,
             .x_unfitted = std::move(cfg->x_unfitted),
             .x_transform = std::move(cfg->x_transform),
@@ -827,8 +824,7 @@ namespace cxxgpr::persist
             .has_factor = impl->has_factor,
             .factor_layout = cfg->factor_layout,
             .factor_jitter = impl->factor_jitter,
-            .distance_cache = impl->distance_cache,
-            .kernel_spec = impl->kernel_spec,
+                .kernel_spec = impl->kernel_spec,
             .likelihood = impl->likelihood,
             .x_unfitted = impl->x_unfitted->clone(),
             .x_transform = impl->x_transform->clone(),
@@ -901,13 +897,6 @@ namespace cxxgpr::persist
     const GaussianLikelihood& LoadedGpr::likelihood() const noexcept
     {
         return impl_->likelihood;
-    }
-
-    /// @brief Returns the restored distance matrix caching policy.
-    /// @return Configured DistanceCachePolicy.
-    DistanceCachePolicy LoadedGpr::distance_cache_policy() const noexcept
-    {
-        return impl_->distance_cache;
     }
 
     /// @brief Returns true if the checkpoint recorded an optimizer configuration in config.json.
@@ -1069,7 +1058,6 @@ namespace cxxgpr::persist
                 .likelihood = src.likelihood,
                 .input_transform = *src.x_unfitted,
                 .target_transform = *src.y_unfitted,
-                .fit_policy = FitPolicy{src.distance_cache},
                 .optimize = should_optimize,
                 .use_change_indices = handle.uses_change_indices,
                 .value_only = handle.value_only,
@@ -1091,8 +1079,7 @@ namespace cxxgpr::persist
                 .has_factor = true,
                 .has_mmap_factor = false,
                 .factor_jitter = payload->factor_jitter,
-                .distance_cache = src.distance_cache,
-                .kernel_spec = std::move(payload->kernel_spec),
+                        .kernel_spec = std::move(payload->kernel_spec),
                 .likelihood = payload->likelihood,
                 .x_unfitted = src.x_unfitted->clone(),
                 .x_transform = std::move(payload->input_transform),
@@ -1163,8 +1150,7 @@ namespace cxxgpr::persist
                 .n_train = impl.n,
                 .n_features = impl.d,
                 .has_factor = with_factor,
-                .distance_cache = impl.distance_cache,
-                .factor_jitter = impl.factor_jitter,
+                        .factor_jitter = impl.factor_jitter,
                 .kernel_spec = impl.kernel_spec,
                 .likelihood = impl.likelihood,
                 .unfitted_input = *impl.x_unfitted,

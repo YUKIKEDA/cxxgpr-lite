@@ -234,7 +234,7 @@ namespace
             (void)threads;
 #endif
             auto dcache = cxxgpr::DistanceCache<double>::build(
-                x, compiled.reads_distances(), compiled.needs_ard_sq_diff(), cxxgpr::DistanceCachePolicy::Cached
+                x, compiled.reads_distances(), compiled.needs_ard_sq_diff()
             );
             EXPECT_TRUE(dcache.has_value());
 

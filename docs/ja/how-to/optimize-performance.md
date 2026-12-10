@@ -84,7 +84,7 @@ cxxgpr は一時領域を、名前のついた少数のワークスペース型�
 - **予測用のメモリは常駐するが、上限がある。** これまでに予測した最大バッチの大きさまで増え、縮むことはない。
 - **`FittedGpr` のコピーは空の `QueryWorkspace` から始まる。** コピーの最初の予測では、再び確保が起きる。
 
-`Gpr::factor`（最適化なし）は、`with_prefer_speed()` の設定にかかわらず、常に `FitPolicy::prefer_memory()`（距離キャッシュなし）で学習する。
+`Gpr::factor`（最適化なし）は、`fit()` の設定にかかわらず、常に uncached single-shot buffers（距離キャッシュなし）で学習する。
 
 ## スレッド数を制御する
 
@@ -133,14 +133,12 @@ cxxgpr-lite は 固定の混合精度（`float` RFP＋`double` 反復改良）�
 
 ## 学習時にメモリと速度を取引する
 
-学習時の距離キャッシュ方針は `DistanceCachePolicy` が決める。`FitPolicy` がこれを保持し、`Gpr::with_distance_cache_policy`・`Gpr::with_prefer_speed`・`Gpr::with_prefer_memory` で設定する。
+学習時の距離キャッシュ方針は distance caching が決める。buffer caching がこれを保持し、最適化時は常に距離キャッシュを有効化し、`Gpr::factor()` では省略する。
 
 | 設定 | 意味 | `n` 点での追加メモリ |
 |---|---|---|
-| `DistanceCachePolicy::Cached` | 学習点間の距離を 1 回だけ計算し、毎回の反復で再利用する | 等方カーネルで $n^2$ 個、ARD カーネルで $d \cdot n(n+1)/2$ 個、距離を読まないカーネルでは 0 |
-| `DistanceCachePolicy::Uncached` | 毎回、座標から距離を計算し直す | なし |
 
-`FitPolicy::prefer_speed()` は `DistanceCachePolicy::Cached`（既定値）、`FitPolicy::prefer_memory()` は `DistanceCachePolicy::Uncached` である。
+`fit()` による最適化時は学習点間の距離を自動でキャッシュし、`factor()` では距離キャッシュを省略する。
 
 `factor_and_mll` 1 回の時間を測った（`n = 1000`、特徴量 4 個、ARD カーネル、16 スレッド）。
 
@@ -193,8 +191,6 @@ if (est)
 | `Prediction`、`PredictOptions`、`VarianceKind` | 結果の入れ物と、分散の選択（`Latent`、`Observation`） |
 | `QueryWorkspace` | 予測時のバッファ。`ensure` で大きさを決める |
 | `FitBuffers`、`WorkspaceCore` | 事前確保される学習用バッファ |
-| `FitPolicy`、`DistanceCachePolicy` | キャッシュとメモリの方針。プリセットは `prefer_speed` と `prefer_memory` |
-| `Cached`、`Uncached` | `DistanceCachePolicy` の列挙子 |
 | `NestedBuffers<S>` | 木の評価用に、段ごとの行列を連続して持つ領域 |
 | `LeafCache<S>`、`OptimizerTraits` | 1 座標ずつ動かす最適化器のための、葉ごとの増分グラム行列 |
 | `FittedGpr::Storage`、`FittedGpr::Refine` | 固定スカラー型別名（`float` RFP 記憶域、`double` 反復改良・予測） |

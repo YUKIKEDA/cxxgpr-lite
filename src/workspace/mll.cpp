@@ -38,7 +38,7 @@ namespace cxxgpr
                 && (!need_dist || buffers.dist->has_dist()) && (!need_ard || buffers.dist->has_ard());
             if (!matches)
             {
-                if (auto ok = buffers.dist->ensure(x, need_dist, need_ard, DistanceCachePolicy::Cached);
+                if (auto ok = buffers.dist->ensure(x, need_dist, need_ard);
                     !ok.has_value())
                 {
                     return std::unexpected(std::move(ok).error());

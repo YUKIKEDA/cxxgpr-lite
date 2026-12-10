@@ -250,7 +250,7 @@ int main()
     // DistanceCache: precompute squared distances and per-dimension squared differences of coordinates once.
     const std::array<double, 6> x_data{0.0, 1.0, 3.0, 0.0, 2.0, 1.0};  // the same t and s as above, 3 rows x 2 cols
     const MatrixRef<double> x(x_data.data(), 3, 2);
-    DistanceCache<double> cache = unwrap(DistanceCache<double>::build(x, true, true, DistanceCachePolicy::Cached));
+    DistanceCache<double> cache = unwrap(DistanceCache<double>::build(x, true, true));
     std::cout << "cache: points = " << cache.num_points() << ", dims = " << cache.num_dims()
               << ", has_dist = " << cache.has_dist() << ", has_ard = " << cache.has_ard()
               << ", packed size = " << cache.ard_packed().size() << '\n';
@@ -265,9 +265,9 @@ int main()
     expect(std::abs(cache.ard_packed()[6 + 1] - 4.0) < 1e-15, "packed ARD layout");
     expect(std::abs(cached_gram.as_ref()(1, 0) - ard_gram.as_ref()(1, 0)) < 1e-12,
            "cached evaluation equals distance-table evaluation");
-    // Uncached policy: ensure() clears the buffers again and reset() empties the cache.
-    check(cache.ensure(x, true, true, DistanceCachePolicy::Uncached));
-    expect(!cache.has_dist() && !cache.has_ard() && cache.policy() == DistanceCachePolicy::Uncached, "uncached");
+    // Calling ensure() with both flags false clears the buffers again.
+    check(cache.ensure(x, false, false));
+    expect(!cache.has_dist() && !cache.has_ard(), "cleared");
     cache.reset();
     expect(cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_mut().is_empty(), "reset");
 

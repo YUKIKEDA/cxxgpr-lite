@@ -159,7 +159,7 @@ namespace cxxgpr::detail
                         && (buffers_.dist->num_points() != n || buffers_.dist->num_dims() != x_train_.cols()
                             || (need_dist && !buffers_.dist->has_dist()) || (need_ard && !buffers_.dist->has_ard())))
                     {
-                        if (auto ok = buffers_.dist->ensure(x_train_, need_dist, need_ard, DistanceCachePolicy::Cached);
+                        if (auto ok = buffers_.dist->ensure(x_train_, need_dist, need_ard);
                             !ok.has_value())
                         {
                             leaf_cache_.invalidate();
@@ -192,7 +192,7 @@ namespace cxxgpr::detail
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             ) override
             {
-                // Fall back to full evaluation when LeafCache is disabled (e.g., DistanceCachePolicy::Uncached).
+                // Fall back to full evaluation when LeafCache is disabled.
                 if (!enable_leaf_cache_)
                 {
                     return value(params);
@@ -1127,11 +1127,9 @@ namespace cxxgpr::detail
 
         auto compiled = std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(cfg.kernel_spec));
 
-        const FitPolicy effective_fit_policy = cfg.optimize ? cfg.fit_policy : FitPolicy::prefer_memory();
-        // Keep the requested distance and incremental leaf caches when caching is enabled.
-        const bool use_leaf_cache =
-            cfg.use_change_indices && effective_fit_policy.distance_cache == DistanceCachePolicy::Cached;
-        auto buffers = FitBuffers::create(n, effective_fit_policy.distance_cache);
+        // Enable distance and incremental leaf caches during optimization; skip them for single-shot factor().
+        const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
+        auto buffers = FitBuffers::create(n, cfg.optimize);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());
@@ -1308,7 +1306,7 @@ namespace cxxgpr::detail
     )
     {
         const std::size_t n = x_f64.rows();
-        auto buffers = FitBuffers::create(n, FitPolicy::prefer_memory());
+        auto buffers = FitBuffers::create(n, false);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());
@@ -1895,9 +1893,7 @@ namespace cxxgpr::detail
         }
         const std::size_t np = *np_res;
 
-        const FitPolicy effective_policy = cfg.optimize ? cfg.fit_policy : FitPolicy::prefer_memory();
-        const bool use_leaf_cache =
-            cfg.optimize && cfg.use_change_indices && effective_policy.distance_cache == DistanceCachePolicy::Cached;
+        const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
 
         // 1. Training data copies: x_f64, x_raw, y_raw, y_f64, x_storage, y_storage, y_refine.
         auto x_copy_bytes = checked_mul(nd, (2U * f64_bytes) + s_bytes);
@@ -1915,7 +1911,7 @@ namespace cxxgpr::detail
 
         // 2. Distance cache bytes (when optimize && Cached).
         std::size_t distance_cache_bytes = 0U;
-        if (cfg.optimize && effective_policy.distance_cache == DistanceCachePolicy::Cached)
+        if (cfg.optimize)
         {
             if (compiled.reads_distances())
             {

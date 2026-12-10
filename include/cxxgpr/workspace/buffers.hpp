@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file buffers.hpp
 /// @brief Pre-allocated training and query-time workspace buffers for Exact GPR.
-/// @details Declares FitPolicy, WorkspaceCore, FitBuffers, and QueryWorkspace so marginal
+/// @details Declares WorkspaceCore, FitBuffers, and QueryWorkspace so marginal
 /// likelihood and posterior prediction routines execute with zero heap allocations inside
 /// optimization and query hot paths.
 #pragma once
@@ -21,37 +21,6 @@
 /// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
 namespace cxxgpr
 {
-
-    /// @brief Workspace caching preference preset for model fitting.
-    /// @details Wraps DistanceCachePolicy into speed- vs memory-oriented presets.
-    struct FitPolicy
-    {
-        /// @brief Distance cache strategy used during optimization and fitting.
-        DistanceCachePolicy distance_cache = DistanceCachePolicy::Cached;
-
-        /// @brief Returns the default speed-preferring preset (Cached distances and incremental leaf caches).
-        /// @details Avoids recomputing pairwise distances during optimization at the expense of cache storage.
-        /// @return FitPolicy configured with DistanceCachePolicy::Cached.
-        [[nodiscard]] static constexpr FitPolicy prefer_speed() noexcept
-        {
-            return {.distance_cache = DistanceCachePolicy::Cached};
-        }
-
-        /// @brief Returns the memory-preferring preset (Uncached distances).
-        /// @details Minimizes workspace memory footprint during fitting by avoiding distance and leaf caches.
-        /// @return FitPolicy configured with DistanceCachePolicy::Uncached.
-        [[nodiscard]] static constexpr FitPolicy prefer_memory() noexcept
-        {
-            return {.distance_cache = DistanceCachePolicy::Uncached};
-        }
-
-        /// @brief Checks value equality between two FitPolicy values.
-        /// @details Compares distance_cache policies.
-        /// @param[in] lhs Left-hand FitPolicy operand.
-        /// @param[in] rhs Right-hand FitPolicy operand.
-        /// @return True if both policies match.
-        [[nodiscard]] friend constexpr bool operator==(const FitPolicy& lhs, const FitPolicy& rhs) noexcept = default;
-    };
 
     /// @brief Reusable core training buffers shared across marginal likelihood evaluations.
     /// @details Owns k_matrix, exp_buf, Cholesky solve rhs/alpha, parameter rollback
@@ -152,33 +121,22 @@ namespace cxxgpr
         /// @brief Storage scalar type.
         using Storage = float;
 
-        /// @brief Allocates training buffers for n points under the given distance cache policy.
-        /// @details Allocates WorkspaceCore and constructs an empty DistanceCache if cache == Cached.
+        /// @brief Allocates training buffers for n points, optionally enabling the distance cache.
+        /// @details Allocates WorkspaceCore and constructs an empty DistanceCache when enable_distance_cache is true.
         /// @param[in] n Training sample count.
-        /// @param[in] cache Distance caching policy (Cached or Uncached).
+        /// @param[in] enable_distance_cache True to allocate an optional DistanceCache for repeated evaluations.
         /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
         /// @retval GprErrorCode::EmptyInput When n == 0.
         /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
         [[nodiscard]] static std::expected<FitBuffers, GprError> create(
             std::size_t n,
-            DistanceCachePolicy cache = DistanceCachePolicy::Cached
+            bool enable_distance_cache = true
         );
-
-        /// @brief Allocates training buffers for n points using a FitPolicy preset.
-        /// @details Convenience overload forwarding policy.distance_cache.
-        /// @param[in] n Training sample count.
-        /// @param[in] policy Distance-cache preset.
-        /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
-        /// @retval GprErrorCode::EmptyInput When n == 0.
-        /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
-        [[nodiscard]] static std::expected<FitBuffers, GprError> create(std::size_t n, FitPolicy policy);
 
         /// @brief Core factorization and evaluation scratch buffers.
         WorkspaceCore core;
-        /// @brief Optional training distance cache (present when cache_policy == Cached).
+        /// @brief Optional training distance cache (populated during repeated optimization evaluations).
         std::optional<DistanceCache<Storage>> dist;
-        /// @brief Distance cache policy for this fit buffer set.
-        DistanceCachePolicy cache_policy = DistanceCachePolicy::Cached;
     };
 
     /// @brief Reusable query-time prediction workspace owned by fitted models.

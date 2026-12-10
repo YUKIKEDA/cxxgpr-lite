@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_cache.hpp
 /// @brief Precomputed squared-distance and packed ARD difference cache for kernel evaluation.
-/// @details Defines DistanceCachePolicy and DistanceCache<T>, which store the dense n x n Euclidean
+/// @details Defines DistanceCache<T>, which stores the dense n x n Euclidean
 /// squared-distance matrix and packed lower-triangular per-dimension squared differences (dx_d)^2
 /// across optimizer iterations to avoid repeated coordinate scans.
 #pragma once
@@ -19,17 +19,6 @@
 namespace cxxgpr
 {
 
-    /// @brief Controls whether training distance caches are precomputed and reused across iterations.
-    /// @details Tradeoff selector between memory footprint and repeated coordinate-to-distance
-    /// computation during hyperparameter optimization.
-    enum class DistanceCachePolicy : std::uint8_t
-    {
-        /// @brief Precomputes and reuses squared-distance and per-dimension squared-difference caches.
-        Cached,
-        /// @brief Computes distances directly from input coordinates without allocating cache buffers.
-        Uncached,
-    };
-
     /// @brief Precomputed training-point squared Euclidean distances and packed ARD squared differences.
     /// @details Stores an optional n x n column-major squared-distance table for isotropic leaves and an
     /// optional packed lower-triangular per-dimension (dx_d)^2 buffer of size d * n * (n + 1) / 2 for
@@ -39,7 +28,7 @@ namespace cxxgpr
     {
     public:
         /// @brief Constructs an empty distance cache in unallocated state.
-        /// @details Policy defaults to DistanceCachePolicy::Cached with zero points and dimensions until
+        /// @details Initializes with zero points and dimensions until
         /// populated by ensure() or build().
         DistanceCache() noexcept = default;
 
@@ -48,13 +37,12 @@ namespace cxxgpr
         /// @param[in] x Training input matrix of shape n x d in column-major order.
         /// @param[in] cache_dist Whether to populate the dense n x n squared-distance matrix.
         /// @param[in] cache_ard Whether to populate the packed lower-triangular ARD squared-difference array.
-        /// @param[in] policy Caching policy governing whether buffers are allocated or left empty.
         /// @return Populated DistanceCache<T> on success or GprError on invalid input.
         /// @retval GprErrorCode::EmptyInput When x has zero rows, zero columns, or null data.
         /// @retval GprErrorCode::NonFiniteInput When any entry of x is NaN or infinite.
         /// @retval GprErrorCode::SizeOverflow When cache element counts overflow std::size_t.
         [[nodiscard]] static std::expected<DistanceCache<T>, GprError> build(
-            MatrixRef<T> x, bool cache_dist, bool cache_ard, DistanceCachePolicy policy = DistanceCachePolicy::Cached
+            MatrixRef<T> x, bool cache_dist, bool cache_ard
         );
 
         /// @brief Populates or reuses this cache in place for training points x.
@@ -63,23 +51,17 @@ namespace cxxgpr
         /// @param[in] x Training input matrix of shape n x d in column-major order.
         /// @param[in] cache_dist Whether to populate the dense n x n squared-distance matrix.
         /// @param[in] cache_ard Whether to populate the packed lower-triangular ARD squared-difference array.
-        /// @param[in] policy Caching policy governing whether buffers are allocated or cleared.
         /// @return Empty expected on success or GprError if x is invalid or allocation size overflows.
         /// @retval GprErrorCode::EmptyInput When x has zero rows, zero columns, or null data.
         /// @retval GprErrorCode::NonFiniteInput When any entry of x is NaN or infinite.
         /// @retval GprErrorCode::SizeOverflow When cache element counts overflow std::size_t.
         [[nodiscard]] std::expected<void, GprError> ensure(
-            MatrixRef<T> x, bool cache_dist, bool cache_ard, DistanceCachePolicy policy = DistanceCachePolicy::Cached
+            MatrixRef<T> x, bool cache_dist, bool cache_ard
         );
 
         /// @brief Clears cached entries and resets stored point and dimension counts to zero.
         /// @details Retains vector capacity for reuse while clearing logical contents.
         void reset() noexcept;
-
-        /// @brief Returns the policy recorded during the last build or ensure call.
-        /// @details Defaults to DistanceCachePolicy::Cached before any build or ensure call.
-        /// @return Active DistanceCachePolicy.
-        [[nodiscard]] DistanceCachePolicy policy() const noexcept { return policy_; }
 
         /// @brief Returns the number of training points represented by the cache.
         /// @details Equal to x.rows() from the last successful ensure() or build(), or 0 if reset.
@@ -123,8 +105,6 @@ namespace cxxgpr
         [[nodiscard]] std::span<T> ard_packed_mut() noexcept { return ard_sq_diff_; }
 
     private:
-        /// @brief Active caching policy recorded by the last build or ensure call.
-        DistanceCachePolicy policy_ = DistanceCachePolicy::Cached;
         /// @brief Number of training points n currently represented by the cache.
         std::size_t num_points_ = 0;
         /// @brief Number of input feature dimensions d currently represented by the cache.

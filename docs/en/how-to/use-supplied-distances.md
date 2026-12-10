@@ -208,7 +208,7 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 
 The packed ARD layout stores $d$ blocks, one per feature, each holding the lower triangle column by column; the entry for row $i \ge j$ is at `j * (2n - j + 1) / 2 + (i - j)` inside its block. The example checks the entry $(s_1 - s_0)^2$ at its computed offset.
 
-`DistanceCachePolicy` chooses between memory and speed. `Cached` precomputes and keeps the tables. `Uncached` leaves the buffers empty and computes distances from the coordinates on every call. `Gpr` exposes it as `with_distance_cache_policy` and through `FitPolicy`; see {doc}`configure-fit`. A cache is consumed by `CompiledKernel::apply_cached`, `grad_cached`, `hess_cached` and the leaf-level variants described in {doc}`build-kernels`.
+`DistanceCache` precomputes and reuses pairwise squared distances across repeated kernel evaluations (`CompiledKernel::apply_cached`).
 
 ## API summary
 
@@ -223,5 +223,4 @@ The packed ARD layout stores $d$ blocks, one per feature, each holding the lower
 | `DistanceSource` | `bind_scalar` (`double`/`float`), `bind_ard` (`double`/`float`), `tidy`, `tidy_tolerance`, `assume_valid`, `assumes_valid` |
 | `CheckedDistanceStore<T>` | Copyable ($O(1)$ shared immutable storage) and movable validated tables: `rows`, `cols`, `is_square` |
 | `CompiledDistanceKernel<T>` | `num_params`, `num_leaves`, `requires_points`, `has_custom_leaf`, `nested_depth`, `kernel_exp`, `set_kernel_exp`, `make_nested_buffers`, `make_rfp_nested_buffers`, `get_params`, `set_params`, `bounds_into`, `parameter_bindings`, `slots`, `prepare_square`, `prepare_cross`, `apply`, `apply_cross`, `fill_diag`, `grad`, `hess` |
-| `DistanceCachePolicy` | `Cached`, `Uncached` |
 | `DistanceCache<T>` | `build`, `ensure`, `reset`, `policy`, `num_points`, `num_dims`, `has_dist`, `has_ard`, `dist_view`, `dist_mut`, `ard_packed`, `ard_packed_mut` |
