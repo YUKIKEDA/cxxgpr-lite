@@ -24,8 +24,8 @@
 
 | 対象 | 上流 `cxxgpr` | `cxxgpr-lite` | 削減率 |
 | --- | --- | --- | --- |
-| ライブラリ本体（`include/` + `src/`） | 110 files / 67,828 SLOC | 106 files / 32,985 SLOC | **-51.4%**（-34,843 SLOC） |
-| テスト（`tests/`） | 43 files / 24,610 SLOC | 38 files / 6,531 SLOC | **-73.5%**（-18,079 SLOC） |
+| ライブラリ本体（`include/` + `src/`） | 110 files / 67,828 SLOC | 106 files / 32,976 SLOC | **-51.4%**（-34,852 SLOC） |
+| テスト（`tests/`） | 43 files / 24,610 SLOC | 38 files / 6,528 SLOC | **-73.5%**（-18,082 SLOC） |
 
 ## 必要環境
 

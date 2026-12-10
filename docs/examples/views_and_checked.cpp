@@ -131,17 +131,12 @@ int main()
     cxxgpr::Prediction<double> prediction;
     prediction.mean = {0.5, 1.5};
     prediction.variance = {0.04, 0.09};
-    cxxgpr::PredictiveCovariance<double> joint;
-    joint.n_points = 2U;
-    joint.mean = {0.5, 1.5};
-    joint.covariance = {0.04, 0.01, 0.01, 0.09};  // 列優先 2 x 2: 要素 (row, col) は col * 2 + row にある
     const cxxgpr::PredictOptions latent{.variance_kind = cxxgpr::VarianceKind::Latent};
     const cxxgpr::PredictOptions defaults;
     std::cout << "default options are Observation: "
               << (defaults.variance_kind == cxxgpr::VarianceKind::Observation) << ", options equal: "
-              << (latent == defaults) << ", prediction == itself: " << (prediction == prediction)
-              << ", Cov(0, 1) = " << joint.covariance[1 * joint.n_points + 0] << '\n';
-    ok = ok && latent != defaults && prediction == prediction && joint.covariance[2] == 0.01;
+              << (latent == defaults) << ", prediction == itself: " << (prediction == prediction) << '\n';
+    ok = ok && latent != defaults && prediction == prediction;
     // [end]
 
     return ok ? 0 : 1;

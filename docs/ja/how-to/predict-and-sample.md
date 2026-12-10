@@ -1,12 +1,12 @@
 # 予測と交差検証を行う
 
-このガイドは、学習済みの `FittedGpr` に問い合わせる方法を示す。点ごとの平均と分散、同時共分散、事後サンプル、閉形式の leave-one-out 予測を扱う。サンプリングに使う決定的な乱数生成器も紹介する。結果はすべて**元の目的変数のスケール**で返る。入力と目的変数の変換は、ライブラリが元に戻す。
+このガイドは、学習済みの `FittedGpr` に問い合わせる方法を示す。点ごとの平均と分散、閉形式の leave-one-out 予測、および最適化器の再スタートなどに使われる決定的な乱数生成器を扱う。結果はすべて**元の目的変数のスケール**で返る。入力と目的変数の変換は、ライブラリが元に戻す。
 
 スニペットは、ページ末尾に全文を載せた 1 つのプログラムから取っている。`using namespace cxxgpr;` を前提とし、`fitted` は、$[0, 6]$ 上の $\sin x$ にノイズを加えた 25 点で学習した `FittedGpr<optimizer::NelderMead>` とする（学習の方法は {doc}`configure-fit` を参照）。
 
 ## 平均と分散を予測する
 
-`predict` は `Prediction<Refine>` を返す。事後平均 `mean`、クエリ行ごとの分散 `variance`、`variance_kind` を持つ構造体である。クエリは、列優先の生データに行数と列数を添えて渡すか、`MatrixRef<double>` で渡す。
+`predict` は `Prediction<double>` を返す。事後平均 `mean`、クエリ行ごとの分散 `variance`、`variance_kind` を持つ構造体である。クエリは、列優先の生データに行数と列数を添えて渡すか、`MatrixRef<double>` で渡す。
 
 ```{literalinclude} /../examples/predict_and_sample.cpp
 :language: cpp
@@ -44,7 +44,7 @@ two-column query: input dimension mismatch: X.ncols()=2, expected 1 (x_dim 2, ex
 | 値 | 意味 | 用途 |
 |---|---|---|
 | `VarianceKind::Observation`（既定） | 新しいノイズ入り測定値 $y_*$ の分散。潜在分散に $\sigma_n^2$ を**加えた**もの。 | これから測定するデータの予測区間。 |
-| `VarianceKind::Latent` | ノイズを含まない関数 $f_*$ の分散。 | 背後にある関数の不確かさ。関数の事後サンプル。 |
+| `VarianceKind::Latent` | ノイズを含まない関数 $f_*$ の分散。 | 背後にある関数の不確かさ。 |
 
 返される `Prediction` の `variance_kind` が、どちらを得たかを記録する。
 
@@ -108,7 +108,7 @@ explicit refit without point 10: mean 0.6425, sd 0.1018
 
 ## 乱数を自分で生成する
 
-`Xoshiro256PlusPlus`（別名 `SeededRng`）は、ライブラリがサンプリングと最適化器の再スタートに使う決定的な生成器と同じものである。SplitMix64 でシードを展開し、プラットフォームによらず同じ列を生成する。再現可能な合成データの作成に便利である。`constexpr` で構築でき、`==` で比較できる。
+`Xoshiro256PlusPlus`（別名 `SeededRng`）は、ライブラリが最適化器の再スタートや確率的探索に使う決定的な生成器と同じものである。SplitMix64 でシードを展開し、プラットフォームによらず同じ列を生成する。再現可能な合成データの作成に便利である。`constexpr` で構築でき、`==` で比較できる。
 
 ```{literalinclude} /../examples/predict_and_sample.cpp
 :language: cpp
@@ -117,7 +117,7 @@ explicit refit without point 10: mean 0.6425, sd 0.1018
 ```
 
 ```{code-block} text
-u = 0.8143, normal = 1.5043, pick = 7, open = 0.7935, word = 10848501901068131965, fresh generator equals advanced one: 0
+u = 0.8143, open = 0.3188, word = 18149643915985481100, fresh generator equals advanced one: 0
 ```
 
 | メソッド | 戻り値 |
@@ -145,7 +145,6 @@ u = 0.8143, normal = 1.5043, pick = 7, open = 0.7935, word = 1084850190106813196
 | `predict_into`、`predict_with_into` | 同じ計算を、呼び出し側が持つ `Prediction` に書く。ウォームアップ後は確保なし。 |
 | `loo_predict`、`loo_predict_with` | 閉形式の leave-one-out の平均と分散。 |
 | `Prediction`（`mean`、`variance`、`variance_kind`） | 点ごとの結果。 |
-| `PredictiveCovariance`（`mean`、`covariance`、`n_points`、`variance_kind`） | 同時分布の結果。 |
 | `PredictOptions`（`variance_kind`） | 呼び出しごとのオプション。 |
 | `VarianceKind`（`Latent`、`Observation`） | 報告する分散の種類。 |
 | `Xoshiro256PlusPlus`、`SeededRng` | 決定的な生成器。`next_u64`、`unit`、`open_unit`。 |

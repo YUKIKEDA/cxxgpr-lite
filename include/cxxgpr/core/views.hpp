@@ -70,27 +70,6 @@ namespace cxxgpr
         [[nodiscard]] bool operator==(const Prediction& other) const noexcept = default;
     };
 
-    /// @brief 元の目的変数スケールにおける予測平均および完全な列優先クエリ間共分散行列。
-    /// @details m 個のクエリ入力に対する同時事後共分散予測呼び出しから返される。
-    /// @tparam T 返される予測値のスカラー型（double または float）。
-    template <typename T = double> struct PredictiveCovariance
-    {
-        /// @brief 長さ n_points の予測平均値。
-        std::vector<T> mean;
-        /// @brief col * n_points + row として格納された列優先の m x m 事後共分散行列。
-        std::vector<T> covariance;
-        /// @brief クエリ点数 m。
-        std::size_t n_points{0};
-        /// @brief 共分散がノイズ分散を除外（Latent）するか含む（Observation）かを示す。
-        VarianceKind variance_kind{VarianceKind::Observation};
-
-        /// @brief 2 つの PredictiveCovariance インスタンスの値等価性を比較する。
-        /// @details mean、covariance、n_points、および variance_kind を比較する。
-        /// @param[in] other 比較対象の PredictiveCovariance インスタンス。
-        /// @return すべてのフィールドが等しければ true。
-        [[nodiscard]] bool operator==(const PredictiveCovariance& other) const noexcept = default;
-    };
-
     /// @brief 通常下三角 Rectangular Full Packed のスカラー要素数 n * (n + 1) / 2 を返す。
     /// @details 偶数の因数を先に 2 で割ることで、有効な小さい次数での中間乗算オーバーフローを回避する。
     /// @param[in] n 正方行列の次数。

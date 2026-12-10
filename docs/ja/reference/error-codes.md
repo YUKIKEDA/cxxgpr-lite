@@ -33,7 +33,7 @@
 
 | 列挙型 | 列挙子 | 対応するコード |
 |---|---|---|
-| `CholeskyStage` | `Fit`、`Predict` | `CholeskyFailed`: 学習中か、予測・サンプリング中か。 |
+| `CholeskyStage` | `Fit`、`Predict` | `CholeskyFailed`: 学習中か、予測中か。 |
 | `SlotErrorKind` | `NotRead`、`Duplicate`、`Missing` | `DistanceSlot`: カーネルが読まないスロット、二重に与えたスロット、必要なのに無いスロット。 |
 | `PersistErrorKind` | `Io`、`Config`、`Tensor`、`InvalidPersistId`、`NotPersistable`、`UnregisteredId`、`WrongModel` | `PersistFailed`。 |
 | `IntervalErrorKind` | `InvalidBounds`、`OutOfRange` | `InvalidInterval`。 |

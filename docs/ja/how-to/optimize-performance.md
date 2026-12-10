@@ -151,7 +151,7 @@ cxxgpr-lite は 固定の混合精度（`float` RFP＋`double` 反復改良）�
 
 距離キャッシュを無効（`Uncached`）にすると $O(n^2)$ のメモリを節約できる代わりに、各目的関数評価で距離を再計算する。
 
-低レベルのバッファにも同じ切り替えがある。`FitBuffers::create(n, cache)` または `FitBuffers::create(n, policy)` を使う。
+低レベルのバッファにも同じ切り替えがある。`FitBuffers::create(n, enable_distance_cache)` で距離キャッシュの有無を指定する。
 
 ## 高速な指数関数評価
 

@@ -111,7 +111,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 | 対処 | コード | すること |
 |---|---|---|
 | 呼び出しを直す | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`IndexOutOfRange`、`NonFiniteInput`、`InvalidHyperparameter`、`InvalidNoiseVariance`、`InvalidInterval`、`InvalidConfig`、`InvalidDistance`、`DistanceSlot`、`UnsupportedKernelOperation`、`WorkspaceTooSmall` | 前提条件が破られている。同じ呼び出しを繰り返しても再び失敗する。データか設定を直す。 |
-| 数値設定を変えて再試行する | `CholeskyFailed`、`NonPositiveDefiniteMatrix`、`NonFiniteKernelValue`、`OptimizationNotConverged` | 入力は正しいが、演算が破綻した。ジッタ、ノイズ、カーネルのハイパーパラメータ、精度、最適化器を変える。 |
+| 数値設定を変えて再試行する | `CholeskyFailed`、`NonPositiveDefiniteMatrix`、`NonFiniteKernelValue`、`OptimizationNotConverged` | 入力は正しいが、演算が破綻した。ノイズ、カーネルのハイパーパラメータや境界、最適化器を変える。 |
 | 利用者に知らせる | `PersistFailed`、`UnsupportedPersistVersion` | ファイルシステムか、保存されたモデルに原因がある。 |
 
 以下では、各コードが生じる状況を挙げる。1 行の要約は[エラーコード](../reference/error-codes.md)にある。

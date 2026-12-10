@@ -120,7 +120,6 @@ default view: is_empty = true, is_square = true
 | `VarianceKind` | 列挙型。`VarianceKind::Latent` はノイズを含まない関数 $f_*$ の分散を返す。`VarianceKind::Observation` は観測ノイズ $\sigma_n^2$ を加えた分散を返す（既定）。 |
 | `PredictOptions` | フィールドが 1 つ（`variance_kind`、既定は `Observation`）の構造体。`operator==` で比較できる。`predict`、`loo_predict` などの最後の引数として渡す。 |
 | `Prediction<T>` | 点ごとの予測結果。`mean` と `variance`（クエリごとに 1 要素）と、計算した `variance_kind` を持つ。`operator==` で比較できる。 |
-| `PredictiveCovariance<T>` | 同時予測の結果。`mean`、列優先の $m \times m$ の `covariance`（要素 $(r, c)$ は `c * n_points + r`）、`n_points`、`variance_kind` を持つ。`operator==` で比較できる。 |
 | `Triangle` | 列挙型 `Lower`、`Upper`、`Full`。対称行列のどの部分を読み書きするかを選ぶ。カーネルと距離のルーチンが使う（`kernel::Triangle` としても見える）。範囲は対角を含む。 |
 
 ```{literalinclude} /../examples/views_and_checked.cpp
@@ -131,7 +130,7 @@ default view: is_empty = true, is_square = true
 ```
 
 ```{code-block} text
-default options are Observation: true, options equal: false, prediction == itself: true, Cov(0, 1) = 0.01
+default options are Observation: true, options equal: false, prediction == itself: true
 ```
 
 `T` は、モデルの精度ポリシーに応じて `double` か `float` になる。結果の取得は {doc}`predict-and-sample`、潜在分散と観測分散の違いは {doc}`../explanation/gaussian-processes` を参照してほしい。
@@ -223,7 +222,7 @@ require_finite(bad): input contains a non-finite value (NaN/Inf)
 | シンボル | ヘッダ | 節 |
 |---|---|---|
 | `MatrixRef`、`MatrixMut`、`RfpRef`、`RfpMut`、`rfp_size` | `core/views.hpp` | `MatrixRef` と `MatrixMut` を使う |
-| `Triangle`、`VarianceKind`、`PredictOptions`、`Prediction`、`PredictiveCovariance` | `core/views.hpp` | 結果とオプションの型を選ぶ |
+| `Triangle`、`VarianceKind`、`PredictOptions`、`Prediction` | `core/views.hpp` | 結果とオプションの型を選ぶ |
 | `checked_add`、`checked_mul`、`column_major_len`、`packed_len`、`checked_rfp_size` | `core/checked.hpp` | 検査付き演算でオーバーフローを防ぐ |
 | `require_nonempty`、`require_count`、`require_finite` | `core/checked.hpp` | 入力を自分で検査する |
 | `DependencyVersion`、`BuildInfo`、`build_info`、`build_info_json` | `core/build_info.hpp` | 実行時にビルド情報を読む |

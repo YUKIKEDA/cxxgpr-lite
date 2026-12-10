@@ -1,12 +1,12 @@
 # 与えた距離でモデルを学習する
 
-自分で計算した二乗距離（弧長、グラフ距離、編集距離など）を読むカーネルでガウス過程を学習し、予測・サンプリング・交差検証まで行う手順を示す。学習器は `DistanceGpr`、学習済みモデルは `FittedDistanceGpr` で、どちらも `cxxgpr/gpr/distance_gpr.hpp` にある。
+自分で計算した二乗距離（弧長、グラフ距離、編集距離など）を読むカーネルでガウス過程を学習し、予測・交差検証まで行う手順を示す。学習器は `DistanceGpr`、学習済みモデルは `FittedDistanceGpr` で、どちらも `cxxgpr/gpr/distance_gpr.hpp` にある。
 
 先に {doc}`use-supplied-distances` を読むこと。距離表、スロット、`DistanceSource` はそちらで説明しており、ここでは繰り返さない。シグネチャは [gpr API リファレンス](../reference/api/gpr.md) を参照。
 
 ## DistanceGpr と Gpr の対応
 
-`DistanceGpr` は、`DistanceKernel` で作ったカーネル向けの `Gpr` に当たる。学習の手順、最適化器、精度ポリシー、数値上の安全策は同じで、入力だけが違う。
+`DistanceGpr` は、`DistanceKernel` で作ったカーネル向けの `Gpr` に当たる。学習の手順、最適化器、混合精度の扱い、数値上の安全策は同じで、入力だけが違う。
 
 | | `Gpr` / `FittedGpr` | `DistanceGpr` / `FittedDistanceGpr` |
 |---|---|---|
@@ -66,9 +66,7 @@
 
 `predict` は元の目的変数の尺度で、平均と周辺分散を返す。`predict_into` は自分で持つ `Prediction` へ書き込み、モデルの問い合わせ用作業領域を使い回す。m 点で一度呼んだ後は、同じスロットで m 点以下の呼び出し（`MatrixRef<float>` の問い合わせ座標や `CheckedDistanceStore` を渡す場合も含む）はメモリを確保しない。`WithPoints` のモデルでは、表の後ろに予測点の座標を渡す（`predict(cross, xq)`）。
 
-## 手順 4: 共分散・サンプル・交差検証
-
-同時予測共分散と事後サンプルには、予測点どうしの距離表（m × m）も要る。
+## 手順 4: 交差検証
 
 ```{literalinclude} /../examples/distance_model.cpp
 :language: cpp

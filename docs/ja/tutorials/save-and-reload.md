@@ -27,7 +27,7 @@
 - `config.json`：カーネルと学習したハイパーパラメータ、ノイズ、変換、数値設定を記した、人が読める記述。
 - `model.safetensors`：訓練データと、分解（因子）を残す指定をしたので、コレスキー因子と重みベクトルを生のテンソルとして収めたもの。
 
-例にある `remove_all` は、プログラムを繰り返し実行しても安全にするためだけの呼び出しである。失敗しうる cxxgpr の関数の例に漏れず、`save_with_factor` も `std::expected` を返す。典型的な失敗は、書き込めないディレクトリや、ライブラリが保存方法を知らないカスタムカーネルを使ったモデルである。
+例にある `remove_all` は、プログラムを繰り返し実行しても安全にするためだけの呼び出しである。失敗しうる cxxgpr の関数の例に漏れず、`save_with_factor` も `std::expected` を返す。典型的な失敗は、書き込めないディレクトリや、永続化レジストリに未登録のカスタム変換を使ったモデルである。
 
 :::{tip}
 `persist::save` は、因子を除いて同じモデルを書き出す。ファイルは小さくなるが、読み込み時に因子を再計算するので遅くなる。読み込み時間が重要なら `save_with_factor` を使う。
@@ -83,4 +83,4 @@ bit-identical = true
 
 `persist::save_with_factor` で当てはめたモデルを保存し、`persist::LoadedGpr::load` で復元し、往復しても予測が変わらないことを確かめた。
 
-カスタムカーネルを持つモデルの扱い、`save` と `save_with_factor` の使い分け、型付きの `FittedGpr` へ戻す方法は {doc}`../how-to/persist-models` にある。ディスク上のレイアウトは {doc}`../reference/file-format` に記されている。
+`save` と `save_with_factor` の使い分けや型付きの `FittedGpr` へ戻す方法は {doc}`../how-to/persist-models` にある。ディスク上のレイアウトは {doc}`../reference/file-format` に記されている。

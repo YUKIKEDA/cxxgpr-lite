@@ -85,8 +85,8 @@ cxxgpr をプロジェクトの一部としてビルドしたいなら、取得�
 include(FetchContent)
 FetchContent_Declare(
     cxxgpr
-    GIT_REPOSITORY https://github.com/YUKIKEDA/cxxgpr.git
-    GIT_TAG v0.4.0
+    GIT_REPOSITORY https://github.com/YUKIKEDA/cxxgpr-lite.git
+    GIT_TAG main  # または使用するリリース タグ / コミット SHA
 )
 FetchContent_MakeAvailable(cxxgpr)
 

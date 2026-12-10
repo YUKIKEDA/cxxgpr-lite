@@ -10,7 +10,7 @@
 |---|---|---|
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | 面積で均衡させた列の分割、決定的な並列ループと縮約 |
 | `cxxgpr/workspace/mll.hpp` | `cxxgpr` | 負の対数周辺尤度（`factor_and_mll`） |
-| `cxxgpr/workspace/inference.hpp` | `cxxgpr` | 事後平均、分散、共分散、サンプル、1 個抜き交差検証の予測 |
+| `cxxgpr/workspace/inference.hpp` | `cxxgpr` | 事後平均、分散、1 個抜き交差検証の予測 |
 | `cxxgpr/workspace/leaf_cache.hpp` | `cxxgpr` | 増分グラム更新のための `LeafCache` と最適化器トレイト |
 | `cxxgpr/workspace/workspace.hpp` | `cxxgpr` | 上の 4 つの `workspace` ヘッダーをまとめる統合ヘッダー |
 | `cxxgpr/precision/refine.hpp` | `cxxgpr` | 反復改良エンジン、`RefineSystem`、残差ヘルパー |
@@ -19,7 +19,7 @@
 
 - **行列は列優先のビューである。** `MatrixRef<T>`（読み取り専用）と `MatrixMut<T>`（書き込み可）は、ポインタ、行数、列数、`col_stride()`（隣り合う列の先頭の間隔、要素数）を持つ。`MatrixMut<T>` は `MatrixRef<T>` に暗黙に変換できる。
 - **パック済み対称ビューには normal lower RFP を使う。** `RfpRef<T>` と `RfpMut<T>`（要素アクセスと `value_type` を持つ）は、対称な $n \times n$ 行列を $n(n+1)/2$ 個の要素で表現する。RFP 格納で合成カーネル式を評価するため、`NestedBuffers` は `rfp_depth`、`rfp_level`、`rfp_stride` を公開している。
-- **スカラーは `float` か `double` である。** これは `KernelScalarConcept` の要求による。精度ポリシー `P` を取る関数は、行列と因子に `P::Storage`、重みと出力に `P::Refine` を使う。
+- **スカラーは `float` か `double` である。** これは `KernelScalarConcept` の要求による。混合精度のワークスペースと推論関数は、行列と因子に `float`（倍精度フォールバック時は `double`）、重みと出力に `double` を使う。
 - **エラーは値である。** すべての関数が `std::expected<T, GprError>` を返し、例外は投げない。よく出るコードは `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`NonFiniteInput`、`NonPositiveDefiniteMatrix`、`CholeskyFailed`、`WorkspaceTooSmall` である。
 - **下三角だけを使う。** 対称行列は下三角（対角を含む）で保持し、読む。厳密な上三角は、関数が明記しない限り、読みも書きもしない。
 
@@ -52,7 +52,7 @@ $$
 \qquad A = K + \sigma_n^2 I
 $$
 
-と、対数空間のパラメータ $\theta$（すべてのカーネルパラメータに続いて $\log\sigma_n^2$）に関する導関数を計算する。入力は、`CompiledKernel`、`GaussianLikelihood`、記憶精度の学習データ、`FitBuffers` である。全文は `workspaces.cpp` にある。データは $\sin 2x$ にノイズを加えた 30 点で、カーネルは `ConstantKernel * RbfKernel` である。
+を計算する。入力は、`CompiledKernel<float>`、`GaussianLikelihood`、記憶精度（`float`）の学習データ、`FitBuffers` である。全文は `workspaces.cpp` にある。データは $\sin 2x$ にノイズを加えた 30 点で、カーネルは `ConstantKernel * RbfKernel` である。
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -61,7 +61,7 @@ $$
 :dedent: 4
 ```
 
-`FitBuffers::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`）、$\alpha$ は `buffers.core.rhs` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
+`FitBuffers::create(n, enable_distance_cache)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`）、$\alpha$ は `buffers.core.rhs` に残る。例では、これらの値から二次形式 $y^\top\alpha$ と対角要素の対数和 $\sum_i \log L_{ii}$ を集計して $\mathcal{L}$ を計算し直している。
 
 
 
@@ -171,13 +171,11 @@ leave-one-out RMSE against the noisy targets = 0.120851
 
 | 関数 | 結果 | 備考 |
 |---|---|---|
-| `predict_into<P>(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, out)` | `Prediction<P::Refine>` を埋める | `l_factor` は `RfpRef<P::Storage>`。`workspace` と `out` に容量があれば確保しない |
-| `predict<P>(...同じ引数、out なし)` | `Prediction<P::Refine>` を返す | 結果を確保する |
-| `predict_covariance_into<P>(..., out)` | `PredictiveCovariance<P::Refine>` を埋める | $\Sigma_* = K_{**} - V^\top V$（$V = L^{-1}K_*$）。$m \times m$ の列優先行列 |
-| `loo_predict_into<P>(likelihood, l_factor, alpha, y_train, options, scratch_rfp, scratch_diag, out)` | `Prediction<P::Refine>` を埋める | 閉形式の 1 個抜き予測。次数 $n$ の `RfpMut<P::Storage>` スクラッチと長さ $n$ の `std::span<double>` スクラッチが必要 |
-| `loo_predict<P>(likelihood, l_factor, alpha, y_train, options)` | `Prediction<P::Refine>` を返す | スクラッチと結果を確保する |
-
-`P` は `QueryWorkspace` の引数から推論される。一方、`loo_predict`、`loo_predict_into`、および倍精度フォールバック済み RFP 因子向けの `loo_predict_f64` は RFP 因子と重みを直接受け取る。
+| `predict_into(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, out)` | `Prediction<double>` を埋める | `l_factor` は `RfpRef<float>`。`workspace` と `out` に容量があれば確保しない |
+| `predict(...同じ引数、out なし)` | `Prediction<double>` を返す | 結果を確保する |
+| `loo_predict_into(likelihood, l_factor, alpha, y_train, options, scratch_rfp, scratch_diag, out)` | `Prediction<double>` を埋める | 閉形式の 1 個抜き予測。次数 $n$ の `RfpMut<float>` スクラッチと長さ $n$ の `std::span<double>` スクラッチが必要 |
+| `loo_predict(likelihood, l_factor, alpha, y_train, options)` | `Prediction<double>` を返す | スクラッチと結果を確保する |
+| `loo_predict_f64(likelihood, l_factor_f64, alpha, y_train, options)` | `Prediction<double>` を返す | 倍精度フォールバック済みの `RfpRef<double>` 因子から 1 個抜き予測を計算する |
 
 `QueryWorkspace` のメンバは次のとおり。
 

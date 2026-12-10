@@ -138,7 +138,7 @@ Refine 型
 : 平均を引き、標準偏差で割る変換（`StandardizeInput`、`StandardizeTarget`）。{doc}`../how-to/transform-data` を参照。
 
 Storage 型
-: 精度ポリシーでの、行列とコレスキー因子のスカラー型（`P::Storage`）。`double` か `float`。
+: 行列とコレスキー因子の格納スカラー型。cxxgpr-lite の混合精度では `float`（倍精度フォールバック時は `double`）。
 
 供給された距離（supplied distances）
 : 座標から計算するのではなく、呼び出し側が与える二乗距離。`DistanceKernel` で使う。{doc}`../how-to/use-supplied-distances` を参照。

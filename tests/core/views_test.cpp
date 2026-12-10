@@ -4,7 +4,7 @@
 /// @brief 列優先行列ビューおよび予測結果コンテナ既定値の単体テスト。
 /// @details MatrixRef / MatrixMut の列優先添字、ストライド付き部分ビュー、範囲外およびゼロ列の安全性、
 /// チェック付き from_span() ファクトリ（ポインタ束縛、全形状エラー、検証順序）、
-/// Prediction / PredictiveCovariance / Triangle の既定値、およびゼロアロケーション要素走査を検証する。
+/// Prediction / Triangle の既定値、およびゼロアロケーション要素走査を検証する。
 ///
 
 #include "cxxgpr/core/views.hpp"
@@ -86,7 +86,7 @@ namespace
         EXPECT_TRUE(mat.col(10).empty());
     }
 
-    /// @brief PredictOptions、Triangle エイリアス、Prediction<T>、PredictiveCovariance<T> の既定値を検証する。
+    /// @brief PredictOptions、Triangle エイリアス、Prediction<T> の既定値を検証する。
     /// @details オプションおよび結果構造体全体で Observation 分散が既定であること、および
     /// cxxgpr::kernel::Triangle が cxxgpr::Triangle のエイリアスであることを確認する。
     TEST(ViewsTest, PredictionTypesAndClosedEnumsUseSpecifiedDefaults)
@@ -103,10 +103,6 @@ namespace
         cxxgpr::Prediction<float> pred_f;
         pred_f.variance_kind = cxxgpr::VarianceKind::Latent;
         EXPECT_EQ(pred_f.variance_kind, cxxgpr::VarianceKind::Latent);
-
-        cxxgpr::PredictiveCovariance<double> cov;
-        EXPECT_EQ(cov.n_points, 0U);
-        EXPECT_EQ(cov.variance_kind, cxxgpr::VarianceKind::Observation);
     }
 
     /// @brief MatrixMut の変更、MatrixRef 変換、col() 反復がヒープ確保ゼロであることを検証する。
