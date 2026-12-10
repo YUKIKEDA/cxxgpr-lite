@@ -1,6 +1,6 @@
 # `cxxgpr/precision`
 
-Fixed mixed-precision (`float` Cholesky factorization with `double` iterative refinement via kernel re-evaluation) refinement engine.
+Fixed mixed-precision iterative refinement engine (`float` RFP Cholesky + `double` kernel re-evaluation).
 
 ## `cxxgpr/precision/refine.hpp`
 
