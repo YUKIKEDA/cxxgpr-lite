@@ -146,7 +146,7 @@ with 3 restarts: neg-MLL 0.7080
 |---|---|---|
 | `distance_cache` | `DistanceCachePolicy::Cached` / `Uncached` | 最適化の各ステップ間で $O(n^2)$ の二乗距離を保持するか、座標から毎回再計算するか。 |
 
-プリセットは 2 つある。`FitPolicy::prefer_speed()` は `DistanceCachePolicy::Cached`（既定）、`FitPolicy::prefer_memory()` は `DistanceCachePolicy::Uncached` である。トレーナーには `with_prefer_speed`、`with_prefer_memory` と、フィールド単位の `with_distance_cache_policy`、`with_cholesky_buffer` がある。
+プリセットは 2 つある。`FitPolicy::prefer_speed()` は `DistanceCachePolicy::Cached`（既定）、`FitPolicy::prefer_memory()` は `DistanceCachePolicy::Uncached` である。トレーナーには `with_prefer_speed`、`with_prefer_memory`、`with_distance_cache_policy` がある。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -195,7 +195,7 @@ trainer still usable: 1, noise still 0.0500
 | シンボル | 用途 |
 |---|---|
 | `Gpr`、`Gpr::Gpr` | 未学習のトレーナー。コンストラクタは `KernelSpec` と最適化器を取る。 |
-| `with_distance_cache_policy`、`with_cholesky_buffer`、`with_prefer_memory`、`with_prefer_speed` | ワークスペースのポリシーを変えたコピー。 |
+| `with_distance_cache_policy`、`with_prefer_memory`、`with_prefer_speed` | ワークスペースのポリシーを変えたコピー。 |
 | `kernel_spec`、`optimizer`、`likelihood`、`jitter`、`kernel_exp`、`fit_policy` | トレーナーのゲッター（`FittedGpr` にもある）。 |
 | `fit`、`factor` | 最適化あり・なしの学習。`const` で、失敗しても状態は変わらない。 |
 | `FittedGpr`、`Storage`、`Refine` | 学習済みモデルとそのスカラー型。 |

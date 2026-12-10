@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file bounds.cpp
-/// @brief Implementations of LogBounds midpoint unit-Jacobian logit transforms and EvalCache.
+/// @brief Implementations of LogBounds midpoint unit-Jacobian logit transforms.
 /// @details Implements validated open log-space bounds, overflow-safe logit/sigmoid mappings,
 /// first- and second-order chain rules, deterministic log-uniform sampling, and cached evaluation.
 

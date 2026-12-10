@@ -84,7 +84,7 @@ Three rules follow from the table:
 - **Prediction memory is permanent but bounded.** It grows to the largest batch you ever predict, and it is never shrunk.
 - **A `FittedGpr` copy starts with an empty `QueryWorkspace`.** Its first prediction allocates again.
 
-`Gpr::factor` (no optimization) always trains with the memory-saving buffer policy, whatever `with_prefer_speed()` says. Optimizers that only need function values (`NelderMead` and `FastSimulatedAnnealing`) never build the gradient weight matrix, so they train with `CholeskyBuffer::Reuse` as well; for `FastSimulatedAnnealing`, `CholeskyBuffer::Retain` then only decides whether the incremental `LeafCache` is used.
+`Gpr::factor` (no optimization) always trains with `FitPolicy::prefer_memory()` (no distance cache), whatever `with_prefer_speed()` says.
 
 ## Control the number of threads
 
@@ -133,7 +133,7 @@ cxxgpr-lite uses fixed mixed precision (`float` RFP + `double` refinement) exclu
 
 ## Trade memory for speed while fitting
 
-Two enumerations decide how much memory training uses. `FitPolicy` bundles them, and `Gpr::with_distance_cache_policy`, `Gpr::with_cholesky_buffer`, `Gpr::with_prefer_speed` and `Gpr::with_prefer_memory` set them (see {doc}`configure-fit`).
+`DistanceCachePolicy` decides whether pairwise training distances are cached. `FitPolicy` wraps it, and `Gpr::with_distance_cache_policy`, `Gpr::with_prefer_speed`, and `Gpr::with_prefer_memory` set it.
 
 | Setting | Meaning | Extra memory for `n` points |
 |---|---|---|

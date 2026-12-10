@@ -84,7 +84,7 @@ cxxgpr は一時領域を、名前のついた少数のワークスペース型�
 - **予測用のメモリは常駐するが、上限がある。** これまでに予測した最大バッチの大きさまで増え、縮むことはない。
 - **`FittedGpr` のコピーは空の `QueryWorkspace` から始まる。** コピーの最初の予測では、再び確保が起きる。
 
-`Gpr::factor`（最適化なし）は、`with_prefer_speed()` の設定にかかわらず、常にメモリ節約側のバッファポリシーで学習する。関数値だけを使う最適化器（`NelderMead` と `FastSimulatedAnnealing`）は勾配の重み行列を作らないので、やはり `CholeskyBuffer::Reuse` で学習する。`FastSimulatedAnnealing` では、`CholeskyBuffer::Retain` は増分 `LeafCache` を使うかどうかだけを決める。
+`Gpr::factor`（最適化なし）は、`with_prefer_speed()` の設定にかかわらず、常に `FitPolicy::prefer_memory()`（距離キャッシュなし）で学習する。
 
 ## スレッド数を制御する
 
@@ -133,7 +133,7 @@ cxxgpr-lite は 固定の混合精度（`float` RFP＋`double` 反復改良）�
 
 ## 学習時にメモリと速度を取引する
 
-学習のメモリ使用量は 2 つの列挙型が決める。`FitPolicy` がこの 2 つをまとめる。設定は `Gpr::with_distance_cache_policy`、`Gpr::with_cholesky_buffer`、`Gpr::with_prefer_speed`、`Gpr::with_prefer_memory` で行う（{doc}`configure-fit` を参照）。
+学習時の距離キャッシュ方針は `DistanceCachePolicy` が決める。`FitPolicy` がこれを保持し、`Gpr::with_distance_cache_policy`・`Gpr::with_prefer_speed`・`Gpr::with_prefer_memory` で設定する。
 
 | 設定 | 意味 | `n` 点での追加メモリ |
 |---|---|---|

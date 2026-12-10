@@ -146,7 +146,7 @@ Restarts guard against poor local minima: the best result over all starts is kep
 |---|---|---|
 | `distance_cache` | `DistanceCachePolicy::Cached` / `Uncached` | Keep $O(n^2)$ squared distances between optimizer steps, or recompute them from the coordinates. |
 
-Presets: `FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` (the default); `FitPolicy::prefer_memory()` uses `DistanceCachePolicy::Uncached`. The trainer offers `with_prefer_speed`, `with_prefer_memory`, and the single-field setters `with_distance_cache_policy` and `with_cholesky_buffer`.
+Presets: `FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` (the default); `FitPolicy::prefer_memory()` uses `DistanceCachePolicy::Uncached`. The trainer offers `with_prefer_speed`, `with_prefer_memory`, and `with_distance_cache_policy`.
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -197,7 +197,7 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `Gpr`, `Gpr::Gpr` | Unfitted trainer; constructor takes `KernelSpec` and optimizer. |
 | `with_optimizer`, `with_likelihood`, `with_noise_variance` | Copy with changed optimizer or noise likelihood. |
 | `with_input_transform`, `with_target_transform` | Copy with changed input or target transforms. |
-| `with_distance_cache_policy`, `with_cholesky_buffer`, `with_prefer_memory`, `with_prefer_speed` | Copy with changed workspace policy. |
+| `with_distance_cache_policy`, `with_prefer_memory`, `with_prefer_speed` | Copy with changed workspace policy. |
 | `kernel_spec`, `optimizer`, `likelihood`, `jitter`, `kernel_exp`, `fit_policy` | Trainer getters (also on `FittedGpr`). |
 | `fit`, `factor` | Train with / without optimization; `const`, strong guarantee. |
 | `FittedGpr`, `Storage`, `Refine` | Trained model and its scalar types. |

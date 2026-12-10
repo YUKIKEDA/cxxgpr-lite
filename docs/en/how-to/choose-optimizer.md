@@ -132,8 +132,6 @@ The midpoint of an interval maps to $z = 0$, which is why the last component abo
 | `validate_log_params` | check that $\theta$ is finite and strictly inside the bounds |
 | `to_unconstrained` | $\theta \to z$ (fails if $\theta$ is outside the bounds) |
 | `to_constrained` | $z \to \theta$ (never fails, result stays strictly inside) |
-| `to_constrained_with_jacobian` | also returns $d\theta/dz$ |
-| `to_constrained_with_derivatives` | also returns $d^2\theta/dz^2$ |
 | `sample_log_uniform` | draw a deterministic random point strictly inside the bounds |
 
 ## Write your own optimizer

@@ -132,8 +132,6 @@ z = (0.6985, -0.6985, -0.0000); round trip error = 0.0000
 | `validate_log_params` | $\theta$ が有限で、境界の厳密に内側にあることを確かめる |
 | `to_unconstrained` | $\theta \to z$（$\theta$ が境界の外なら失敗する） |
 | `to_constrained` | $z \to \theta$（失敗しない。結果は必ず厳密に内側に収まる） |
-| `to_constrained_with_jacobian` | $d\theta/dz$ も返す |
-| `to_constrained_with_derivatives` | $d^2\theta/dz^2$ も返す |
 | `sample_log_uniform` | 境界の厳密に内側から、決定的な乱数点を引く |
 
 ## 最適化器を自作する
