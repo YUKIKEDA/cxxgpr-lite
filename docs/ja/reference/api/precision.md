@@ -1,12 +1,6 @@
 # `cxxgpr/precision`
 
-混合精度ポリシー（`MixedPrecision<ReevaluateKernel>`）と反復改良エンジン。
-
-## `cxxgpr/precision/policy.hpp`
-
-```{doxygenfile} policy.hpp
-:project: cxxgpr
-```
+固定の混合精度構成（`float` コレスキー分解＋カーネル再評価による `double` 反復改良）の反復改良エンジン。
 
 ## `cxxgpr/precision/refine.hpp`
 

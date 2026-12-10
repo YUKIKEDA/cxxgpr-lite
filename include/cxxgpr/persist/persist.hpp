@@ -16,7 +16,6 @@
 #include "cxxgpr/kernel/distance_cache.hpp"
 #include "cxxgpr/kernel/spec.hpp"
 #include "cxxgpr/optimizer/optimizer.hpp"
-#include "cxxgpr/precision/policy.hpp"
 #include "cxxgpr/transform/input.hpp"
 #include "cxxgpr/transform/target.hpp"
 #include "cxxgpr/workspace/buffers.hpp"
@@ -405,11 +404,6 @@ namespace cxxgpr::persist
         /// @brief Returns the number of training features d.
         /// @return Training feature dimension d.
         [[nodiscard]] std::size_t d() const noexcept;
-
-        /// @brief Returns the precision policy tag stored in config.json.
-        /// @return Persisted precision and residual evaluation mode.
-        [[nodiscard]] PersistPrecisionKind precision_kind() const noexcept;
-
         /// @brief Returns true if the model was loaded from a directory with has_factor == true.
         /// @return True when precomputed L and alpha tensors were loaded from model.safetensors.
         [[nodiscard]] bool has_factor() const noexcept;
@@ -611,34 +605,32 @@ namespace cxxgpr::persist
             return refit(*view, y, registry);
         }
 
-        /// @brief Extracts a typed FittedGpr<O, P, KernelSpec> using Retain policy when P matches
+        /// @brief Extracts a typed FittedGpr<O, KernelSpec> using Retain policy when P matches
         /// precision_kind(); returns PersistFailed(WrongModel) on precision mismatch.
-        /// @details Copies restored tensors into an independent FittedPayload<P> paired with cloned
+        /// @details Copies restored tensors into an independent FittedPayload paired with cloned
         /// unfitted/fitted transforms so the resulting FittedGpr is completely decoupled from mmap lifetimes.
         /// @tparam O Optimizer type associated with the returned FittedGpr for refit/into_trainer.
-        /// @tparam P Precision policy type that must match precision_kind().
         /// @param[in] optimizer Optimizer instance stored on the extracted FittedGpr.
         /// @return Typed FittedGpr configured with CholeskyBuffer::Retain on precision match, or
         /// PersistFailed(WrongModel) on mismatch.
         /// @retval GprErrorCode::PersistFailed When P::persist_kind() != precision_kind().
-        template <typename O = optimizer::NelderMead, PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>>
-        [[nodiscard]] std::expected<FittedGpr<O, P, KernelSpec>, GprError> into_fitted(O optimizer = O{}) const;
+        template <typename O = optimizer::NelderMead>
+        [[nodiscard]] std::expected<FittedGpr<O, KernelSpec>, GprError> into_fitted(O optimizer = O{}) const;
 
-        /// @brief Extracts a typed FittedGpr<O, P, KernelSpec> using the built-in optimizer stored in config.json.
+        /// @brief Extracts a typed FittedGpr<O, KernelSpec> using the built-in optimizer stored in config.json.
         /// @details Restores optimizer O from the persisted optimizer configuration before delegating to into_fitted().
         /// @tparam O Built-in optimizer type matching the checkpoint's persisted optimizer.
-        /// @tparam P Precision policy type matching precision_kind().
         /// @return Typed FittedGpr with the restored optimizer, or PersistFailed(WrongModel) on mismatch.
         /// @retval GprErrorCode::PersistFailed When precision or persisted optimizer does not match <O, P>.
-        template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead, PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>>
-        [[nodiscard]] std::expected<FittedGpr<O, P, KernelSpec>, GprError> into_fitted_saved() const
+        template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
+        [[nodiscard]] std::expected<FittedGpr<O, KernelSpec>, GprError> into_fitted_saved() const
         {
             auto opt = restore_optimizer<O>();
             if (!opt.has_value())
             {
                 return std::unexpected(std::move(opt).error());
             }
-            return into_fitted<O, P>(std::move(*opt));
+            return into_fitted<O>(std::move(*opt));
         }
 
     private:
@@ -652,13 +644,11 @@ namespace cxxgpr::persist
         /// @param[in] impl Shared immutable checkpoint payload.
         explicit LoadedGpr(std::shared_ptr<const Impl> impl) noexcept : impl_(std::move(impl)) {}
 
-        /// @brief Materializes an owned FittedPayload<P> and clones unfitted transforms from impl_.
-        /// @tparam P Target precision policy matching impl_->precision_kind.
+        /// @brief Materializes an owned FittedPayload and clones unfitted transforms from impl_.
         /// @param[out] out_unfitted_in Output pointer populated with cloned unfitted input transform.
         /// @param[out] out_unfitted_tgt Output pointer populated with cloned unfitted target transform.
-        /// @return Owned FittedPayload<P> or GprError on extraction failure.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<cxxgpr::detail::FittedPayload<P>, GprError> extract_payload(
+        /// @return Owned FittedPayload or GprError on extraction failure.
+                [[nodiscard]] std::expected<cxxgpr::detail::FittedPayload, GprError> extract_payload(
             std::unique_ptr<transform::UnfittedInputTransform>& out_unfitted_in,
             std::unique_ptr<transform::UnfittedTargetTransform>& out_unfitted_tgt
         ) const;
@@ -689,31 +679,21 @@ namespace cxxgpr::persist
     /// @cond CXXGPR_OUT_OF_CLASS_DEFINITION
     /// @brief Out-of-class definition of LoadedGpr::into_fitted(); the declaration carries the public docs.
     /// @tparam O Optimizer type attached to the returned FittedGpr.
-    /// @tparam P Precision policy matching precision_kind().
     /// @param[in] optimizer Optimizer configuration forwarded to the returned FittedGpr.
     /// @return Typed FittedGpr, or GprError on precision mismatch.
     /// @retval GprErrorCode::PersistFailed When P::persist_kind() does not match precision_kind().
-    template <typename O, PrecisionPolicyConcept P>
-    std::expected<FittedGpr<O, P, KernelSpec>, GprError> LoadedGpr::into_fitted(O optimizer) const
+    template <typename O>
+    std::expected<FittedGpr<O, KernelSpec>, GprError> LoadedGpr::into_fitted(O optimizer) const
     {
-        // Reject extraction if the requested precision policy differs from the checkpoint's stored mode.
-        if (P::persist_kind() != precision_kind())
-        {
-            return std::unexpected(
-                GprError::persist_failed(
-                    PersistErrorKind::WrongModel, "requested precision policy does not match persisted model precision"
-                )
-            );
-        }
         // Extract owned copies of tensors and transforms so FittedGpr outlives any mmap backing.
         std::unique_ptr<transform::UnfittedInputTransform> unfitted_in;
         std::unique_ptr<transform::UnfittedTargetTransform> unfitted_tgt;
-        auto payload = extract_payload<P>(unfitted_in, unfitted_tgt);
+        auto payload = extract_payload(unfitted_in, unfitted_tgt);
         if (!payload.has_value())
         {
             return std::unexpected(std::move(payload).error());
         }
-        return FittedGpr<O, P, KernelSpec>(
+        return FittedGpr<O, KernelSpec>(
             std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt),
             FitPolicy{distance_cache_policy(), CholeskyBuffer::Retain}
         );
@@ -736,8 +716,6 @@ namespace cxxgpr::persist
             std::size_t n_features{0};
             /// @brief True when l and alpha tensors are persisted alongside raw training data.
             bool has_factor{false};
-            /// @brief Precision policy tag identifying storage and refinement scalar types.
-            PersistPrecisionKind precision_kind{PersistPrecisionKind::MixedReevaluate};
             /// @brief Distance cache policy retained for factor reconstruction.
             DistanceCachePolicy distance_cache{DistanceCachePolicy::Cached};
             /// @brief Accepted diagonal jitter offset added during final Cholesky factorization.
@@ -789,16 +767,15 @@ namespace cxxgpr::persist
     /// @details Serializes configuration, transforms, and raw (x, y) data so LoadedGpr reconstructs the
     /// Cholesky factor upon loading, trading load time for smaller disk footprint.
     /// @tparam O Optimizer type held by model.
-    /// @tparam P Precision policy used by model.
     /// @tparam K Kernel specification type (KernelSpec).
     /// @param[in] model Fitted GPR model to persist.
     /// @param[in] dir Target checkpoint directory path.
     /// @param[in] registry Optional custom extension registry.
     /// @return Empty expected on success, or GprError on non-persistable components or I/O failure.
     /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or I/O fails.
-    template <typename O, PrecisionPolicyConcept P, typename K>
+    template <typename O, typename K>
     [[nodiscard]] std::expected<void, GprError> save(
-        const FittedGpr<O, P, K>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedGpr<O, K>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     )
     {
         auto opt_desc = detail::make_optimizer_save_desc(model.optimizer());
@@ -810,7 +787,6 @@ namespace cxxgpr::persist
             .n_train = model.n_train(),
             .n_features = model.n_features(),
             .has_factor = false,
-            .precision_kind = P::persist_kind(),
             .distance_cache = model.fit_policy().distance_cache,
             .factor_jitter = model.factor_jitter(),
             .kernel_spec = model.kernel_spec(),
@@ -834,16 +810,15 @@ namespace cxxgpr::persist
     /// @details Persists raw data alongside L (F64 or F32) and alpha (F64 or F32) matching precision policy P
     /// so LoadedGpr can map F64 factors directly with zero-copy mmap.
     /// @tparam O Optimizer type held by model.
-    /// @tparam P Precision policy used by model.
     /// @tparam K Kernel specification type (KernelSpec).
     /// @param[in] model Fitted GPR model to persist.
     /// @param[in] dir Target checkpoint directory path.
     /// @param[in] registry Optional custom extension registry.
     /// @return Empty expected on success, or GprError on non-persistable components or I/O failure.
     /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or I/O fails.
-    template <typename O, PrecisionPolicyConcept P, typename K>
+    template <typename O, typename K>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
-        const FittedGpr<O, P, K>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedGpr<O, K>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     )
     {
         auto opt_desc = detail::make_optimizer_save_desc(model.optimizer());
@@ -855,11 +830,7 @@ namespace cxxgpr::persist
         // Bind the RFP Cholesky factor span (F64 when DoublePrecision or MixedPrecision fallback retained L_f64).
         std::span<const double> l_f64;
         std::span<const float> l_f32;
-        if constexpr (std::same_as<typename P::Storage, double>)
-        {
-            l_f64 = model.l_factor().as_span();
-        }
-        else if (model.uses_f64_factor())
+        if (model.uses_f64_factor())
         {
             l_f64 = model.l_factor_f64().as_span();
         }
@@ -867,22 +838,12 @@ namespace cxxgpr::persist
         {
             l_f32 = model.l_factor().as_span();
         }
-        // Bind the prediction weight span matching P::Refine (F64 vs F32).
-        std::span<const double> alpha_f64;
-        std::span<const float> alpha_f32;
-        if constexpr (std::same_as<typename P::Refine, double>)
-        {
-            alpha_f64 = model.alpha();
-        }
-        else
-        {
-            alpha_f32 = model.alpha();
-        }
+        const std::span<const double> alpha_f64 = model.alpha();
+        const std::span<const float> alpha_f32{};
         const detail::SaveInput input{
             .n_train = n,
             .n_features = model.n_features(),
             .has_factor = true,
-            .precision_kind = P::persist_kind(),
             .distance_cache = model.fit_policy().distance_cache,
             .factor_jitter = model.factor_jitter(),
             .kernel_spec = model.kernel_spec(),
@@ -929,13 +890,12 @@ namespace cxxgpr::persist
         {
             /// @brief Returns the immutable fitted state of a model.
             /// @tparam O Optimizer type.
-            /// @tparam P Precision policy.
             /// @tparam C Distance mode.
             /// @param[in] model Fitted model.
             /// @return Shared fitted state.
-            template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
-            [[nodiscard]] static const std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<P, C>>& payload(
-                const FittedDistanceGpr<O, P, C>& model
+            template <typename O, DistanceModeConcept C>
+            [[nodiscard]] static const std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>>& payload(
+                const FittedDistanceGpr<O, C>& model
             ) noexcept
             {
                 return model.payload_;
@@ -943,13 +903,12 @@ namespace cxxgpr::persist
 
             /// @brief Returns the unfitted coordinate transform of a model.
             /// @tparam O Optimizer type.
-            /// @tparam P Precision policy.
             /// @tparam C Distance mode.
             /// @param[in] model Fitted model.
             /// @return Unfitted input transform (identity for a DistanceOnly model).
-            template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
+            template <typename O, DistanceModeConcept C>
             [[nodiscard]] static const transform::UnfittedInputTransform& unfitted_input(
-                const FittedDistanceGpr<O, P, C>& model
+                const FittedDistanceGpr<O, C>& model
             ) noexcept
             {
                 return *model.input_transform_;
@@ -957,13 +916,12 @@ namespace cxxgpr::persist
 
             /// @brief Returns the unfitted target transform of a model.
             /// @tparam O Optimizer type.
-            /// @tparam P Precision policy.
             /// @tparam C Distance mode.
             /// @param[in] model Fitted model.
             /// @return Unfitted target transform.
-            template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
+            template <typename O, DistanceModeConcept C>
             [[nodiscard]] static const transform::UnfittedTargetTransform& unfitted_target(
-                const FittedDistanceGpr<O, P, C>& model
+                const FittedDistanceGpr<O, C>& model
             ) noexcept
             {
                 return *model.target_transform_;
@@ -971,7 +929,6 @@ namespace cxxgpr::persist
 
             /// @brief Builds a fitted model from restored parts.
             /// @tparam O Optimizer type.
-            /// @tparam P Precision policy.
             /// @tparam C Distance mode.
             /// @param[in] payload Restored fitted state.
             /// @param[in] optimizer Optimizer kept for refit and into_trainer.
@@ -980,15 +937,15 @@ namespace cxxgpr::persist
             /// @param[in] target_transform Unfitted target transform.
             /// @param[in] kernel_exp Exponential mode.
             /// @return The fitted model.
-            template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
-            [[nodiscard]] static FittedDistanceGpr<O, P, C> make(
-                std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<P, C>> payload,
+            template <typename O, DistanceModeConcept C>
+            [[nodiscard]] static FittedDistanceGpr<O, C> make(
+                std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> payload,
                 O optimizer,
                 std::unique_ptr<transform::UnfittedInputTransform> input_transform,
                 std::unique_ptr<transform::UnfittedTargetTransform> target_transform
             )
             {
-                return FittedDistanceGpr<O, P, C>(
+                return FittedDistanceGpr<O, C>(
                     std::move(payload), std::move(optimizer), std::move(input_transform),
                     std::move(target_transform)
                 );
@@ -1004,8 +961,6 @@ namespace cxxgpr::persist
             std::size_t n_features{0};
             /// @brief Whether the factor and weights are written.
             bool has_factor{false};
-            /// @brief Precision policy kind.
-            PersistPrecisionKind precision_kind{PersistPrecisionKind::MixedReevaluate};
             /// @brief Exponential mode.
             /// @brief Accepted diagonal jitter.
             double factor_jitter{0.0};
@@ -1050,16 +1005,15 @@ namespace cxxgpr::persist
 
         /// @brief Builds the borrowed description of a fitted supplied-distance model and writes it.
         /// @tparam O Optimizer type.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] model Fitted model.
         /// @param[in] dir Destination directory.
         /// @param[in] registry Registry of custom kernels and transforms.
         /// @param[in] with_factor Whether the factor and weights are written.
         /// @return Empty expected on success, or GprError.
-        template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
+        template <typename O, DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> save_distance_model(
-            const FittedDistanceGpr<O, P, C>& model,
+            const FittedDistanceGpr<O, C>& model,
             const std::filesystem::path& dir,
             const PersistRegistry& registry,
             bool with_factor
@@ -1086,11 +1040,7 @@ namespace cxxgpr::persist
             std::span<const float> alpha_f32;
             if (with_factor)
             {
-                if constexpr (std::same_as<typename P::Storage, double>)
-                {
-                    l_f64 = payload.l_factor.view();
-                }
-                else if (model.uses_f64_factor())
+                if (model.uses_f64_factor())
                 {
                     l_f64 = payload.l_factor_f64.view();
                 }
@@ -1098,20 +1048,12 @@ namespace cxxgpr::persist
                 {
                     l_f32 = payload.l_factor.view();
                 }
-                if constexpr (std::same_as<typename P::Refine, double>)
-                {
-                    alpha_f64 = payload.alpha;
-                }
-                else
-                {
-                    alpha_f32 = payload.alpha;
-                }
+                alpha_f64 = payload.alpha;
             }
             const DistanceSaveInput input{
                 .n_train = payload.n_train,
                 .n_features = payload.n_features,
                 .has_factor = with_factor,
-                .precision_kind = P::persist_kind(),
                 .factor_jitter = payload.factor_jitter,
                 .kernel = &payload.kernel,
                 .store = payload.store.get(),
@@ -1136,16 +1078,15 @@ namespace cxxgpr::persist
     /// @brief Saves a supplied-distance model without its factor.
     /// @details Writes config.json and model.safetensors atomically. The factor is recomputed on load.
     /// @tparam O Optimizer type.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode.
     /// @param[in] model Fitted supplied-distance model.
     /// @param[in] dir Destination directory, created if needed.
     /// @param[in] registry Registry that names custom kernels and transforms.
     /// @return Empty expected on success, or GprError.
     /// @retval GprErrorCode::PersistFailed When a custom component is not persistable or writing fails.
-    template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
+    template <typename O, DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save(
-        const FittedDistanceGpr<O, P, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     )
     {
         return detail::save_distance_model(model, dir, registry, false);
@@ -1154,16 +1095,15 @@ namespace cxxgpr::persist
     /// @brief Saves a supplied-distance model together with its factor and weights.
     /// @details Loading such a checkpoint restores the exact fitted state, so predictions are bit-identical.
     /// @tparam O Optimizer type.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode.
     /// @param[in] model Fitted supplied-distance model.
     /// @param[in] dir Destination directory, created if needed.
     /// @param[in] registry Registry that names custom kernels and transforms.
     /// @return Empty expected on success, or GprError.
     /// @retval GprErrorCode::PersistFailed When a custom component is not persistable or writing fails.
-    template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
+    template <typename O, DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
-        const FittedDistanceGpr<O, P, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     )
     {
         return detail::save_distance_model(model, dir, registry, true);
@@ -1215,11 +1155,6 @@ namespace cxxgpr::persist
         /// @brief Returns the coordinate dimension (0 for a DistanceOnly model).
         /// @return Coordinate dimension.
         [[nodiscard]] std::size_t d() const noexcept;
-
-        /// @brief Returns the stored precision policy.
-        /// @return Precision kind.
-        [[nodiscard]] PersistPrecisionKind precision_kind() const noexcept;
-
         /// @brief Returns whether the checkpoint held the factor and weights.
         /// @return True when the factor was stored and not recomputed.
         [[nodiscard]] bool has_factor() const noexcept;
@@ -1335,41 +1270,30 @@ namespace cxxgpr::persist
 
         /// @brief Extracts a typed FittedDistanceGpr that shares the restored state.
         /// @tparam O Optimizer type kept for refit and into_trainer.
-        /// @tparam P Precision policy; must match precision_kind().
         /// @param[in] optimizer Optimizer to keep.
         /// @return The fitted model, or GprError when P does not match the stored precision.
         /// @retval GprErrorCode::PersistFailed When the requested precision policy differs from the stored one.
-        template <typename O = optimizer::NelderMead, PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> into_fitted(O optimizer = O{}) const
+        template <typename O = optimizer::NelderMead>
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> into_fitted(O optimizer = O{}) const
         {
-            if (P::persist_kind() != precision_kind())
-            {
-                return std::unexpected(
-                    GprError::persist_failed(
-                        PersistErrorKind::WrongModel,
-                        "requested precision policy does not match persisted model precision"
-                    )
-                );
-            }
-            return detail::DistanceModelAccess::make<O, P, C>(
-                fitted_payload<P>(), std::move(optimizer), unfitted_input_clone(), unfitted_target_clone()
+            return detail::DistanceModelAccess::make<O, C>(
+                fitted_payload(), std::move(optimizer), unfitted_input_clone(), unfitted_target_clone()
             );
         }
 
         /// @brief Extracts a typed FittedDistanceGpr using the built-in optimizer stored in config.json.
         /// @tparam O Built-in optimizer type matching the checkpoint's persisted optimizer.
-        /// @tparam P Precision policy matching precision_kind().
         /// @return Typed FittedDistanceGpr with the restored optimizer, or PersistFailed(WrongModel) on mismatch.
         /// @retval GprErrorCode::PersistFailed When precision or persisted optimizer does not match <O, P>.
-        template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead, PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> into_fitted_saved() const
+        template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> into_fitted_saved() const
         {
             auto opt = restore_optimizer<O>();
             if (!opt.has_value())
             {
                 return std::unexpected(std::move(opt).error());
             }
-            return into_fitted<O, P>(std::move(*opt));
+            return into_fitted<O>(std::move(*opt));
         }
 
     private:
@@ -1384,10 +1308,8 @@ namespace cxxgpr::persist
         explicit LoadedDistanceGpr(std::unique_ptr<Impl> impl) noexcept;
 
         /// @brief Returns the shared fitted state for precision policy P.
-        /// @tparam P Precision policy matching precision_kind().
         /// @return Shared fitted state.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<P, C>> fitted_payload() const;
+                [[nodiscard]] std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> fitted_payload() const;
 
         /// @brief Returns a copy of the unfitted coordinate transform.
         /// @return Cloned transform.

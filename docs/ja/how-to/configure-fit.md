@@ -6,7 +6,7 @@
 
 ## トレーナーから始める
 
-`Gpr<O, P, K>` は**未学習**のトレーナーである。テンプレート引数は 3 つある。最適化器 `O`（既定は `optimizer::NelderMead`）、精度ポリシー `P`（`MixedPrecision<ReevaluateKernel>`、別名 `DefaultPrecision`）、カーネル仕様 `K`（常に `KernelSpec`）である。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
+`Gpr<O, K>` は**未学習**のトレーナーである。テンプレート引数は 3 つある。最適化器 `O`（既定は `optimizer::NelderMead`）、精度ポリシー `P`（`MixedPrecision<ReevaluateKernel>`、別名 `DefaultPrecision`）、カーネル仕様 `K`（常に `KernelSpec`）である。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp

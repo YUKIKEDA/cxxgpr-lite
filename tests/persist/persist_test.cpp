@@ -19,8 +19,6 @@
 namespace
 {
 
-    using RkPolicy = cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>;
-
     struct TempDir
     {
         std::filesystem::path path;
@@ -120,7 +118,7 @@ namespace
         ASSERT_TRUE(cxxgpr::persist::save(*refitted, dir2.path).has_value());
 
         // Restore strongly-typed FittedGpr via into_fitted_saved.
-        auto typed = loaded->into_fitted_saved<cxxgpr::optimizer::NelderMead, RkPolicy>();
+        auto typed = loaded->into_fitted_saved<cxxgpr::optimizer::NelderMead>();
         ASSERT_TRUE(typed.has_value()) << typed.error().message();
         auto typed_pred = typed->predict(xq_ref);
         ASSERT_TRUE(typed_pred.has_value());

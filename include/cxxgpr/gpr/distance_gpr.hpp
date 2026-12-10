@@ -13,7 +13,6 @@
 #include "cxxgpr/gpr/gpr.hpp"
 #include "cxxgpr/kernel/distance.hpp"
 #include "cxxgpr/optimizer/optimizer.hpp"
-#include "cxxgpr/precision/policy.hpp"
 #include "cxxgpr/precision/refine.hpp"
 #include "cxxgpr/transform/input.hpp"
 #include "cxxgpr/transform/target.hpp"
@@ -38,14 +37,12 @@ namespace cxxgpr
 
     /// @brief Unfitted trainer for Gaussian process regression on supplied squared distances.
     /// @tparam O Optimizer type.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode (distance only, or distances with points).
-    template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C> class DistanceGpr;
+    template <typename O, DistanceModeConcept C> class DistanceGpr;
     /// @brief Fitted supplied-distance model that owns its training result.
     /// @tparam O Optimizer type.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode (distance only, or distances with points).
-    template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C> class FittedDistanceGpr;
+    template <typename O, DistanceModeConcept C> class FittedDistanceGpr;
 
     /// @brief Library-internal part of the persistence layer.
     namespace persist::detail
@@ -88,14 +85,13 @@ namespace cxxgpr
         };
 
         /// @brief Immutable fitted state of a supplied-distance model, shared between copies of the fitted model.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode (DistanceOnly or WithPoints).
-        template <PrecisionPolicyConcept P, DistanceModeConcept C> struct DistanceFittedPayload
+        template <DistanceModeConcept C> struct DistanceFittedPayload
         {
             /// @brief Storage scalar type.
-            using Storage = typename P::Storage;
+            using Storage = float;
             /// @brief Refinement and output scalar type.
-            using Refine = typename P::Refine;
+            using Refine = double;
 
             /// @brief Kernel carrying the fitted hyperparameters.
             DistanceKernel<C> kernel;
@@ -219,7 +215,6 @@ namespace cxxgpr
         /// @details Validates the inputs, fits and applies the transforms, validates the distance tables once,
         /// optimizes the hyperparameters through the supplied callback (or evaluates once when cfg.optimize is false),
         /// and returns the factor, weights and fitted hyperparameters.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] cfg Borrowed training configuration.
         /// @param[in] train Square training distance tables bound to the kernel slots.
@@ -234,10 +229,10 @@ namespace cxxgpr
         /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
         /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or mismatched.
         /// @retval GprErrorCode::CholeskyFailed When factorization fails after the jitter policy is exhausted.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
-        [[nodiscard]] std::expected<DistanceFittedPayload<P, C>, GprError> train_distance_payload(
+        template <DistanceModeConcept C>
+        [[nodiscard]] std::expected<DistanceFittedPayload<C>, GprError> train_distance_payload(
             const DistanceTrainConfig<C>& cfg,
-            DistanceTableRef<typename P::Storage> train,
+            DistanceTableRef<float> train,
             std::optional<PointMatrixRef> x,
             TargetSpanRef y,
             std::expected<optimizer::OptimizerResult, GprError> (*optimize_cb)(
@@ -249,7 +244,6 @@ namespace cxxgpr
         /// @brief Assembles the fitted payload of a supplied-distance model from stored parts, without optimizing.
         /// @details Used to restore a persisted model. Validates the distance tables once, applies the fitted
         /// transforms, checks the stored factor and weights, and derives the marginal likelihood from them.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] kernel Kernel carrying the fitted hyperparameters.
         /// @param[in] likelihood Likelihood carrying the fitted noise variance.
@@ -268,8 +262,8 @@ namespace cxxgpr
         /// @retval GprErrorCode::PersistFailed When the factor or the weights are not usable.
         /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
         /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or mismatched.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
-        [[nodiscard]] std::expected<DistanceFittedPayload<P, C>, GprError> assemble_distance_payload(
+        template <DistanceModeConcept C>
+        [[nodiscard]] std::expected<DistanceFittedPayload<C>, GprError> assemble_distance_payload(
             const DistanceKernel<C>& kernel,
             const GaussianLikelihood& likelihood,
             const DistanceSource& train,
@@ -279,13 +273,12 @@ namespace cxxgpr
             const std::shared_ptr<const transform::FittedInputTransform>& input_transform,
             const std::shared_ptr<const transform::FittedTargetTransform>& target_transform,
             std::variant<std::span<const float>, std::span<const double>> l_factor,
-            std::span<const typename P::Refine> alpha,
+            std::span<const double> alpha,
             double factor_jitter,
             std::shared_ptr<const void> l_keepalive
         );
 
         /// @brief Computes the posterior mean and diagonal variance at m query points.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] payload Fitted state.
         /// @param[in,out] scratch Reusable query buffers.
@@ -294,25 +287,24 @@ namespace cxxgpr
         /// @param[in] options Variance selection.
         /// @param[out] out Prediction on the original target scale.
         /// @return Empty expected on success, or GprError on invalid query input.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
+        template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> predict_distance_into(
-            const DistanceFittedPayload<P, C>& payload,
-            DistanceQueryScratch<typename P::Storage>& scratch,
-            DistanceTableRef<typename P::Storage> cross,
+            const DistanceFittedPayload<C>& payload,
+            DistanceQueryScratch<float>& scratch,
+            DistanceTableRef<float> cross,
             std::optional<PointMatrixRef> xq,
             const PredictOptions& options,
-            Prediction<typename P::Refine>& out
+            Prediction<double>& out
         );
 
         /// @brief Computes closed-form leave-one-out means and variances at the training points.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] payload Fitted state.
         /// @param[in] options Variance selection.
         /// @return Leave-one-out prediction on the original target scale, or GprError.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
-        [[nodiscard]] std::expected<Prediction<typename P::Refine>, GprError> loo_distance(
-            const DistanceFittedPayload<P, C>& payload, const PredictOptions& options
+        template <DistanceModeConcept C>
+        [[nodiscard]] std::expected<Prediction<double>, GprError> loo_distance(
+            const DistanceFittedPayload<C>& payload, const PredictOptions& options
         );
 
         /// @brief Configuration bundle passed from DistanceGpr::estimate_*_memory() into the engine.
@@ -332,23 +324,20 @@ namespace cxxgpr
         };
 
         /// @brief Estimates peak, fallback-peak, fitted, and per-buffer heap bytes for DistanceGpr.
-        /// @tparam P Precision policy controlling Storage and Refine scalar types.
         /// @tparam C Distance mode (DistanceOnly or WithPoints).
         /// @param[in] cfg Trainer configuration flags and distance kernel.
         /// @param[in] n_samples Number of training samples n.
         /// @param[in] n_features Number of coordinate columns d (0 for DistanceOnly).
         /// @return Populated FitMemoryEstimate on success, or EmptyInput/SizeOverflow on invalid dimensions.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
+        template <DistanceModeConcept C>
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_distance_memory(
             const DistanceEstimateConfig<C>& cfg, std::size_t n_samples, std::size_t n_features
         );
 
         extern template std::expected<FitMemoryEstimate, GprError> estimate_distance_memory<
-            MixedPrecision<ReevaluateKernel>,
-            DistanceOnly>(const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t);
+                        DistanceOnly>(const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t);
         extern template std::expected<FitMemoryEstimate, GprError> estimate_distance_memory<
-            MixedPrecision<ReevaluateKernel>,
-            WithPoints>(const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t);
+                        WithPoints>(const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t);
 
     }  // namespace detail
 
@@ -364,19 +353,17 @@ namespace cxxgpr
     /// `const` but write their model-owned scratch buffers, so one object must not be used from two threads at once;
     /// copy the model per thread instead.
     /// @tparam O Optimizer policy retained for refit() and into_trainer().
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode (DistanceOnly or WithPoints).
     template <
         typename O = optimizer::NelderMead,
-        PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>,
         DistanceModeConcept C = DistanceOnly>
     class FittedDistanceGpr
     {
     public:
         /// @brief Storage scalar type.
-        using Storage = typename P::Storage;
+        using Storage = float;
         /// @brief Refinement and output scalar type.
-        using Refine = typename P::Refine;
+        using Refine = double;
 
         /// @brief Copies the model; the copy shares the fitted state and starts with empty query buffers.
         /// @param[in] other Model to copy.
@@ -518,7 +505,7 @@ namespace cxxgpr
         ) const
             requires std::same_as<C, DistanceOnly>
         {
-            return detail::predict_distance_into<P, C>(
+            return detail::predict_distance_into<C>(
                 *payload_, scratch_, detail::DistanceTableRef<Storage>(&cross), std::nullopt, options, out
             );
         }
@@ -538,7 +525,7 @@ namespace cxxgpr
         ) const
             requires std::same_as<C, WithPoints>
         {
-            return detail::predict_distance_into<P, C>(
+            return detail::predict_distance_into<C>(
                 *payload_, scratch_, detail::DistanceTableRef<Storage>(&cross), detail::PointMatrixRef(xq), options, out
             );
         }
@@ -558,7 +545,7 @@ namespace cxxgpr
         ) const
             requires std::same_as<C, WithPoints>
         {
-            return detail::predict_distance_into<P, C>(
+            return detail::predict_distance_into<C>(
                 *payload_, scratch_, detail::DistanceTableRef<Storage>(&cross), detail::PointMatrixRef(xq), options, out
             );
         }
@@ -568,7 +555,7 @@ namespace cxxgpr
         /// @return Leave-one-out prediction on the original target scale, or GprError.
         [[nodiscard]] std::expected<Prediction<Refine>, GprError> loo_predict(const PredictOptions& options = {}) const
         {
-            return detail::loo_distance<P, C>(*payload_, options);
+            return detail::loo_distance<C>(*payload_, options);
         }
 
         /// @brief Returns true when this fitted model retained its training distance tables for persistence.
@@ -578,7 +565,7 @@ namespace cxxgpr
 
         /// @brief Returns a trainer initialized with the fitted hyperparameters and this model's configuration.
         /// @return Unfitted DistanceGpr warm-started at the fitted hyperparameters.
-        [[nodiscard]] DistanceGpr<O, P, C> into_trainer() const;
+        [[nodiscard]] DistanceGpr<O, C> into_trainer() const;
 
         /// @brief Fits a new model on new tables, warm-started from this model's hyperparameters.
         /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
@@ -715,26 +702,17 @@ namespace cxxgpr
         /// @return Normal lower RFP double factor view of order n_train(), or an empty view otherwise.
         [[nodiscard]] RfpRef<double> l_factor_f64() const noexcept
         {
-            if constexpr (std::same_as<Storage, double>)
-            {
-                return RfpRef<double>(
-                    payload_->l_factor.data(), payload_->l_factor.view().empty() ? std::size_t{0} : payload_->n_train
-                );
-            }
-            else
-            {
-                return RfpRef<double>(
-                    payload_->l_factor_f64.data(),
-                    payload_->l_factor_f64.view().empty() ? std::size_t{0} : payload_->n_train
-                );
-            }
+            return RfpRef<double>(
+                payload_->l_factor_f64.data(),
+                payload_->l_factor_f64.view().empty() ? std::size_t{0} : payload_->n_train
+            );
         }
 
         /// @brief Reports whether inference and factor serialization use a double-precision RFP Cholesky factor.
-        /// @return True for DoublePrecision and for MixedPrecision fits that retained a double fallback factor.
+        /// @return True when the fit retained a double fallback factor.
         [[nodiscard]] bool uses_f64_factor() const noexcept
         {
-            return std::same_as<Storage, double> || !payload_->l_factor_f64.view().empty();
+            return !payload_->l_factor_f64.view().empty();
         }
 
         /// @brief Returns the mixed-precision refinement summary of the final weights.
@@ -756,7 +734,7 @@ namespace cxxgpr
         }
 
     private:
-        friend class DistanceGpr<O, P, C>;
+        friend class DistanceGpr<O, C>;
         friend struct persist::detail::DistanceModelAccess;
 
         /// @brief Constructs a fitted model from a training payload and the trainer configuration.
@@ -765,7 +743,7 @@ namespace cxxgpr
         /// @param[in] input_transform Unfitted input transform retained for refitting.
         /// @param[in] target_transform Unfitted target transform retained for refitting.
         FittedDistanceGpr(
-            std::shared_ptr<const detail::DistanceFittedPayload<P, C>> payload,
+            std::shared_ptr<const detail::DistanceFittedPayload<C>> payload,
             O optimizer,
             std::unique_ptr<transform::UnfittedInputTransform> input_transform,
             std::unique_ptr<transform::UnfittedTargetTransform> target_transform
@@ -778,7 +756,7 @@ namespace cxxgpr
         }
 
         /// @brief Immutable fitted state shared between copies.
-        std::shared_ptr<const detail::DistanceFittedPayload<P, C>> payload_;
+        std::shared_ptr<const detail::DistanceFittedPayload<C>> payload_;
         /// @brief Optimizer retained for refitting.
         O optimizer_;
         /// @brief Unfitted input transform retained for refitting.
@@ -794,19 +772,17 @@ namespace cxxgpr
     /// @details All methods are `const`; builder methods return a new trainer, and a failed fit leaves the trainer and
     /// every previously fitted model unchanged.
     /// @tparam O Optimizer policy (Lbfgs, NelderMead, TrustRegion, FastSimulatedAnnealing, Fixed, or a user type).
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode (DistanceOnly or WithPoints).
     template <
         typename O = optimizer::NelderMead,
-        PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>,
         DistanceModeConcept C = DistanceOnly>
     class DistanceGpr
     {
     public:
         /// @brief Storage scalar type.
-        using Storage = typename P::Storage;
+        using Storage = float;
         /// @brief Refinement and output scalar type.
-        using Refine = typename P::Refine;
+        using Refine = double;
 
         /// @brief Constructs a trainer from a distance kernel and an optimizer.
         /// @details Initializes the noise variance to 1e-2, identity transforms, a fixed zero jitter offset,
@@ -912,9 +888,9 @@ namespace cxxgpr
         /// @tparam O2 New optimizer type.
         /// @param[in] optimizer New optimizer instance.
         /// @return New trainer of the new optimizer type.
-        template <typename O2> [[nodiscard]] DistanceGpr<O2, P, C> with_optimizer(O2 optimizer) const
+        template <typename O2> [[nodiscard]] DistanceGpr<O2, C> with_optimizer(O2 optimizer) const
         {
-            DistanceGpr<O2, P, C> next(kernel_, std::move(optimizer));
+            DistanceGpr<O2, C> next(kernel_, std::move(optimizer));
             next.likelihood_ = likelihood_;
             next.input_transform_ = input_transform_->clone();
             next.target_transform_ = target_transform_->clone();
@@ -945,7 +921,7 @@ namespace cxxgpr
         /// diagonal (unless repaired with DistanceSource::tidy()).
         /// @retval GprErrorCode::CholeskyFailed When factorization fails after the jitter policy is exhausted.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> fit(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, std::span<const double> y
         ) const
             requires std::same_as<C, DistanceOnly>
@@ -959,7 +935,7 @@ namespace cxxgpr
         /// @param[in] y Training targets, one per training point, in float precision.
         /// @return Fitted model, or GprError leaving this trainer unchanged.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> fit(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, std::span<const float> y
         ) const
             requires std::same_as<C, DistanceOnly>
@@ -980,7 +956,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::DimensionMismatch When x.cols() does not match an ARD coordinate leaf.
         /// @retval GprErrorCode::NonFiniteInput When y or x contains NaN or Inf.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> fit(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<double> x, std::span<const double> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -997,7 +973,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in double precision.
         /// @return Fitted model, or GprError leaving this trainer unchanged.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> fit(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<float> x, std::span<const double> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1014,7 +990,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in float precision.
         /// @return Fitted model, or GprError leaving this trainer unchanged.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> fit(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<double> x, std::span<const float> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1031,7 +1007,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in float precision.
         /// @return Fitted model, or GprError leaving this trainer unchanged.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> fit(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<float> x, std::span<const float> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1047,7 +1023,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in double precision.
         /// @return Fitted model with a trivial optimizer trajectory, or GprError.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> factor(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, std::span<const double> y
         ) const
             requires std::same_as<C, DistanceOnly>
@@ -1061,7 +1037,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in float precision.
         /// @return Fitted model with a trivial optimizer trajectory, or GprError.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> factor(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, std::span<const float> y
         ) const
             requires std::same_as<C, DistanceOnly>
@@ -1076,7 +1052,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in double precision.
         /// @return Fitted model with a trivial optimizer trajectory, or GprError.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> factor(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<double> x, std::span<const double> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1093,7 +1069,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in double precision.
         /// @return Fitted model with a trivial optimizer trajectory, or GprError.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> factor(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<float> x, std::span<const double> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1110,7 +1086,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in float precision.
         /// @return Fitted model with a trivial optimizer trajectory, or GprError.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> factor(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<double> x, std::span<const float> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1127,7 +1103,7 @@ namespace cxxgpr
         /// @param[in] y Training targets in float precision.
         /// @return Fitted model with a trivial optimizer trajectory, or GprError.
         template <DistanceInputConcept<Storage> TrainT>
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> factor(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<float> x, std::span<const float> y
         ) const
             requires std::same_as<C, WithPoints>
@@ -1206,8 +1182,8 @@ namespace cxxgpr
         }
 
     private:
-        template <typename O2, PrecisionPolicyConcept P2, DistanceModeConcept C2> friend class DistanceGpr;
-        friend class FittedDistanceGpr<O, P, C>;
+        template <typename O2, DistanceModeConcept C2> friend class DistanceGpr;
+        friend class FittedDistanceGpr<O, C>;
 
         /// @brief Dispatches fit() or factor() memory estimation to the out-of-line engine.
         /// @param[in] n_samples Number of training samples n.
@@ -1228,7 +1204,7 @@ namespace cxxgpr
                 .use_change_indices = optimizer_uses_change_indices_v<O>,
                 .value_only = value_only,
             };
-            return detail::estimate_distance_memory<P, C>(cfg, n_samples, n_features);
+            return detail::estimate_distance_memory<C>(cfg, n_samples, n_features);
         }
 
         /// @brief Trains a fitted model, optionally optimizing the hyperparameters first.
@@ -1237,7 +1213,7 @@ namespace cxxgpr
         /// @param[in] y Training targets.
         /// @param[in] optimize Whether to run the optimizer before the final fit.
         /// @return Fitted model, or GprError.
-        [[nodiscard]] std::expected<FittedDistanceGpr<O, P, C>, GprError> run(
+        [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> run(
             detail::DistanceTableRef<Storage> train,
             std::optional<detail::PointMatrixRef> x,
             detail::TargetSpanRef y,
@@ -1260,13 +1236,13 @@ namespace cxxgpr
             {
                 return detail::invoke_optimizer(*static_cast<const O*>(ctx), obj, init);
             };
-            auto payload = detail::train_distance_payload<P, C>(cfg, train, x, y, +cb, const_cast<O*>(&optimizer_));
+            auto payload = detail::train_distance_payload<C>(cfg, train, x, y, +cb, const_cast<O*>(&optimizer_));
             if (!payload.has_value())
             {
                 return std::unexpected(std::move(payload).error());
             }
-            return FittedDistanceGpr<O, P, C>(
-                std::make_shared<const detail::DistanceFittedPayload<P, C>>(std::move(*payload)), optimizer_,
+            return FittedDistanceGpr<O, C>(
+                std::make_shared<const detail::DistanceFittedPayload<C>>(std::move(*payload)), optimizer_,
                 input_transform_->clone(), target_transform_->clone()
             );
         }
@@ -1289,12 +1265,11 @@ namespace cxxgpr
     /// @brief Converts the fitted model back into a trainer carrying the fitted hyperparameters.
     /// @return Trainer initialised from the fitted kernel, likelihood and configuration.
     /// @tparam O Optimizer type.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode (distance only, or distances with points).
-    template <typename O, PrecisionPolicyConcept P, DistanceModeConcept C>
-    DistanceGpr<O, P, C> FittedDistanceGpr<O, P, C>::into_trainer() const
+    template <typename O, DistanceModeConcept C>
+    DistanceGpr<O, C> FittedDistanceGpr<O, C>::into_trainer() const
     {
-        DistanceGpr<O, P, C> trainer(payload_->kernel, optimizer_);
+        DistanceGpr<O, C> trainer(payload_->kernel, optimizer_);
         trainer.likelihood_ = payload_->likelihood;
         trainer.input_transform_ =
             input_transform_ ? input_transform_->clone() : std::make_unique<transform::IdentityInput>();

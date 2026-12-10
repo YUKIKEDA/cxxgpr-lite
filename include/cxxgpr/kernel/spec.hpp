@@ -9,7 +9,7 @@
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/core/interval.hpp"
 #include "cxxgpr/kernel/leaves.hpp"
-#include "cxxgpr/precision/policy.hpp"
+#include "cxxgpr/core/views.hpp"
 
 #include <cstddef>
 #include <cstdint>

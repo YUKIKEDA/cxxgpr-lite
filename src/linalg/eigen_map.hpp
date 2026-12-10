@@ -10,7 +10,6 @@
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/linalg/parallel.hpp"
-#include "cxxgpr/precision/policy.hpp"
 
 #include <Eigen/Core>
 

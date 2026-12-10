@@ -20,9 +20,8 @@ namespace cxxgpr
     namespace
     {
 
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<const DistanceCache<typename P::Storage>*, GprError> prepare_fit_dist_cache(
-            const CompiledKernel<typename P::Storage>& kernel, MatrixRef<typename P::Storage> x, FitBuffers<P>& buffers
+                [[nodiscard]] std::expected<const DistanceCache<float>*, GprError> prepare_fit_dist_cache(
+            const CompiledKernel<float>& kernel, MatrixRef<float> x, FitBuffers& buffers
         )
         {
             if (!buffers.dist.has_value())
@@ -50,16 +49,15 @@ namespace cxxgpr
 
     }  // namespace
 
-    template <PrecisionPolicyConcept P>
-    std::expected<double, GprError> factor_and_mll(
-        const CompiledKernel<typename P::Storage>& kernel,
+        std::expected<double, GprError> factor_and_mll(
+        const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
-        MatrixRef<typename P::Storage> x,
-        std::span<const typename P::Storage> y,
-        FitBuffers<P>& buffers
+        MatrixRef<float> x,
+        std::span<const float> y,
+        FitBuffers& buffers
     )
     {
-        using Storage = typename P::Storage;
+        using Storage = float;
         if (x.is_empty() || x.data() == nullptr || y.empty())
         {
             return std::unexpected(GprError::empty_input());
@@ -149,12 +147,5 @@ namespace cxxgpr
         return 0.5 * (dot_val + *logdet_res + (n_dbl * std::log(2.0 * std::numbers::pi)));
     }
 
-    template std::expected<double, GprError> factor_and_mll<MixedPrecision<ReevaluateKernel>>(
-        const CompiledKernel<float>&,
-        const GaussianLikelihood&,
-        MatrixRef<float>,
-        std::span<const float>,
-        FitBuffers<MixedPrecision<ReevaluateKernel>>&
-    );
 
 }  // namespace cxxgpr

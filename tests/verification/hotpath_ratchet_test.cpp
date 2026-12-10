@@ -19,8 +19,6 @@
 namespace
 {
 
-    using RkPolicy = cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>;
-
     TEST(HotpathRatchetTest, ZeroAllocFactorMllLeafCachePredictAndLoo)
     {
         constexpr std::size_t n = 16U;
@@ -55,7 +53,7 @@ namespace
             const cxxgpr::MatrixRef<float> xf(x_f32.data(), n, d, n);
             for (const auto policy : {cxxgpr::FitPolicy::prefer_speed(), cxxgpr::FitPolicy::prefer_memory()})
             {
-                auto bufs = cxxgpr::FitBuffers<RkPolicy>::create(n, policy).value();
+                auto bufs = cxxgpr::FitBuffers::create(n, policy).value();
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
                 const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppAndEigen);
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());

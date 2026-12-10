@@ -8,7 +8,6 @@
 
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/core/views.hpp"
-#include "cxxgpr/precision/policy.hpp"
 
 #include <cstddef>
 #include <cstdint>

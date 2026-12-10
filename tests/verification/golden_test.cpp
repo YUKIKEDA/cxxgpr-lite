@@ -177,7 +177,7 @@ namespace
 
         // MixedPrecision<PromoteStorage> agrees with DoublePrecision fixed reference
         const auto mp_fit =
-            cxxgpr::Gpr<cxxgpr::optimizer::Fixed, cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>>(fixed_spec)
+            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(fixed_spec)
                 .with_noise_variance(1e-3)
                 .value()
                 .factor(x_ref, y_train);

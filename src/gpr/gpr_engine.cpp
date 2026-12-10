@@ -47,12 +47,11 @@ namespace cxxgpr::detail
         /// @brief Twice-differentiable negative marginal log-likelihood objective for GPR hyperparameter optimization.
         /// @details Adapts CompiledKernel, GaussianLikelihood, and FitBuffers to the optimizer::TwiceDifferentiable
         /// interface, supporting optional incremental LeafCache evaluation on value_at_changes() calls.
-        /// @tparam P Precision policy controlling storage scalar type and buffer allocation.
-        template <PrecisionPolicyConcept P> class GprObjective final : public optimizer::Objective
+        class GprObjective final : public optimizer::Objective
         {
         public:
             /// @brief Storage scalar type used for kernel matrices and Cholesky factors.
-            using Storage = P::Storage;
+            using Storage = float;
 
             /// @brief Constructs an optimization objective bound to borrowed training buffers and data.
             /// @details Enables incremental LeafCache evaluation only when requested by the optimizer and when
@@ -69,7 +68,7 @@ namespace cxxgpr::detail
                 GaussianLikelihood& likelihood,
                 MatrixRef<Storage> x_train,
                 std::span<const Storage> y_train,
-                FitBuffers<P>& buffers,
+                FitBuffers& buffers,
                 bool enable_leaf_cache
             ) :
                 kernel_(kernel),
@@ -343,7 +342,7 @@ namespace cxxgpr::detail
             std::span<const Storage> y_train_;
             /// @brief Cholesky stabilization jitter policy.
             /// @brief Shared training workspace buffers.
-            FitBuffers<P>& buffers_;
+            FitBuffers& buffers_;
             /// @brief True when incremental LeafCache updates are enabled for value_at_changes().
             bool enable_leaf_cache_{false};
             /// @brief Per-leaf cached kernel blocks supporting incremental parameter evaluation.
@@ -512,8 +511,7 @@ namespace cxxgpr::detail
         /// @brief Mixed-precision iterative refinement adapter implementing RefineSystem and Krylov operations.
         /// @details Bridges float Cholesky factor L_f32 (for fast preconditioning) with either promoted float
         /// matrix residuals (PromoteStorage) or column-blocked double kernel re-evaluation (ReevaluateKernel).
-        /// @tparam P Mixed-precision policy specifying Residual formula (PromoteStorage or ReevaluateKernel).
-        template <PrecisionPolicyConcept P> class GprRefineSystem final : public RefineSystem
+        class GprRefineSystem final : public RefineSystem
         {
         public:
             /// @brief Constructs the refinement adapter from double data, mutable float Cholesky factor, and A_f32.
@@ -712,8 +710,6 @@ namespace cxxgpr::detail
             std::span<const double> y_f64_;
             /// @brief Backing float RFP Cholesky factor vector released when double fallback runs.
             std::vector<float>* l_f32_vec_{nullptr};
-            /// @brief Optional backing float system RFP vector released when double fallback runs.
-            std::vector<float>* a_f32_vec_{nullptr};
             /// @brief Mutable single-precision RFP Cholesky factor L_f32 retained while float IR runs.
             RfpMut<float> l_f32_;
             /// @brief Combined noise variance and accepted jitter added along the diagonal.
@@ -788,15 +784,14 @@ namespace cxxgpr::detail
             return compute_mll_from_logdet_and_alpha(*logdet, y_f64, alpha);
         }
 
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<void, GprError> solve_mixed_reevaluate_payload(
+                [[nodiscard]] std::expected<void, GprError> solve_mixed_reevaluate_payload(
             const KernelSpec& spec,
             const CompiledKernel<float>& kernel_f32,
             const GaussianLikelihood& likelihood,
             MatrixRef<double> x_f64,
             MatrixRef<float> x_f32,
             std::span<const double> y_f64,
-            FitBuffers<P>& buffers,
+            FitBuffers& buffers,
             bool existing_unshifted_factor_ready,
             std::vector<double>& out_alpha,
             std::vector<double>& out_l_factor_f64,
@@ -816,7 +811,6 @@ namespace cxxgpr::detail
             buffers.dist.reset();
             std::vector<float>{}.swap(buffers.core.ard_s2_storage);
             std::vector<std::uint8_t>{}.swap(buffers.core.ard_s2_ready);
-            std::vector<float>{}.swap(buffers.core.kernel_scratch);
 
             const double diag_offset = likelihood.noise_variance();
 
@@ -830,7 +824,7 @@ namespace cxxgpr::detail
                 std::vector<float>{}.swap(buffers.core.exp_buf);
                 buffers.core.nested = NestedBuffers<float>{};
 
-                GprRefineSystem<P> sys(spec, x_f64, y_f64, buffers.core.k_matrix, diag_offset);
+                GprRefineSystem sys(spec, x_f64, y_f64, buffers.core.k_matrix, diag_offset);
                 auto summary = refine_reevaluate_stationary(sys, out_alpha);
                 if (!summary.has_value())
                 {
@@ -886,7 +880,7 @@ namespace cxxgpr::detail
             std::vector<float>{}.swap(buffers.core.exp_buf);
             buffers.core.nested = NestedBuffers<float>{};
 
-            GprRefineSystem<P> sys(spec, x_f64, y_f64, buffers.core.k_matrix, diag_offset);
+            GprRefineSystem sys(spec, x_f64, y_f64, buffers.core.k_matrix, diag_offset);
 
             if (*chol_try)
             {
@@ -1051,21 +1045,19 @@ namespace cxxgpr::detail
     }  // namespace
 
     /// @brief Validates training inputs, fits transforms, optimizes or factors hyperparameters, and assembles
-    /// FittedPayload<P>.
-    /// @tparam P Precision policy controlling Storage and Refine arithmetic.
+    /// FittedPayload.
     /// @param[in] cfg Borrowed trainer configuration and transform prototypes.
     /// @param[in] x Column-major training feature matrix (n x d) in double or float precision.
     /// @param[in] y Training target vector of length n in double or float precision.
     /// @param[in] optimize_cb Callback invoking the concrete optimizer when cfg.optimize is true.
     /// @param[in,out] optimize_ctx Opaque pointer forwarded to optimize_cb.
-    /// @return Populated FittedPayload<P> on success, or GprError on any validation, optimization, or solve error.
-    template <PrecisionPolicyConcept P>
-    std::expected<FittedPayload<P>, GprError> train_or_factor_payload(
-        const TrainConfig<P>& cfg, PointMatrixRef x, TargetSpanRef y, OptimizeCallback optimize_cb, void* optimize_ctx
+    /// @return Populated FittedPayload on success, or GprError on any validation, optimization, or solve error.
+        std::expected<FittedPayload, GprError> train_or_factor_payload(
+        const TrainConfig& cfg, PointMatrixRef x, TargetSpanRef y, OptimizeCallback optimize_cb, void* optimize_ctx
     )
     {
-        using Storage = P::Storage;
-        using Refine = P::Refine;
+        using Storage = float;
+        using Refine = double;
 
         std::size_t n = 0U;
         std::size_t d = 0U;
@@ -1141,7 +1133,7 @@ namespace cxxgpr::detail
         const bool use_leaf_cache =
             cfg.use_change_indices && effective_fit_policy.cholesky_buffer == CholeskyBuffer::Retain;
         const auto buffer_policy = cfg.value_only ? CholeskyBuffer::Reuse : effective_fit_policy.cholesky_buffer;
-        auto buffers = FitBuffers<P>::create(n, effective_fit_policy.distance_cache, buffer_policy);
+        auto buffers = FitBuffers::create(n, effective_fit_policy.distance_cache, buffer_policy);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());
@@ -1153,9 +1145,9 @@ namespace cxxgpr::detail
         optimizer::OptimizerResult opt_res;
         double final_mll = 0.0;
         bool has_unshifted_opt_factor = false;
-        constexpr bool is_mixed_reeval = std::same_as<P, MixedPrecision<ReevaluateKernel>>;
+        constexpr bool is_mixed_reeval = true;
         {
-            GprObjective<P> obj(*compiled, likelihood, x_train_ref, y_storage, *buffers, use_leaf_cache);
+            GprObjective obj(*compiled, likelihood, x_train_ref, y_storage, *buffers, use_leaf_cache);
 
             const std::size_t total_params = obj.dim();
             std::vector<double> init_params(total_params);
@@ -1248,7 +1240,7 @@ namespace cxxgpr::detail
         if constexpr (is_mixed_reeval)
         {
             const MatrixRef<double> x_f64_ref(x_f64.data(), n, d, n);
-            if (auto ref_res = solve_mixed_reevaluate_payload<P>(
+            if (auto ref_res = solve_mixed_reevaluate_payload(
                     updated_spec, *compiled, likelihood, x_f64_ref, x_train_ref, y_f64,
                     *buffers, cfg.optimize && has_unshifted_opt_factor, alpha_out, l_factor_f64_out, ref_summary,
                     final_mll
@@ -1271,7 +1263,7 @@ namespace cxxgpr::detail
             x_train_f64_out = std::move(x_f64);
         }
 
-        return FittedPayload<P>{
+        return FittedPayload{
             .kernel_spec = std::move(updated_spec),
             .likelihood = likelihood,
             .compiled_kernel = std::move(compiled),
@@ -1318,7 +1310,7 @@ namespace cxxgpr::detail
     )
     {
         const std::size_t n = x_f64.rows();
-        auto buffers = FitBuffers<MixedPrecision<ReevaluateKernel>>::create(n, FitPolicy::prefer_memory());
+        auto buffers = FitBuffers::create(n, FitPolicy::prefer_memory());
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());
@@ -1352,7 +1344,6 @@ namespace cxxgpr::detail
         /// @brief Validates, transforms, and casts query coordinates xs into workspace buffers.
         /// @details Ensures workspace capacity, verifies feature count and finiteness, applies the fitted
         /// input transform in double precision, and casts transformed features to Storage precision.
-        /// @tparam P Precision policy defining Storage scalar type.
         /// @param[in] payload Fitted model payload supplying n_train, n_features, compiled_kernel, and input_transform.
         /// @param[in] xs_var Column-major query feature matrix (m x d), double or float.
         /// @param[in,out] workspace Mutable query workspace reused across calls.
@@ -1360,12 +1351,11 @@ namespace cxxgpr::detail
         /// @retval GprErrorCode::EmptyInput When xs is empty or null.
         /// @retval GprErrorCode::DimensionMismatch When xs.cols() != payload.n_features.
         /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<MatrixRef<typename P::Storage>, GprError> prepare_query_matrix(
-            const FittedPayload<P>& payload, PointMatrixRef xs_var, QueryWorkspace<P>& workspace
+                [[nodiscard]] std::expected<MatrixRef<float>, GprError> prepare_query_matrix(
+            const FittedPayload& payload, PointMatrixRef xs_var, QueryWorkspace& workspace
         )
         {
-            using Storage = P::Storage;
+            using Storage = float;
 
             return std::visit(
                 [&](auto xs) -> std::expected<MatrixRef<Storage>, GprError>
@@ -1509,7 +1499,7 @@ namespace cxxgpr::detail
         MatrixRef<double> x_train_f64,
         MatrixRef<double> x_query_f64,
         std::span<const double> alpha,
-        QueryWorkspace<MixedPrecision<ReevaluateKernel>>& ws,
+        QueryWorkspace& ws,
         std::span<double> out_mean
     )
     {
@@ -1584,7 +1574,6 @@ namespace cxxgpr::detail
     }
 
     /// @brief Computes exact double predictions using retained fallback RFP factor L_f64 without float factor copies.
-    /// @tparam P Mixed precision policy (`MixedPrecision<...>`).
     /// @param[in] kernel_f64 Double-precision compiled kernel.
     /// @param[in] likelihood Fitted Gaussian likelihood.
     /// @param[in] x_train_f64 Double-precision training coordinates `(n x d)`.
@@ -1595,8 +1584,7 @@ namespace cxxgpr::detail
     /// @param[in,out] ws Reusable query workspace buffers.
     /// @param[out] out Output prediction populated on the transformed target scale.
     /// @return Empty expected on success, or `GprError` on validation or numerical failure.
-    template <PrecisionPolicyConcept P>
-    std::expected<void, GprError> predict_f64_fallback_into(
+        std::expected<void, GprError> predict_f64_fallback_into(
         const CompiledKernel<double>& kernel_f64,
         const GaussianLikelihood& likelihood,
         MatrixRef<double> x_train_f64,
@@ -1604,7 +1592,7 @@ namespace cxxgpr::detail
         std::span<const double> alpha,
         MatrixRef<double> x_query_f64,
         const PredictOptions& options,
-        QueryWorkspace<P>& ws,
+        QueryWorkspace& ws,
         Prediction<double>& out
     )
     {
@@ -1756,49 +1744,45 @@ namespace cxxgpr::detail
     /// @param[in] x_query_f64 Double-precision query coordinates `(m x d)`.
     /// @param[in] options Prediction covariance options.
     /// @return Double-precision posterior covariance on the transformed target scale, or `GprError`.
-    template <PrecisionPolicyConcept P>
-    std::expected<void, GprError> fitted_predict_into(
-        const FittedPayload<P>& payload,
+        std::expected<void, GprError> fitted_predict_into(
+        const FittedPayload& payload,
         PointMatrixRef xs,
         const PredictOptions& options,
-        QueryWorkspace<P>& workspace,
-        Prediction<typename P::Refine>& out
+        QueryWorkspace& workspace,
+        Prediction<double>& out
     )
     {
-        using Storage = P::Storage;
+        using Storage = float;
         // Validate and transform xs into workspace.query_x, then run prediction and inverse scaling.
         auto xq_ref = prepare_query_matrix(payload, xs, workspace);
         if (!xq_ref.has_value())
         {
             return std::unexpected(std::move(xq_ref).error());
         }
-        if constexpr (std::same_as<typename P::Refine, double>)
+        if (!payload.l_factor_f64.empty() && payload.compiled_kernel_f64
+            && payload.x_train_f64.size() == payload.n_train * payload.n_features)
         {
-            if (!payload.l_factor_f64.empty() && payload.compiled_kernel_f64
-                && payload.x_train_f64.size() == payload.n_train * payload.n_features)
-            {
-                const std::size_t m = xq_ref->rows();
-                const MatrixRef<double> x_train_f64_ref(
-                    payload.x_train_f64.data(), payload.n_train, payload.n_features, payload.n_train
+            const std::size_t m = xq_ref->rows();
+            const MatrixRef<double> x_train_f64_ref(
+                payload.x_train_f64.data(), payload.n_train, payload.n_features, payload.n_train
+            );
+            const MatrixRef<double> xq_f64_ref(workspace.query_xs.data(), m, payload.n_features, m);
+            const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
+            if (auto res = predict_f64_fallback_into(
+                    *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_f64_ref, payload.alpha,
+                    xq_f64_ref, options, workspace, out
                 );
-                const MatrixRef<double> xq_f64_ref(workspace.query_xs.data(), m, payload.n_features, m);
-                const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
-                if (auto res = predict_f64_fallback_into(
-                        *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_f64_ref, payload.alpha,
-                        xq_f64_ref, options, workspace, out
-                    );
-                    !res.has_value())
-                {
-                    return res;
-                }
-                return apply_target_inverse_prediction(*payload.target_transform, out, workspace.query_xs);
+                !res.has_value())
+            {
+                return res;
             }
+            return apply_target_inverse_prediction(*payload.target_transform, out, workspace.query_xs);
         }
         const MatrixRef<Storage> x_train_ref(
             payload.x_train.data(), payload.n_train, payload.n_features, payload.n_train
         );
         const RfpRef<Storage> l_ref(payload.l_factor.data(), payload.n_train);
-        if (auto res = predict_diagonal_into<P>(
+        if (auto res = predict_diagonal_into(
                 *payload.compiled_kernel, payload.likelihood, x_train_ref, l_ref, payload.alpha, *xq_ref, options,
                 workspace, out, linalg::detail::FactorValidation::AlreadyValidated
             );
@@ -1806,7 +1790,6 @@ namespace cxxgpr::detail
         {
             return res;
         }
-        if constexpr (std::same_as<P, MixedPrecision<ReevaluateKernel>>)
         {
             const std::size_t m = xq_ref->rows();
             if (payload.compiled_kernel_f64 && payload.x_train_f64.size() == payload.n_train * payload.n_features)
@@ -1829,38 +1812,27 @@ namespace cxxgpr::detail
 
     /// @brief Computes closed-form Leave-One-Out predictive moments on the original target scale.
     /// @brief Predicts posterior mean and variance into `out` from fitted model payload.
-    /// @tparam P Precision policy matching payload.
     /// @param[in] payload Fitted model payload.
     /// @param[in] options Prediction variance options.
     /// @return Prediction<Refine> on the original target scale, or GprError on failure.
     /// @retval GprErrorCode::NonFiniteKernelValue When inverse scaling produces non-finite moments.
-    template <PrecisionPolicyConcept P>
-    std::expected<Prediction<typename P::Refine>, GprError> fitted_loo_predict(
-        const FittedPayload<P>& payload, const PredictOptions& options
+        std::expected<Prediction<double>, GprError> fitted_loo_predict(
+        const FittedPayload& payload, const PredictOptions& options
     )
     {
-        using Storage = P::Storage;
-        std::expected<Prediction<typename P::Refine>, GprError> loo = std::unexpected(GprError::empty_input());
-        if constexpr (std::same_as<typename P::Refine, double>)
+        using Storage = float;
+        std::expected<Prediction<double>, GprError> loo = std::unexpected(GprError::empty_input());
+        if (!payload.l_factor_f64.empty())
         {
-            if (!payload.l_factor_f64.empty())
-            {
-                const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
-                loo = loo_predict_f64(
-                    payload.likelihood, l_f64_ref, payload.alpha, payload.y_transformed, options
-                );
-            }
-            else
-            {
-                const RfpRef<Storage> l_ref(payload.l_factor.data(), payload.n_train);
-                loo = loo_predict<P>(payload.likelihood, l_ref, payload.alpha, payload.y_transformed, options);
-            }
+            const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
+            loo = loo_predict_f64(
+                payload.likelihood, l_f64_ref, payload.alpha, payload.y_transformed, options
+            );
         }
         else
         {
             const RfpRef<Storage> l_ref(payload.l_factor.data(), payload.n_train);
-            // Evaluate LOO in transformed space, then map mean and variance back to the original scale.
-            loo = loo_predict<P>(payload.likelihood, l_ref, payload.alpha, payload.y_transformed, options);
+            loo = loo_predict(payload.likelihood, l_ref, payload.alpha, payload.y_transformed, options);
         }
         if (!loo.has_value())
         {
@@ -1873,43 +1845,16 @@ namespace cxxgpr::detail
         return loo;
     }
 
-    template std::expected<FittedPayload<MixedPrecision<ReevaluateKernel>>, GprError>
-        train_or_factor_payload<MixedPrecision<ReevaluateKernel>>(
-            const TrainConfig<MixedPrecision<ReevaluateKernel>>&, PointMatrixRef, TargetSpanRef, OptimizeCallback, void*
-        );
 
-    template std::expected<void, GprError> fitted_predict_into<MixedPrecision<ReevaluateKernel>>(
-        const FittedPayload<MixedPrecision<ReevaluateKernel>>&,
-        PointMatrixRef,
-        const PredictOptions&,
-        QueryWorkspace<MixedPrecision<ReevaluateKernel>>&,
-        Prediction<double>&
-    );
 
-    template std::expected<void, GprError> predict_f64_fallback_into<MixedPrecision<ReevaluateKernel>>(
-        const CompiledKernel<double>&,
-        const GaussianLikelihood&,
-        MatrixRef<double>,
-        RfpRef<double>,
-        std::span<const double>,
-        MatrixRef<double>,
-        const PredictOptions&,
-        QueryWorkspace<MixedPrecision<ReevaluateKernel>>&,
-        Prediction<double>&
-    );
 
-    template std::expected<Prediction<double>, GprError> fitted_loo_predict<MixedPrecision<ReevaluateKernel>>(
-        const FittedPayload<MixedPrecision<ReevaluateKernel>>&, const PredictOptions&
-    );
 
     /// @brief Estimates peak, fallback-peak, fitted, and per-buffer heap bytes for Gpr::fit() or factor().
-    /// @tparam P Precision policy controlling Storage and Refine scalar types.
     /// @param[in] cfg Trainer configuration flags and kernel specification.
     /// @param[in] n_samples Number of training rows n.
     /// @param[in] n_features Number of training feature columns d.
     /// @return Populated FitMemoryEstimate on success, or EmptyInput/SizeOverflow on invalid dimensions.
-    template <PrecisionPolicyConcept P>
-    std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
+        std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
         const EstimateConfig& cfg, std::size_t n_samples, std::size_t n_features
     )
     {
@@ -1936,8 +1881,8 @@ namespace cxxgpr::detail
         const std::size_t nn = *nn_res;
         const std::size_t nd = *nd_res;
 
-        using Storage = typename P::Storage;
-        using Refine = typename P::Refine;
+        using Storage = float;
+        using Refine = double;
         constexpr std::size_t s_bytes = sizeof(Storage);
         constexpr std::size_t rf_bytes = sizeof(Refine);
         constexpr std::size_t f64_bytes = sizeof(double);
@@ -2013,7 +1958,6 @@ namespace cxxgpr::detail
 
         // 3. Core workspace & kernel matrix bytes.
         const std::size_t nested_depth = compiled.nested_depth();
-        constexpr bool has_custom = false;
         const std::size_t rfp_buf_count = 2U + nested_depth + (buffer_policy == CholeskyBuffer::Retain ? 1U : 0U);
         auto core_rfp_elems = checked_mul(rfp_buf_count, rfp_len);
         auto core_rfp_bytes = core_rfp_elems.has_value() ? checked_mul(*core_rfp_elems, s_bytes)
@@ -2023,22 +1967,8 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(core_rfp_bytes).error());
         }
 
-        const std::size_t custom_dense_depth = has_custom ? 2U : 0U;
-        constexpr std::size_t hess_dense_depth = 0U;
-        const std::size_t nested_dense_depth = std::max(custom_dense_depth, hess_dense_depth);
-        const std::size_t scratch_dense_count =
-            nested_dense_depth;
-        auto core_dense_elems = checked_mul(scratch_dense_count, nn);
-        auto core_dense_bytes = core_dense_elems.has_value() ? checked_mul(*core_dense_elems, s_bytes)
-                                                             : std::unexpected(core_dense_elems.error());
-        if (!core_dense_bytes.has_value())
-        {
-            return std::unexpected(std::move(core_dense_bytes).error());
-        }
-
         const std::size_t core_vec_bytes = (n_samples * s_bytes) + (3U * n_samples * f64_bytes);
-        auto km_1 = checked_add(*core_rfp_bytes, *core_dense_bytes);
-        auto km_2 = km_1.has_value() ? checked_add(*km_1, core_vec_bytes) : std::unexpected(km_1.error());
+        auto km_2 = checked_add(*core_rfp_bytes, core_vec_bytes);
         if (!km_2.has_value())
         {
             return std::unexpected(std::move(km_2).error());
@@ -2059,25 +1989,8 @@ namespace cxxgpr::detail
         }
         const std::size_t leaf_cache_bytes = *lc_bytes_res;
 
-        // 5. Optimizer scratch bytes (init_params + HessianScratch for 2nd-order optimizers).
-        std::size_t optimizer_scratch_bytes = np * f64_bytes;
-        if (false)
-        {
-            auto hs_mats = checked_mul(np + 2U, nn);
-            auto hs_mat_bytes = hs_mats.has_value() ? checked_mul(*hs_mats, s_bytes) : std::unexpected(hs_mats.error());
-            auto hs_vecs = checked_mul(np + 1U, n_samples * s_bytes);
-            if (!hs_mat_bytes.has_value() || !hs_vecs.has_value())
-            {
-                return std::unexpected(GprError::size_overflow());
-            }
-            auto opt_1 = checked_add(optimizer_scratch_bytes, *hs_mat_bytes);
-            auto opt_2 = opt_1.has_value() ? checked_add(*opt_1, *hs_vecs) : std::unexpected(opt_1.error());
-            if (!opt_2.has_value())
-            {
-                return std::unexpected(std::move(opt_2).error());
-            }
-            optimizer_scratch_bytes = *opt_2;
-        }
+        // 5. Optimizer scratch bytes (init_params).
+        const std::size_t optimizer_scratch_bytes = np * f64_bytes;
 
         // Sum training phase total.
         auto t1 = checked_add(training_data_bytes, distance_cache_bytes);
@@ -2107,11 +2020,9 @@ namespace cxxgpr::detail
             return acc;
         };
 
-        if constexpr (P::refines_in_f64)
         {
             const auto compiled64 = CompiledKernel<double>::from_spec(cfg.kernel_spec);
             const std::size_t nested_depth64 = compiled64.nested_depth();
-            constexpr bool has_custom64 = false;
             const std::size_t block_cols = detail::refinement_sym_block_cols(n_samples);
 
             // Live data retained across refinement: x_f64, x_raw, y_raw, y_f64, x_storage, y_storage, y_refine,
@@ -2129,24 +2040,21 @@ namespace cxxgpr::detail
                 return std::unexpected(std::move(live_base).error());
             }
 
-            // Assembly / jitter-retry scratch in f32: exp_buf + apply_scratch/nested_f32.
-            const std::size_t extra_rfp_f32 =
-                (1U + nested_depth);
+            // Assembly scratch in f32: exp_buf + apply_scratch/nested_f32 + rhs.
+            const std::size_t extra_rfp_f32 = 1U + nested_depth;
             auto asm_rfp_bytes = mul_checked(extra_rfp_f32, rfp_len, f32_bytes);
-            auto asm_dense_bytes = mul_checked(has_custom ? 2U : 0U, nn, f32_bytes);
-            auto asm_extra_bytes =
-                mul_checked(std::same_as<typename P::Residual, ReevaluateKernel> ? 1U : 0U, n_samples, f32_bytes);
-            if (!asm_rfp_bytes.has_value() || !asm_dense_bytes.has_value() || !asm_extra_bytes.has_value())
+            auto asm_extra_bytes = mul_checked(n_samples, f32_bytes);
+            if (!asm_rfp_bytes.has_value() || !asm_extra_bytes.has_value())
             {
                 return std::unexpected(GprError::size_overflow());
             }
-            auto asm_scratch = add_checked(*asm_rfp_bytes, *asm_dense_bytes, *asm_extra_bytes);
+            auto asm_scratch = add_checked(*asm_rfp_bytes, *asm_extra_bytes);
             if (!asm_scratch.has_value())
             {
                 return std::unexpected(std::move(asm_scratch).error());
             }
 
-            // Refinement solve scratch: blocked f64 panels + n-length vectors (+ exp_buf for PromoteStorage).
+            // Refinement solve scratch: blocked f64 panels + n-length vectors.
             auto panel_bytes = mul_checked(2U + nested_depth64, n_samples, block_cols, f64_bytes);
             if (!panel_bytes.has_value())
             {
@@ -2174,8 +2082,7 @@ namespace cxxgpr::detail
 
             // Fallback phase: k_matrix and IR scratch are freed; allocates a_f64, scratch_f64, nested_f64.
             auto fb_rfp_bytes = mul_checked(2U + nested_depth64, rfp_len, f64_bytes);
-            auto fb_dense_bytes = mul_checked(has_custom64 ? 2U : 0U, nn, f64_bytes);
-            if (!fb_rfp_bytes.has_value() || !fb_dense_bytes.has_value())
+            if (!fb_rfp_bytes.has_value())
             {
                 return std::unexpected(GprError::size_overflow());
             }
@@ -2184,7 +2091,7 @@ namespace cxxgpr::detail
             {
                 return std::unexpected(std::move(fallback_live_base).error());
             }
-            auto fallback_phase_bytes = add_checked(*fallback_live_base, *fb_rfp_bytes, *fb_dense_bytes);
+            auto fallback_phase_bytes = add_checked(*fallback_live_base, *fb_rfp_bytes);
             if (!fallback_phase_bytes.has_value())
             {
                 return std::unexpected(std::move(fallback_phase_bytes).error());
@@ -2192,8 +2099,8 @@ namespace cxxgpr::detail
             fallback_peak_bytes = std::max(peak_bytes, *fallback_phase_bytes);
         }
 
-        // Fitted payload: x_raw, y_raw, x_train, y_transformed, l_factor, alpha (+ x_train_f64 for ReevaluateKernel).
-        constexpr std::size_t reeval_x64 = std::same_as<P, MixedPrecision<ReevaluateKernel>> ? 1U : 0U;
+        // Fitted payload: x_raw, y_raw, x_train, y_transformed, l_factor, alpha, and x_train_f64.
+        constexpr std::size_t reeval_x64 = 1U;
         auto fitted_x = mul_checked(nd, ((1U + reeval_x64) * f64_bytes) + s_bytes);
         auto fitted_y = mul_checked(n_samples, f64_bytes + (2U * rf_bytes));
         auto fitted_l = mul_checked(rfp_len, s_bytes);
@@ -2221,8 +2128,5 @@ namespace cxxgpr::detail
         };
     }
 
-    template std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory<MixedPrecision<ReevaluateKernel>>(
-        const EstimateConfig&, std::size_t, std::size_t
-    );
 
 }  // namespace cxxgpr::detail

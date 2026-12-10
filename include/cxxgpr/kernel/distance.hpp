@@ -13,7 +13,6 @@
 #include "cxxgpr/kernel/compiled.hpp"
 #include "cxxgpr/kernel/leaves.hpp"
 #include "cxxgpr/kernel/spec.hpp"
-#include "cxxgpr/precision/policy.hpp"
 
 #include <concepts>
 #include <cstddef>

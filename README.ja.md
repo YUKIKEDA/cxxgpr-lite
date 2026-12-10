@@ -12,7 +12,7 @@ English README: [README.md](README.md)
 | --- | --- | --- |
 | **オプティマイザ** | `Fixed`, `NelderMead`, `FastSimulatedAnnealing`（勾配不要） | `Lbfgs`, `TrustRegion`, `Differentiable`, `TwiceDifferentiable`, `EvalCache`, 解析勾配・ヘシアン |
 | **線形代数基盤** | Intel oneMKL 専用（`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `syrk`, `gemm`） | BuiltIn SIMD マイクロカーネル、OpenBLAS、Eigen Cholesky/BLAS フォールバック |
-| **精度ポリシー** | `MixedPrecision<ReevaluateKernel>` 専用（float RFP Cholesky + double カーネル再評価/反復改良/予測 + float 失敗時 double RFP フォールバック） | `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` |
+| **精度ポリシー** | 固定の混合精度（`float` コレスキー + `double` 反復改良） 専用（float RFP Cholesky + double カーネル再評価/反復改良/予測 + float 失敗時 double RFP フォールバック） | `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` |
 | **行列レイアウト** | RFP（Rectangular Full Packed）下三角専用 | Dense 正方 Gram/Cholesky（`dense.*`, `cholesky.*`） |
 | **指数関数** | `FastApprox` 専用（高速近似 exp） | `KernelExp::Accurate`, `KernelExp` 切替 |
 | **距離行列ストア** | 所有パック下三角ストア（`CheckedDistanceStore`）専用 | ゼロコピー借用（`borrowed`）経路 |

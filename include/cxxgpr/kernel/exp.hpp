@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include "cxxgpr/precision/policy.hpp"
+#include "cxxgpr/core/views.hpp"
 
 #include <array>
 #include <bit>

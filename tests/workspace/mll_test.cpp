@@ -25,14 +25,12 @@
 namespace
 {
 
-    using RkPolicy = cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>;
-
     TEST(WorkspaceMllTest, BufferSizingAndQueryWorkspaceReuse)
     {
-        EXPECT_EQ(cxxgpr::WorkspaceCore<RkPolicy>::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
-        EXPECT_EQ(cxxgpr::FitBuffers<RkPolicy>::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
+        EXPECT_EQ(cxxgpr::WorkspaceCore::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
+        EXPECT_EQ(cxxgpr::FitBuffers::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
 
-        auto retain = cxxgpr::FitBuffers<RkPolicy>::create(
+        auto retain = cxxgpr::FitBuffers::create(
             4U, cxxgpr::DistanceCachePolicy::Cached, cxxgpr::CholeskyBuffer::Retain
         );
         ASSERT_TRUE(retain.has_value());
@@ -40,7 +38,7 @@ namespace
         EXPECT_TRUE(retain->dist.has_value());
         EXPECT_EQ(retain->w_matrix.size(), 10U);
 
-        auto reuse = cxxgpr::FitBuffers<RkPolicy>::create(
+        auto reuse = cxxgpr::FitBuffers::create(
             4U, cxxgpr::DistanceCachePolicy::Uncached, cxxgpr::CholeskyBuffer::Reuse
         );
         ASSERT_TRUE(reuse.has_value());
@@ -48,7 +46,7 @@ namespace
         EXPECT_FALSE(reuse->dist.has_value());
         EXPECT_TRUE(reuse->w_matrix.empty());
 
-        cxxgpr::QueryWorkspace<RkPolicy> qws;
+        cxxgpr::QueryWorkspace qws;
         ASSERT_TRUE(qws.ensure(4U, 3U, 2U, 1U).has_value());
         EXPECT_EQ(qws.query_k_star.size(), 12U);
         {
@@ -81,8 +79,8 @@ namespace
         const auto compiled = spec.compile<float>();
         const auto lik = cxxgpr::GaussianLikelihood::create(0.1).value();
 
-        auto bufs_cached = cxxgpr::FitBuffers<RkPolicy>::create(n, cxxgpr::FitPolicy::prefer_speed());
-        auto bufs_uncached = cxxgpr::FitBuffers<RkPolicy>::create(n, cxxgpr::FitPolicy::prefer_memory());
+        auto bufs_cached = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed());
+        auto bufs_uncached = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_memory());
         ASSERT_TRUE(bufs_cached.has_value());
         ASSERT_TRUE(bufs_uncached.has_value());
 
@@ -142,7 +140,7 @@ namespace
 #else
             (void)threads;
 #endif
-            auto bufs = cxxgpr::FitBuffers<RkPolicy>::create(n, cxxgpr::FitPolicy::prefer_speed());
+            auto bufs = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed());
             EXPECT_TRUE(bufs.has_value());
             const auto res = cxxgpr::factor_and_mll(compiled, lik, x, y, *bufs);
             EXPECT_TRUE(res.has_value());
@@ -162,7 +160,7 @@ namespace
         EXPECT_NEAR(m1, m4, 1e-4 * std::max(1.0, std::abs(m1)));
 
         // Negative controls.
-        auto bufs = cxxgpr::FitBuffers<RkPolicy>::create(n, cxxgpr::FitPolicy::prefer_speed()).value();
+        auto bufs = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed()).value();
         std::vector<float> bad_y(n - 1U, 0.0F);
         EXPECT_EQ(cxxgpr::factor_and_mll(compiled, lik, x, bad_y, bufs).error().code(), cxxgpr::GprErrorCode::LengthMismatch);
 

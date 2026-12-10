@@ -3,6 +3,7 @@
 /// @brief Unit and property tests for FastApprox exponential evaluation, Matern overflow, and SIMD finiteness.
 
 #include "cxxgpr/kernel/exp.hpp"
+#include "cxxgpr/core/checked.hpp"
 
 #include <gtest/gtest.h>
 

@@ -2808,7 +2808,6 @@ namespace cxxgpr
         impl->root = Impl::compile_node(spec, impl->leaves, impl->bindings, next_param_idx);
         // Infer tree-wide coordinate mode and cache compatibility flags across all compiled leaves.
         CoordMode mode = CoordMode::Either;
-        bool has_custom_leaf = false;
         bool reads_dist = false;
         bool needs_ard = false;
         for (const auto& leaf : impl->leaves)
@@ -2826,8 +2825,7 @@ namespace cxxgpr
         impl->coord_mode = mode;
         impl->reads_dist = reads_dist;
         impl->needs_ard = needs_ard;
-        // Reserve one extra nested buffer level when any leaf is CustomKernel so point paths can materialize dist.
-        impl->nested_depth = Impl::compute_nested_depth(impl->root) + (has_custom_leaf ? 1U : 0U);
+        impl->nested_depth = Impl::compute_nested_depth(impl->root);
         impl->refresh_cached_ls();
         impl->leaf_dims.assign(impl->leaves.size(), 0U);
         impl->leaf_ard_slots.assign(impl->leaves.size(), Impl::k_no_ard_slot);

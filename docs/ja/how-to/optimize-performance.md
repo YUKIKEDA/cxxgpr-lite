@@ -64,7 +64,7 @@ larger batch (256 points): first call 8 allocations, second call 0
 
 ### 低レベルでの同等の呼び出し
 
-因子と重みを自分で管理するなら、自由関数 `predict_into<P>` が、自分で作った `QueryWorkspace<P>` を受け取る。`predict_covariance_into<P>` と `loo_predict_into<P>`（こちらは `QueryWorkspace` ではなく 2 つのスクラッチを取る）も同様である。{doc}`use-low-level-building-blocks` にすべての例がある。
+因子と重みを自分で管理するなら、自由関数 `predict_into<P>` が、自分で作った `QueryWorkspace` を受け取る。`predict_covariance_into<P>` と `loo_predict_into<P>`（こちらは `QueryWorkspace` ではなく 2 つのスクラッチを取る）も同様である。{doc}`use-low-level-building-blocks` にすべての例がある。
 
 ## どのバッファがあるかを知る
 
@@ -72,12 +72,12 @@ cxxgpr は一時領域を、名前のついた少数のワークスペース型�
 
 | 型 | 持ち主 | 確保 | 解放 |
 |---|---|---|---|
-| `FitBuffers<P>` | `Gpr::fit` / `Gpr::factor` の中の学習処理 | 学習の開始時に、`n` 点分を 1 回で確保する | `fit` または `factor` の復帰時。`FittedGpr` は保持しない |
-| `WorkspaceCore<P>` | `FitBuffers<P>::core` | `FitBuffers` と同時。`kernel_scratch` は遅延確保 | `FitBuffers` と同時 |
+| `FitBuffers` | `Gpr::fit` / `Gpr::factor` の中の学習処理 | 学習の開始時に、`n` 点分を 1 回で確保する | `fit` または `factor` の復帰時。`FittedGpr` は保持しない |
+| `WorkspaceCore` | `FitBuffers::core` | `FitBuffers` と同時。`kernel_scratch` は遅延確保 | `FitBuffers` と同時 |
 | `HessianScratch<S>` | `WorkspaceCore::hessian` | 最初のヘッセ行列計算（`ensure`）で確保し、以後は再利用する | `FitBuffers` と同時 |
 | `NestedBuffers<S>` | `WorkspaceCore::nested` と `weighted`、`QueryWorkspace::query_nested` | カーネル木の深さから大きさを決める | 持ち主と同時 |
 | `LeafCache<S>` | 変更座標を報告する最適化器の学習目的関数 | 学習の開始時に、カーネル葉ごとに 1 つのグラム行列 | `fit` の復帰時 |
-| `QueryWorkspace<P>` | `FittedGpr` | 最初の予測で確保し、必要に応じて拡張する | `FittedGpr` の破棄時 |
+| `QueryWorkspace` | `FittedGpr` | 最初の予測で確保し、必要に応じて拡張する | `FittedGpr` の破棄時 |
 
 この表から 3 つの規則が導かれる。
 
@@ -156,7 +156,7 @@ cxxgpr-lite は `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`�
 
 時間がかかる原因は `Reuse` である（勾配計算のたびに最後に $L$ を再分解する）。距離キャッシュの影響はここでは小さかった。メモリを節約する必要があるなら、まず `Uncached` と `Retain` の組み合わせを選び、測定する。
 
-低レベルのバッファにも同じ切り替えがある。`FitBuffers<P>::create(n, cache, buffer)` または `FitBuffers<P>::create(n, policy)` を使う。`overwrites_cholesky()` は、勾配計算が $L$ を壊して再分解するかどうかを返す。{doc}`use-low-level-building-blocks` を参照。
+低レベルのバッファにも同じ切り替えがある。`FitBuffers::create(n, cache, buffer)` または `FitBuffers::create(n, policy)` を使う。`overwrites_cholesky()` は、勾配計算が $L$ を壊して再分解するかどうかを返す。{doc}`use-low-level-building-blocks` を参照。
 
 ## 高速な指数関数評価
 
@@ -194,8 +194,8 @@ if (est)
 |---|---|
 | `FittedGpr::predict_into`、`FittedGpr::predict_with_into` | 利用者が持つ `Prediction` に予測を書く。ウォームアップ後は確保なし |
 | `Prediction`、`PredictOptions`、`VarianceKind` | 結果の入れ物と、分散の選択（`Latent`、`Observation`） |
-| `QueryWorkspace<P>` | 予測時のバッファ。`ensure` で大きさを決める |
-| `FitBuffers<P>`、`WorkspaceCore<P>`、`HessianScratch<S>` | 学習用バッファと、遅延確保されるヘッセ行列用の部分 |
+| `QueryWorkspace` | 予測時のバッファ。`ensure` で大きさを決める |
+| `FitBuffers`、`WorkspaceCore`、`HessianScratch<S>` | 学習用バッファと、遅延確保されるヘッセ行列用の部分 |
 | `FitPolicy`、`CholeskyBuffer`、`DistanceCachePolicy` | メモリと速度のポリシー。プリセットは `prefer_speed` と `prefer_memory` |
 | `Retain`、`Reuse` | `CholeskyBuffer` の列挙子 |
 | `Cached`、`Uncached` | `DistanceCachePolicy` の列挙子 |

@@ -10,7 +10,6 @@
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/kernel/compiled.hpp"
 #include "cxxgpr/kernel/distance_cache.hpp"
-#include "cxxgpr/precision/policy.hpp"
 
 #include <concepts>
 #include <cstddef>
@@ -77,21 +76,6 @@ namespace cxxgpr
         /// @details Allocates no heap memory until resize() or evaluate_incremental() is called.
         LeafCache() noexcept = default;
 
-        /// @brief Sizes internal storage for n_leaves square matrices of order n; preserves capacity if unchanged.
-        /// @details Checks n * n and n_leaves * n * n against std::size_t overflow, builds MatrixRef<T>
-        /// views into contiguous storage, sizes ARD $s^2$ and lengthscale snapshot buffers dynamically (using exact
-        /// per-leaf counts when ard_dims_per_leaf is provided), and marks all leaves dirty while resetting primed
-        /// state.
-        /// @param[in] n_leaves Number of kernel leaves in the flattened CompiledKernel tree.
-        /// @param[in] n Training sample count (matrix order).
-        /// @param[in] ard_dims_per_leaf Optional span of length n_leaves giving ARD dim counts (0 for non-ARD leaves).
-        /// @return Empty expected on success, or GprError if total element count overflows or dims count mismatches.
-        /// @retval GprErrorCode::SizeOverflow When buffer element counts overflow std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When ard_dims_per_leaf is non-empty and its size != n_leaves.
-        [[nodiscard]] std::expected<void, GprError> resize(
-            std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf = {}
-        );
-
         /// @brief Sizes internal storage for `n_leaves` normal lower RFP leaf matrices of order `n`.
         /// @details Preserves capacity and primed state whenever layout, shape, and ARD capacities already suffice.
         /// @param[in] n_leaves Number of compiled kernel leaves.
@@ -133,68 +117,6 @@ namespace cxxgpr
         /// @param[in] params Full log-space parameter vector matching the current cached leaf Grams.
         /// @return Empty expected on completion.
         [[nodiscard]] std::expected<void, GprError> record(std::span<const double> params);
-
-        /// @brief Recomputes only dirty leaves and combines all leaf Grams into out without heap allocation.
-        /// @details Sizes storage if needed, runs bit-exact prepare_step(), evaluates dirty leaves incrementally across
-        /// both cached DistanceCache and uncached coordinate paths, combines leaf Grams with combine_from_leaf_grams(),
-        /// and either commits params immediately (`commit_immediately == true`) or stages them as a non-destructive
-        /// trial until commit_candidate() is invoked (`commit_immediately == false`).
-        /// @param[in] kernel Compiled execution-layer kernel tree.
-        /// @param[in] x Column-major n x d training coordinate matrix.
-        /// @param[in] dist_cache Optional precomputed DistanceCache pointer, or nullptr for uncached evaluation.
-        /// @param[in] params Candidate full log-space parameter vector of length total_params.
-        /// @param[in] change_indices Non-empty duplicate-free span of changed parameter indices.
-        /// @param[in] total_params Expected length of params (kernel parameters plus noise parameter).
-        /// @param[out] out Column-major n x n destination composite Gram matrix.
-        /// @param[in] uplo Triangular or full matrix region to populate.
-        /// @param[in,out] scratch Non-aliasing n x n scratch matrix view for tree combination.
-        /// @param[in,out] nested Pre-allocated NestedBuffers with depth >= kernel.nested_depth() and shape >= n x n.
-        /// @param[in] commit_immediately True to commit ARD $s^2$ and baseline immediately; false for trial mode.
-        /// @return Empty expected on success, or GprError if validation, leaf evaluation, or combination fails.
-        /// @retval GprErrorCode::EmptyInput When x is empty or null.
-        /// @retval GprErrorCode::SizeOverflow When leaf cache sizing overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When params or output/cache dimensions mismatch.
-        /// @retval GprErrorCode::IndexOutOfRange When change_indices is invalid or an unlisted parameter changed.
-        /// @retval GprErrorCode::DimensionMismatch When x.cols() disagrees with ARD or cache dimensions.
-        /// @retval GprErrorCode::NonFiniteInput When x contains non-finite values.
-        /// @retval GprErrorCode::WorkspaceTooSmall When scratch or nested buffers are undersized.
-        /// @retval GprErrorCode::InvalidConfig When scratch aliases out.
-        [[nodiscard]] std::expected<void, GprError> evaluate_incremental(
-            const CompiledKernel<T>& kernel,
-            MatrixRef<T> x,
-            const DistanceCache<T>* dist_cache,
-            std::span<const double> params,
-            std::span<const std::size_t> change_indices,
-            std::size_t total_params,
-            MatrixMut<T> out,
-            Triangle uplo,
-            MatrixMut<T> scratch,
-            NestedBuffers<T>& nested,
-            bool commit_immediately = true
-        );
-
-        /// @brief Primes all leaf Grams and ARD $s^2$ baselines from a full baseline evaluation at params.
-        /// @details Evaluates every leaf, combines them into out, and records params as the accepted baseline so the
-        /// very first incremental proposal starts with warm per-leaf Grams and ARD $s^2$ caches.
-        /// @param[in] kernel Compiled execution-layer kernel tree.
-        /// @param[in] x Column-major n x d training coordinate matrix.
-        /// @param[in] dist_cache Optional precomputed DistanceCache pointer, or nullptr for uncached evaluation.
-        /// @param[in] params Baseline full log-space parameter vector matching kernel.
-        /// @param[out] out Column-major n x n destination composite Gram matrix.
-        /// @param[in] uplo Triangular or full matrix region to populate.
-        /// @param[in,out] scratch Non-aliasing n x n scratch matrix view for tree combination.
-        /// @param[in,out] nested Pre-allocated NestedBuffers with depth >= kernel.nested_depth() and shape >= n x n.
-        /// @return Empty expected on success or GprError if validation, leaf evaluation, or combination fails.
-        [[nodiscard]] std::expected<void, GprError> prime(
-            const CompiledKernel<T>& kernel,
-            MatrixRef<T> x,
-            const DistanceCache<T>* dist_cache,
-            std::span<const double> params,
-            MatrixMut<T> out,
-            Triangle uplo,
-            MatrixMut<T> scratch,
-            NestedBuffers<T>& nested
-        );
 
         /// @brief Recomputes only dirty leaves and combines all leaf RFP Grams into `out` without heap allocation.
         /// @details Sizes internal RFP storage if needed, validates parameters against `change_indices`, updates
@@ -277,12 +199,6 @@ namespace cxxgpr
         [[nodiscard]] std::size_t order() const noexcept { return order_; }
 
 
-        /// @brief Returns an immutable n x n column-major view of the cached Gram matrix for leaf_idx.
-        /// @details Returns an empty view when leaf_idx >= num_leaves().
-        /// @param[in] leaf_idx Zero-based leaf index in [0, num_leaves()).
-        /// @return Immutable n x n column-major view of leaf_idx storage.
-        [[nodiscard]] MatrixRef<T> leaf_gram(std::size_t leaf_idx) const noexcept;
-
         /// @brief Returns a mutable normal lower RFP view of the cached Gram matrix for `leaf_idx`.
         /// @details Returns an empty `RfpMut<T>` when `leaf_idx >= num_leaves()` or the cache is not in RFP mode.
         /// @param[in] leaf_idx Zero-based leaf index in `[0, num_leaves())`.
@@ -311,21 +227,9 @@ namespace cxxgpr
         std::size_t order_ = 0;
         /// @brief Number of packed lower-triangular entries per ARD leaf (`order_ * (order_ + 1) / 2`).
         std::size_t ard_per_dim_ = 0;
-        /// @brief Contiguous column-major storage for all n_leaves_ n x n leaf Gram matrices.
+        /// @brief Contiguous normal lower RFP storage for all n_leaves_ leaf Gram matrices.
         std::vector<T> storage_;
-        /// @brief Resizes leaf storage in dense or RFP mode, preserving existing allocations when compatible.
-        /// @param[in] n_leaves Number of leaf Gram slots.
-        /// @param[in] n Matrix order.
-        /// @param[in] ard_dims_per_leaf Per-leaf ARD dimension counts.
-        /// @param[in] rfp_mode True to store normal lower RFP views, false for dense column-major views.
-        /// @return Empty expected on success, or GprError on overflow or dimension mismatch.
-        [[nodiscard]] std::expected<void, GprError> resize_impl(
-            std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf, bool rfp_mode
-        );
-
-        /// @brief Pre-built immutable MatrixRef views into each leaf slice of storage_.
-        std::vector<MatrixRef<T>> gram_views_;
-        /// @brief Pre-built immutable RfpRef views into each leaf slice of storage_ when in RFP mode.
+        /// @brief Pre-built immutable RfpRef views into each leaf slice of storage_.
         std::vector<RfpRef<T>> rfp_views_;
         /// @brief Per-leaf dirty flags (1 = needs recomputation, 0 = clean).
         std::vector<std::uint8_t> dirty_;
@@ -355,8 +259,6 @@ namespace cxxgpr
         std::vector<std::size_t> ard_inc_steps_;
         /// @brief True once at least one accepted baseline has been recorded.
         bool primed_ = false;
-        /// @brief True when storage_ and ARD s^2 buffers use normal lower RFP layout instead of dense (n, n).
-        bool rfp_mode_ = false;
         /// @brief True when a non-destructive trial evaluation is awaiting commit_candidate().
         bool has_pending_ = false;
     };

@@ -48,21 +48,20 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Sizes internal storage for n_leaves square matrices of order n; preserves capacity if sufficient.
+    /// @brief Allocates or resizes leaf Gram slots for normal lower RFP storage; preserves capacity if sufficient.
     /// @details Short-circuits when n_leaves, order_, metadata vectors, and per-leaf ARD capacities already suffice;
-    /// otherwise checks overflow, allocates O(n^2) Gram + ARD s^2 slots and O(d) lengthscale snapshots dynamically,
+    /// otherwise checks overflow, allocates O(n^2) RFP Gram + ARD s^2 slots and O(d) lengthscale snapshots dynamically,
     /// and resets primed state.
     /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
     /// @param[in] n_leaves Number of kernel leaves in the flattened CompiledKernel tree.
     /// @param[in] n Training sample count (matrix order).
     /// @param[in] ard_dims_per_leaf Optional per-leaf ARD dimension counts (`0` for non-ARD leaves).
-    /// @param[in] rfp_mode True to lay out cached leaf slots in normal lower RFP storage.
     /// @return Empty expected on success, or GprError on overflow or dimension metadata mismatch.
     /// @retval GprErrorCode::SizeOverflow When buffer element counts overflow std::size_t.
     /// @retval GprErrorCode::LengthMismatch When ard_dims_per_leaf is non-empty and its size != n_leaves.
     template <KernelScalarConcept T>
-    std::expected<void, GprError> LeafCache<T>::resize_impl(
-        std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf, bool rfp_mode
+    std::expected<void, GprError> LeafCache<T>::resize_rfp(
+        std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf
     )
     {
         if (!ard_dims_per_leaf.empty() && ard_dims_per_leaf.size() != n_leaves)
@@ -70,10 +69,10 @@ namespace cxxgpr
             return std::unexpected(GprError::length_mismatch("ARD dimension metadata count mismatch"));
         }
 
-        // Preserve primed state and existing capacity whenever shape, layout, and ARD capacities already suffice.
+        // Preserve primed state and existing capacity whenever shape and ARD capacities already suffice.
         bool can_reuse =
-            (rfp_mode_ == rfp_mode && n_leaves_ == n_leaves && order_ == n && dirty_.size() == n_leaves
-                && (rfp_mode ? (rfp_views_.size() == n_leaves) : (gram_views_.size() == n_leaves))
+            (n_leaves_ == n_leaves && order_ == n && dirty_.size() == n_leaves
+                && rfp_views_.size() == n_leaves
                 && ard_s2_offsets_.size() == n_leaves && ard_ls_offsets_.size() == n_leaves
                 && ard_ls_capacities_.size() == n_leaves && ard_s2_valid_.size() == n_leaves
                 && ard_inc_steps_.size() == n_leaves && trial_modified_.size() == n_leaves
@@ -96,22 +95,17 @@ namespace cxxgpr
             }
         }
 
-        auto mat_len = rfp_mode ? checked_rfp_size(n) : checked_mul(n, n);
-        if (!mat_len.has_value())
-        {
-            return std::unexpected(std::move(mat_len).error());
-        }
-        auto total_len = checked_mul(n_leaves, *mat_len);
-        if (!total_len.has_value())
-        {
-            return std::unexpected(std::move(total_len).error());
-        }
         auto rfp_n = checked_rfp_size(n);
         if (!rfp_n.has_value())
         {
             return std::unexpected(std::move(rfp_n).error());
         }
         const std::size_t per_dim = *rfp_n;
+        auto total_len = checked_mul(n_leaves, per_dim);
+        if (!total_len.has_value())
+        {
+            return std::unexpected(std::move(total_len).error());
+        }
 
         std::vector<std::size_t> next_ls_caps(n_leaves, 0U);
         std::vector<std::size_t> next_ls_offsets(n_leaves, 0U);
@@ -146,29 +140,15 @@ namespace cxxgpr
             }
         }
 
-        // Partition contiguous storage into per-leaf views and O(n^2) ARD s^2 slots.
+        // Partition contiguous storage into per-leaf RFP views and O(n^2) ARD s^2 slots.
         n_leaves_ = n_leaves;
         order_ = n;
         ard_per_dim_ = per_dim;
-        rfp_mode_ = rfp_mode;
         storage_.assign(*total_len, T{0});
-        if (rfp_mode_)
+        rfp_views_.resize(n_leaves_);
+        for (std::size_t idx = 0; idx < n_leaves_; ++idx)
         {
-            gram_views_.clear();
-            rfp_views_.resize(n_leaves_);
-            for (std::size_t idx = 0; idx < n_leaves_; ++idx)
-            {
-                rfp_views_[idx] = RfpRef<T>(storage_.data() + (idx * *mat_len), order_);
-            }
-        }
-        else
-        {
-            rfp_views_.clear();
-            gram_views_.resize(n_leaves_);
-            for (std::size_t idx = 0; idx < n_leaves_; ++idx)
-            {
-                gram_views_[idx] = MatrixRef<T>(storage_.data() + (idx * *mat_len), order_, order_, order_);
-            }
+            rfp_views_[idx] = RfpRef<T>(storage_.data() + (idx * per_dim), order_);
         }
         dirty_.assign(n_leaves_, 1U);
         trial_modified_.assign(n_leaves_, 0U);
@@ -183,20 +163,6 @@ namespace cxxgpr
         primed_ = false;
         has_pending_ = false;
         return {};
-    }
-
-    /// @brief Allocates or resizes leaf Gram slots for normal lower RFP storage.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] n_leaves Number of kernel leaves.
-    /// @param[in] n Matrix order.
-    /// @param[in] ard_dims_per_leaf Optional per-leaf ARD dimension counts.
-    /// @return Empty expected on success or GprError on size overflow / metadata mismatch.
-    template <KernelScalarConcept T>
-    std::expected<void, GprError> LeafCache<T>::resize_rfp(
-        std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf
-    )
-    {
-        return resize_impl(n_leaves, n, ard_dims_per_leaf, true);
     }
 
     /// @brief Validates params against change_indices using bit-exact comparison and marks dirty leaves.
@@ -565,27 +531,13 @@ namespace cxxgpr
     }
 
 
-    /// @brief Returns an immutable n x n column-major view of the cached Gram matrix for leaf_idx.
-    /// @details Returns an empty MatrixRef<T> when leaf_idx >= n_leaves_.
+    /// @brief Returns a mutable normal lower RFP view of the cached Gram matrix for leaf_idx.
     /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
     /// @param[in] leaf_idx Zero-based leaf index in [0, num_leaves()).
-    /// @return Immutable n x n column-major view of leaf_idx storage.
-    template <KernelScalarConcept T> MatrixRef<T> LeafCache<T>::leaf_gram(std::size_t leaf_idx) const noexcept
-    {
-        if (rfp_mode_ || leaf_idx >= n_leaves_)
-        {
-            return {};
-        }
-        return gram_views_[leaf_idx];
-    }
-
-    /// @brief Returns a mutable normal lower RFP view of the cached Gram matrix for leaf_idx in RFP mode.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] leaf_idx Zero-based leaf index in [0, num_leaves()).
-    /// @return Mutable RfpMut<T> view, or empty view in dense mode / out-of-range index.
+    /// @return Mutable RfpMut<T> view, or empty view for an out-of-range index.
     template <KernelScalarConcept T> RfpMut<T> LeafCache<T>::leaf_gram_rfp_mut(std::size_t leaf_idx) noexcept
     {
-        if (!rfp_mode_ || leaf_idx >= n_leaves_)
+        if (leaf_idx >= n_leaves_)
         {
             return {};
         }
@@ -593,13 +545,13 @@ namespace cxxgpr
         return {storage_.data() + (leaf_idx * mat_len), order_};
     }
 
-    /// @brief Returns an immutable normal lower RFP view of the cached Gram matrix for leaf_idx in RFP mode.
+    /// @brief Returns an immutable normal lower RFP view of the cached Gram matrix for leaf_idx.
     /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
     /// @param[in] leaf_idx Zero-based leaf index in [0, num_leaves()).
-    /// @return Immutable RfpRef<T> view, or empty view in dense mode / out-of-range index.
+    /// @return Immutable RfpRef<T> view, or empty view for an out-of-range index.
     template <KernelScalarConcept T> RfpRef<T> LeafCache<T>::leaf_gram_rfp(std::size_t leaf_idx) const noexcept
     {
-        if (!rfp_mode_ || leaf_idx >= n_leaves_)
+        if (leaf_idx >= n_leaves_)
         {
             return {};
         }

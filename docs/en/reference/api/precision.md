@@ -1,12 +1,6 @@
 # `cxxgpr/precision`
 
-Mixed precision policy (`MixedPrecision<ReevaluateKernel>`) and iterative refinement.
-
-## `cxxgpr/precision/policy.hpp`
-
-```{doxygenfile} policy.hpp
-:project: cxxgpr
-```
+Fixed mixed-precision (`float` Cholesky factorization with `double` iterative refinement via kernel re-evaluation) refinement engine.
 
 ## `cxxgpr/precision/refine.hpp`
 

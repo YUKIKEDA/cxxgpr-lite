@@ -58,7 +58,7 @@ $$
 \qquad A = K + \sigma_n^2 I
 $$
 
-with respect to the log-space parameters $\theta$ (all kernel parameters, then $\log\sigma_n^2$). You provide a `CompiledKernel`, a `GaussianLikelihood`, the training data in storage precision and a `FitBuffers<P>`. The complete source is `workspaces.cpp`; its data are 30 noisy samples of $\sin 2x$ and its kernel is `ConstantKernel * RbfKernel`.
+with respect to the log-space parameters $\theta$ (all kernel parameters, then $\log\sigma_n^2$). You provide a `CompiledKernel`, a `GaussianLikelihood`, the training data in storage precision and a `FitBuffers`. The complete source is `workspaces.cpp`; its data are 30 noisy samples of $\sin 2x$ and its kernel is `ConstantKernel * RbfKernel`.
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -67,7 +67,7 @@ with respect to the log-space parameters $\theta$ (all kernel parameters, then $
 :dedent: 4
 ```
 
-`FitBuffers<P>::create(n, policy)` allocates everything for $n$ training points once (see the tables below). `factor_and_mll` builds $A$, factors it, solves $A\alpha = y$ and returns $\mathcal{L}$. It leaves $L$ in `buffers.core.k_matrix` (packed RFP view: `core.k_ref()`, which unpacks to dense via `unpack_lower`), $\alpha$ in `buffers.core.rhs` and the adopted jitter in `core.factor_jitter`. The example recomputes $\mathcal{L}$ from those pieces with `linalg::dot` and `linalg::half_log_det_from_l`.
+`FitBuffers::create(n, policy)` allocates everything for $n$ training points once (see the tables below). `factor_and_mll` builds $A$, factors it, solves $A\alpha = y$ and returns $\mathcal{L}$. It leaves $L$ in `buffers.core.k_matrix` (packed RFP view: `core.k_ref()`, which unpacks to dense via `unpack_lower`), $\alpha$ in `buffers.core.rhs` and the adopted jitter in `core.factor_jitter`. The example recomputes $\mathcal{L}$ from those pieces with `linalg::dot` and `linalg::half_log_det_from_l`.
 
 
 
@@ -105,19 +105,19 @@ same value and gradient under both policies: 1
 
 `FitPolicy` bundles the two memory decisions: its members `distance_cache` (a `DistanceCachePolicy`) and `cholesky_buffer` (a `CholeskyBuffer`). `FitPolicy::prefer_speed()` selects `Cached` and `Retain`, `FitPolicy::prefer_memory()` selects `Uncached` and `Reuse`, and `operator==` compares both fields.
 
-`FitBuffers<P>` has these members and functions:
+`FitBuffers` has these members and functions:
 
 | Member | Meaning |
 |---|---|
 | `create(n, cache = Cached, buffer = Retain)` and `create(n, policy)` | Allocate for $n$ points; `EmptyInput` for `n == 0`, `SizeOverflow` if $n^2$ overflows |
-| `core` | The `WorkspaceCore<P>` described below |
+| `core` | The `WorkspaceCore` described below |
 | `dist` | `std::optional<DistanceCache<Storage>>`, present when `cache_policy == Cached`, filled on first use |
 | `w_matrix` | The packed $n(n+1)/2$ RFP buffer for $W = \alpha\alpha^\top - A^{-1}$ under `Retain`, empty under `Reuse` |
 | `cache_policy`, `buffer_policy` | The two policies that were requested |
 | `overwrites_cholesky()` | `true` under `Reuse`: gradient and Hessian calls clobber $L$ and refactor it |
 | `w_mut()`, `w_ref()` | `RfpMut<Storage>` / `RfpRef<Storage>` views of $W$: `w_matrix` under `Retain`, `k_matrix` under `Reuse` |
 
-`WorkspaceCore<P>` holds the shared training scratch:
+`WorkspaceCore` holds the shared training scratch:
 
 | Member | Meaning |
 |---|---|
@@ -184,7 +184,7 @@ Related free symbols: `require_change_indices(indices, n_params)` rejects empty,
 
 ## Posterior inference on your own factor
 
-Given $L$, $\alpha$ and the training inputs, `cxxgpr/workspace/inference.hpp` computes the posterior without a `FittedGpr`. A `QueryWorkspace<P>` provides the temporaries and grows as needed.
+Given $L$, $\alpha$ and the training inputs, `cxxgpr/workspace/inference.hpp` computes the posterior without a `FittedGpr`. A `QueryWorkspace` provides the temporaries and grows as needed.
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -214,9 +214,9 @@ The standard deviation includes the observation noise (`VarianceKind::Observatio
 | `loo_predict_into<P>(likelihood, l_factor, alpha, y_train, options, scratch_rfp, scratch_diag, out)` | fills `Prediction<P::Refine>` | Closed-form leave-one-out; needs an order-$n$ `RfpMut<P::Storage>` scratch and a length-$n$ `std::span<double>` scratch |
 | `loo_predict<P>(likelihood, l_factor, alpha, y_train, options)` | returns `Prediction<P::Refine>` | Allocates the scratch buffers and result |
 
-`P` is deduced from the `QueryWorkspace<P>` argument, while `loo_predict`, `loo_predict_into`, and `loo_predict_f64` (for a retained `double` RFP fallback factor) take the RFP factor and weights directly.
+`P` is deduced from the `QueryWorkspace` argument, while `loo_predict`, `loo_predict_into`, and `loo_predict_f64` (for a retained `double` RFP fallback factor) take the RFP factor and weights directly.
 
-`QueryWorkspace<P>` has these members:
+`QueryWorkspace` has these members:
 
 | Member | Meaning |
 |---|---|

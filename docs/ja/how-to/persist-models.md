@@ -82,7 +82,7 @@ save() (refactorized on load): has_factor = false, max |mean difference| = 0
 | `distance_cache_policy` | `DistanceCachePolicy` |
 | `has_optimizer`、`optimizer_kind`、`optimizer_config_json` | 保存された最適化器の有無、種類、ログ・監査用の JSON 表現 |
 | `custom_optimizer_persist_id`、`custom_optimizer_state_json` | 自作最適化器の識別子と状態文字列 |
-| `restore_optimizer<O>`、`into_fitted_saved<O, P>` | 保存された組込み最適化器の復元、およびその最適化器での型付き復元 |
+| `restore_optimizer<O>`、`into_fitted_saved<O>` | 保存された組込み最適化器の復元、およびその最適化器での型付き復元 |
 | `refit`、`save` / `save_with_factor(LoadedGpr)` | 保存された精度・最適化器のまま型消去で再学習し、そのまま再保存する |
 
 `optimizer_kind()` は `PersistOptimizerKind`（`NelderMead`、`FastSimulatedAnnealing`、`Fixed`、または `PersistOptimizerKind::Custom`）を返します。自作の最適化器を永続化したい場合は `PersistableOptimizerConcept`（`persist_id()` と `persist_state_json()`）を満たすように実装してください。`PersistableOptimizerConcept` を満たさない自作最適化器で学習したモデルの保存は、ディスクに書き込む前に `PersistErrorKind::NotPersistable` で失敗します。自作最適化器で保存されたチェックポイントを `refit()` で再学習する場合は、`PersistRegistry::register_optimizer` に `CustomOptimizerFactory` を登録します（内部で `PersistRegistry::create_optimizer` が呼ばれ、`optimize`、`uses_change_indices`、`value_only` を持つ `CustomOptimizerHandle` を返します）。
@@ -127,7 +127,7 @@ covariance entries = 16, samples = 12, loo points = 24
 into_fitted prediction is bit-identical: true
 ```
 
-`P` が保存されたポリシーと違うと、`into_fitted<O, P>(optimizer)` は `PersistErrorKind::WrongModel` を返す。倍精度のモデルを単精度として読み替えることはできない。最適化器はファイルに保存されないので、ここで選ぶ。結果に対して `refit` や `into_trainer` を呼ぶときだけ意味を持つ。取り出したモデルはコレスキー因子を保持しているので、学習したばかりのモデルと同じように振る舞う。
+`P` が保存されたポリシーと違うと、`into_fitted<O>(optimizer)` は `PersistErrorKind::WrongModel` を返す。倍精度のモデルを単精度として読み替えることはできない。最適化器はファイルに保存されないので、ここで選ぶ。結果に対して `refit` や `into_trainer` を呼ぶときだけ意味を持つ。取り出したモデルはコレスキー因子を保持しているので、学習したばかりのモデルと同じように振る舞う。
 
 | 保存された `precision_kind()` | 指定するポリシー |
 |---|---|

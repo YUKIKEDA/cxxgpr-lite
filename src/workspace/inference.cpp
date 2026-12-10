@@ -45,7 +45,6 @@ namespace cxxgpr
         /// @brief Validates training features, Cholesky factor, weight vector alpha, and query features.
         /// @details Enforces non-emptiness, n x n factor shape, alpha length n, feature column parity,
         /// and finiteness of alpha before allocating or mutating workspace buffers.
-        /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
         /// @param[in] x_train Column-major n x d training feature matrix view.
         /// @param[in] l_factor Square n x n lower Cholesky factor view.
         /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision.
@@ -55,12 +54,11 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch When l_factor is not n x n or alpha.size() != n.
         /// @retval GprErrorCode::DimensionMismatch When x_query.cols() != x_train.cols().
         /// @retval GprErrorCode::NonFiniteInput When alpha contains NaN or +/-Inf.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<void, GprError> validate_predict_inputs(
-            MatrixRef<typename P::Storage> x_train,
-            RfpRef<typename P::Storage> l_factor,
-            std::span<const typename P::Refine> alpha,
-            MatrixRef<typename P::Storage> x_query
+                [[nodiscard]] std::expected<void, GprError> validate_predict_inputs(
+            MatrixRef<float> x_train,
+            RfpRef<float> l_factor,
+            std::span<const double> alpha,
+            MatrixRef<float> x_query
         )
         {
             // Enforce validation order: non-empty -> factor & alpha dimensions -> feature dim -> finiteness.
@@ -99,7 +97,6 @@ namespace cxxgpr
         /// @details Grows workspace monotonically if needed, computes cross-covariance in Storage precision,
         /// accumulates K_*^T * alpha in Refine precision into out_mean, and overwrites workspace.query_k_star
         /// in place via linalg::solve_lower_in_place().
-        /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
         /// @param[in] kernel Compiled execution-layer kernel tree.
         /// @param[in] x_train Column-major n x d training coordinate matrix.
         /// @param[in] l_factor Square n x n lower Cholesky factor L.
@@ -115,22 +112,21 @@ namespace cxxgpr
         /// @retval GprErrorCode::NonFiniteInput When alpha or coordinates contain NaN or +/-Inf.
         /// @retval GprErrorCode::SizeOverflow When workspace dimensions overflow std::size_t.
         /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<void, GprError> compute_mean_and_v_into(
-            const CompiledKernel<typename P::Storage>& kernel,
-            MatrixRef<typename P::Storage> x_train,
-            RfpRef<typename P::Storage> l_factor,
-            std::span<const typename P::Refine> alpha,
-            MatrixRef<typename P::Storage> x_query,
-            QueryWorkspace<P>& workspace,
-            std::vector<typename P::Refine>& out_mean,
+                [[nodiscard]] std::expected<void, GprError> compute_mean_and_v_into(
+            const CompiledKernel<float>& kernel,
+            MatrixRef<float> x_train,
+            RfpRef<float> l_factor,
+            std::span<const double> alpha,
+            MatrixRef<float> x_query,
+            QueryWorkspace& workspace,
+            std::vector<double>& out_mean,
             linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
         )
         {
-            using Storage = P::Storage;
-            using Refine = P::Refine;
+            using Storage = float;
+            using Refine = double;
 
-            if (auto valid = validate_predict_inputs<P>(x_train, l_factor, alpha, x_query); !valid.has_value())
+            if (auto valid = validate_predict_inputs(x_train, l_factor, alpha, x_query); !valid.has_value())
             {
                 return valid;
             }
@@ -189,7 +185,6 @@ namespace cxxgpr
     /// @brief Computes posterior mean and diagonal predictive variance into out using pre-allocated buffers.
     /// @details Calls compute_mean_and_v_into() to obtain mu_* and V = L^-1 * K_*, evaluates k(x*_j, x*_j)
     /// into workspace.query_kss without heap allocation, and forms max(0, k_** - ||v_j||_2^2) (+ sigma_n^2).
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
     /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
     /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
     /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
@@ -208,25 +203,24 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
     /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
-    template <PrecisionPolicyConcept P>
-    std::expected<void, GprError> detail::predict_diagonal_into(
-        const CompiledKernel<typename P::Storage>& kernel,
+        std::expected<void, GprError> detail::predict_diagonal_into(
+        const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
-        MatrixRef<typename P::Storage> x_train,
-        RfpRef<typename P::Storage> l_factor,
-        std::span<const typename P::Refine> alpha,
-        MatrixRef<typename P::Storage> x_query,
+        MatrixRef<float> x_train,
+        RfpRef<float> l_factor,
+        std::span<const double> alpha,
+        MatrixRef<float> x_query,
         const PredictOptions& options,
-        QueryWorkspace<P>& workspace,
-        Prediction<typename P::Refine>& out,
+        QueryWorkspace& workspace,
+        Prediction<double>& out,
         linalg::detail::FactorValidation validation
     )
     {
-        using Storage = P::Storage;
-        using Refine = P::Refine;
+        using Storage = float;
+        using Refine = double;
 
         if (auto mv =
-                compute_mean_and_v_into<P>(kernel, x_train, l_factor, alpha, x_query, workspace, out.mean, validation);
+                compute_mean_and_v_into(kernel, x_train, l_factor, alpha, x_query, workspace, out.mean, validation);
             !mv.has_value())
         {
             return mv;
@@ -284,7 +278,6 @@ namespace cxxgpr
     /// @brief Computes posterior mean and diagonal predictive variance into out using pre-allocated buffers.
     /// @details Calls compute_mean_and_v_into() to obtain mu_* and V = L^-1 * K_*, evaluates k(x*_j, x*_j)
     /// into workspace.query_kss without heap allocation, and forms max(0, k_** - ||v_j||_2^2) (+ sigma_n^2).
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
     /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
     /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
     /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
@@ -302,28 +295,26 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
     /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
-    template <PrecisionPolicyConcept P>
-    std::expected<void, GprError> predict_into(
-        const CompiledKernel<typename P::Storage>& kernel,
+        std::expected<void, GprError> predict_into(
+        const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
-        MatrixRef<typename P::Storage> x_train,
-        RfpRef<typename P::Storage> l_factor,
-        std::span<const typename P::Refine> alpha,
-        MatrixRef<typename P::Storage> x_query,
+        MatrixRef<float> x_train,
+        RfpRef<float> l_factor,
+        std::span<const double> alpha,
+        MatrixRef<float> x_query,
         const PredictOptions& options,
-        QueryWorkspace<P>& workspace,
-        Prediction<typename P::Refine>& out
+        QueryWorkspace& workspace,
+        Prediction<double>& out
     )
     {
-        return detail::predict_diagonal_into<P>(
+        return detail::predict_diagonal_into(
             kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, out,
             linalg::detail::FactorValidation::Check
         );
     }
 
     /// @brief Computes posterior mean and diagonal predictive variance for query points x_query.
-    /// @details Allocates a Prediction<P::Refine> instance and delegates to predict_into().
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
+    /// @details Allocates a Prediction<double> instance and delegates to predict_into().
     /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
     /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
     /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
@@ -332,7 +323,7 @@ namespace cxxgpr
     /// @param[in] x_query Column-major m x d query feature matrix in storage precision.
     /// @param[in] options Prediction configuration selecting latent or observation variance.
     /// @param[in,out] workspace Reusable query-time prediction workspace grown on demand.
-    /// @return Populated Prediction<P::Refine>, or GprError if predict_into() fails.
+    /// @return Populated Prediction<double>, or GprError if predict_into() fails.
     /// @retval GprErrorCode::EmptyInput When x_train, x_query, l_factor, or alpha is empty.
     /// @retval GprErrorCode::LengthMismatch When l_factor is not n x n or alpha.size() != n.
     /// @retval GprErrorCode::DimensionMismatch When x_query.cols() != x_train.cols() or disagrees with ARD dims.
@@ -340,21 +331,20 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
     /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
-    template <PrecisionPolicyConcept P>
-    std::expected<Prediction<typename P::Refine>, GprError> predict(
-        const CompiledKernel<typename P::Storage>& kernel,
+        std::expected<Prediction<double>, GprError> predict(
+        const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
-        MatrixRef<typename P::Storage> x_train,
-        RfpRef<typename P::Storage> l_factor,
-        std::span<const typename P::Refine> alpha,
-        MatrixRef<typename P::Storage> x_query,
+        MatrixRef<float> x_train,
+        RfpRef<float> l_factor,
+        std::span<const double> alpha,
+        MatrixRef<float> x_query,
         const PredictOptions& options,
-        QueryWorkspace<P>& workspace
+        QueryWorkspace& workspace
     )
     {
-        Prediction<typename P::Refine> result;
+        Prediction<double> result;
         if (auto res =
-                predict_into<P>(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, result);
+                predict_into(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, result);
             !res.has_value())
         {
             return std::unexpected(std::move(res).error());
@@ -366,7 +356,6 @@ namespace cxxgpr
     /// @details Evaluates q_ii = [A^-1]_ii via linalg::inv_diag_from_chol_l(), then computes
     /// mu_LOO,i = y_i - alpha_i / q_ii and sigma^2_LOO,i = 1 / q_ii (subtracting sigma_n^2 and
     /// clamping at zero when options.variance_kind == VarianceKind::Latent).
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
     /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
     /// @param[in] l_factor Square n x n lower Cholesky factor L of A = K + sigma_n^2 I.
     /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
@@ -382,19 +371,18 @@ namespace cxxgpr
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor is singular or yields q_ii <= 0.
     /// @retval GprErrorCode::NonFiniteKernelValue When 1 / q_ii, the LOO mean, or the LOO variance overflows to
     /// non-finite.
-    template <PrecisionPolicyConcept P>
-    std::expected<void, GprError> loo_predict_into(
+        std::expected<void, GprError> loo_predict_into(
         const GaussianLikelihood& likelihood,
-        RfpRef<typename P::Storage> l_factor,
-        std::span<const typename P::Refine> alpha,
-        std::span<const typename P::Refine> y_train,
+        RfpRef<float> l_factor,
+        std::span<const double> alpha,
+        std::span<const double> y_train,
         const PredictOptions& options,
-        RfpMut<typename P::Storage> scratch_rfp,
+        RfpMut<float> scratch_rfp,
         std::span<double> scratch_diag,
-        Prediction<typename P::Refine>& out
+        Prediction<double>& out
     )
     {
-        using Refine = P::Refine;
+        using Refine = double;
 
         // Validate non-emptiness, factor geometry, vector lengths, and finiteness upfront.
         if (l_factor.is_empty() || l_factor.data() == nullptr || alpha.empty() || y_train.empty())
@@ -458,13 +446,12 @@ namespace cxxgpr
 
     /// @brief Computes closed-form Leave-One-Out predictive mean and variance (GPML §5.4.2).
     /// @details Allocates temporary n x n and length-n scratch buffers and delegates to loo_predict_into().
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
     /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
     /// @param[in] l_factor Square n x n lower Cholesky factor L of A = K + sigma_n^2 I.
     /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
     /// @param[in] y_train Transformed training target vector y in refine precision (length n).
     /// @param[in] options Prediction configuration selecting latent or observation LOO variance.
-    /// @return Populated LOO Prediction<P::Refine>, or GprError on failure.
+    /// @return Populated LOO Prediction<double>, or GprError on failure.
     /// @retval GprErrorCode::EmptyInput When l_factor, alpha, or y_train is empty.
     /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
     /// @retval GprErrorCode::LengthMismatch When l_factor is non-square or alpha/y_train lengths mismatch.
@@ -472,16 +459,15 @@ namespace cxxgpr
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor is singular or yields q_ii <= 0.
     /// @retval GprErrorCode::NonFiniteKernelValue When 1 / q_ii, the LOO mean, or the LOO variance overflows to
     /// non-finite.
-    template <PrecisionPolicyConcept P>
-    std::expected<Prediction<typename P::Refine>, GprError> loo_predict(
+        std::expected<Prediction<double>, GprError> loo_predict(
         const GaussianLikelihood& likelihood,
-        RfpRef<typename P::Storage> l_factor,
-        std::span<const typename P::Refine> alpha,
-        std::span<const typename P::Refine> y_train,
+        RfpRef<float> l_factor,
+        std::span<const double> alpha,
+        std::span<const double> y_train,
         const PredictOptions& options
     )
     {
-        using Storage = P::Storage;
+        using Storage = float;
 
         if (l_factor.is_empty() || l_factor.data() == nullptr)
         {
@@ -497,9 +483,9 @@ namespace cxxgpr
         std::vector<double> scratch_diag(n);
         RfpMut<Storage> scratch_mut(scratch_rfp.data(), n);
 
-        Prediction<typename P::Refine> result;
+        Prediction<double> result;
         if (auto res =
-                loo_predict_into<P>(likelihood, l_factor, alpha, y_train, options, scratch_mut, scratch_diag, result);
+                loo_predict_into(likelihood, l_factor, alpha, y_train, options, scratch_mut, scratch_diag, result);
             !res.has_value())
         {
             return std::unexpected(std::move(res).error());
@@ -575,60 +561,5 @@ namespace cxxgpr
         }
         return out;
     }
-
-    template std::expected<void, GprError> detail::predict_diagonal_into<MixedPrecision<ReevaluateKernel>>(
-        const CompiledKernel<float>&,
-        const GaussianLikelihood&,
-        MatrixRef<float>,
-        RfpRef<float>,
-        std::span<const double>,
-        MatrixRef<float>,
-        const PredictOptions&,
-        QueryWorkspace<MixedPrecision<ReevaluateKernel>>&,
-        Prediction<double>&,
-        linalg::detail::FactorValidation
-    );
-
-    template std::expected<void, GprError> predict_into<MixedPrecision<ReevaluateKernel>>(
-        const CompiledKernel<float>&,
-        const GaussianLikelihood&,
-        MatrixRef<float>,
-        RfpRef<float>,
-        std::span<const double>,
-        MatrixRef<float>,
-        const PredictOptions&,
-        QueryWorkspace<MixedPrecision<ReevaluateKernel>>&,
-        Prediction<double>&
-    );
-
-    template std::expected<Prediction<double>, GprError> predict<MixedPrecision<ReevaluateKernel>>(
-        const CompiledKernel<float>&,
-        const GaussianLikelihood&,
-        MatrixRef<float>,
-        RfpRef<float>,
-        std::span<const double>,
-        MatrixRef<float>,
-        const PredictOptions&,
-        QueryWorkspace<MixedPrecision<ReevaluateKernel>>&
-    );
-
-    template std::expected<void, GprError> loo_predict_into<MixedPrecision<ReevaluateKernel>>(
-        const GaussianLikelihood&,
-        RfpRef<float>,
-        std::span<const double>,
-        std::span<const double>,
-        const PredictOptions&,
-        RfpMut<float>,
-        std::span<double>,
-        Prediction<double>&
-    );
-
-    template std::expected<Prediction<double>, GprError> loo_predict<MixedPrecision<ReevaluateKernel>>(
-        const GaussianLikelihood&,
-        RfpRef<float>,
-        std::span<const double>,
-        std::span<const double>,
-        const PredictOptions&
-    );
 
 }  // namespace cxxgpr

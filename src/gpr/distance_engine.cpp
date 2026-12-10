@@ -129,12 +129,11 @@ namespace cxxgpr
         /// @brief Negative log marginal likelihood objective over supplied-distance tables.
         /// @details Holds the compiled kernel, the validated store, the training targets and the dense buffers, and
         /// implements value, gradient and Hessian in log-parameter space exactly like the coordinate objective.
-        /// @tparam P Precision policy.
-        template <PrecisionPolicyConcept P> class DistanceObjective final : public optimizer::Objective
+        class DistanceObjective final : public optimizer::Objective
         {
         public:
             /// @brief Storage scalar type.
-            using Storage = P::Storage;
+            using Storage = float;
 
             /// @brief Binds the borrowed training state; nothing is evaluated until a method is called.
             /// @param[in,out] kernel Compiled kernel whose parameters the objective sets.
@@ -151,7 +150,7 @@ namespace cxxgpr
                 const CheckedDistanceStore<Storage>& store,
                 std::optional<MatrixRef<Storage>> x,
                 std::span<const Storage> y,
-                FitBuffers<P>& buffers,
+                FitBuffers& buffers,
                 bool enable_leaf_cache = false
             ) :
                 kernel_(kernel),
@@ -700,7 +699,7 @@ namespace cxxgpr
             std::span<const Storage> y_;
             /// @brief Jitter policy used when factoring.
             /// @brief Shared fit buffers.
-            FitBuffers<P>& buffers_;
+            FitBuffers& buffers_;
             /// @brief Sentinel indicating a leaf does not own an ARD $s^2$ cache slot.
             static constexpr std::size_t k_no_slot = ~std::size_t{0};
 
@@ -755,8 +754,7 @@ namespace cxxgpr
         /// @details The float factor corrects double-precision residuals. PromoteStorage evaluates the residual from
         /// the stored float matrix; ReevaluateKernel from the exact double Gram matrix built from the double tables.
         /// The acceptance check and the fallback always use the exact double system.
-        /// @tparam P Mixed-precision policy.
-        template <PrecisionPolicyConcept P> class DistanceRefineSystem final : public RefineSystem
+        class DistanceRefineSystem final : public RefineSystem
         {
         public:
             /// @brief Binds the exact double-precision system and the mutable float factor vectors.
@@ -1028,8 +1026,6 @@ namespace cxxgpr
             std::span<const double> y64_;
             /// @brief Backing float RFP Cholesky factor vector released on fallback.
             std::vector<float>* l_f32_vec_{nullptr};
-            /// @brief Optional backing float RFP system matrix vector released on fallback.
-            std::vector<float>* a_f32_vec_{nullptr};
             /// @brief Mutable single-precision RFP Cholesky factor.
             RfpMut<float> l_f32_;
             /// @brief Single-precision RFP system matrix.
@@ -1104,7 +1100,6 @@ namespace cxxgpr
     }  // namespace
 
     /// @brief Trains a supplied-distance model and returns its immutable fitted payload.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode.
     /// @param[in] cfg Training configuration (kernel, likelihood, jitter, transforms, optimization switch).
     /// @param[in] train Supplied squared distances of the training set.
@@ -1113,10 +1108,10 @@ namespace cxxgpr
     /// @param[in] optimize_cb Type-erased optimizer entry point.
     /// @param[in] optimize_ctx Opaque optimizer context passed to the entry point.
     /// @return Fitted payload, or GprError.
-    template <PrecisionPolicyConcept P, DistanceModeConcept C>
-    std::expected<detail::DistanceFittedPayload<P, C>, GprError> detail::train_distance_payload(
+    template <DistanceModeConcept C>
+    std::expected<detail::DistanceFittedPayload<C>, GprError> detail::train_distance_payload(
         const DistanceTrainConfig<C>& cfg,
-        DistanceTableRef<typename P::Storage> train,
+        DistanceTableRef<float> train,
         std::optional<PointMatrixRef> x,
         TargetSpanRef y,
         std::expected<optimizer::OptimizerResult, GprError> (*optimize_cb)(
@@ -1125,8 +1120,8 @@ namespace cxxgpr
         void* optimize_ctx
     )
     {
-        using Storage = P::Storage;
-        using Refine = P::Refine;
+        using Storage = float;
+        using Refine = double;
         constexpr bool with_points = std::same_as<C, WithPoints>;
 
         // Validation order (each phase in the order of the error-code contract): empty arguments, structure of the
@@ -1235,7 +1230,7 @@ namespace cxxgpr
             active_store = std::get<const CheckedDistanceStore<Storage>*>(train);
         }
 
-        DistanceFittedPayload<P, C> payload{
+        DistanceFittedPayload<C> payload{
             .kernel = cfg.kernel,
             .likelihood = cfg.likelihood,
             .compiled = nullptr,
@@ -1299,7 +1294,7 @@ namespace cxxgpr
         }
 
         const auto buffer_policy = cfg.value_only ? CholeskyBuffer::Reuse : CholeskyBuffer::Retain;
-        auto buffers = FitBuffers<P>::create(n, DistanceCachePolicy::Uncached, buffer_policy);
+        auto buffers = FitBuffers::create(n, DistanceCachePolicy::Uncached, buffer_policy);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());
@@ -1311,12 +1306,12 @@ namespace cxxgpr
         }
         GaussianLikelihood likelihood = cfg.likelihood;
         const std::size_t nk = compiled->num_params();
-        constexpr bool is_mixed_reeval = std::same_as<P, MixedPrecision<ReevaluateKernel>>;
+        constexpr bool is_mixed_reeval = true;
         optimizer::OptimizerResult opt_res;
         double final_mll = 0.0;
         bool has_unshifted_opt_factor = false;
         {
-            DistanceObjective<P> obj(
+            DistanceObjective obj(
                 *compiled, likelihood, *active_store, x_ref, y_storage, *buffers, cfg.use_change_indices
             );
 
@@ -1401,7 +1396,6 @@ namespace cxxgpr
             // Release training-only buffers before building the double refinement store and running refinement.
             std::vector<Storage>{}.swap(buffers->core.ard_s2_storage);
             std::vector<std::uint8_t>{}.swap(buffers->core.ard_s2_ready);
-            std::vector<Storage>{}.swap(buffers->core.kernel_scratch);
             std::vector<Storage>{}.swap(y_storage);
 
             auto compiled64 = std::make_shared<CompiledDistanceKernel<double>>(cfg.kernel.template compile<double>());
@@ -1466,7 +1460,7 @@ namespace cxxgpr
                     return std::unexpected(std::move(s64).error());
                 }
                 const double diag_offset = payload.likelihood.noise_variance();
-                DistanceRefineSystem<P> sys(
+                DistanceRefineSystem sys(
                     *compiled64, **s64, x64, std::span<const double>(y_f64), buffers->core.k_matrix,
                     diag_offset
                 );
@@ -1582,7 +1576,7 @@ namespace cxxgpr
                         return std::unexpected(std::move(s64).error());
                     }
 
-                    DistanceRefineSystem<P> sys(
+                    DistanceRefineSystem sys(
                         *compiled64, **s64, x64, std::span<const double>(y_f64), buffers->core.k_matrix,
                         diag_offset
                     );
@@ -1749,22 +1743,21 @@ namespace cxxgpr
         /// tables and then of the query-to-query tables; LengthMismatch for cross rows against the training size,
         /// for query point rows and for the query-to-query order against the query count; DimensionMismatch for ARD
         /// table counts and for the query point columns against the training features.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] payload Fitted state.
         /// @param[in] cross Cross tables (n_train x m).
         /// @param[in] query Query-to-query tables (m x m), or nullptr for a call that does not take them.
         /// @param[in] xq Optional query coordinates (WithPoints).
         /// @return Table shapes, or the first violated GprError.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
+        template <DistanceModeConcept C>
         [[nodiscard]] std::expected<QueryShapes, GprError> check_query_shapes(
-            const detail::DistanceFittedPayload<P, C>& payload,
-            detail::DistanceTableRef<typename P::Storage> cross,
-            std::optional<detail::DistanceTableRef<typename P::Storage>> query,
+            const detail::DistanceFittedPayload<C>& payload,
+            detail::DistanceTableRef<float> cross,
+            std::optional<detail::DistanceTableRef<float>> query,
             std::optional<detail::PointMatrixRef> xq
         )
         {
-            using Storage = P::Storage;
+            using Storage = float;
             std::size_t xq_rows = 0U;
             std::size_t xq_cols = 0U;
             if constexpr (std::same_as<C, WithPoints>)
@@ -1867,22 +1860,21 @@ namespace cxxgpr
 
         /// @brief Checks the finiteness of the query coordinates and stages them, transformed, in the scratch.
         /// @details Called after check_query_shapes(); reuses the grow-only coordinate buffers of @p scratch.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] payload Fitted state.
         /// @param[in,out] scratch Query buffers receiving the staged coordinates.
         /// @param[in] xq Query coordinates (required for WithPoints).
         /// @param[in] m Number of query points defined by the cross tables.
         /// @return Staged coordinates (std::nullopt for DistanceOnly), or GprError.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
-        [[nodiscard]] std::expected<std::optional<MatrixRef<typename P::Storage>>, GprError> stage_queries(
-            const detail::DistanceFittedPayload<P, C>& payload,
-            detail::DistanceQueryScratch<typename P::Storage>& scratch,
+        template <DistanceModeConcept C>
+        [[nodiscard]] std::expected<std::optional<MatrixRef<float>>, GprError> stage_queries(
+            const detail::DistanceFittedPayload<C>& payload,
+            detail::DistanceQueryScratch<float>& scratch,
             std::optional<detail::PointMatrixRef> xq,
             std::size_t m
         )
         {
-            using Storage = P::Storage;
+            using Storage = float;
             if constexpr (std::same_as<C, WithPoints>)
             {
                 if (!xq.has_value())
@@ -1897,23 +1889,14 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(ap).error());
                 }
-                if constexpr (std::same_as<Storage, double>)
+                scratch.xq.resize(scratch.xq_double.size());
+                for (std::size_t i = 0; i < scratch.xq_double.size(); ++i)
                 {
-                    return std::optional<MatrixRef<Storage>>(
-                        MatrixRef<Storage>(scratch.xq_double.data(), m, payload.n_features, m)
-                    );
+                    scratch.xq[i] = static_cast<float>(scratch.xq_double[i]);
                 }
-                else
-                {
-                    scratch.xq.resize(scratch.xq_double.size());
-                    for (std::size_t i = 0; i < scratch.xq_double.size(); ++i)
-                    {
-                        scratch.xq[i] = static_cast<Storage>(scratch.xq_double[i]);
-                    }
-                    return std::optional<MatrixRef<Storage>>(
-                        MatrixRef<Storage>(scratch.xq.data(), m, payload.n_features, m)
-                    );
-                }
+                return std::optional<MatrixRef<float>>(
+                    MatrixRef<float>(scratch.xq.data(), m, payload.n_features, m)
+                );
             }
             else
             {
@@ -1931,54 +1914,25 @@ namespace cxxgpr
         /// @param[in,out] values Values transformed in place.
         /// @param[in,out] tmp Double staging buffer.
         /// @return Empty expected on success, or GprError.
-        template <typename Refine>
         [[nodiscard]] std::expected<void, GprError> inverse_mean(
-            const transform::FittedTargetTransform& tf, std::span<Refine> values, std::vector<double>& tmp
+            const transform::FittedTargetTransform& tf, std::span<double> values, std::vector<double>& tmp
         )
         {
-            if constexpr (std::same_as<Refine, double>)
-            {
-                (void)tmp;
-                return tf.inverse_transform_mean(values);
-            }
-            else
-            {
-                tmp.assign(values.begin(), values.end());
-                if (auto r = tf.inverse_transform_mean(tmp); !r.has_value())
-                {
-                    return r;
-                }
-                std::ranges::transform(tmp, values.begin(), [](double v) { return static_cast<Refine>(v); });
-                return {};
-            }
+            (void)tmp;
+            return tf.inverse_transform_mean(values);
         }
 
-        /// @brief Applies the inverse target transform to variances, using direct in-place transform for `double`.
-        /// @tparam Refine Output scalar type.
+        /// @brief Applies the inverse target transform to variances in place.
         /// @param[in] tf Fitted target transform.
         /// @param[in,out] values Variances transformed in place.
-        /// @param[in,out] tmp Double staging buffer used when `Refine` differs from `double`.
+        /// @param[in,out] tmp Unused staging buffer retained for caller symmetry.
         /// @return Empty expected on success, or GprError.
-        template <typename Refine>
         [[nodiscard]] std::expected<void, GprError> inverse_variance(
-            const transform::FittedTargetTransform& tf, std::span<Refine> values, std::vector<double>& tmp
+            const transform::FittedTargetTransform& tf, std::span<double> values, std::vector<double>& tmp
         )
         {
-            if constexpr (std::same_as<Refine, double>)
-            {
-                (void)tmp;
-                return tf.inverse_transform_variance(values);
-            }
-            else
-            {
-                tmp.assign(values.begin(), values.end());
-                if (auto r = tf.inverse_transform_variance(tmp); !r.has_value())
-                {
-                    return r;
-                }
-                std::ranges::transform(tmp, values.begin(), [](double v) { return static_cast<Refine>(v); });
-                return {};
-            }
+            (void)tmp;
+            return tf.inverse_transform_variance(values);
         }
 
         /// @brief Builds or promotes the double-precision cross distance store into `scratch.cross_store64`.
@@ -2002,25 +1956,14 @@ namespace cxxgpr
                     compiled64, **src_ptr, cross_shape, false, scratch.cross_store64
                 );
             }
-            if constexpr (std::same_as<Storage, double>)
-            {
-                (void)compiled64;
-                (void)cross_shape;
-                (void)scratch;
-                return std::get<const CheckedDistanceStore<double>*>(cross);
-            }
-            else
-            {
-                return detail::promote_cross_store_into_double(
-                    compiled64, *std::get<const CheckedDistanceStore<Storage>*>(cross), scratch.cross_store64
-                );
-            }
+            return detail::promote_cross_store_into_double(
+                compiled64, *std::get<const CheckedDistanceStore<float>*>(cross), scratch.cross_store64
+            );
         }
 
         /// @brief Validates the cross table values, computes K(X, X*), the posterior mean and V = L^-1 K(X, X*).
         /// @details Called after check_query_shapes() and stage_queries(). The cross store and the dense buffers
         /// of @p scratch grow monotonically; only the active n x m views are passed to the size-checked routines.
-        /// @tparam P Precision policy.
         /// @tparam C Distance mode.
         /// @param[in] payload Fitted state.
         /// @param[in,out] scratch Query buffers; k_star holds V on success.
@@ -2029,18 +1972,18 @@ namespace cxxgpr
         /// @param[in] xq_staged Staged query coordinates (WithPoints).
         /// @param[out] mean_t Posterior mean on the transformed scale, length m.
         /// @return Empty expected, or GprError.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
+        template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> cross_and_solve(
-            const detail::DistanceFittedPayload<P, C>& payload,
-            detail::DistanceQueryScratch<typename P::Storage>& scratch,
-            detail::DistanceTableRef<typename P::Storage> cross,
+            const detail::DistanceFittedPayload<C>& payload,
+            detail::DistanceQueryScratch<float>& scratch,
+            detail::DistanceTableRef<float> cross,
             detail::DistanceTableShape cross_shape,
-            std::optional<MatrixRef<typename P::Storage>> xq_staged,
-            std::vector<typename P::Refine>& mean_t
+            std::optional<MatrixRef<float>> xq_staged,
+            std::vector<double>& mean_t
         )
         {
-            using Storage = P::Storage;
-            using Refine = P::Refine;
+            using Storage = float;
+            using Refine = double;
             const std::size_t n = payload.n_train;
             const std::size_t m = cross_shape.cols;
 
@@ -2095,9 +2038,8 @@ namespace cxxgpr
                 return std::unexpected(std::move(ap).error());
             }
 
-            // Mean on the transformed scale: K*^T alpha in double precision (width-32 blocked K* for ReevaluateKernel).
+            // Mean on the transformed scale: K*^T alpha in double precision (width-32 blocked K*).
             mean_t.resize(m);
-            if constexpr (std::same_as<P, MixedPrecision<ReevaluateKernel>>)
             {
                 if (payload.compiled64)
                 {
@@ -2193,18 +2135,6 @@ namespace cxxgpr
                     }
                 }
             }
-            else
-            {
-                const auto m_signed = static_cast<std::ptrdiff_t>(m);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * m) >= 65536U)
-#endif
-                for (std::ptrdiff_t col = 0; col < m_signed; ++col)
-                {
-                    const Storage* k_col = scratch.k_star.data() + (static_cast<std::size_t>(col) * n);
-                    mean_t[static_cast<std::size_t>(col)] = detail::dot_accum<Refine>(k_col, payload.alpha.data(), n);
-                }
-            }
 
             const RfpRef<Storage> l_ref(payload.l_factor.data(), n);
             if (auto sv = linalg::rfp::rfp_solve_lower_in_place(
@@ -2218,7 +2148,6 @@ namespace cxxgpr
         }
 
         /// @brief Computes exact double prediction using retained L_f64 RFP without building float cross stores.
-        /// @tparam P Mixed precision policy (`MixedPrecision<...>`).
         /// @tparam C Distance mode (`DistanceOnly` or `WithPoints`).
         /// @param[in] payload Fitted distance model payload carrying retained `l_factor_f64`.
         /// @param[in,out] scratch Query scratch buffers reused across calls.
@@ -2227,17 +2156,17 @@ namespace cxxgpr
         /// @param[in] options Optional prediction variance controls.
         /// @param[out] out Destination prediction struct populated on the original target scale.
         /// @return Empty expected on success, or `GprError` on failure.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
+        template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> predict_distance_f64_fallback_into(
-            const detail::DistanceFittedPayload<P, C>& payload,
-            detail::DistanceQueryScratch<typename P::Storage>& scratch,
-            detail::DistanceTableRef<typename P::Storage> cross,
+            const detail::DistanceFittedPayload<C>& payload,
+            detail::DistanceQueryScratch<float>& scratch,
+            detail::DistanceTableRef<float> cross,
             detail::DistanceTableShape cross_shape,
             const PredictOptions& options,
             Prediction<double>& out
         )
         {
-            using Storage = P::Storage;
+            using Storage = float;
             const std::size_t n = payload.n_train;
             const std::size_t m = cross_shape.cols;
             const std::size_t d_feat = payload.n_features;
@@ -2364,18 +2293,17 @@ namespace cxxgpr
                 }
                 out.variance[j] = std::max(0.0, latent) + noise;
             }
-            if (auto r = inverse_mean<double>(*payload.target_transform, std::span<double>(out.mean), scratch.mean_tmp);
+            if (auto r = inverse_mean(*payload.target_transform, std::span<double>(out.mean), scratch.mean_tmp);
                 !r.has_value())
             {
                 return r;
             }
-            return inverse_variance<double>(
+            return inverse_variance(
                 *payload.target_transform, std::span<double>(out.variance), scratch.var_tmp
             );
         }
 
         /// @brief Computes exact double posterior covariance using retained L_f64 RFP without target inverse scaling.
-        /// @tparam P Mixed precision policy (`MixedPrecision<...>`).
         /// @tparam C Distance mode (`DistanceOnly` or `WithPoints`).
         /// @param[in] payload Fitted distance model payload carrying retained `l_factor_f64`.
         /// @param[in,out] scratch Query scratch buffers reused across calls.
@@ -2386,40 +2314,37 @@ namespace cxxgpr
         /// @return Posterior covariance in transformed target units, or `GprError`.
     }  // namespace
 
-    template <PrecisionPolicyConcept P, DistanceModeConcept C>
+    template <DistanceModeConcept C>
     std::expected<void, GprError> detail::predict_distance_into(
-        const DistanceFittedPayload<P, C>& payload,
-        DistanceQueryScratch<typename P::Storage>& scratch,
-        DistanceTableRef<typename P::Storage> cross,
+        const DistanceFittedPayload<C>& payload,
+        DistanceQueryScratch<float>& scratch,
+        DistanceTableRef<float> cross,
         std::optional<PointMatrixRef> xq,
         const PredictOptions& options,
-        Prediction<typename P::Refine>& out
+        Prediction<double>& out
     )
     {
-        using Storage = P::Storage;
-        using Refine = P::Refine;
+        using Storage = float;
+        using Refine = double;
         const std::size_t n = payload.n_train;
 
         // Shapes of every input first, then the coordinates, then the table values (see check_query_shapes()).
-        auto shapes = check_query_shapes<P, C>(payload, cross, std::nullopt, xq);
+        auto shapes = check_query_shapes<C>(payload, cross, std::nullopt, xq);
         if (!shapes.has_value())
         {
             return std::unexpected(std::move(shapes).error());
         }
         const std::size_t m = shapes->cross.cols;
-        auto xq_staged = stage_queries<P, C>(payload, scratch, xq, m);
+        auto xq_staged = stage_queries<C>(payload, scratch, xq, m);
         if (!xq_staged.has_value())
         {
             return std::unexpected(std::move(xq_staged).error());
         }
-        if constexpr (std::same_as<Refine, double> && std::same_as<Storage, float>)
+        if (!payload.l_factor_f64.view().empty() && payload.compiled64)
         {
-            if (!payload.l_factor_f64.view().empty() && payload.compiled64)
-            {
-                return predict_distance_f64_fallback_into<P, C>(payload, scratch, cross, shapes->cross, options, out);
-            }
+            return predict_distance_f64_fallback_into<C>(payload, scratch, cross, shapes->cross, options, out);
         }
-        if (auto solved = cross_and_solve<P, C>(payload, scratch, cross, shapes->cross, *xq_staged, out.mean);
+        if (auto solved = cross_and_solve<C>(payload, scratch, cross, shapes->cross, *xq_staged, out.mean);
             !solved.has_value())
         {
             return solved;
@@ -2466,16 +2391,15 @@ namespace cxxgpr
             out.variance[j] = std::max(Refine{0}, latent) + noise;
         }
 
-        if (auto r = inverse_mean<Refine>(*payload.target_transform, std::span<Refine>(out.mean), scratch.mean_tmp);
+        if (auto r = inverse_mean(*payload.target_transform, std::span<Refine>(out.mean), scratch.mean_tmp);
             !r.has_value())
         {
             return r;
         }
-        return inverse_variance<Refine>(*payload.target_transform, std::span<Refine>(out.variance), scratch.var_tmp);
+        return inverse_variance(*payload.target_transform, std::span<Refine>(out.variance), scratch.var_tmp);
     }
 
     /// @brief Predicts the full posterior covariance at query points from supplied distances.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode.
     /// @param[in] payload Fitted state.
     /// @param[in,out] scratch Reusable query buffers.
@@ -2484,13 +2408,12 @@ namespace cxxgpr
     /// @param[in] xq Optional query points (with-points mode).
     /// @param[in] options Prediction options.
     /// @return Predictive covariance, or GprError.
-    template <PrecisionPolicyConcept P, DistanceModeConcept C>
-    std::expected<Prediction<typename P::Refine>, GprError> detail::loo_distance(
-        const DistanceFittedPayload<P, C>& payload, const PredictOptions& options
+    template <DistanceModeConcept C>
+    std::expected<Prediction<double>, GprError> detail::loo_distance(
+        const DistanceFittedPayload<C>& payload, const PredictOptions& options
     )
     {
-        using Storage = P::Storage;
-        using Refine = P::Refine;
+        using Refine = double;
         const std::size_t n = payload.n_train;
         auto rfp_len = checked_rfp_size(n);
         if (!rfp_len.has_value())
@@ -2499,43 +2422,26 @@ namespace cxxgpr
         }
         std::vector<double> scratch_diag(n);
         Prediction<Refine> out;
-        if constexpr (std::same_as<Refine, double>)
+        if (!payload.l_factor_f64.view().empty())
         {
-            if (!payload.l_factor_f64.view().empty())
+            const RfpRef<double> l_ref(payload.l_factor_f64.view().data(), n);
+            auto r = loo_predict_f64(
+                payload.likelihood, l_ref, std::span<const double>(payload.alpha),
+                std::span<const double>(payload.y_transformed), options
+            );
+            if (!r.has_value())
             {
-                const RfpRef<double> l_ref(payload.l_factor_f64.view().data(), n);
-                auto r = loo_predict_f64(
-                    payload.likelihood, l_ref, std::span<const double>(payload.alpha),
-                    std::span<const double>(payload.y_transformed), options
-                );
-                if (!r.has_value())
-                {
-                    return r;
-                }
-                out = std::move(*r);
+                return r;
             }
-            else
-            {
-                std::vector<Storage> scratch_rfp(*rfp_len);
-                const RfpRef<Storage> l_ref(payload.l_factor.view().data(), n);
-                if (auto r = loo_predict_into<P>(
-                        payload.likelihood, l_ref, std::span<const double>(payload.alpha),
-                        std::span<const double>(payload.y_transformed), options, RfpMut<Storage>(scratch_rfp.data(), n),
-                        std::span<double>(scratch_diag), out
-                    );
-                    !r.has_value())
-                {
-                    return std::unexpected(std::move(r).error());
-                }
-            }
+            out = std::move(*r);
         }
         else
         {
-            std::vector<Storage> scratch_rfp(*rfp_len);
-            const RfpRef<Storage> l_ref(payload.l_factor.view().data(), n);
-            if (auto r = loo_predict_into<P>(
-                    payload.likelihood, l_ref, std::span<const Refine>(payload.alpha),
-                    std::span<const Refine>(payload.y_transformed), options, RfpMut<Storage>(scratch_rfp.data(), n),
+            std::vector<float> scratch_rfp(*rfp_len);
+            const RfpRef<float> l_ref(payload.l_factor.view().data(), n);
+            if (auto r = loo_predict_into(
+                    payload.likelihood, l_ref, std::span<const double>(payload.alpha),
+                    std::span<const double>(payload.y_transformed), options, RfpMut<float>(scratch_rfp.data(), n),
                     std::span<double>(scratch_diag), out
                 );
                 !r.has_value())
@@ -2545,11 +2451,11 @@ namespace cxxgpr
         }
         const auto& tf = *payload.target_transform;
         std::vector<double> tmp;
-        if (auto r = inverse_mean<Refine>(tf, std::span<Refine>(out.mean), tmp); !r.has_value())
+        if (auto r = inverse_mean(tf, std::span<Refine>(out.mean), tmp); !r.has_value())
         {
             return std::unexpected(std::move(r).error());
         }
-        if (auto r = inverse_variance<Refine>(tf, std::span<Refine>(out.variance), tmp); !r.has_value())
+        if (auto r = inverse_variance(tf, std::span<Refine>(out.variance), tmp); !r.has_value())
         {
             return std::unexpected(std::move(r).error());
         }
@@ -2559,7 +2465,6 @@ namespace cxxgpr
     /// @brief Assembles the fitted payload of a supplied-distance model from stored parts, without optimizing.
     /// @details Checks the stored factor and weights, validates the distance tables once, applies the fitted
     /// transforms, and derives the marginal likelihood and the trivial optimizer trajectory from the stored parts.
-    /// @tparam P Precision policy.
     /// @tparam C Distance mode.
     /// @param[in] kernel Kernel carrying the fitted hyperparameters.
     /// @param[in] likelihood Likelihood carrying the fitted noise variance.
@@ -2577,8 +2482,8 @@ namespace cxxgpr
     /// @return Fitted payload, or GprError describing the first failing check.
     /// @retval GprErrorCode::PersistFailed When the factor or the weights are not usable.
     /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
-    template <PrecisionPolicyConcept P, DistanceModeConcept C>
-    std::expected<detail::DistanceFittedPayload<P, C>, GprError> detail::assemble_distance_payload(
+    template <DistanceModeConcept C>
+    std::expected<detail::DistanceFittedPayload<C>, GprError> detail::assemble_distance_payload(
         const DistanceKernel<C>& kernel,
         const GaussianLikelihood& likelihood,
         const DistanceSource& train,
@@ -2588,13 +2493,13 @@ namespace cxxgpr
         const std::shared_ptr<const transform::FittedInputTransform>& input_transform,
         const std::shared_ptr<const transform::FittedTargetTransform>& target_transform,
         std::variant<std::span<const float>, std::span<const double>> l_factor,
-        std::span<const typename P::Refine> alpha,
+        std::span<const double> alpha,
         double factor_jitter,
         std::shared_ptr<const void> l_keepalive
     )
     {
-        using Storage = P::Storage;
-        using Refine = P::Refine;
+        using Storage = float;
+        using Refine = double;
         constexpr bool with_points = std::same_as<C, WithPoints>;
         const std::size_t n = y_raw.size();
         if (n == 0U)
@@ -2620,40 +2525,29 @@ namespace cxxgpr
                 [&](auto l_span) -> std::expected<void, GprError>
         {
             using Elem = decltype(l_span)::value_type;
-            if constexpr (std::same_as<Storage, double> && std::same_as<Elem, float>)
+            if (l_span.size() != *rfp_len)
             {
-                return std::unexpected(tensor_error("float factor cannot populate DoublePrecision model"));
+                return std::unexpected(tensor_error("factor tensor has the wrong size"));
             }
-            else if constexpr (!std::same_as<Refine, double> && std::same_as<Elem, double>)
+            const RfpRef<Elem> l_rfp(l_span.data(), n);
+            for (const Elem val : l_span)
             {
-                return std::unexpected(tensor_error("double factor cannot populate SinglePrecision model"));
+                if (!std::isfinite(val))
+                {
+                    return std::unexpected(tensor_error("factor contains a non-finite value"));
+                }
             }
-            else
+            for (std::size_t j = 0; j < n; ++j)
             {
-                if (l_span.size() != *rfp_len)
+                const Elem diag = l_rfp(j, j);
+                if (!std::isfinite(diag) || diag <= Elem{0})
                 {
-                    return std::unexpected(tensor_error("factor tensor has the wrong size"));
+                    return std::unexpected(tensor_error("factor diagonal must be finite and positive"));
                 }
-                const RfpRef<Elem> l_rfp(l_span.data(), n);
-                for (const Elem val : l_span)
-                {
-                    if (!std::isfinite(val))
-                    {
-                        return std::unexpected(tensor_error("factor contains a non-finite value"));
-                    }
-                }
-                for (std::size_t j = 0; j < n; ++j)
-                {
-                    const Elem diag = l_rfp(j, j);
-                    if (!std::isfinite(diag) || diag <= Elem{0})
-                    {
-                        return std::unexpected(tensor_error("factor diagonal must be finite and positive"));
-                    }
-                    log_det_half += std::log(static_cast<double>(diag));
-                }
-                holds_f64_factor = std::same_as<Elem, double> && !std::same_as<Storage, double>;
-                return {};
+                log_det_half += std::log(static_cast<double>(diag));
             }
+            holds_f64_factor = std::same_as<Elem, double>;
+            return {};
         }, l_factor
             );
             !l_err.has_value())
@@ -2679,7 +2573,7 @@ namespace cxxgpr
             return std::unexpected(GprError::length_mismatch("target length must match training table order"));
         }
 
-        DistanceFittedPayload<P, C> payload{
+        DistanceFittedPayload<C> payload{
             .kernel = kernel,
             .likelihood = likelihood,
             .compiled = nullptr,
@@ -2708,41 +2602,24 @@ namespace cxxgpr
             using Elem = decltype(l_span)::value_type;
             if constexpr (std::same_as<Elem, double>)
             {
-                if constexpr (std::same_as<Storage, double>)
+                if (l_keepalive != nullptr)
                 {
-                    if (l_keepalive != nullptr)
-                    {
-                        payload.l_factor.mapped = l_span;
-                        payload.l_factor.keepalive = std::move(l_keepalive);
-                    }
-                    else
-                    {
-                        payload.l_factor.owned.assign(l_span.begin(), l_span.end());
-                    }
+                    payload.l_factor_f64.mapped = l_span;
+                    payload.l_factor_f64.keepalive = std::move(l_keepalive);
                 }
                 else
                 {
-                    if (l_keepalive != nullptr)
-                    {
-                        payload.l_factor_f64.mapped = l_span;
-                        payload.l_factor_f64.keepalive = std::move(l_keepalive);
-                    }
-                    else
-                    {
-                        payload.l_factor_f64.owned.assign(l_span.begin(), l_span.end());
-                    }
+                    payload.l_factor_f64.owned.assign(l_span.begin(), l_span.end());
                 }
             }
             else
             {
-                if constexpr (std::same_as<Storage, float>)
-                {
-                    payload.l_factor.owned.assign(l_span.begin(), l_span.end());
-                }
+                payload.l_factor.owned.assign(l_span.begin(), l_span.end());
             }
         }, l_factor
         );
-        const bool needs_f64_model = std::same_as<P, MixedPrecision<ReevaluateKernel>> || holds_f64_factor;
+        (void)holds_f64_factor;
+        constexpr bool needs_f64_model = true;
         if constexpr (with_points)
         {
             if (!input_transform || x_raw.size() != n * n_features)
@@ -2817,8 +2694,8 @@ namespace cxxgpr
 
     // Explicit instantiations of the supplied-distance engine for every precision policy and kernel mode.
 
-    template std::expected<detail::DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, DistanceOnly>, GprError>
-        detail::train_distance_payload<MixedPrecision<ReevaluateKernel>, DistanceOnly>(
+    template std::expected<detail::DistanceFittedPayload<DistanceOnly>, GprError>
+        detail::train_distance_payload<DistanceOnly>(
             const DistanceTrainConfig<DistanceOnly>&,
             DistanceTableRef<float>,
             std::optional<PointMatrixRef>,
@@ -2830,8 +2707,8 @@ namespace cxxgpr
         );
 
     template std::expected<void, GprError> detail::
-        predict_distance_into<MixedPrecision<ReevaluateKernel>, DistanceOnly>(
-            const DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, DistanceOnly>&,
+        predict_distance_into<DistanceOnly>(
+            const DistanceFittedPayload<DistanceOnly>&,
             DistanceQueryScratch<float>&,
             DistanceTableRef<float>,
             std::optional<PointMatrixRef>,
@@ -2840,12 +2717,12 @@ namespace cxxgpr
         );
 
     template std::expected<Prediction<double>, GprError> detail::
-        loo_distance<MixedPrecision<ReevaluateKernel>, DistanceOnly>(
-            const DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, DistanceOnly>&, const PredictOptions&
+        loo_distance<DistanceOnly>(
+            const DistanceFittedPayload<DistanceOnly>&, const PredictOptions&
         );
 
-    template std::expected<detail::DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, WithPoints>, GprError>
-        detail::train_distance_payload<MixedPrecision<ReevaluateKernel>, WithPoints>(
+    template std::expected<detail::DistanceFittedPayload<WithPoints>, GprError>
+        detail::train_distance_payload<WithPoints>(
             const DistanceTrainConfig<WithPoints>&,
             DistanceTableRef<float>,
             std::optional<PointMatrixRef>,
@@ -2857,8 +2734,8 @@ namespace cxxgpr
         );
 
     template std::expected<void, GprError> detail::
-        predict_distance_into<MixedPrecision<ReevaluateKernel>, WithPoints>(
-            const DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, WithPoints>&,
+        predict_distance_into<WithPoints>(
+            const DistanceFittedPayload<WithPoints>&,
             DistanceQueryScratch<float>&,
             DistanceTableRef<float>,
             std::optional<PointMatrixRef>,
@@ -2867,12 +2744,12 @@ namespace cxxgpr
         );
 
     template std::expected<Prediction<double>, GprError> detail::
-        loo_distance<MixedPrecision<ReevaluateKernel>, WithPoints>(
-            const DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, WithPoints>&, const PredictOptions&
+        loo_distance<WithPoints>(
+            const DistanceFittedPayload<WithPoints>&, const PredictOptions&
         );
 
-    template std::expected<detail::DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, DistanceOnly>, GprError>
-        detail::assemble_distance_payload<MixedPrecision<ReevaluateKernel>, DistanceOnly>(
+    template std::expected<detail::DistanceFittedPayload<DistanceOnly>, GprError>
+        detail::assemble_distance_payload<DistanceOnly>(
             const DistanceKernel<DistanceOnly>&,
             const GaussianLikelihood&,
             const DistanceSource&,
@@ -2887,8 +2764,8 @@ namespace cxxgpr
             std::shared_ptr<const void>
         );
 
-    template std::expected<detail::DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, WithPoints>, GprError>
-        detail::assemble_distance_payload<MixedPrecision<ReevaluateKernel>, WithPoints>(
+    template std::expected<detail::DistanceFittedPayload<WithPoints>, GprError>
+        detail::assemble_distance_payload<WithPoints>(
             const DistanceKernel<WithPoints>&,
             const GaussianLikelihood&,
             const DistanceSource&,
@@ -2903,7 +2780,7 @@ namespace cxxgpr
             std::shared_ptr<const void>
         );
 
-    template <PrecisionPolicyConcept P, DistanceModeConcept C>
+    template <DistanceModeConcept C>
     std::expected<FitMemoryEstimate, GprError> detail::estimate_distance_memory(
         const DistanceEstimateConfig<C>& cfg, std::size_t n_samples, std::size_t n_features
     )
@@ -2934,10 +2811,9 @@ namespace cxxgpr
             nd = *nd_res;
         }
         const std::size_t rfp_len = *rfp_res;
-        const std::size_t nn = *nn_res;
 
-        using Storage = typename P::Storage;
-        using Refine = typename P::Refine;
+        using Storage = float;
+        using Refine = double;
         constexpr std::size_t s_bytes = sizeof(Storage);
         constexpr std::size_t rf_bytes = sizeof(Refine);
         constexpr std::size_t f64_bytes = sizeof(double);
@@ -2992,7 +2868,6 @@ namespace cxxgpr
 
         // 2. Kernel matrix & core workspace bytes.
         const std::size_t nested_depth = compiled.nested_depth();
-        constexpr bool has_custom = false;
         const bool need_w = cfg.optimize && !cfg.value_only;
         const bool need_scratch_b = need_w || (cfg.optimize && cfg.use_change_indices);
         const std::size_t rfp_buf_count = 2U + nested_depth + (need_w ? 1U : 0U) + (need_scratch_b ? 1U : 0U);
@@ -3003,22 +2878,8 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(km_rfp_bytes).error());
         }
-        const std::size_t base_custom_depth = with_points ? 2U : 1U;
-        const std::size_t custom_dense_depth = has_custom ? base_custom_depth : 0U;
-        constexpr std::size_t hess_dense_depth = 0U;
-        const std::size_t nested_dense_depth = std::max(custom_dense_depth, hess_dense_depth);
-        const std::size_t scratch_dense_count =
-            nested_dense_depth;
-        auto km_dense_elems = checked_mul(scratch_dense_count, nn);
-        auto km_dense_bytes = km_dense_elems.has_value() ? checked_mul(*km_dense_elems, s_bytes)
-                                                         : std::unexpected(km_dense_elems.error());
-        if (!km_dense_bytes.has_value())
-        {
-            return std::unexpected(std::move(km_dense_bytes).error());
-        }
         const std::size_t core_vec_bytes = (n_samples * s_bytes) + (3U * n_samples * f64_bytes);
-        auto km_1 = checked_add(*km_rfp_bytes, *km_dense_bytes);
-        auto km_2 = km_1.has_value() ? checked_add(*km_1, core_vec_bytes) : std::unexpected(km_1.error());
+        auto km_2 = checked_add(*km_rfp_bytes, core_vec_bytes);
         if (!km_2.has_value())
         {
             return std::unexpected(std::move(km_2).error());
@@ -3044,24 +2905,7 @@ namespace cxxgpr
         const std::size_t leaf_cache_bytes = *lc_bytes_res;
 
         // 4. Optimizer scratch bytes.
-        std::size_t optimizer_scratch_bytes = np * f64_bytes;
-        if (false)
-        {
-            auto hs_mats = checked_mul(np + 2U, nn);
-            auto hs_mat_bytes = hs_mats.has_value() ? checked_mul(*hs_mats, s_bytes) : std::unexpected(hs_mats.error());
-            auto hs_vecs = checked_mul(np + 1U, n_samples * s_bytes);
-            if (!hs_mat_bytes.has_value() || !hs_vecs.has_value())
-            {
-                return std::unexpected(GprError::size_overflow());
-            }
-            auto opt_1 = checked_add(optimizer_scratch_bytes, *hs_mat_bytes);
-            auto opt_2 = opt_1.has_value() ? checked_add(*opt_1, *hs_vecs) : std::unexpected(opt_1.error());
-            if (!opt_2.has_value())
-            {
-                return std::unexpected(std::move(opt_2).error());
-            }
-            optimizer_scratch_bytes = *opt_2;
-        }
+        const std::size_t optimizer_scratch_bytes = np * f64_bytes;
 
         auto t1 = checked_add(training_data_bytes, local_store_bytes);
         auto t2 = t1.has_value() ? checked_add(*t1, kernel_matrix_bytes) : std::unexpected(t1.error());
@@ -3091,7 +2935,6 @@ namespace cxxgpr
             return acc;
         };
 
-        if constexpr (P::refines_in_f64)
         {
             auto store64_res = checked_mul(packed_dist_elems, f64_bytes);
             if (!store64_res.has_value())
@@ -3108,7 +2951,6 @@ namespace cxxgpr
 
             const auto compiled64 = cfg.kernel.template compile<double>();
             const std::size_t nested_depth64 = compiled64.nested_depth();
-            constexpr bool has_custom64 = false;
             const std::size_t block_cols = detail::refinement_sym_block_cols(n_samples);
 
             // Live data retained across refinement: training_data (minus y_storage) + k_matrix + col_partials + stores.
@@ -3125,18 +2967,14 @@ namespace cxxgpr
                 return std::unexpected(std::move(live_base).error());
             }
 
-            const std::size_t extra_rfp_f32 =
-                (1U + nested_depth);
+            const std::size_t extra_rfp_f32 = 1U + nested_depth;
             auto asm_rfp_bytes = mul_checked(extra_rfp_f32, rfp_len, f32_bytes);
-            const std::size_t asm_custom_depth = has_custom ? base_custom_depth : 0U;
-            auto asm_dense_bytes = mul_checked(asm_custom_depth, nn, f32_bytes);
-            auto asm_extra_bytes =
-                mul_checked(std::same_as<typename P::Residual, ReevaluateKernel> ? 1U : 0U, n_samples, f32_bytes);
-            if (!asm_rfp_bytes.has_value() || !asm_dense_bytes.has_value() || !asm_extra_bytes.has_value())
+            auto asm_extra_bytes = mul_checked(n_samples, f32_bytes);
+            if (!asm_rfp_bytes.has_value() || !asm_extra_bytes.has_value())
             {
                 return std::unexpected(GprError::size_overflow());
             }
-            auto asm_scratch = add_checked(*asm_rfp_bytes, *asm_dense_bytes, *asm_extra_bytes);
+            auto asm_scratch = add_checked(*asm_rfp_bytes, *asm_extra_bytes);
             if (!asm_scratch.has_value())
             {
                 return std::unexpected(std::move(asm_scratch).error());
@@ -3170,9 +3008,7 @@ namespace cxxgpr
 
             // Fallback phase: k_matrix and IR scratch freed; allocates gram, scratch, nested64.
             auto fb_rfp_bytes = mul_checked(2U + nested_depth64, rfp_len, f64_bytes);
-            const std::size_t fb_custom_depth = has_custom64 ? base_custom_depth : 0U;
-            auto fb_dense_bytes = mul_checked(fb_custom_depth, nn, f64_bytes);
-            if (!fb_rfp_bytes.has_value() || !fb_dense_bytes.has_value())
+            if (!fb_rfp_bytes.has_value())
             {
                 return std::unexpected(GprError::size_overflow());
             }
@@ -3181,7 +3017,7 @@ namespace cxxgpr
             {
                 return std::unexpected(std::move(fallback_live_base).error());
             }
-            auto fallback_phase_bytes = add_checked(*fallback_live_base, *fb_rfp_bytes, *fb_dense_bytes);
+            auto fallback_phase_bytes = add_checked(*fallback_live_base, *fb_rfp_bytes);
             if (!fallback_phase_bytes.has_value())
             {
                 return std::unexpected(std::move(fallback_phase_bytes).error());
@@ -3190,7 +3026,7 @@ namespace cxxgpr
         }
 
         // Fitted payload: y_raw, y_transformed, l_factor, alpha, optional store, optional x_raw/x_train/x_train_f64.
-        constexpr std::size_t reeval_x64 = std::same_as<P, MixedPrecision<ReevaluateKernel>> ? 1U : 0U;
+        constexpr std::size_t reeval_x64 = 1U;
         auto fitted_x = mul_checked(nd, ((1U + reeval_x64) * f64_bytes) + s_bytes);
         auto fitted_y = mul_checked(n_samples, f64_bytes + (2U * rf_bytes));
         auto fitted_l = mul_checked(rfp_len, s_bytes);
@@ -3219,11 +3055,11 @@ namespace cxxgpr
     }
 
     template std::expected<FitMemoryEstimate, GprError> detail::
-        estimate_distance_memory<MixedPrecision<ReevaluateKernel>, DistanceOnly>(
+        estimate_distance_memory<DistanceOnly>(
             const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t
         );
     template std::expected<FitMemoryEstimate, GprError> detail::
-        estimate_distance_memory<MixedPrecision<ReevaluateKernel>, WithPoints>(
+        estimate_distance_memory<WithPoints>(
             const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t
         );
 

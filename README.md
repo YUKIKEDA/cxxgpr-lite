@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **Optimizers** | `Fixed`, `NelderMead`, `FastSimulatedAnnealing` (derivative-free) | `Lbfgs`, `TrustRegion`, `Differentiable`, `TwiceDifferentiable`, `EvalCache`, analytical `grad`/`hess` |
 | **Linear Algebra** | Intel oneMKL (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `syrk`, `gemm`) | BuiltIn SIMD microkernels, OpenBLAS, Eigen Cholesky/BLAS fallbacks |
-| **Precision** | `MixedPrecision<ReevaluateKernel>` (float RFP Cholesky + double kernel re-evaluation/refinement/prediction + double RFP fallback) | `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` |
+| **Precision** | fixed mixed precision (`float` Cholesky + `double` refinement) (float RFP Cholesky + double kernel re-evaluation/refinement/prediction + double RFP fallback) | `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` |
 | **Matrix Layout** | Rectangular Full Packed (RFP) lower triangular | Dense square Gram/Cholesky (`dense.*`, `cholesky.*`) |
 | **Exponential Math** | `FastApprox` (fast SIMD/vectorized exp) | `KernelExp::Accurate`, `KernelExp` runtime enum |
 | **Distance Store** | Owned packed lower-triangular (`CheckedDistanceStore`) | Zero-copy borrowed distance views |

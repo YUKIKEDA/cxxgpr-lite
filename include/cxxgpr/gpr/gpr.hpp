@@ -13,7 +13,6 @@
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/kernel/spec.hpp"
 #include "cxxgpr/optimizer/optimizer.hpp"
-#include "cxxgpr/precision/policy.hpp"
 #include "cxxgpr/precision/refine.hpp"
 #include "cxxgpr/transform/input.hpp"
 #include "cxxgpr/transform/target.hpp"
@@ -40,16 +39,14 @@ namespace cxxgpr
     /// policy, and kernel specification.
     /// @details Forward declaration enabling friend declarations and cross-references with FittedGpr.
     /// @tparam O Optimizer policy type (e.g., optimizer::Lbfgs, optimizer::TrustRegion, optimizer::Fixed).
-    /// @tparam P Precision policy satisfying PrecisionPolicyConcept.
     /// @tparam K Kernel specification type (currently KernelSpec).
-    template <typename O, PrecisionPolicyConcept P, typename K> class Gpr;
+    template <typename O, typename K> class Gpr;
 
     /// @brief Fitted Exact Gaussian Process Regression model supporting prediction, sampling, and LOO.
     /// @details Forward declaration enabling Gpr::fit(), Gpr::factor(), and persistence interoperability.
     /// @tparam O Optimizer policy type retained for refit() and into_trainer().
-    /// @tparam P Precision policy satisfying PrecisionPolicyConcept.
     /// @tparam K Kernel specification type (currently KernelSpec).
-    template <typename O, PrecisionPolicyConcept P, typename K> class FittedGpr;
+    template <typename O, typename K> class FittedGpr;
 
     /// @ingroup cxxgpr_gpr
     /// @brief Estimated heap memory footprint in bytes for a GPR fit() or factor() call.
@@ -92,13 +89,12 @@ namespace cxxgpr
         /// @brief Type-erased training artifacts transferred into FittedGpr upon successful fit() or factor().
         /// @details Owns fitted hyperparameters, compiled kernel, fitted transforms, raw and transformed
         /// training data, Cholesky factor L, refined prediction weights alpha, and training diagnostics.
-        /// @tparam P Precision policy determining Storage and Refine scalar types.
-        template <PrecisionPolicyConcept P> struct FittedPayload
+        struct FittedPayload
         {
             /// @brief Storage scalar type for training features and Cholesky factor L.
-            using Storage = typename P::Storage;
+            using Storage = float;
             /// @brief Refinement and output scalar type for transformed targets and weights alpha.
-            using Refine = typename P::Refine;
+            using Refine = double;
 
             /// @brief Kernel specification updated with final optimized hyperparameters.
             KernelSpec kernel_spec;
@@ -146,8 +142,7 @@ namespace cxxgpr
         /// @brief Immutable configuration bundle passed from Gpr::run_impl() into train_or_factor_payload().
         /// @details Aggregates borrowed trainer policies, transform prototypes, and optimization flags so
         /// training execution stays out-of-line in gpr_engine.cpp.
-        /// @tparam P Precision policy controlling storage and refinement execution paths.
-        template <PrecisionPolicyConcept P> struct TrainConfig
+        struct TrainConfig
         {
             /// @brief Initial kernel specification and parameter bounds.
             const KernelSpec& kernel_spec;
@@ -181,21 +176,19 @@ namespace cxxgpr
         /// @brief Validates training inputs, fits transforms, optionally optimizes hyperparameters, and builds
         /// FittedPayload.
         /// @details Instantiated explicitly in gpr_engine.cpp for all four supported precision policies.
-        /// @tparam P Precision policy determining storage, MLL, and refinement arithmetic.
         /// @param[in] cfg Borrowed trainer configuration and transform prototypes.
         /// @param[in] x Column-major training feature matrix (n x d) in double or float precision.
         /// @param[in] y Training target vector of length n in double or float precision.
         /// @param[in] optimize_cb Callback bridging to the concrete optimizer type O.
         /// @param[in,out] optimize_ctx Opaque pointer to the concrete optimizer instance.
-        /// @return Constructed FittedPayload<P> on success, or GprError on validation, optimization, or Cholesky
+        /// @return Constructed FittedPayload on success, or GprError on validation, optimization, or Cholesky
         /// failure.
         /// @retval GprErrorCode::EmptyInput When x or y is empty or null.
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
         /// @retval GprErrorCode::CholeskyFailed When matrix factorization fails after exhausting jitter retries.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<FittedPayload<P>, GprError> train_or_factor_payload(
-            const TrainConfig<P>& cfg,
+                [[nodiscard]] std::expected<FittedPayload, GprError> train_or_factor_payload(
+            const TrainConfig& cfg,
             PointMatrixRef x,
             TargetSpanRef y,
             OptimizeCallback optimize_cb,
@@ -204,7 +197,6 @@ namespace cxxgpr
 
         /// @brief Validates query matrix xs, runs posterior prediction into out, and applies inverse target scaling.
         /// @details Reuses workspace buffers to avoid heap allocations once warmed up on a batch at least as large.
-        /// @tparam P Precision policy matching payload.
         /// @param[in] payload Fitted model payload containing factor, weights, and transforms.
         /// @param[in] xs Column-major query feature matrix (m x d) in double or float precision.
         /// @param[in] options Prediction variance options.
@@ -215,25 +207,22 @@ namespace cxxgpr
         /// @retval GprErrorCode::DimensionMismatch When xs.cols() != payload.n_features.
         /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
         /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<void, GprError> fitted_predict_into(
-            const FittedPayload<P>& payload,
+                [[nodiscard]] std::expected<void, GprError> fitted_predict_into(
+            const FittedPayload& payload,
             PointMatrixRef xs,
             const PredictOptions& options,
-            QueryWorkspace<P>& workspace,
-            Prediction<typename P::Refine>& out
+            QueryWorkspace& workspace,
+            Prediction<double>& out
         );
 
         /// @brief Computes closed-form Leave-One-Out prediction on the original target scale.
         /// @details Evaluates GPML analytical LOO moments in transformed space and applies inverse target transforms.
-        /// @tparam P Precision policy matching payload.
         /// @param[in] payload Fitted model payload.
         /// @param[in] options Prediction variance options.
         /// @return Prediction<Refine> containing LOO means and variances, or GprError on failure.
         /// @retval GprErrorCode::NonFiniteKernelValue When inverse scaling yields non-finite values.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<Prediction<typename P::Refine>, GprError> fitted_loo_predict(
-            const FittedPayload<P>& payload, const PredictOptions& options
+                [[nodiscard]] std::expected<Prediction<double>, GprError> fitted_loo_predict(
+            const FittedPayload& payload, const PredictOptions& options
         );
 
         /// @brief Computes double-precision posterior mean contributions mu = K_*^T * alpha in width-32 blocks.
@@ -252,14 +241,13 @@ namespace cxxgpr
             MatrixRef<double> x_train_f64,
             MatrixRef<double> x_query_f64,
             std::span<const double> alpha,
-            QueryWorkspace<MixedPrecision<ReevaluateKernel>>& ws,
+            QueryWorkspace& ws,
             std::span<double> out_mean
         );
 
         /// @brief Computes double-precision posterior mean and diagonal variance using a retained L_f64 RFP factor.
         /// @details Evaluates K_* and solves V = L_f64^{-1} K_* in width-32 blocks without heap allocations after
         /// warmup.
-        /// @tparam P Mixed-precision policy matching ws.
         /// @param[in] kernel_f64 Double-precision compiled kernel evaluator.
         /// @param[in] likelihood Observation noise likelihood providing noise_variance().
         /// @param[in] x_train_f64 Double-precision transformed training features (n x d, column-major).
@@ -270,8 +258,7 @@ namespace cxxgpr
         /// @param[in,out] ws Mutable query workspace reused across calls.
         /// @param[out] out Destination Prediction<double> populated on transformed scale.
         /// @return Empty expected on success, or GprError if kernel evaluation, solve, or variance fails.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<void, GprError> predict_f64_fallback_into(
+                [[nodiscard]] std::expected<void, GprError> predict_f64_fallback_into(
             const CompiledKernel<double>& kernel_f64,
             const GaussianLikelihood& likelihood,
             MatrixRef<double> x_train_f64,
@@ -279,7 +266,7 @@ namespace cxxgpr
             std::span<const double> alpha,
             MatrixRef<double> x_query_f64,
             const PredictOptions& options,
-            QueryWorkspace<P>& ws,
+            QueryWorkspace& ws,
             Prediction<double>& out
         );
 
@@ -336,27 +323,8 @@ namespace cxxgpr
             return opt.optimize(obj, initial_params);
         }
 
-        extern template std::expected<FittedPayload<MixedPrecision<ReevaluateKernel>>, GprError>
-            train_or_factor_payload<MixedPrecision<ReevaluateKernel>>(
-                const TrainConfig<MixedPrecision<ReevaluateKernel>>&,
-                PointMatrixRef,
-                TargetSpanRef,
-                OptimizeCallback,
-                void*
-            );
 
-        extern template std::expected<void, GprError> fitted_predict_into<MixedPrecision<ReevaluateKernel>>(
-            const FittedPayload<MixedPrecision<ReevaluateKernel>>&,
-            PointMatrixRef,
-            const PredictOptions&,
-            QueryWorkspace<MixedPrecision<ReevaluateKernel>>&,
-            Prediction<double>&
-        );
 
-        extern template std::expected<Prediction<double>, GprError> fitted_loo_predict<
-            MixedPrecision<ReevaluateKernel>>(
-            const FittedPayload<MixedPrecision<ReevaluateKernel>>&, const PredictOptions&
-        );
 
         /// @brief Configuration bundle passed from Gpr::estimate_*_memory() into estimate_gpr_memory().
         struct EstimateConfig
@@ -374,18 +342,14 @@ namespace cxxgpr
         };
 
         /// @brief Estimates peak, fallback-peak, fitted, and per-buffer heap bytes for Gpr::fit() or factor().
-        /// @tparam P Precision policy controlling Storage and Refine scalar types.
         /// @param[in] cfg Trainer configuration flags and kernel specification.
         /// @param[in] n_samples Number of training rows n.
         /// @param[in] n_features Number of training feature columns d.
         /// @return Populated FitMemoryEstimate on success, or EmptyInput/SizeOverflow on invalid dimensions.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
+                [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
             const EstimateConfig& cfg, std::size_t n_samples, std::size_t n_features
         );
 
-        extern template std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory<
-            MixedPrecision<ReevaluateKernel>>(const EstimateConfig&, std::size_t, std::size_t);
 
     }  // namespace detail
 
@@ -407,12 +371,11 @@ namespace cxxgpr
     /// @attention Pre-1.0 versions (0.x) may refine template defaults and auxiliary diagnostic fields.
     /// @see FittedGpr, KernelSpec
     /// @tparam O Hyperparameter optimizer type (defaults to optimizer::Lbfgs).
-    /// @tparam P Precision policy (defaults to DoublePrecision).
     /// @tparam K Kernel specification type (defaults to KernelSpec).
-    template <typename O = optimizer::NelderMead, PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>, typename K = KernelSpec>
+    template <typename O = optimizer::NelderMead, typename K = KernelSpec>
     class Gpr
     {
-        static_assert(std::same_as<K, KernelSpec>, "Gpr<O, P, K> currently supports K = KernelSpec");
+        static_assert(std::same_as<K, KernelSpec>, "Gpr<O, K> currently supports K = KernelSpec");
 
     public:
         /// @brief Constructs an unfitted GPR trainer from a kernel specification and optional optimizer.
@@ -600,7 +563,7 @@ namespace cxxgpr
         /// @pre `x` must point to finite column-major data of shape `(n, d)` and `y.size() == x.rows()`.
         /// @post On error, `*this` remains completely unchanged.
         /// @see factor(), FittedGpr::predict(), FittedGpr::predict_into()
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             MatrixRef<double> x, std::span<const double> y
         ) const
         {
@@ -611,7 +574,7 @@ namespace cxxgpr
         /// @param[in] x Column-major float training feature matrix (n x d).
         /// @param[in] y Float training target vector of length n.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             MatrixRef<float> x, std::span<const float> y
         ) const
         {
@@ -622,7 +585,7 @@ namespace cxxgpr
         /// @param[in] x Column-major float training feature matrix (n x d).
         /// @param[in] y Double training target vector of length n.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             MatrixRef<float> x, std::span<const double> y
         ) const
         {
@@ -633,7 +596,7 @@ namespace cxxgpr
         /// @param[in] x Column-major double training feature matrix (n x d).
         /// @param[in] y Float training target vector of length n.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             MatrixRef<double> x, std::span<const float> y
         ) const
         {
@@ -653,7 +616,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch When x_col_major.size() != n_rows * n_cols or y.size() != n_rows.
         /// @retval GprErrorCode::NonFiniteInput When inputs contain NaN or Inf.
         /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
         {
@@ -671,7 +634,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Float training target vector of length n_rows.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             std::span<const float> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         ) const
         {
@@ -689,7 +652,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Double training target vector of length n_rows.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             std::span<const float> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
         {
@@ -707,7 +670,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Float training target vector of length n_rows.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> fit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> fit(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         ) const
         {
@@ -729,7 +692,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
         /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             MatrixRef<double> x, std::span<const double> y
         ) const
         {
@@ -740,7 +703,7 @@ namespace cxxgpr
         /// @param[in] x Column-major float training feature matrix (n x d).
         /// @param[in] y Float training target vector of length n.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             MatrixRef<float> x, std::span<const float> y
         ) const
         {
@@ -751,7 +714,7 @@ namespace cxxgpr
         /// @param[in] x Column-major float training feature matrix (n x d).
         /// @param[in] y Double training target vector of length n.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             MatrixRef<float> x, std::span<const double> y
         ) const
         {
@@ -762,7 +725,7 @@ namespace cxxgpr
         /// @param[in] x Column-major double training feature matrix (n x d).
         /// @param[in] y Float training target vector of length n.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             MatrixRef<double> x, std::span<const float> y
         ) const
         {
@@ -782,7 +745,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch When x_col_major.size() != n_rows * n_cols or y.size() != n_rows.
         /// @retval GprErrorCode::NonFiniteInput When inputs contain NaN or Inf.
         /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
         {
@@ -800,7 +763,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Float training target vector of length n_rows.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             std::span<const float> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         ) const
         {
@@ -818,7 +781,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Double training target vector of length n_rows.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             std::span<const float> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
         {
@@ -836,7 +799,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Float training target vector of length n_rows.
         /// @return Newly constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> factor(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> factor(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         ) const
         {
@@ -878,7 +841,7 @@ namespace cxxgpr
         }
 
     private:
-        friend class FittedGpr<O, P, K>;
+        friend class FittedGpr<O, K>;
 
         /// @brief Dispatches fit() or factor() memory estimation to the out-of-line engine.
         /// @param[in] n_samples Number of training samples n.
@@ -899,7 +862,7 @@ namespace cxxgpr
                 .use_change_indices = optimizer_uses_change_indices_v<O>,
                 .value_only = value_only,
             };
-            return detail::estimate_gpr_memory<P>(cfg, n_samples, n_features);
+            return detail::estimate_gpr_memory(cfg, n_samples, n_features);
         }
 
         /// @brief Private full-state constructor used by FittedGpr::into_trainer().
@@ -931,12 +894,12 @@ namespace cxxgpr
         /// @param[in] y Training target vector of length n.
         /// @param[in] optimize True to optimize hyperparameters (ignored when O is optimizer::Fixed).
         /// @return Constructed FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> run_impl(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> run_impl(
             detail::PointMatrixRef x, detail::TargetSpanRef y, bool optimize
         ) const
         {
             // Assemble borrowed configuration without mutating any member on *this.
-            const detail::TrainConfig<P> cfg{
+            const detail::TrainConfig cfg{
                 .kernel_spec = kernel_spec_,
                 .likelihood = likelihood_,
                 .input_transform = *input_transform_,
@@ -953,13 +916,13 @@ namespace cxxgpr
             {
                 return detail::invoke_optimizer(*static_cast<const O*>(ctx), obj, init);
             };
-            auto payload = detail::train_or_factor_payload<P>(cfg, x, y, cb, const_cast<O*>(&optimizer_));
+            auto payload = detail::train_or_factor_payload(cfg, x, y, cb, const_cast<O*>(&optimizer_));
             if (!payload.has_value())
             {
                 return std::unexpected(std::move(payload).error());
             }
             // Only construct FittedGpr and clone unfitted transforms once payload construction succeeds.
-            return FittedGpr<O, P, K>(
+            return FittedGpr<O, K>(
                 std::move(*payload), optimizer_, input_transform_->clone(), target_transform_->clone(),
                 fit_policy_
             );
@@ -984,16 +947,15 @@ namespace cxxgpr
     /// @details Holds immutable fitted payload state plus a reusable QueryWorkspace so predict_into()
     /// performs zero heap allocations once warmed up on a query batch at least as large.
     /// @tparam O Optimizer policy type preserved for into_trainer() and refit().
-    /// @tparam P Precision policy determining Storage and Refine scalar types.
     /// @tparam K Kernel specification type (KernelSpec).
-    template <typename O = optimizer::NelderMead, PrecisionPolicyConcept P = MixedPrecision<ReevaluateKernel>, typename K = KernelSpec>
+    template <typename O = optimizer::NelderMead, typename K = KernelSpec>
     class FittedGpr
     {
     public:
         /// @brief Storage scalar type used for training features and Cholesky factors.
-        using Storage = typename P::Storage;
+        using Storage = float;
         /// @brief Output and weight scalar type (double for DoublePrecision and MixedPrecision).
-        using Refine = typename P::Refine;
+        using Refine = double;
 
         /// @brief Copy-constructs a fitted model with an independent QueryWorkspace.
         /// @details Deep-copies payload vectors, clones fitted and unfitted transforms, and leaves
@@ -1254,7 +1216,7 @@ namespace cxxgpr
         }
 
         /// @brief Computes posterior mean and diagonal variance into out with explicit PredictOptions.
-        /// @details Forwards directly to detail::fitted_predict_into<P>() using mutable query_ws_.
+        /// @details Forwards directly to detail::fitted_predict_into() using mutable query_ws_.
         /// @param[in] xs Column-major query feature matrix (m x n_features()).
         /// @param[in] options Prediction variance controls.
         /// @param[out] out Destination prediction buffers populated on the original target scale.
@@ -1267,7 +1229,7 @@ namespace cxxgpr
             MatrixRef<double> xs, const PredictOptions& options, Prediction<Refine>& out
         ) const
         {
-            return detail::fitted_predict_into<P>(payload_, detail::PointMatrixRef(xs), options, query_ws_, out);
+            return detail::fitted_predict_into(payload_, detail::PointMatrixRef(xs), options, query_ws_, out);
         }
 
         /// @brief Computes posterior mean and diagonal variance into out with explicit PredictOptions on floats.
@@ -1279,7 +1241,7 @@ namespace cxxgpr
             MatrixRef<float> xs, const PredictOptions& options, Prediction<Refine>& out
         ) const
         {
-            return detail::fitted_predict_into<P>(payload_, detail::PointMatrixRef(xs), options, query_ws_, out);
+            return detail::fitted_predict_into(payload_, detail::PointMatrixRef(xs), options, query_ws_, out);
         }
 
         /// @brief Computes closed-form Leave-One-Out predictive mean and variance on the original target
@@ -1295,22 +1257,22 @@ namespace cxxgpr
 
         /// @brief Computes closed-form Leave-One-Out predictive mean and variance with explicit
         /// PredictOptions.
-        /// @details Forwards directly to detail::fitted_loo_predict<P>().
+        /// @details Forwards directly to detail::fitted_loo_predict().
         /// @param[in] options Prediction variance controls.
         /// @return Prediction<Refine> containing LOO means and variances, or GprError on failure.
         /// @retval GprErrorCode::NonFiniteKernelValue When inverse scaling produces non-finite moments.
         [[nodiscard]] std::expected<Prediction<Refine>, GprError> loo_predict_with(const PredictOptions& options) const
         {
-            return detail::fitted_loo_predict<P>(payload_, options);
+            return detail::fitted_loo_predict(payload_, options);
         }
 
         /// @brief Converts this fitted model back into an unfitted Gpr trainer initialized at the fitted
         /// kernel hyperparameters, noise likelihood, transforms, and policy settings.
         /// @details Clones retained unfitted input/target transform configurations for warm-started fitting.
-        /// @return Unfitted Gpr<O, P, K> warm-started at the fitted hyperparameters.
-        [[nodiscard]] Gpr<O, P, K> into_trainer() const
+        /// @return Unfitted Gpr<O, K> warm-started at the fitted hyperparameters.
+        [[nodiscard]] Gpr<O, K> into_trainer() const
         {
-            return Gpr<O, P, K>(
+            return Gpr<O, K>(
                 payload_.kernel_spec, optimizer_, payload_.likelihood, unfitted_input_->clone(),
                 unfitted_target_->clone(), fit_policy_
             );
@@ -1326,7 +1288,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
         /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             MatrixRef<double> x, std::span<const double> y
         ) const
         {
@@ -1337,7 +1299,7 @@ namespace cxxgpr
         /// @param[in] x Column-major float training feature matrix (n x d).
         /// @param[in] y Float training target vector of length n.
         /// @return Newly fitted FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             MatrixRef<float> x, std::span<const float> y
         ) const
         {
@@ -1348,7 +1310,7 @@ namespace cxxgpr
         /// @param[in] x Column-major float training feature matrix (n x d).
         /// @param[in] y Double training target vector of length n.
         /// @return Newly fitted FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             MatrixRef<float> x, std::span<const double> y
         ) const
         {
@@ -1359,7 +1321,7 @@ namespace cxxgpr
         /// @param[in] x Column-major double training feature matrix (n x d).
         /// @param[in] y Float training target vector of length n.
         /// @return Newly fitted FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             MatrixRef<double> x, std::span<const float> y
         ) const
         {
@@ -1379,7 +1341,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch When x_col_major.size() != n_rows * n_cols or y.size() != n_rows.
         /// @retval GprErrorCode::NonFiniteInput When inputs contain NaN or Inf.
         /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
         {
@@ -1397,7 +1359,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Float training target vector of length n_rows.
         /// @return Newly fitted FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             std::span<const float> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         ) const
         {
@@ -1415,7 +1377,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Double training target vector of length n_rows.
         /// @return Newly fitted FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             std::span<const float> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
         {
@@ -1433,7 +1395,7 @@ namespace cxxgpr
         /// @param[in] n_cols Number of feature columns d.
         /// @param[in] y Float training target vector of length n_rows.
         /// @return Newly fitted FittedGpr on success, or GprError leaving *this unchanged.
-        [[nodiscard]] std::expected<FittedGpr<O, P, K>, GprError> refit(
+        [[nodiscard]] std::expected<FittedGpr<O, K>, GprError> refit(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         ) const
         {
@@ -1490,23 +1452,16 @@ namespace cxxgpr
         /// @return RfpRef<double> view of order n_train(), or an empty view otherwise.
         [[nodiscard]] RfpRef<double> l_factor_f64() const noexcept
         {
-            if constexpr (std::same_as<Storage, double>)
-            {
-                return {payload_.l_factor.data(), payload_.l_factor.empty() ? std::size_t{0} : payload_.n_train};
-            }
-            else
-            {
-                return {
-                    payload_.l_factor_f64.data(), payload_.l_factor_f64.empty() ? std::size_t{0} : payload_.n_train
-                };
-            }
+            return {
+                payload_.l_factor_f64.data(), payload_.l_factor_f64.empty() ? std::size_t{0} : payload_.n_train
+            };
         }
 
         /// @brief Reports whether inference and factor serialization use a double-precision RFP Cholesky factor.
-        /// @return True for DoublePrecision and for MixedPrecision fits that retained a double fallback factor.
+        /// @return True when the fit retained a double fallback factor.
         [[nodiscard]] bool uses_f64_factor() const noexcept
         {
-            return std::same_as<Storage, double> || !payload_.l_factor_f64.empty();
+            return !payload_.l_factor_f64.empty();
         }
 
         /// @brief Returns the fitted input transform.
@@ -1568,7 +1523,7 @@ namespace cxxgpr
         }
 
     private:
-        friend class Gpr<O, P, K>;
+        friend class Gpr<O, K>;
         friend class persist::LoadedGpr;
 
         /// @brief Private constructor invoked by Gpr::run_impl() and LoadedGpr::into_fitted().
@@ -1578,7 +1533,7 @@ namespace cxxgpr
         /// @param[in] unfitted_target Cloned unfitted target transform for persistence and refit.
         /// @param[in] fit_policy Workspace distance-cache and Cholesky-buffer policy.
         FittedGpr(
-            detail::FittedPayload<P> payload,
+            detail::FittedPayload payload,
             O optimizer,
             std::unique_ptr<transform::UnfittedInputTransform> unfitted_input,
             std::unique_ptr<transform::UnfittedTargetTransform> unfitted_target,
@@ -1593,7 +1548,7 @@ namespace cxxgpr
         }
 
         /// @brief Owned fitted model state (kernel, factor, weights, transforms, diagnostics).
-        detail::FittedPayload<P> payload_;
+        detail::FittedPayload payload_;
         /// @brief Optimizer configuration preserved for into_trainer() and refit().
         O optimizer_;
         /// @brief Unfitted input transform retained for persistence and refit().
@@ -1603,7 +1558,7 @@ namespace cxxgpr
         /// @brief Distance cache and Cholesky buffer retention policy.
         FitPolicy fit_policy_;
         /// @brief Mutable reusable query scratch buffers avoiding allocations during predict_into().
-        mutable QueryWorkspace<P> query_ws_;
+        mutable QueryWorkspace query_ws_;
     };
 
     /// @}

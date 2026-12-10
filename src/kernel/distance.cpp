@@ -2106,8 +2106,6 @@ namespace cxxgpr
         std::vector<SlotDescriptor> slots;
         /// @brief Count of distinct scalar distance slots referenced by the kernel.
         std::size_t num_scalar_slots = 0;
-        /// @brief Per-scalar-slot flag (`1` when a `CustomKernel` leaf reads that slot and requires dense layout).
-        std::vector<std::uint8_t> scalar_slot_needs_dense;
         /// @brief Count of distinct ARD distance slots referenced by the kernel.
         std::size_t num_ard_slots = 0;
         /// @brief Root term of the compiled and associatively flattened kernel expression tree.
@@ -2133,7 +2131,6 @@ namespace cxxgpr
             bindings(other.bindings),
             slots(other.slots),
             num_scalar_slots(other.num_scalar_slots),
-            scalar_slot_needs_dense(other.scalar_slot_needs_dense),
             num_ard_slots(other.num_ard_slots),
             root(clone_term_iterative(other.root)),
             has_coord_points(other.has_coord_points),
@@ -2630,21 +2627,6 @@ namespace cxxgpr
                                       : "expected rectangular cross distance store"
                     )
                 );
-            }
-            if (expect_square)
-            {
-                for (std::size_t at = 0; at < scalar_slot_needs_dense.size(); ++at)
-                {
-                    if (scalar_slot_needs_dense[at] != 0U && at < store.impl_->scalar_is_packed.size()
-                        && store.impl_->scalar_is_packed[at] != 0U)
-                    {
-                        return std::unexpected(
-                            GprError::unsupported_kernel_operation(
-                                "packed distance store cannot serve a CustomKernel slot"
-                            )
-                        );
-                    }
-                }
             }
             if (out.rows() != store.rows() || out.cols() != store.cols())
             {
@@ -3382,16 +3364,6 @@ namespace cxxgpr
                 return std::unexpected(
                     GprError::unsupported_kernel_operation("expected square training distance store")
                 );
-            }
-            for (std::size_t at = 0U; at < scalar_slot_needs_dense.size(); ++at)
-            {
-                if (scalar_slot_needs_dense[at] != 0U && at < store.impl_->scalar_is_packed.size()
-                    && store.impl_->scalar_is_packed[at] != 0U)
-                {
-                    return std::unexpected(
-                        GprError::unsupported_kernel_operation("packed distance store cannot serve a CustomKernel slot")
-                    );
-                }
             }
             if (order != store.rows())
             {
@@ -5817,7 +5789,7 @@ namespace cxxgpr
             {
                 const auto* desc = find_desc(kslots, entry.slot);
                 const std::size_t at = desc->at;
-                const bool pack_lower = is_square && (kernel.impl_->scalar_slot_needs_dense[at] == 0U);
+                const bool pack_lower = is_square;
                 std::expected<void, GprError> res;
                 std::visit(
                     [&](auto mat)
@@ -6048,22 +6020,6 @@ namespace cxxgpr
                     )
                 );
             }
-            if (is_square)
-            {
-                const auto& needs_dense = kernel.impl_->scalar_slot_needs_dense;
-                for (std::size_t at = 0; at < needs_dense.size(); ++at)
-                {
-                    if (needs_dense[at] != 0U && at < store.impl_->scalar_is_packed.size()
-                        && store.impl_->scalar_is_packed[at] != 0U)
-                    {
-                        return std::unexpected(
-                            GprError::unsupported_kernel_operation(
-                                "packed distance store cannot serve a CustomKernel slot"
-                            )
-                        );
-                    }
-                }
-            }
             return detail::DistanceTableShape{.rows = store.impl_->n_rows, .cols = store.impl_->n_cols};
         }
 
@@ -6122,8 +6078,7 @@ namespace cxxgpr
 
             for (std::size_t at = 0U; at < num_scalar; ++at)
             {
-                const bool want_packed = src.square && (at < kernel64.impl_->scalar_slot_needs_dense.size())
-                    && (kernel64.impl_->scalar_slot_needs_dense[at] == 0U);
+                const bool want_packed = src.square;
                 impl->scalar_is_packed[at] = want_packed ? 1U : 0U;
                 auto& dst_tbl = impl->scalar_tables[at];
                 const bool has_borrow_f64 =
@@ -6439,16 +6394,6 @@ namespace cxxgpr
                 return std::unexpected(
                     GprError::unsupported_kernel_operation("expected square training distance store")
                 );
-            }
-            for (std::size_t at = 0U; at < kernel.impl_->scalar_slot_needs_dense.size(); ++at)
-            {
-                if (kernel.impl_->scalar_slot_needs_dense[at] != 0U && at < store.impl_->scalar_is_packed.size()
-                    && store.impl_->scalar_is_packed[at] != 0U)
-                {
-                    return std::unexpected(
-                        GprError::unsupported_kernel_operation("packed distance store cannot serve a CustomKernel slot")
-                    );
-                }
             }
             if (col_begin >= col_end || col_end > store.rows())
             {
@@ -6924,17 +6869,10 @@ namespace cxxgpr
         auto impl = std::make_unique<typename CompiledDistanceKernel<T>::Impl>();
         impl->slots = slots();
         impl->num_scalar_slots = num_scalar_slots();
-        impl->scalar_slot_needs_dense.assign(impl->num_scalar_slots, 0U);
         impl->num_ard_slots = num_ard_slots();
         std::size_t next_param = 0;
         impl->root = CompiledDistanceKernel<T>::Impl::template compile_node<Mode>(*root_, *impl, next_param);
-        // A coordinate CustomKernel materializes an n x n squared-distance matrix in the deepest nested buffer.
-        bool has_custom_coord = false;
-        if (impl->has_coord_points)
-        {
-        }
-        impl->nested_depth =
-            CompiledDistanceKernel<T>::Impl::compute_nested_depth(impl->root) + (has_custom_coord ? 1U : 0U);
+        impl->nested_depth = CompiledDistanceKernel<T>::Impl::compute_nested_depth(impl->root);
         impl->refresh_cached_ls();
         impl->build_leaf_metadata();
         return CompiledDistanceKernel<T>(std::move(impl));

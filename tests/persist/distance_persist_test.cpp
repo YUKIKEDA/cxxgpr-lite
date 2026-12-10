@@ -15,8 +15,6 @@
 namespace
 {
 
-    using RkPolicy = cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>;
-
     struct TempDir
     {
         std::filesystem::path path;
@@ -120,7 +118,7 @@ namespace
 
         // Restore typed FittedDistanceGpr.
         auto typed =
-            loaded->into_fitted_saved<cxxgpr::optimizer::FastSimulatedAnnealing, RkPolicy>();
+            loaded->into_fitted_saved<cxxgpr::optimizer::FastSimulatedAnnealing>();
         ASSERT_TRUE(typed.has_value()) << typed.error().message();
     }
 

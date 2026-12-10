@@ -85,7 +85,7 @@ flowchart LR
 
 The rules behind the diagram:
 
-- **Training buffers are sized once.** `FitBuffers<P>` knows $n$ at the start of `fit` and allocates the matrices, scratch and (optionally) distance cache in one go. The Hessian scratch is the exception: it is the largest buffer ($p$ matrices of size $n \times n$) and is created on the first Hessian call, so optimizers that do not use second derivatives never pay for it.
+- **Training buffers are sized once.** `FitBuffers` knows $n$ at the start of `fit` and allocates the matrices, scratch and (optionally) distance cache in one go. The Hessian scratch is the exception: it is the largest buffer ($p$ matrices of size $n \times n$) and is created on the first Hessian call, so optimizers that do not use second derivatives never pay for it.
 - **Inside the loop nothing is allocated.** Marginal likelihood plus gradient evaluations reuse the buffers; kernel trees evaluate into preallocated `NestedBuffers` whose depth was computed from the tree when it was compiled.
 - **Training memory is released at the end.** A `FittedGpr` keeps only what prediction needs.
 - **Prediction memory grows monotonically.** The first call sizes the `QueryWorkspace`. Later calls with a batch of equal or smaller size reuse it without allocating; a larger batch grows it once.

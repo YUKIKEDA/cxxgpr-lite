@@ -13,7 +13,6 @@
 #include "cxxgpr/kernel/distance_cache.hpp"
 #include "cxxgpr/kernel/exp.hpp"
 #include "cxxgpr/kernel/spec.hpp"
-#include "cxxgpr/precision/policy.hpp"
 
 #include <cstddef>
 #include <cstdint>

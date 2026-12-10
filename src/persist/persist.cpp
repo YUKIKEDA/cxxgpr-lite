@@ -124,13 +124,12 @@ namespace cxxgpr::persist
         /// @brief Precision-typed runtime inference state held inside LoadedGpr::Impl.
         /// @details Stores compiled kernel, transformed training tensors, Cholesky factor L view (zero-copy
         /// mmap when F64 and has_factor, owned otherwise), weights alpha, and reusable query workspace.
-        /// @tparam P Precision policy defining Storage and Refine scalar types.
-        template <typename P> struct LoadedTypedState
+        struct LoadedTypedState
         {
             /// @brief Storage scalar type for training coordinates and Cholesky factor L.
-            using Storage = P::Storage;
+            using Storage = float;
             /// @brief Refinement and output scalar type for transformed targets and weights alpha.
-            using Refine = P::Refine;
+            using Refine = double;
 
             /// @brief Compiled kernel evaluator configured with restored kernel_spec and kernel_exp.
             std::shared_ptr<const CompiledKernel<Storage>> compiled_kernel;
@@ -158,27 +157,23 @@ namespace cxxgpr::persist
             /// @brief Negative log marginal likelihood computed from loaded or reconstructed factor.
             double neg_log_marginal_likelihood{0.0};
             /// @brief Mutable reusable query scratch buffers avoiding allocations on repeated predict_into().
-            mutable QueryWorkspace<P> query_ws;
-            /// @brief Temporary typed prediction buffer used to promote SinglePrecision outputs to double.
-            mutable Prediction<Refine> tmp_pred;
+            mutable QueryWorkspace query_ws;
         };
 
-        /// @brief Constructs LoadedTypedState<P> from parsed config and mapped safetensors.
+        /// @brief Constructs LoadedTypedState from parsed config and mapped safetensors.
         /// @details Applies restored transforms to raw (x, y), checks finiteness, and either binds zero-copy
         /// mmap F64 / owned F32 factors when has_factor is true or reconstructs L and alpha via factor_and_mll()
         /// when has_factor is false.
-        /// @tparam P Target precision policy matching cfg.precision_kind.
         /// @param[in] cfg Parsed checkpoint metadata and cloned transforms.
         /// @param[in] st Validated MappedSafetensors handle keeping mapped memory alive.
         /// @param[in] x_raw Raw column-major training features in double precision (n * d).
         /// @param[in] y_raw Raw training targets in double precision (n).
         /// @param[out] out_is_mmap Output flag set true iff L is backed directly by zero-copy mmap.
         /// @param[out] out_factor_jitter Output adopted diagonal jitter matching the built factor.
-        /// @return Constructed LoadedTypedState<P> on success, or GprError on transform, tensor, or factor failure.
+        /// @return Constructed LoadedTypedState on success, or GprError on transform, tensor, or factor failure.
         /// @retval GprErrorCode::PersistFailed When transforms fail, tensor validation fails, or L_ii <= 0.
         /// @retval GprErrorCode::CholeskyFailed When factor reconstruction fails when has_factor is false.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<LoadedTypedState<P>, GprError> build_typed_state(
+                [[nodiscard]] std::expected<LoadedTypedState, GprError> build_typed_state(
             const detail::ParsedConfig& cfg,
             const std::shared_ptr<const detail::MappedSafetensors>& st,
             std::span<const double> x_raw,
@@ -187,8 +182,8 @@ namespace cxxgpr::persist
             double& out_factor_jitter
         )
         {
-            using Storage = P::Storage;
-            using Refine = P::Refine;
+            using Storage = float;
+            using Refine = double;
 
             const std::size_t n = cfg.n;
             const std::size_t d = cfg.d;
@@ -233,7 +228,7 @@ namespace cxxgpr::persist
                 }
             }
 
-            LoadedTypedState<P> state;
+            LoadedTypedState state;
             {
                 auto ck =
                     std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(*cfg.kernel_spec));
@@ -262,40 +257,25 @@ namespace cxxgpr::persist
                 const std::array<std::size_t, 2> dense_shape{n, n};
                 const std::array<std::size_t, 1> a_shape{n};
                 const bool is_rfp_layout = (cfg.factor_layout == detail::FactorLayout::Rfp);
-                bool load_f64_for_mixed = false;
-                if constexpr (std::same_as<Storage, float> && std::same_as<Refine, double>)
+                const auto dtype = st->dtype_of("l");
+                if (!dtype.has_value())
                 {
-                    const auto dtype = st->dtype_of("l");
-                    if (!dtype.has_value())
-                    {
-                        return std::unexpected(
-                            GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
-                        );
-                    }
-                    if (*dtype == detail::TensorDtype::F64)
-                    {
-                        load_f64_for_mixed = true;
-                    }
+                    return std::unexpected(
+                        GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
+                    );
                 }
+                const bool load_f64_for_mixed = (*dtype == detail::TensorDtype::F64);
                 if (is_rfp_layout)
                 {
-                    // Bind persisted RFP factor L directly via zero-copy mmap for F64 (DoublePrecision or
-                    // MixedPrecision fallback), or copy F32 Storage.
-                    if (std::same_as<Storage, double> || load_f64_for_mixed)
+                    // Bind persisted RFP factor L directly via zero-copy mmap for F64 fallback, or copy F32 Storage.
+                    if (load_f64_for_mixed)
                     {
                         auto l_sp = st->read_f64("l", rfp_shape);
                         if (!l_sp.has_value())
                         {
                             return std::unexpected(std::move(l_sp).error());
                         }
-                        if constexpr (std::same_as<Storage, double>)
-                        {
-                            state.l_view = *l_sp;
-                        }
-                        else
-                        {
-                            state.l_f64_view = *l_sp;
-                        }
+                        state.l_f64_view = *l_sp;
                         out_is_mmap = true;
                     }
                     else
@@ -313,7 +293,7 @@ namespace cxxgpr::persist
                 else
                 {
                     // Legacy dense [n, n] layout: validate finiteness via read_f64/read_f32 and pack lower triangle.
-                    if (std::same_as<Storage, double> || load_f64_for_mixed)
+                    if (load_f64_for_mixed)
                     {
                         auto l_sp = st->read_f64("l", dense_shape);
                         if (!l_sp.has_value())
@@ -321,33 +301,18 @@ namespace cxxgpr::persist
                             return std::unexpected(std::move(l_sp).error());
                         }
                         std::span<const double> l_dense = *l_sp;
-                        if constexpr (std::same_as<Storage, double>)
+                        state.l_f64_owned.resize(*rfp_len);
+                        if (auto pk = linalg::rfp::dense_lower_to_rfp(
+                                MatrixRef<double>(l_dense.data(), n, n, n),
+                                RfpMut<double>(state.l_f64_owned.data(), n)
+                            );
+                            !pk.has_value())
                         {
-                            state.l_owned.resize(*rfp_len);
-                            if (auto pk = linalg::rfp::dense_lower_to_rfp(
-                                    MatrixRef<double>(l_dense.data(), n, n, n), RfpMut<double>(state.l_owned.data(), n)
-                                );
-                                !pk.has_value())
-                            {
-                                return std::unexpected(std::move(pk).error());
-                            }
-                            state.l_view = state.l_owned;
+                            return std::unexpected(std::move(pk).error());
                         }
-                        else
-                        {
-                            state.l_f64_owned.resize(*rfp_len);
-                            if (auto pk = linalg::rfp::dense_lower_to_rfp(
-                                    MatrixRef<double>(l_dense.data(), n, n, n),
-                                    RfpMut<double>(state.l_f64_owned.data(), n)
-                                );
-                                !pk.has_value())
-                            {
-                                return std::unexpected(std::move(pk).error());
-                            }
-                            state.l_f64_view = state.l_f64_owned;
-                        }
+                        state.l_f64_view = state.l_f64_owned;
                     }
-                    else if constexpr (!std::same_as<Storage, double>)
+                    else
                     {
                         auto l_sp = st->read_f32("l", dense_shape);
                         if (!l_sp.has_value())
@@ -367,19 +332,8 @@ namespace cxxgpr::persist
                     }
                     out_is_mmap = false;
                 }
-                if constexpr (std::same_as<Refine, double>)
                 {
                     auto a_sp = st->read_f64("alpha", a_shape);
-                    if (!a_sp.has_value())
-                    {
-                        return std::unexpected(std::move(a_sp).error());
-                    }
-                    state.alpha_owned.assign(a_sp->begin(), a_sp->end());
-                    state.alpha_view = state.alpha_owned;
-                }
-                else
-                {
-                    auto a_sp = st->read_f32("alpha", a_shape);
                     if (!a_sp.has_value())
                     {
                         return std::unexpected(std::move(a_sp).error());
@@ -428,13 +382,10 @@ namespace cxxgpr::persist
                 }
                 const double log_2pi = std::log(2.0 * std::numbers::pi);
                 state.neg_log_marginal_likelihood = (0.5 * quad) + log_det + (0.5 * static_cast<double>(n) * log_2pi);
-                if (std::same_as<P, MixedPrecision<ReevaluateKernel>> || !state.l_f64_view.empty())
-                {
-                    auto ck64 =
-                        std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(*cfg.kernel_spec));
-                    state.compiled_kernel_f64 = std::move(ck64);
-                    state.x_train_f64 = std::move(x_trans);
-                }
+                auto ck64 =
+                    std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(*cfg.kernel_spec));
+                state.compiled_kernel_f64 = std::move(ck64);
+                state.x_train_f64 = std::move(x_trans);
                 out_factor_jitter = cfg.factor_jitter;
                 return state;
             }
@@ -468,7 +419,6 @@ namespace cxxgpr::persist
         /// finiteness, applies in_tf to exactly the first m * d staged values, and casts them to Storage in
         /// query_x. The workspace only grows, so every access is bounded by m * d rather than by the vector
         /// sizes; a smaller batch may therefore follow a larger one on the same loaded model.
-        /// @tparam P Precision policy active in st.
         /// @param[in] st Loaded typed precision state owning the mutable query workspace.
         /// @param[in] in_tf Restored fitted input feature transform.
         /// @param[in] n Training sample count n.
@@ -478,16 +428,15 @@ namespace cxxgpr::persist
         /// @retval GprErrorCode::EmptyInput When xs is empty or null.
         /// @retval GprErrorCode::DimensionMismatch When xs.cols() != d.
         /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<MatrixRef<typename P::Storage>, GprError> stage_loaded_query(
-            const LoadedTypedState<P>& st,
+                [[nodiscard]] std::expected<MatrixRef<float>, GprError> stage_loaded_query(
+            const LoadedTypedState& st,
             const transform::FittedInputTransform& in_tf,
             std::size_t n,
             std::size_t d,
             cxxgpr::detail::PointMatrixRef xs_var
         )
         {
-            using Storage = P::Storage;
+            using Storage = float;
 
             return std::visit(
                 [&](auto xs) -> std::expected<MatrixRef<Storage>, GprError>
@@ -536,10 +485,9 @@ namespace cxxgpr::persist
         }
 
         /// @brief Evaluates double-promoted posterior mean and variance on a loaded precision state.
-        /// @details Validates xs, applies in_tf, casts to Storage, invokes detail::predict_diagonal_into<P>() with
+        /// @details Validates xs, applies in_tf, casts to Storage, invokes detail::predict_diagonal_into() with
         /// FactorValidation::AlreadyValidated (the factor was checked once by load), promotes float outputs to double
         /// when Refine is float, and applies tgt_tf inverse mean and variance transforms.
-        /// @tparam P Precision policy active in st.
         /// @param[in] st Loaded typed precision state owning compiled kernel, factor view, and query workspace.
         /// @param[in] lik Restored Gaussian observation noise likelihood.
         /// @param[in] in_tf Restored fitted input feature transform.
@@ -550,9 +498,8 @@ namespace cxxgpr::persist
         /// @param[in] options Prediction variance controls.
         /// @param[out] out Destination double-precision Prediction struct populated on the original target scale.
         /// @return Empty expected on success, or GprError on query validation, prediction, or transform failure.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] std::expected<void, GprError> loaded_predict_typed(
-            const LoadedTypedState<P>& st,
+                [[nodiscard]] std::expected<void, GprError> loaded_predict_typed(
+            const LoadedTypedState& st,
             const GaussianLikelihood& lik,
             const transform::FittedInputTransform& in_tf,
             const transform::FittedTargetTransform& tgt_tf,
@@ -563,8 +510,7 @@ namespace cxxgpr::persist
             Prediction<double>& out
         )
         {
-            using Storage = P::Storage;
-            using Refine = P::Refine;
+            using Storage = float;
 
             auto xq = stage_loaded_query(st, in_tf, n, d, xs);
             if (!xq.has_value())
@@ -576,71 +522,45 @@ namespace cxxgpr::persist
             const MatrixRef<Storage> x_train_ref(st.x_train.data(), n, d, n);
             const RfpRef<Storage> l_ref(st.l_view.data(), n);
 
-            // Predict directly into out for double Refine, or promote via tmp_pred for SinglePrecision.
-            if constexpr (std::same_as<Refine, double>)
+            if (!st.l_f64_view.empty() && st.compiled_kernel_f64 && st.x_train_f64.size() == n * d)
             {
-                if (!st.l_f64_view.empty() && st.compiled_kernel_f64 && st.x_train_f64.size() == n * d)
-                {
-                    const MatrixRef<double> x_train_f64_ref(st.x_train_f64.data(), n, d, n);
-                    const MatrixRef<double> xq_f64_ref(st.query_ws.query_xs.data(), m, d, m);
-                    const RfpRef<double> l_f64_ref(st.l_f64_view.data(), n);
-                    if (auto pr = cxxgpr::detail::predict_f64_fallback_into(
-                            *st.compiled_kernel_f64, lik, x_train_f64_ref, l_f64_ref, st.alpha_view, xq_f64_ref,
-                            options, st.query_ws, out
-                        );
-                        !pr.has_value())
-                    {
-                        return pr;
-                    }
-                }
-                else
-                {
-                    // The factor was validated when the model was loaded (finite, positive diagonal), so skip the
-                    // per-call rescan of the whole lower triangle.
-                    if (auto pr = cxxgpr::detail::predict_diagonal_into<P>(
-                            *st.compiled_kernel, lik, x_train_ref, l_ref, st.alpha_view, xq_ref, options, st.query_ws,
-                            out, linalg::detail::FactorValidation::AlreadyValidated
-                        );
-                        !pr.has_value())
-                    {
-                        return pr;
-                    }
-                    if constexpr (std::same_as<P, MixedPrecision<ReevaluateKernel>>)
-                    {
-                        if (st.compiled_kernel_f64 && st.x_train_f64.size() == n * d)
-                        {
-                            const MatrixRef<double> x_train_f64_ref(st.x_train_f64.data(), n, d, n);
-                            const MatrixRef<double> xq_f64_ref(st.query_ws.query_xs.data(), m, d, m);
-                            if (auto mr = cxxgpr::detail::compute_reeval_cross_mean_f64(
-                                    *st.compiled_kernel_f64, x_train_f64_ref, xq_f64_ref, st.alpha_view, st.query_ws,
-                                    out.mean
-                                );
-                                !mr.has_value())
-                            {
-                                return mr;
-                            }
-                        }
-                    }
-                }
-            }
-            else
-            {
-                if (auto pr = cxxgpr::detail::predict_diagonal_into<P>(
-                        *st.compiled_kernel, lik, x_train_ref, l_ref, st.alpha_view, xq_ref, options, st.query_ws,
-                        st.tmp_pred, linalg::detail::FactorValidation::AlreadyValidated
+                const MatrixRef<double> x_train_f64_ref(st.x_train_f64.data(), n, d, n);
+                const MatrixRef<double> xq_f64_ref(st.query_ws.query_xs.data(), m, d, m);
+                const RfpRef<double> l_f64_ref(st.l_f64_view.data(), n);
+                if (auto pr = cxxgpr::detail::predict_f64_fallback_into(
+                        *st.compiled_kernel_f64, lik, x_train_f64_ref, l_f64_ref, st.alpha_view, xq_f64_ref,
+                        options, st.query_ws, out
                     );
                     !pr.has_value())
                 {
                     return pr;
                 }
-                out.mean.resize(m);
-                out.variance.resize(m);
-                for (std::size_t i = 0; i < m; ++i)
+            }
+            else
+            {
+                // The factor was validated when the model was loaded (finite, positive diagonal), so skip the
+                // per-call rescan of the whole lower triangle.
+                if (auto pr = cxxgpr::detail::predict_diagonal_into(
+                        *st.compiled_kernel, lik, x_train_ref, l_ref, st.alpha_view, xq_ref, options, st.query_ws,
+                        out, linalg::detail::FactorValidation::AlreadyValidated
+                    );
+                    !pr.has_value())
                 {
-                    out.mean[i] = static_cast<double>(st.tmp_pred.mean[i]);
-                    out.variance[i] = static_cast<double>(st.tmp_pred.variance[i]);
+                    return pr;
                 }
-                out.variance_kind = st.tmp_pred.variance_kind;
+                if (st.compiled_kernel_f64 && st.x_train_f64.size() == n * d)
+                {
+                    const MatrixRef<double> x_train_f64_ref(st.x_train_f64.data(), n, d, n);
+                    const MatrixRef<double> xq_f64_ref(st.query_ws.query_xs.data(), m, d, m);
+                    if (auto mr = cxxgpr::detail::compute_reeval_cross_mean_f64(
+                            *st.compiled_kernel_f64, x_train_f64_ref, xq_f64_ref, st.alpha_view, st.query_ws,
+                            out.mean
+                        );
+                        !mr.has_value())
+                    {
+                        return mr;
+                    }
+                }
             }
             if (auto im = tgt_tf.inverse_transform_mean(out.mean); !im.has_value())
             {
@@ -775,8 +695,6 @@ namespace cxxgpr::persist
         bool has_mmap_factor{false};
         /// @brief Accepted diagonal jitter offset recorded during factorization.
         double factor_jitter{0.0};
-        /// @brief Active precision policy tag restored from config.json.
-        PersistPrecisionKind precision_kind{PersistPrecisionKind::MixedReevaluate};
         /// @brief Restored training distance cache policy.
         DistanceCachePolicy distance_cache{DistanceCachePolicy::Cached};
         /// @brief Restored kernel specification and hyperparameters.
@@ -798,7 +716,7 @@ namespace cxxgpr::persist
         /// @brief Owned raw double training targets (n).
         std::vector<double> y_raw;
         /// @brief Active typed state for MixedPrecision<ReevaluateKernel>.
-        std::optional<LoadedTypedState<MixedPrecision<ReevaluateKernel>>> mixed_reeval_state;
+        std::optional<LoadedTypedState> mixed_reeval_state;
         /// @brief Optional optimizer configuration restored from config.json.
         std::optional<detail::OptimizerVariant> optimizer;
         /// @brief Compact JSON text of the persisted optimizer section for inspection/logging.
@@ -811,9 +729,9 @@ namespace cxxgpr::persist
     namespace
     {
 
-        /// @brief Visits the active LoadedTypedState<P> inside impl matching impl.precision_kind.
+        /// @brief Visits the active LoadedTypedState inside impl matching impl.precision_kind.
         /// @tparam ImplT LoadedGpr::Impl type.
-        /// @tparam Fn Polymorphic callable accepting const LoadedTypedState<P>&.
+        /// @tparam Fn Polymorphic callable accepting const LoadedTypedState&.
         /// @param[in] impl Immutable LoadedGpr implementation instance.
         /// @param[in] fn Generic visitor invoked with the active typed state optional.
         /// @return Result returned by fn, or PersistFailed(Config) if the expected typed state is unset.
@@ -888,7 +806,6 @@ namespace cxxgpr::persist
             .has_factor = cfg->has_factor,
             .has_mmap_factor = false,
             .factor_jitter = cfg->factor_jitter,
-            .precision_kind = cfg->precision_kind,
             .distance_cache = cfg->distance_cache,
             .kernel_spec = std::move(*cfg->kernel_spec),
             .likelihood = *cfg->likelihood,
@@ -910,7 +827,6 @@ namespace cxxgpr::persist
             .has_factor = impl->has_factor,
             .factor_layout = cfg->factor_layout,
             .factor_jitter = impl->factor_jitter,
-            .precision_kind = impl->precision_kind,
             .distance_cache = impl->distance_cache,
             .kernel_spec = impl->kernel_spec,
             .likelihood = impl->likelihood,
@@ -926,7 +842,7 @@ namespace cxxgpr::persist
         };
 
         {
-            auto s = build_typed_state<MixedPrecision<ReevaluateKernel>>(
+            auto s = build_typed_state(
                 cfg_view, *st, impl->x_raw, impl->y_raw, impl->has_mmap_factor, impl->factor_jitter
             );
             if (!s.has_value())
@@ -952,14 +868,6 @@ namespace cxxgpr::persist
     {
         return impl_->d;
     }
-
-    /// @brief Returns the persisted precision policy tag.
-    /// @return Active PersistPrecisionKind.
-    PersistPrecisionKind LoadedGpr::precision_kind() const noexcept
-    {
-        return impl_->precision_kind;
-    }
-
     /// @brief Returns true if checkpoint tensors l and alpha were loaded from disk.
     /// @return True when config.json recorded has_factor == true.
     bool LoadedGpr::has_factor() const noexcept
@@ -1118,31 +1026,28 @@ namespace cxxgpr::persist
             );
         }
 
-        /// @brief Builds a LoadedTypedState<P> owning all buffers produced by a fresh FittedPayload<P>.
-        /// @tparam P Precision policy.
+        /// @brief Builds a LoadedTypedState owning all buffers produced by a fresh FittedPayload.
         /// @param[in,out] payload Freshly trained payload whose vectors are moved into the state.
-        /// @return Owned LoadedTypedState<P> with spans bound to its owned vectors.
-        template <PrecisionPolicyConcept P>
-        [[nodiscard]] LoadedTypedState<P> typed_state_from_payload(cxxgpr::detail::FittedPayload<P>& payload)
+        /// @return Owned LoadedTypedState with spans bound to its owned vectors.
+                [[nodiscard]] LoadedTypedState typed_state_from_payload(cxxgpr::detail::FittedPayload& payload)
         {
-            LoadedTypedState<P> st;
+            LoadedTypedState st;
             st.compiled_kernel = std::move(payload.compiled_kernel);
             st.compiled_kernel_f64 = std::move(payload.compiled_kernel_f64);
             st.x_train = std::move(payload.x_train);
             st.x_train_f64 = std::move(payload.x_train_f64);
             st.y_transformed = std::move(payload.y_transformed);
             st.l_owned = std::move(payload.l_factor);
-            st.l_view = std::span<const typename P::Storage>(st.l_owned);
+            st.l_view = std::span<const float>(st.l_owned);
             st.l_f64_owned = std::move(payload.l_factor_f64);
             st.l_f64_view = std::span<const double>(st.l_f64_owned);
             st.alpha_owned = std::move(payload.alpha);
-            st.alpha_view = std::span<const typename P::Refine>(st.alpha_owned);
+            st.alpha_view = std::span<const double>(st.alpha_owned);
             st.neg_log_marginal_likelihood = payload.neg_log_marginal_likelihood;
             return st;
         }
 
         /// @brief Runs type-erased refit for a single precision policy P and populates a fresh LoadedGpr::Impl.
-        /// @tparam P Precision policy matching src.precision_kind.
         /// @tparam ImplT LoadedGpr::Impl type.
         /// @param[in] src Source LoadedGpr::Impl.
         /// @param[in] x New training features.
@@ -1150,7 +1055,7 @@ namespace cxxgpr::persist
         /// @param[in] handle Resolved optimizer callback and trait flags.
         /// @param[in] should_optimize False for Fixed optimizer, true otherwise.
         /// @return Fresh LoadedGpr::Impl on success, or GprError.
-        template <PrecisionPolicyConcept P, typename ImplT>
+        template <typename ImplT>
         [[nodiscard]] std::expected<std::shared_ptr<const ImplT>, GprError> refit_for_precision(
             const ImplT& src,
             MatrixRef<double> x,
@@ -1159,7 +1064,7 @@ namespace cxxgpr::persist
             bool should_optimize
         )
         {
-            const cxxgpr::detail::TrainConfig<P> cfg{
+            const cxxgpr::detail::TrainConfig cfg{
                 .kernel_spec = src.kernel_spec,
                 .likelihood = src.likelihood,
                 .input_transform = *src.x_unfitted,
@@ -1174,7 +1079,7 @@ namespace cxxgpr::persist
             {
                 return (*static_cast<CustomOptimizerHandle*>(ctx)).optimize(obj, init);
             };
-            auto payload = cxxgpr::detail::train_or_factor_payload<P>(cfg, x, y, cb, &handle);
+            auto payload = cxxgpr::detail::train_or_factor_payload(cfg, x, y, cb, &handle);
             if (!payload.has_value())
             {
                 return std::unexpected(std::move(payload).error());
@@ -1186,7 +1091,6 @@ namespace cxxgpr::persist
                 .has_factor = true,
                 .has_mmap_factor = false,
                 .factor_jitter = payload->factor_jitter,
-                .precision_kind = src.precision_kind,
                 .distance_cache = src.distance_cache,
                 .kernel_spec = std::move(payload->kernel_spec),
                 .likelihood = payload->likelihood,
@@ -1201,7 +1105,7 @@ namespace cxxgpr::persist
                 .optimizer = src.optimizer,
                 .optimizer_config_json = src.optimizer_config_json,
             });
-            next->mixed_reeval_state = typed_state_from_payload<P>(*payload);
+            next->mixed_reeval_state = typed_state_from_payload(*payload);
             return next;
         }
 
@@ -1259,7 +1163,6 @@ namespace cxxgpr::persist
                 .n_train = impl.n,
                 .n_features = impl.d,
                 .has_factor = with_factor,
-                .precision_kind = impl.precision_kind,
                 .distance_cache = impl.distance_cache,
                 .factor_jitter = impl.factor_jitter,
                 .kernel_spec = impl.kernel_spec,
@@ -1304,7 +1207,7 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(resolved).error());
         }
         auto& [handle, should_opt] = *resolved;
-        auto next = refit_for_precision<MixedPrecision<ReevaluateKernel>>(*impl_, x, y, handle, should_opt);
+        auto next = refit_for_precision(*impl_, x, y, handle, should_opt);
         if (!next.has_value())
         {
             return std::unexpected(std::move(next).error());
@@ -1414,50 +1317,32 @@ namespace cxxgpr::persist
     std::expected<Prediction<double>, GprError> LoadedGpr::loo_predict(const PredictOptions& options) const
     {
         auto loo_typed =
-            [&]<PrecisionPolicyConcept P>(const LoadedTypedState<P>& st) -> std::expected<Prediction<double>, GprError>
+            [&](const LoadedTypedState& st) -> std::expected<Prediction<double>, GprError>
         {
-            using Storage = P::Storage;
+            using Storage = float;
             Prediction<double> out;
-            if constexpr (std::same_as<typename P::Refine, double>)
+            if (!st.l_f64_view.empty())
             {
-                if (!st.l_f64_view.empty())
-                {
-                    const RfpRef<double> l_f64_ref(st.l_f64_view.data(), impl_->n);
-                    auto loo = cxxgpr::loo_predict_f64(
-                        impl_->likelihood, l_f64_ref, st.alpha_view, st.y_transformed, options
-                    );
-                    if (!loo.has_value())
-                    {
-                        return std::unexpected(std::move(loo).error());
-                    }
-                    out = std::move(*loo);
-                }
-                else
-                {
-                    const RfpRef<Storage> l_ref(st.l_view.data(), impl_->n);
-                    auto loo =
-                        cxxgpr::loo_predict<P>(impl_->likelihood, l_ref, st.alpha_view, st.y_transformed, options);
-                    if (!loo.has_value())
-                    {
-                        return std::unexpected(std::move(loo).error());
-                    }
-                    out = std::move(*loo);
-                }
-            }
-            else
-            {
-                const RfpRef<Storage> l_ref(st.l_view.data(), impl_->n);
-                auto loo = cxxgpr::loo_predict<P>(impl_->likelihood, l_ref, st.alpha_view, st.y_transformed, options);
+                const RfpRef<double> l_f64_ref(st.l_f64_view.data(), impl_->n);
+                auto loo = cxxgpr::loo_predict_f64(
+                    impl_->likelihood, l_f64_ref, st.alpha_view, st.y_transformed, options
+                );
                 if (!loo.has_value())
                 {
                     return std::unexpected(std::move(loo).error());
                 }
-                // Promote LOO outputs to double before inverse target scaling.
-                out = Prediction<double>{
-                    .mean = std::vector<double>(loo->mean.begin(), loo->mean.end()),
-                    .variance = std::vector<double>(loo->variance.begin(), loo->variance.end()),
-                    .variance_kind = loo->variance_kind,
-                };
+                out = std::move(*loo);
+            }
+            else
+            {
+                const RfpRef<Storage> l_ref(st.l_view.data(), impl_->n);
+                auto loo =
+                    cxxgpr::loo_predict(impl_->likelihood, l_ref, st.alpha_view, st.y_transformed, options);
+                if (!loo.has_value())
+                {
+                    return std::unexpected(std::move(loo).error());
+                }
+                out = std::move(*loo);
             }
             if (auto im = impl_->y_transform->inverse_transform_mean(out.mean); !im.has_value())
             {
@@ -1473,13 +1358,11 @@ namespace cxxgpr::persist
         return with_typed_state(*impl_, loo_typed);
     }
 
-    /// @brief Copies restored state into an owned FittedPayload<P> decoupled from mmap lifetimes.
-    /// @tparam P Target precision policy matching impl_->precision_kind.
+    /// @brief Copies restored state into an owned FittedPayload decoupled from mmap lifetimes.
     /// @param[out] out_unfitted_in Output pointer populated with cloned unfitted input transform.
     /// @param[out] out_unfitted_tgt Output pointer populated with cloned unfitted target transform.
-    /// @return Owned FittedPayload<P> populated from impl_.
-    template <PrecisionPolicyConcept P>
-    std::expected<cxxgpr::detail::FittedPayload<P>, GprError> LoadedGpr::extract_payload(
+    /// @return Owned FittedPayload populated from impl_.
+        std::expected<cxxgpr::detail::FittedPayload, GprError> LoadedGpr::extract_payload(
         std::unique_ptr<transform::UnfittedInputTransform>& out_unfitted_in,
         std::unique_ptr<transform::UnfittedTargetTransform>& out_unfitted_tgt
     ) const
@@ -1490,7 +1373,7 @@ namespace cxxgpr::persist
         const auto& st = *impl_->mixed_reeval_state;
 
         // Copy l_view and alpha_view into owned vectors so FittedGpr has no dependency on mapped memory.
-        return cxxgpr::detail::FittedPayload<P>{
+        return cxxgpr::detail::FittedPayload{
             .kernel_spec = impl_->kernel_spec,
             .likelihood = impl_->likelihood,
             .compiled_kernel = st.compiled_kernel,
@@ -1502,9 +1385,9 @@ namespace cxxgpr::persist
             .x_train = st.x_train,
             .x_train_f64 = st.x_train_f64,
             .y_transformed = st.y_transformed,
-            .l_factor = std::vector<typename P::Storage>(st.l_view.begin(), st.l_view.end()),
+            .l_factor = std::vector<float>(st.l_view.begin(), st.l_view.end()),
             .l_factor_f64 = std::vector<double>(st.l_f64_view.begin(), st.l_f64_view.end()),
-            .alpha = std::vector<typename P::Refine>(st.alpha_view.begin(), st.alpha_view.end()),
+            .alpha = std::vector<double>(st.alpha_view.begin(), st.alpha_view.end()),
             .n_train = impl_->n,
             .n_features = impl_->d,
             .factor_jitter = impl_->factor_jitter,
@@ -1514,10 +1397,6 @@ namespace cxxgpr::persist
         };
     }
 
-    template std::expected<cxxgpr::detail::FittedPayload<MixedPrecision<ReevaluateKernel>>, GprError> LoadedGpr::
-        extract_payload<MixedPrecision<ReevaluateKernel>>(
-            std::unique_ptr<transform::UnfittedInputTransform>&, std::unique_ptr<transform::UnfittedTargetTransform>&
-        ) const;
 
     namespace detail
     {

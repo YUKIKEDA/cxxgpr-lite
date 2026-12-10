@@ -10,6 +10,7 @@
 #include "cxxgpr/core/error.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -20,6 +21,11 @@
 /// @brief Top-level namespace for the cxxgpr Gaussian process regression library.
 namespace cxxgpr
 {
+
+    /// @brief Constrains floating-point scalar types supported for kernel storage and evaluation.
+    /// @tparam T Candidate scalar type.
+    template <typename T>
+    concept KernelScalarConcept = std::same_as<T, float> || std::same_as<T, double>;
 
     /// @brief Selects which triangular or full region of a symmetric matrix is written or read.
     /// @details Used by kernel evaluation and distance-matrix routines to avoid redundant symmetric work.

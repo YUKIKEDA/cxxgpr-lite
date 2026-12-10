@@ -6,7 +6,7 @@ Every snippet assumes `using namespace cxxgpr;` and the headers `cxxgpr/gpr/gpr.
 
 ## Start from a trainer
 
-`Gpr<O, P, K>` is the *unfitted* trainer. Its three template parameters are the optimizer `O` (default `optimizer::NelderMead`), the precision policy `P` (`MixedPrecision<ReevaluateKernel>`, aliased as `DefaultPrecision`) and the kernel specification `K` (always `KernelSpec`). A trainer offers no `predict`; training turns it into a `FittedGpr` (see {doc}`predict-and-sample`).
+`Gpr<O, K>` is the *unfitted* trainer. Its three template parameters are the optimizer `O` (default `optimizer::NelderMead`), the precision policy `P` (`MixedPrecision<ReevaluateKernel>`, aliased as `DefaultPrecision`) and the kernel specification `K` (always `KernelSpec`). A trainer offers no `predict`; training turns it into a `FittedGpr` (see {doc}`predict-and-sample`).
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp

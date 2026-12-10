@@ -10,7 +10,6 @@
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/kernel/compiled.hpp"
 #include "cxxgpr/kernel/distance_cache.hpp"
-#include "cxxgpr/precision/policy.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -69,22 +68,21 @@ namespace cxxgpr
     };
 
     /// @brief Reusable core training buffers shared across MLL, gradient, and Hessian evaluations.
-    /// @details Owns k_matrix, exp_buf, lazy kernel_scratch, Cholesky solve rhs/alpha, parameter rollback
+    /// @details Owns k_matrix, exp_buf, Cholesky solve rhs/alpha, parameter rollback
     /// buffer, deterministic column reduction partials, tree evaluation buffers, and on-demand Hessian scratch.
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
-    template <PrecisionPolicyConcept P> struct WorkspaceCore
+    struct WorkspaceCore
     {
         /// @brief Storage scalar type for Cholesky factors and kernel matrices.
-        using Storage = typename P::Storage;
+        using Storage = float;
 
         /// @brief Allocates core buffers sized for n training points.
         /// @details Validates n > 0 and checks rfp_size(n) against std::size_t overflow before allocating k_matrix,
-        /// exp_buf, rhs, and col_partials; kernel_scratch, weighted, and hessian remain lazily allocated.
+        /// exp_buf, rhs, and col_partials; weighted remains lazily allocated.
         /// @param[in] n Training sample count (matrix order).
-        /// @return Allocated WorkspaceCore<P>, or GprError if n == 0 or rfp_size(n) overflows.
+        /// @return Allocated WorkspaceCore, or GprError if n == 0 or rfp_size(n) overflows.
         /// @retval GprErrorCode::EmptyInput When n == 0.
         /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
-        [[nodiscard]] static std::expected<WorkspaceCore<P>, GprError> create(std::size_t n);
+        [[nodiscard]] static std::expected<WorkspaceCore, GprError> create(std::size_t n);
 
         /// @brief Returns the training sample count n this workspace was allocated for.
         /// @details Zero for default-constructed uninitialized instances.
@@ -107,18 +105,6 @@ namespace cxxgpr
         /// @details Reads intermediate kernel derivative or inverse scratch populated in exp_buf.
         /// @return Immutable normal lower RFP view of exp_buf.
         [[nodiscard]] RfpRef<Storage> exp_ref() const noexcept;
-        /// @brief Returns a mutable n x n column-major view of kernel_scratch (empty until ensured).
-        /// @details Returns a default empty view when ensure_kernel_scratch() has not yet been called.
-        /// @return Mutable n x n column-major view of kernel_scratch, or an empty view if unallocated.
-        [[nodiscard]] MatrixMut<Storage> kernel_scratch_mut() noexcept;
-
-        /// @brief Ensures kernel_scratch is allocated to n x n without reallocating if already sized.
-        /// @details Lazily initializes dense n x n scratch when custom leaves or Hessians require dense layout.
-        /// @return Empty expected on success, or GprError if workspace order is zero or size overflows.
-        /// @retval GprErrorCode::EmptyInput When order_ == 0.
-        /// @retval GprErrorCode::SizeOverflow When order_ * order_ overflows std::size_t.
-        [[nodiscard]] std::expected<void, GprError> ensure_kernel_scratch();
-
         /// @brief Ensures weighted holds at least n_bufs RFP buffers without reallocating when sufficient.
         /// @details Sizes NestedBuffers in RFP layout for keep_plan factor-Gram retention and single-pass
         /// weighted_grads().
@@ -155,8 +141,6 @@ namespace cxxgpr
         std::vector<Storage> k_matrix;
         /// @brief Reusable RFP scratch for kernel evaluation, Cholesky jitter backup, and solves.
         std::vector<Storage> exp_buf;
-        /// @brief Lazy n x n dense scratch for custom leaf gradients and Hessian tree walks.
-        std::vector<Storage> kernel_scratch;
         /// @brief Right-hand side y then Cholesky solution alpha (length n).
         std::vector<Storage> rhs;
         /// @brief Scratch parameter vector for rollback on failed factorizations.
@@ -177,22 +161,21 @@ namespace cxxgpr
 
     /// @brief Training buffers combining WorkspaceCore with optional DistanceCache and W matrix.
     /// @details Orchestrates memory/speed tradeoffs across distance caching and Cholesky factor retention.
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
-    template <PrecisionPolicyConcept P> struct FitBuffers
+    struct FitBuffers
     {
         /// @brief Storage scalar type.
-        using Storage = typename P::Storage;
+        using Storage = float;
 
         /// @brief Allocates training buffers for n points under the given cache and Cholesky buffer policies.
-        /// @details Allocates WorkspaceCore<P>, constructs an empty DistanceCache if cache == Cached, and
+        /// @details Allocates WorkspaceCore, constructs an empty DistanceCache if cache == Cached, and
         /// allocates w_matrix of size n x n if buffer == Retain.
         /// @param[in] n Training sample count.
         /// @param[in] cache Distance caching policy (Cached or Uncached).
         /// @param[in] buffer Cholesky buffer retention policy (Retain or Reuse).
-        /// @return Allocated FitBuffers<P>, or GprError if n == 0 or size calculation overflows.
+        /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
         /// @retval GprErrorCode::EmptyInput When n == 0.
         /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
-        [[nodiscard]] static std::expected<FitBuffers<P>, GprError> create(
+        [[nodiscard]] static std::expected<FitBuffers, GprError> create(
             std::size_t n,
             DistanceCachePolicy cache = DistanceCachePolicy::Cached,
             CholeskyBuffer buffer = CholeskyBuffer::Retain
@@ -202,10 +185,10 @@ namespace cxxgpr
         /// @details Convenience overload forwarding policy.distance_cache and policy.cholesky_buffer.
         /// @param[in] n Training sample count.
         /// @param[in] policy Combined distance-cache and Cholesky-buffer preset.
-        /// @return Allocated FitBuffers<P>, or GprError if n == 0 or size calculation overflows.
+        /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
         /// @retval GprErrorCode::EmptyInput When n == 0.
         /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
-        [[nodiscard]] static std::expected<FitBuffers<P>, GprError> create(std::size_t n, FitPolicy policy);
+        [[nodiscard]] static std::expected<FitBuffers, GprError> create(std::size_t n, FitPolicy policy);
 
         /// @brief Returns true if gradient or Hessian evaluation overwrites k_matrix and requires refactoring L.
         /// @details True exclusively when buffer_policy == CholeskyBuffer::Reuse.
@@ -223,7 +206,7 @@ namespace cxxgpr
         [[nodiscard]] RfpRef<Storage> w_ref() const noexcept;
 
         /// @brief Core factorization and gradient scratch buffers.
-        WorkspaceCore<P> core;
+        WorkspaceCore core;
         /// @brief Optional training distance cache (present when cache_policy == Cached).
         std::optional<DistanceCache<Storage>> dist;
         /// @brief Dedicated W = alpha * alpha^T - A^-1 RFP buffer when buffer_policy == Retain.
@@ -237,11 +220,10 @@ namespace cxxgpr
     /// @brief Reusable query-time prediction workspace owned by fitted models.
     /// @details Grows monotonically to hold query features, cross-covariance K_*, triangular solve V,
     /// prior diagonals k_**, and nested kernel scratch so repeated predictions allocate nothing once warmed.
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
-    template <PrecisionPolicyConcept P> struct QueryWorkspace
+    struct QueryWorkspace
     {
         /// @brief Storage scalar type.
-        using Storage = typename P::Storage;
+        using Storage = float;
 
         /// @brief Ensures buffers can accommodate n training points, m queries, d features, and depth.
         /// @details Checks dimension multiplication bounds first and resizes vectors only when current sizes
@@ -292,10 +274,7 @@ namespace cxxgpr
     };
 
 
-    extern template struct WorkspaceCore<MixedPrecision<ReevaluateKernel>>;
 
-    extern template struct FitBuffers<MixedPrecision<ReevaluateKernel>>;
 
-    extern template struct QueryWorkspace<MixedPrecision<ReevaluateKernel>>;
 
 }  // namespace cxxgpr

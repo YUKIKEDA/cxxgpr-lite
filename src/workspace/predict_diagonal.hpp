@@ -13,7 +13,6 @@ namespace cxxgpr::detail
     /// @brief Computes posterior mean and diagonal predictive variance into out using pre-allocated buffers.
     /// @details Calls compute_mean_and_v_into() to obtain mu_* and V = L^-1 * K_*, evaluates k(x*_j, x*_j)
     /// into workspace.query_kss without heap allocation, and forms max(0, k_** - ||v_j||_2^2) (+ sigma_n^2).
-    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
     /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
     /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
     /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
@@ -32,17 +31,16 @@ namespace cxxgpr::detail
     /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
     /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
-    template <PrecisionPolicyConcept P>
-    std::expected<void, GprError> predict_diagonal_into(
-        const CompiledKernel<typename P::Storage>& kernel,
+        std::expected<void, GprError> predict_diagonal_into(
+        const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
-        MatrixRef<typename P::Storage> x_train,
-        RfpRef<typename P::Storage> l_factor,
-        std::span<const typename P::Refine> alpha,
-        MatrixRef<typename P::Storage> x_query,
+        MatrixRef<float> x_train,
+        RfpRef<float> l_factor,
+        std::span<const double> alpha,
+        MatrixRef<float> x_query,
         const PredictOptions& options,
-        QueryWorkspace<P>& workspace,
-        Prediction<typename P::Refine>& out,
+        QueryWorkspace& workspace,
+        Prediction<double>& out,
         linalg::detail::FactorValidation validation
     );
 }  // namespace cxxgpr::detail

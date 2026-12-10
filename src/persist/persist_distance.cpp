@@ -302,15 +302,13 @@ namespace cxxgpr::persist
     template <DistanceModeConcept C> struct LoadedDistanceGpr<C>::Impl
     {
         /// @brief Fitted model of the precision policy found in the checkpoint.
-        using Model = std::variant<FittedDistanceGpr<optimizer::NelderMead, MixedPrecision<ReevaluateKernel>, C>>;
+        using Model = std::variant<FittedDistanceGpr<optimizer::NelderMead, C>>;
         /// @brief Fitted model of the stored precision.
         Model model;
         /// @brief Number of training points.
         std::size_t n{0};
         /// @brief Coordinate dimension.
         std::size_t d{0};
-        /// @brief Stored precision policy.
-        PersistPrecisionKind kind{PersistPrecisionKind::MixedReevaluate};
         /// @brief Whether the factor and weights came from the checkpoint.
         bool has_factor{false};
         /// @brief Whether the double factor views the memory-mapped checkpoint instead of an owned copy.
@@ -327,7 +325,6 @@ namespace cxxgpr::persist
     {
 
         /// @brief Builds the fitted model of precision policy P from a parsed checkpoint.
-        /// @tparam P Precision policy matching the stored kind.
         /// @tparam C Distance mode.
         /// @param[in,out] cfg Parsed configuration; its transforms are moved into the model.
         /// @param[in] kernel Rebuilt kernel carrying the fitted hyperparameters.
@@ -338,8 +335,8 @@ namespace cxxgpr::persist
         /// @param[in] keepalive Owner of the mapping, kept by a double factor that views it.
         /// @param[out] out_is_mmap Optional flag set true when `l` stays memory-mapped directly from @p st.
         /// @return The fitted model, or GprError when the stored factor or tables are unusable.
-        template <PrecisionPolicyConcept P, DistanceModeConcept C>
-        [[nodiscard]] std::expected<FittedDistanceGpr<optimizer::NelderMead, P, C>, GprError> build_fitted(
+        template <DistanceModeConcept C>
+        [[nodiscard]] std::expected<FittedDistanceGpr<optimizer::NelderMead, C>, GprError> build_fitted(
             detail::ParsedConfig& cfg,
             const DistanceKernel<C>& kernel,
             const DistanceSource& source,
@@ -350,8 +347,8 @@ namespace cxxgpr::persist
             bool& out_is_mmap
         )
         {
-            using Storage = P::Storage;
-            using Refine = P::Refine;
+            using Storage = float;
+            using Refine = double;
             out_is_mmap = false;
             constexpr bool with_points = std::same_as<C, WithPoints>;
             const std::size_t n = cfg.n;
@@ -364,7 +361,7 @@ namespace cxxgpr::persist
             }
             const GaussianLikelihood likelihood = *cfg.likelihood;
 
-            std::expected<cxxgpr::detail::DistanceFittedPayload<P, C>, GprError> payload =
+            std::expected<cxxgpr::detail::DistanceFittedPayload<C>, GprError> payload =
                 std::unexpected(GprError::empty_input());
             if (cfg.has_factor)
             {
@@ -381,22 +378,14 @@ namespace cxxgpr::persist
                 std::variant<std::span<const float>, std::span<const double>> l_var;
                 std::span<const Refine> a_span;
                 const bool is_rfp_layout = (cfg.factor_layout == detail::FactorLayout::Rfp);
-                bool load_f64_for_mixed = false;
-                if constexpr (std::same_as<Storage, float> && std::same_as<Refine, double>)
+                const auto dtype = st.dtype_of("l");
+                if (!dtype.has_value())
                 {
-                    const auto dtype = st.dtype_of("l");
-                    if (!dtype.has_value())
-                    {
-                        return std::unexpected(
-                            GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
-                        );
-                    }
-                    if (*dtype == detail::TensorDtype::F64)
-                    {
-                        load_f64_for_mixed = true;
-                    }
+                    return std::unexpected(
+                        GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
+                    );
                 }
-                const bool load_as_f64 = std::same_as<Storage, double> || load_f64_for_mixed;
+                const bool load_as_f64 = (*dtype == detail::TensorDtype::F64);
                 if (is_rfp_layout)
                 {
                     if (load_as_f64)
@@ -458,30 +447,18 @@ namespace cxxgpr::persist
                     }
                     out_is_mmap = false;
                 }
-                if constexpr (std::same_as<Refine, double>)
+                auto a = st.read_f64("alpha", a_shape);
+                if (!a.has_value())
                 {
-                    auto a = st.read_f64("alpha", a_shape);
-                    if (!a.has_value())
-                    {
-                        return std::unexpected(std::move(a).error());
-                    }
-                    a_span = *a;
+                    return std::unexpected(std::move(a).error());
                 }
-                else
-                {
-                    auto a = st.read_f32("alpha", a_shape);
-                    if (!a.has_value())
-                    {
-                        return std::unexpected(std::move(a).error());
-                    }
-                    a_span = *a;
-                }
+                a_span = *a;
                 std::shared_ptr<const transform::FittedInputTransform> x_fit;
                 if constexpr (with_points)
                 {
                     x_fit = std::shared_ptr<const transform::FittedInputTransform>(std::move(cfg.x_transform));
                 }
-                payload = cxxgpr::detail::assemble_distance_payload<P, C>(
+                payload = cxxgpr::detail::assemble_distance_payload<C>(
                     kernel, likelihood, source, x_raw, d, y_raw, x_fit,
                     std::shared_ptr<const transform::FittedTargetTransform>(std::move(cfg.y_transform)), l_var, a_span,
                     cfg.factor_jitter, out_is_mmap ? keepalive : nullptr
@@ -502,7 +479,7 @@ namespace cxxgpr::persist
                 {
                     x = cxxgpr::detail::PointMatrixRef(MatrixRef<double>(x_raw.data(), n, d, n));
                 }
-                payload = cxxgpr::detail::train_distance_payload<P, C>(
+                payload = cxxgpr::detail::train_distance_payload<C>(
                     train_cfg, cxxgpr::detail::DistanceTableRef<Storage>(&source), x,
                     cxxgpr::detail::TargetSpanRef(y_raw), nullptr, nullptr
                 );
@@ -511,8 +488,8 @@ namespace cxxgpr::persist
             {
                 return std::unexpected(std::move(payload).error());
             }
-            return detail::DistanceModelAccess::make<optimizer::NelderMead, P, C>(
-                std::make_shared<const cxxgpr::detail::DistanceFittedPayload<P, C>>(std::move(*payload)),
+            return detail::DistanceModelAccess::make<optimizer::NelderMead, C>(
+                std::make_shared<const cxxgpr::detail::DistanceFittedPayload<C>>(std::move(*payload)),
                 optimizer::NelderMead{}, std::move(cfg.x_unfitted), std::move(cfg.y_unfitted)
             );
         }
@@ -652,7 +629,7 @@ namespace cxxgpr::persist
         bool has_mmap_factor = false;
         std::optional<typename Impl::Model> model;
         {
-            auto m = build_fitted<MixedPrecision<ReevaluateKernel>, C>(
+            auto m = build_fitted<C>(
                 *cfg, *kernel, source, x_sp, *y_sp, **st, keepalive, has_mmap_factor
             );
             if (!m.has_value())
@@ -665,7 +642,6 @@ namespace cxxgpr::persist
             .model = std::move(*model),
             .n = n,
             .d = d,
-            .kind = cfg->precision_kind,
             .has_factor = cfg->has_factor,
             .has_mmap_factor = has_mmap_factor,
             .factor_jitter = cfg->factor_jitter,
@@ -738,15 +714,6 @@ namespace cxxgpr::persist
     {
         return impl_->d;
     }
-
-    /// @brief Returns the stored precision policy.
-    /// @tparam C Distance mode.
-    /// @return Precision kind.
-    template <DistanceModeConcept C> PersistPrecisionKind LoadedDistanceGpr<C>::precision_kind() const noexcept
-    {
-        return impl_->kind;
-    }
-
     /// @brief Returns whether the checkpoint held the factor and weights.
     /// @tparam C Distance mode.
     /// @return True when the factor was stored.
@@ -914,19 +881,6 @@ namespace cxxgpr::persist
             );
         }
 
-        /// @brief Extracts the precision policy type from a FittedDistanceGpr instantiation.
-        /// @tparam T FittedDistanceGpr instantiation.
-        template <typename T> struct precision_policy_of;
-
-        /// @brief Partial specialization extracting P from FittedDistanceGpr<O, P, C>.
-        /// @tparam O Optimizer type.
-        /// @tparam P Precision policy type.
-        /// @tparam C Distance mode type.
-        template <typename O, typename P, typename C> struct precision_policy_of<FittedDistanceGpr<O, P, C>>
-        {
-            /// @brief Extracted precision policy type.
-            using type = P;
-        };
 
         /// @brief Refits a LoadedDistanceGpr<C> for its active precision variant using a resolved optimizer handle.
         /// @tparam C Distance mode.
@@ -969,9 +923,7 @@ namespace cxxgpr::persist
             return std::visit(
                 [&](const auto& m) -> std::expected<std::unique_ptr<ImplT>, GprError>
             {
-                using ModelT = std::decay_t<decltype(m)>;
-                using P = typename precision_policy_of<ModelT>::type;
-                using Storage = typename P::Storage;
+                                using Storage = float;
                 const auto& old_payload = *detail::DistanceModelAccess::payload(m);
                 const cxxgpr::detail::DistanceTrainConfig<C> train_cfg{
                     .kernel = old_payload.kernel,
@@ -983,7 +935,7 @@ namespace cxxgpr::persist
                     .use_change_indices = handle.uses_change_indices,
                     .value_only = !should_opt || handle.value_only,
                 };
-                auto payload = cxxgpr::detail::train_distance_payload<P, C>(
+                auto payload = cxxgpr::detail::train_distance_payload<C>(
                     train_cfg, cxxgpr::detail::DistanceTableRef<Storage>(&train), x, cxxgpr::detail::TargetSpanRef(y),
                     +cb, &handle
                 );
@@ -994,8 +946,8 @@ namespace cxxgpr::persist
                 const std::size_t new_n = payload->n_train;
                 const std::size_t new_d = payload->n_features;
                 const double new_jitter = payload->factor_jitter;
-                auto fitted = detail::DistanceModelAccess::make<optimizer::NelderMead, P, C>(
-                    std::make_shared<const cxxgpr::detail::DistanceFittedPayload<P, C>>(std::move(*payload)),
+                auto fitted = detail::DistanceModelAccess::make<optimizer::NelderMead, C>(
+                    std::make_shared<const cxxgpr::detail::DistanceFittedPayload<C>>(std::move(*payload)),
                     optimizer::NelderMead{},
                     detail::DistanceModelAccess::unfitted_input(m).clone(),
                     detail::DistanceModelAccess::unfitted_target(m).clone()
@@ -1004,7 +956,6 @@ namespace cxxgpr::persist
                     .model = typename ImplT::Model(std::move(fitted)),
                     .n = new_n,
                     .d = new_d,
-                    .kind = src.kind,
                     .has_factor = true,
                     .has_mmap_factor = false,
                     .factor_jitter = new_jitter,
@@ -1031,20 +982,14 @@ namespace cxxgpr::persist
             return std::visit(
                 [&](const auto& m) -> std::expected<void, GprError>
             {
-                using ModelT = std::decay_t<decltype(m)>;
-                using P = typename precision_policy_of<ModelT>::type;
-                const auto& payload = *detail::DistanceModelAccess::payload(m);
+                                const auto& payload = *detail::DistanceModelAccess::payload(m);
                 std::span<const double> l_f64;
                 std::span<const float> l_f32;
                 std::span<const double> alpha_f64;
                 std::span<const float> alpha_f32;
                 if (with_factor)
                 {
-                    if constexpr (std::same_as<typename P::Storage, double>)
-                    {
-                        l_f64 = payload.l_factor.view();
-                    }
-                    else if (m.uses_f64_factor())
+                    if (m.uses_f64_factor())
                     {
                         l_f64 = payload.l_factor_f64.view();
                     }
@@ -1052,20 +997,12 @@ namespace cxxgpr::persist
                     {
                         l_f32 = payload.l_factor.view();
                     }
-                    if constexpr (std::same_as<typename P::Refine, double>)
-                    {
-                        alpha_f64 = payload.alpha;
-                    }
-                    else
-                    {
-                        alpha_f32 = payload.alpha;
-                    }
+                    alpha_f64 = payload.alpha;
                 }
                 const detail::DistanceSaveInput input{
                     .n_train = payload.n_train,
                     .n_features = payload.n_features,
                     .has_factor = with_factor,
-                    .precision_kind = P::persist_kind(),
                     .factor_jitter = payload.factor_jitter,
                     .kernel = &payload.kernel,
                     .store = payload.store.get(),
@@ -1214,20 +1151,18 @@ namespace cxxgpr::persist
 
     /// @brief Returns the shared fitted state for precision policy P.
     /// @tparam C Distance mode.
-    /// @tparam P Precision policy matching precision_kind().
     /// @return Shared fitted state.
     template <DistanceModeConcept C>
-    template <PrecisionPolicyConcept P>
-    std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<P, C>> LoadedDistanceGpr<C>::fitted_payload() const
+    std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> LoadedDistanceGpr<C>::fitted_payload() const
     {
         const auto& shared =
-            detail::DistanceModelAccess::payload(std::get<FittedDistanceGpr<optimizer::NelderMead, P, C>>(impl_->model));
+            detail::DistanceModelAccess::payload(std::get<FittedDistanceGpr<optimizer::NelderMead, C>>(impl_->model));
         if (!shared->l_factor.is_mapped() && !shared->l_factor_f64.is_mapped())
         {
             return shared;
         }
         // The extracted model must not depend on the mapped file: copy the factor into owned storage.
-        auto owned = std::make_shared<cxxgpr::detail::DistanceFittedPayload<P, C>>(*shared);
+        auto owned = std::make_shared<cxxgpr::detail::DistanceFittedPayload<C>>(*shared);
         if (shared->l_factor.is_mapped())
         {
             const auto view = shared->l_factor.view();
@@ -1283,10 +1218,5 @@ namespace cxxgpr::persist
         const LoadedDistanceGpr<WithPoints>&, const std::filesystem::path&, const PersistRegistry&
     );
 
-    template std::shared_ptr<
-        const cxxgpr::detail::DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, DistanceOnly>>
-        LoadedDistanceGpr<DistanceOnly>::fitted_payload<MixedPrecision<ReevaluateKernel>>() const;
-    template std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<MixedPrecision<ReevaluateKernel>, WithPoints>>
-        LoadedDistanceGpr<WithPoints>::fitted_payload<MixedPrecision<ReevaluateKernel>>() const;
 
 }  // namespace cxxgpr::persist

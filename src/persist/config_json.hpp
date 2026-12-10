@@ -11,7 +11,7 @@
 #include "cxxgpr/kernel/distance_cache.hpp"
 #include "cxxgpr/kernel/spec.hpp"
 #include "cxxgpr/persist/persist.hpp"
-#include "cxxgpr/precision/policy.hpp"
+#include "cxxgpr/core/views.hpp"
 #include "cxxgpr/transform/input.hpp"
 #include "cxxgpr/transform/target.hpp"
 
@@ -53,8 +53,6 @@ namespace cxxgpr::persist::detail
         FactorLayout factor_layout{FactorLayout::Dense};
         /// @brief Accepted diagonal jitter offset recorded during the persisted factorization.
         double factor_jitter{0.0};
-        /// @brief Precision and residual evaluation mode encoded in config.json.
-        PersistPrecisionKind precision_kind{PersistPrecisionKind::MixedReevaluate};
         /// @brief Exponential evaluation backend mode (Accurate or FastApprox).
         /// @brief Distance matrix caching policy for training factor reconstruction.
         DistanceCachePolicy distance_cache{DistanceCachePolicy::Cached};

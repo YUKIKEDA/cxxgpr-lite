@@ -2477,11 +2477,7 @@ namespace cxxgpr::persist::detail
             return std::unexpected(res_opt.error());
         }
         const std::string& res = *res_opt;
-        if (prec == "mixed" && res == "reevaluate_kernel")
-        {
-            cfg.precision_kind = PersistPrecisionKind::MixedReevaluate;
-        }
-        else
+        if (prec != "mixed" || res != "reevaluate_kernel")
         {
             return std::unexpected(config_err("unsupported precision/residual mode (only mixed + reevaluate_kernel is supported)"));
         }

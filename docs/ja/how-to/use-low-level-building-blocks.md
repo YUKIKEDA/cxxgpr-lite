@@ -58,7 +58,7 @@ $$
 \qquad A = K + \sigma_n^2 I
 $$
 
-と、対数空間のパラメータ $\theta$（すべてのカーネルパラメータに続いて $\log\sigma_n^2$）に関する導関数を計算する。入力は、`CompiledKernel`、`GaussianLikelihood`、記憶精度の学習データ、`FitBuffers<P>` である。全文は `workspaces.cpp` にある。データは $\sin 2x$ にノイズを加えた 30 点で、カーネルは `ConstantKernel * RbfKernel` である。
+と、対数空間のパラメータ $\theta$（すべてのカーネルパラメータに続いて $\log\sigma_n^2$）に関する導関数を計算する。入力は、`CompiledKernel`、`GaussianLikelihood`、記憶精度の学習データ、`FitBuffers` である。全文は `workspaces.cpp` にある。データは $\sin 2x$ にノイズを加えた 30 点で、カーネルは `ConstantKernel * RbfKernel` である。
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -67,7 +67,7 @@ $$
 :dedent: 4
 ```
 
-`FitBuffers<P>::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`。密下三角へは `unpack_lower` で展開できる）、$\alpha$ は `buffers.core.rhs`、採用したジッターは `core.factor_jitter` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
+`FitBuffers::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`。密下三角へは `unpack_lower` で展開できる）、$\alpha$ は `buffers.core.rhs`、採用したジッターは `core.factor_jitter` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
 
 
 
@@ -105,19 +105,19 @@ same value and gradient under both policies: 1
 
 `FitPolicy` は、メモリに関する 2 つの選択をまとめる。メンバは `distance_cache`（`DistanceCachePolicy`）と `cholesky_buffer`（`CholeskyBuffer`）である。`FitPolicy::prefer_speed()` は `Cached` と `Retain`、`FitPolicy::prefer_memory()` は `Uncached` と `Reuse` を選ぶ。`operator==` は 2 つのフィールドを比較する。
 
-`FitBuffers<P>` のメンバと関数は次のとおり。
+`FitBuffers` のメンバと関数は次のとおり。
 
 | メンバ | 意味 |
 |---|---|
 | `create(n, cache = Cached, buffer = Retain)` と `create(n, policy)` | $n$ 点分を確保する。`n == 0` なら `EmptyInput`、$n^2$ がオーバーフローすれば `SizeOverflow` |
-| `core` | 後述の `WorkspaceCore<P>` |
+| `core` | 後述の `WorkspaceCore` |
 | `dist` | `std::optional<DistanceCache<Storage>>`。`cache_policy == Cached` のときに存在し、最初の使用時に埋まる |
 | `w_matrix` | `Retain` のとき、$W = \alpha\alpha^\top - A^{-1}$ を置く $n(n+1)/2$ 個の RFP バッファ。`Reuse` では空 |
 | `cache_policy`、`buffer_policy` | 要求された 2 つのポリシー |
 | `overwrites_cholesky()` | `Reuse` なら `true`。勾配とヘッセ行列の計算が $L$ を壊し、後で再分解する |
 | `w_mut()`、`w_ref()` | $W$ への `RfpMut<Storage>` / `RfpRef<Storage>` ビュー。`Retain` では `w_matrix`、`Reuse` では `k_matrix` |
 
-`WorkspaceCore<P>` は、学習で共有するスクラッチを持つ。
+`WorkspaceCore` は、学習で共有するスクラッチを持つ。
 
 | メンバ | 意味 |
 |---|---|
@@ -184,7 +184,7 @@ undeclared change rejected: 1
 
 ## 自分の因子で事後推論する
 
-$L$、$\alpha$、学習入力があれば、`cxxgpr/workspace/inference.hpp` は `FittedGpr` なしで事後分布を計算する。`QueryWorkspace<P>` が一時領域を提供し、必要に応じて増える。
+$L$、$\alpha$、学習入力があれば、`cxxgpr/workspace/inference.hpp` は `FittedGpr` なしで事後分布を計算する。`QueryWorkspace` が一時領域を提供し、必要に応じて増える。
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -214,9 +214,9 @@ leave-one-out RMSE against the noisy targets = 0.120851
 | `loo_predict_into<P>(likelihood, l_factor, alpha, y_train, options, scratch_rfp, scratch_diag, out)` | `Prediction<P::Refine>` を埋める | 閉形式の 1 個抜き予測。次数 $n$ の `RfpMut<P::Storage>` スクラッチと長さ $n$ の `std::span<double>` スクラッチが必要 |
 | `loo_predict<P>(likelihood, l_factor, alpha, y_train, options)` | `Prediction<P::Refine>` を返す | スクラッチと結果を確保する |
 
-`P` は `QueryWorkspace<P>` の引数から推論される。一方、`loo_predict`、`loo_predict_into`、および倍精度フォールバック済み RFP 因子向けの `loo_predict_f64` は RFP 因子と重みを直接受け取る。
+`P` は `QueryWorkspace` の引数から推論される。一方、`loo_predict`、`loo_predict_into`、および倍精度フォールバック済み RFP 因子向けの `loo_predict_f64` は RFP 因子と重みを直接受け取る。
 
-`QueryWorkspace<P>` のメンバは次のとおり。
+`QueryWorkspace` のメンバは次のとおり。
 
 | メンバ | 意味 |
 |---|---|

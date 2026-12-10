@@ -64,7 +64,7 @@ The counter above sees every call to the global `operator new`, which covers `st
 
 ### Low-level equivalents
 
-If you manage the factor and the weights yourself, the free function `predict_into<P>` takes a `QueryWorkspace<P>` you construct. The same holds for `predict_covariance_into<P>` and `loo_predict_into<P>` (which needs two scratch buffers instead of a `QueryWorkspace`). {doc}`use-low-level-building-blocks` shows all of them.
+If you manage the factor and the weights yourself, the free function `predict_into<P>` takes a `QueryWorkspace` you construct. The same holds for `predict_covariance_into<P>` and `loo_predict_into<P>` (which needs two scratch buffers instead of a `QueryWorkspace`). {doc}`use-low-level-building-blocks` shows all of them.
 
 ## Know which buffers exist
 
@@ -72,12 +72,12 @@ cxxgpr keeps its temporaries in a small number of named workspace types. Knowing
 
 | Type | Owned by | Allocated | Released |
 |---|---|---|---|
-| `FitBuffers<P>` | the training run inside `Gpr::fit` / `Gpr::factor` | once at the start of a fit, sized for `n` points | when `fit` or `factor` returns; a `FittedGpr` does not keep it |
-| `WorkspaceCore<P>` | `FitBuffers<P>::core` | with `FitBuffers`; `kernel_scratch` is allocated lazily | with `FitBuffers` |
+| `FitBuffers` | the training run inside `Gpr::fit` / `Gpr::factor` | once at the start of a fit, sized for `n` points | when `fit` or `factor` returns; a `FittedGpr` does not keep it |
+| `WorkspaceCore` | `FitBuffers::core` | with `FitBuffers`; `kernel_scratch` is allocated lazily | with `FitBuffers` |
 | `HessianScratch<S>` | `WorkspaceCore::hessian` | on the first Hessian evaluation (`ensure`), reused afterwards | with `FitBuffers` |
 | `NestedBuffers<S>` | `WorkspaceCore::nested` and `weighted`, `QueryWorkspace::query_nested` | sized from the kernel tree depth | with the owner |
 | `LeafCache<S>` | the training objective of optimizers that report changed coordinates | at the start of the fit, one Gram matrix per kernel leaf | when `fit` returns |
-| `QueryWorkspace<P>` | the `FittedGpr` | on the first prediction, grown on demand | when the `FittedGpr` is destroyed |
+| `QueryWorkspace` | the `FittedGpr` | on the first prediction, grown on demand | when the `FittedGpr` is destroyed |
 
 Three rules follow from the table:
 
@@ -156,7 +156,7 @@ Measured for one `factor_and_mll` call (`n = 1000`, four features, ARD kernel, 1
 
 `Reuse` is what costs time (it refactors $L$ at the end of every gradient evaluation), while the distance cache made little difference here. If you must save memory, start by choosing `Uncached` with `Retain` and measure.
 
-The same switches exist for the low-level buffers: `FitBuffers<P>::create(n, cache, buffer)` or `FitBuffers<P>::create(n, policy)`. `overwrites_cholesky()` tells you whether the gradient pass clobbers $L$ and refactors it afterwards. See {doc}`use-low-level-building-blocks`.
+The same switches exist for the low-level buffers: `FitBuffers::create(n, cache, buffer)` or `FitBuffers::create(n, policy)`. `overwrites_cholesky()` tells you whether the gradient pass clobbers $L$ and refactors it afterwards. See {doc}`use-low-level-building-blocks`.
 
 ## Fast exponential evaluation
 
@@ -194,8 +194,8 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 |---|---|
 | `FittedGpr::predict_into`, `FittedGpr::predict_with_into` | Predict into a caller-owned `Prediction`; allocation-free after warm-up |
 | `Prediction`, `PredictOptions`, `VarianceKind` | Result container and variance selection (`Latent`, `Observation`) |
-| `QueryWorkspace<P>` | Query-time buffers; `ensure` sizes them |
-| `FitBuffers<P>`, `WorkspaceCore<P>`, `HessianScratch<S>` | Training buffers and their lazily allocated Hessian part |
+| `QueryWorkspace` | Query-time buffers; `ensure` sizes them |
+| `FitBuffers`, `WorkspaceCore`, `HessianScratch<S>` | Training buffers and their lazily allocated Hessian part |
 | `FitPolicy`, `CholeskyBuffer`, `DistanceCachePolicy` | Memory and speed policy; `prefer_speed`, `prefer_memory` presets |
 | `Retain`, `Reuse` | `CholeskyBuffer` enumerators |
 | `Cached`, `Uncached` | `DistanceCachePolicy` enumerators |

@@ -25,8 +25,6 @@
 namespace
 {
 
-    using RkPolicy = cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>;
-
     struct FittedFixture
     {
         cxxgpr::GaussianLikelihood likelihood;
@@ -56,7 +54,7 @@ namespace
     )
     {
         auto lik = cxxgpr::GaussianLikelihood::create(noise_sd).value();
-        auto bufs = cxxgpr::FitBuffers<RkPolicy>::create(n, cxxgpr::FitPolicy::prefer_speed());
+        auto bufs = cxxgpr::FitBuffers::create(n, cxxgpr::FitPolicy::prefer_speed());
         EXPECT_TRUE(bufs.has_value());
 
         std::vector<float> x_storage(x_vals.size());
@@ -132,7 +130,7 @@ namespace
 
         const auto kernel = cxxgpr::CompiledKernel<float>::from_spec(spec);
         auto fix = make_fitted_fixture(kernel, x_train_vals, y_train_vals, n, d, 0.15);
-        cxxgpr::QueryWorkspace<RkPolicy> qws;
+        cxxgpr::QueryWorkspace qws;
         const cxxgpr::MatrixRef<float> xq_ref(x_query_vals.data(), m, d, m);
         cxxgpr::Prediction<double> pred_obs;
 
@@ -214,11 +212,11 @@ namespace
         const auto kernel = cxxgpr::CompiledKernel<float>::from_spec(spec);
         auto fix = make_fitted_fixture(kernel, x_vals, y_vals, n, d, 0.2);
 
-        auto loo_obs = cxxgpr::loo_predict<RkPolicy>(
+        auto loo_obs = cxxgpr::loo_predict(
             fix.likelihood, fix.l_ref(), fix.alpha, fix.y_refine,
             cxxgpr::PredictOptions{cxxgpr::VarianceKind::Observation}
         );
-        auto loo_lat = cxxgpr::loo_predict<RkPolicy>(
+        auto loo_lat = cxxgpr::loo_predict(
             fix.likelihood, fix.l_ref(), fix.alpha, fix.y_refine, cxxgpr::PredictOptions{cxxgpr::VarianceKind::Latent}
         );
         ASSERT_TRUE(loo_obs.has_value());
@@ -251,7 +249,7 @@ namespace
                 qx[col] = static_cast<float>(x_vals[(col * n) + held]);
             }
             const cxxgpr::MatrixRef<float> qx_ref(qx.data(), 1U, d, 1U);
-            cxxgpr::QueryWorkspace<RkPolicy> sub_qws;
+            cxxgpr::QueryWorkspace sub_qws;
             auto sub_obs = cxxgpr::predict(
                 kernel, sub_fix.likelihood, sub_fix.x_ref(), sub_fix.l_ref(), sub_fix.alpha, qx_ref,
                 cxxgpr::PredictOptions{cxxgpr::VarianceKind::Observation}, sub_qws
@@ -277,7 +275,7 @@ namespace
         loo_out.variance.reserve(n);
         {
             const cxxgpr::test_support::NoAllocationScope no_alloc;
-            auto res = cxxgpr::loo_predict_into<RkPolicy>(
+            auto res = cxxgpr::loo_predict_into(
                 fix.likelihood, fix.l_ref(), fix.alpha, fix.y_refine,
                 cxxgpr::PredictOptions{cxxgpr::VarianceKind::Observation}, cxxgpr::RfpMut<float>(sc_rfp.data(), n),
                 sc_diag, loo_out
@@ -328,9 +326,9 @@ namespace
         const auto kernel = cxxgpr::CompiledKernel<float>::from_spec(spec);
         auto fix = make_fitted_fixture(kernel, x_vals, y_vals, n, d, 0.1);
         const cxxgpr::MatrixRef<float> xq_ref(xq_vals.data(), m, d, m);
-        cxxgpr::QueryWorkspace<RkPolicy> qws1;
-        cxxgpr::QueryWorkspace<RkPolicy> qws4;
-        cxxgpr::QueryWorkspace<RkPolicy> qws4_rep;
+        cxxgpr::QueryWorkspace qws1;
+        cxxgpr::QueryWorkspace qws4;
+        cxxgpr::QueryWorkspace qws4_rep;
 
 #ifdef _OPENMP
         const int saved = omp_get_max_threads();
@@ -386,9 +384,9 @@ namespace
         const std::vector<float> q1{0.0F, 2.0F};
         const std::vector<double> a1{0.0};
         const std::vector<float> overflowing{std::numeric_limits<float>::denorm_min()};
-        cxxgpr::QueryWorkspace<RkPolicy> qws_sub;
+        cxxgpr::QueryWorkspace qws_sub;
         cxxgpr::Prediction<double> out_sub;
-        const auto res = cxxgpr::predict_into<RkPolicy>(
+        const auto res = cxxgpr::predict_into(
             rbf_k, fix.likelihood, cxxgpr::MatrixRef<float>(x1.data(), 1U, 1U, 1U),
             cxxgpr::RfpRef<float>(overflowing.data(), 1U), a1, cxxgpr::MatrixRef<float>(q1.data(), 2U, 1U, 2U),
             cxxgpr::PredictOptions{cxxgpr::VarianceKind::Latent}, qws_sub, out_sub
