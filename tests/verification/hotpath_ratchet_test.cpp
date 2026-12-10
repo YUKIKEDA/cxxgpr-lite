@@ -55,7 +55,7 @@ namespace
             {
                 auto bufs = cxxgpr::FitBuffers::create(n, cache_dist).value();
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
-                const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppAndEigen);
+                const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
                 EXPECT_EQ(audit.delta_allocations(), 0U);
             }
@@ -72,7 +72,7 @@ namespace
             ASSERT_TRUE(fitted.has_value());
             cxxgpr::Prediction<double> out;
             ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppAndEigen);
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
             ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
@@ -114,7 +114,7 @@ namespace
             ASSERT_TRUE(fitted.has_value());
             cxxgpr::Prediction<double> out;
             ASSERT_TRUE(fitted->predict_into(cs, out).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppAndEigen);
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
             ASSERT_TRUE(fitted->predict_into(cs, out).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }

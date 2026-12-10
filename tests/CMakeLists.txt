@@ -14,7 +14,6 @@ target_include_directories(cxxgpr_test_support
 )
 target_link_libraries(cxxgpr_test_support
     PUBLIC
-        cxxgpr::eigen
         GTest::gtest
         Threads::Threads
 )
@@ -210,7 +209,6 @@ cxxgpr_add_test(verification.hotpath_ratchet
 )
 
 if(DEFINED CXXGPR_THIRD_PARTY_NOTICES)
-    set(_require_openblas_notice OFF)
     add_test(NAME toolchain.third_party_notices
         COMMAND "${CMAKE_COMMAND}"
             "-DNOTICES_DIR=${CXXGPR_THIRD_PARTY_NOTICES}"
@@ -220,7 +218,6 @@ if(DEFINED CXXGPR_THIRD_PARTY_NOTICES)
             "-DTOP_BUILD_BENCHMARKS=${CXXGPR_BUILD_BENCHMARKS}"
             "-DMKL_NOTICE_ORIG=${CXXGPR_MKL_NOTICE_ORIG}"
             "-DACTIVE_BLAS_BACKEND=${CXXGPR_ACTIVE_BLAS_BACKEND}"
-            "-DREQUIRE_OPENBLAS_NOTICE=${_require_openblas_notice}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/toolchain/check_notices.cmake"
     )
     set_tests_properties(toolchain.third_party_notices PROPERTIES

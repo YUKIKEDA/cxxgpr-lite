@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file main.cpp
-/// @brief Standalone IEEE-754 numeric canary verifying FMA, Neumaier sums, Eigen LLT, libm, and PRNG.
+/// @brief Standalone IEEE-754 numeric canary verifying FMA, Neumaier sums, Cholesky LLT, libm, and PRNG.
 /// @details Emits hex-float (`%a`) probe outputs across arithmetic, linear algebra, transcendental
 /// functions, and SplitMix64 operations so cross-platform baselines detect numerical drift.
 
 #include "cxxgpr/core/build_info.hpp"
-
-#include <Eigen/Cholesky>
-#include <Eigen/Core>
 
 #include <array>
 #include <bit>
@@ -69,47 +66,69 @@ namespace
         emit("neumaier.sum", sum + comp);
     }
 
-    /// @brief Probes Eigen lower Cholesky factorization, log-determinant, and solve on a 4x4 RBF matrix.
-    /// @details Forms an isotropic RBF Gram matrix with 1e-6 diagonal jitter, computes Eigen::LLT,
+    /// @brief Probes lower Cholesky factorization, log-determinant, and solve on a 4x4 RBF matrix.
+    /// @details Forms an isotropic RBF Gram matrix with 1e-6 diagonal jitter, computes lower Cholesky,
     /// and emits half_log_det, alpha(0), and squared alpha norm as hex-float canary digests.
     void exact_gpr_cholesky()
     {
-        constexpr Eigen::Index n = 4;
-        const std::array<double, 4> xs = {-1.5, -0.4, 0.7, 1.8};
-        const std::array<double, 4> y_vals = {0.9, -0.3, 0.6, -1.1};
+        constexpr std::size_t n = 4U;
+        const std::array<double, n> xs = {-1.5, -0.4, 0.7, 1.8};
+        const std::array<double, n> y = {0.9, -0.3, 0.6, -1.1};
 
-        // Populate dense 4x4 RBF Gram matrix with fixed 1e-6 diagonal jitter.
-        Eigen::MatrixXd cov(n, n);
-        Eigen::VectorXd y(n);
-        for (Eigen::Index i = 0; i < n; ++i)
+        std::array<std::array<double, n>, n> l{};
+        for (std::size_t i = 0; i < n; ++i)
         {
-            y(i) = y_vals[static_cast<std::size_t>(i)];
-            for (Eigen::Index j = 0; j < n; ++j)
+            for (std::size_t j = 0; j <= i; ++j)
             {
-                const double diff = xs[static_cast<std::size_t>(i)] - xs[static_cast<std::size_t>(j)];
-                cov(i, j) = std::exp(-0.5 * diff * diff);
+                const double diff = xs[i] - xs[j];
+                double sum = std::exp(-0.5 * diff * diff) + (i == j ? 1e-6 : 0.0);
+                for (std::size_t k = 0; k < j; ++k)
+                {
+                    sum -= l[i][k] * l[j][k];
+                }
+                if (i == j)
+                {
+                    if (!(sum > 0.0))
+                    {
+                        throw std::runtime_error("Cholesky decomposition failed in numeric canary");
+                    }
+                    l[i][j] = std::sqrt(sum);
+                }
+                else
+                {
+                    l[i][j] = sum / l[j][j];
+                }
             }
-            cov(i, i) += 1e-6;
         }
 
-        const Eigen::LLT<Eigen::MatrixXd, Eigen::Lower> llt(cov);
-        if (llt.info() != Eigen::Success)
-        {
-            throw std::runtime_error("Eigen LLT decomposition failed in numeric canary");
-        }
-
-        // Accumulate 0.5 * log|A| = sum_i log(L_ii) and solve A * alpha = y.
-        const auto& l = llt.matrixL();
         double half_log_det = 0.0;
-        for (Eigen::Index i = 0; i < n; ++i)
+        std::array<double, n> z{};
+        for (std::size_t i = 0; i < n; ++i)
         {
-            half_log_det += std::log(l.nestedExpression()(i, i));
+            half_log_det += std::log(l[i][i]);
+            double sum = y[i];
+            for (std::size_t k = 0; k < i; ++k)
+            {
+                sum -= l[i][k] * z[k];
+            }
+            z[i] = sum / l[i][i];
         }
-        const Eigen::VectorXd alpha = llt.solve(y);
+        std::array<double, n> alpha{};
+        double alpha_norm2 = 0.0;
+        for (std::size_t i = n; i-- > 0;)
+        {
+            double sum = z[i];
+            for (std::size_t k = i + 1U; k < n; ++k)
+            {
+                sum -= l[k][i] * alpha[k];
+            }
+            alpha[i] = sum / l[i][i];
+            alpha_norm2 += alpha[i] * alpha[i];
+        }
 
-        emit("eigen_llt.half_log_det", half_log_det);
-        emit("eigen_llt.alpha0", alpha(0));
-        emit("eigen_llt.alpha_norm2", alpha.squaredNorm());
+        emit("cholesky_llt.half_log_det", half_log_det);
+        emit("cholesky_llt.alpha0", alpha[0]);
+        emit("cholesky_llt.alpha_norm2", alpha_norm2);
     }
 
     /// @brief Probes standard libm transcendental functions at fixed binary64 inputs.

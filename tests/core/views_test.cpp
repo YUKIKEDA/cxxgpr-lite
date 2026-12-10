@@ -110,7 +110,7 @@ namespace
     }
 
     /// @brief Verifies MatrixMut mutation, MatrixRef conversion, and col() iteration allocate zero heap memory.
-    /// @details Traverses a 3x3 matrix inside AuditMode::CppAndEigen NoAllocationScope and checks the
+    /// @details Traverses a 3x3 matrix inside AuditMode::CppOnly NoAllocationScope and checks the
     /// tracked allocation delta is zero and the accumulated sum equals 32.0.
     TEST(ViewsTest, ViewAccessAndColumnSlicingAllocateZero)
     {
@@ -119,7 +119,7 @@ namespace
         std::size_t delta = 1;
         // Original sum is 45; changing element (2, 1) from 6 to -7 reduces sum by 13 to 32.
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppAndEigen);
+            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             cxxgpr::MatrixMut<double> mut(buf.data(), 3U, 3U);
             mut(2, 1) = -7.0;
             const cxxgpr::MatrixRef<double> ref = mut.as_ref();
@@ -328,7 +328,7 @@ namespace
     }
 
     /// @brief Checks that a successful View::from_span() call allocates no heap memory.
-    /// @details Builds a view inside AuditMode::CppAndEigen NoAllocationScope and checks the allocation delta.
+    /// @details Builds a view inside AuditMode::CppOnly NoAllocationScope and checks the allocation delta.
     /// @tparam View MatrixRef<T> or MatrixMut<T>.
     /// @param[in] view_name Name of View printed on failure.
     template <typename View> void check_from_span_allocates_zero(const char* view_name)
@@ -338,7 +338,7 @@ namespace
         bool ok = false;
         std::size_t delta = 1;
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppAndEigen);
+            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             const auto view = View::from_span(buf.span_at(0U, 8U), 4U, 2U);
             ok = view.has_value();
             cxxgpr::test_support::touch_for_test(&ok);
@@ -446,7 +446,7 @@ namespace
 
             std::size_t delta = 1;
             {
-                cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppAndEigen);
+                cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
                 for (std::size_t col = 0U; col < n; ++col)
                 {
                     for (std::size_t row = col; row < n; ++row)

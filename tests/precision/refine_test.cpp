@@ -846,7 +846,7 @@ namespace
 
     /// @brief Verifies promoted_residual_into() across SIMD boundary dimensions with zero heap allocations.
     /// @details Tests n in {1, 3, 4, 7, 8, 15, 16, 33, 65} with mixed-sign, zero, and subnormal float matrix entries
-    /// under NoAllocationScope(AuditMode::CppAndEigen) and checks residual vectors and operator infinity norms against
+    /// under NoAllocationScope(AuditMode::CppOnly) and checks residual vectors and operator infinity norms against
     /// a naive double-precision scalar reference.
 
 }  // namespace

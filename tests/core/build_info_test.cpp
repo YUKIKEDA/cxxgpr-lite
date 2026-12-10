@@ -3,17 +3,17 @@
 /// @file build_info_test.cpp
 /// @brief Unit tests for build provenance metadata and zero-allocation audit instrumentation.
 /// @details Verifies that cxxgpr::build_info() and cxxgpr::build_info_json() match pinned dependency
-/// versions from vcpkg.json and that NoAllocationScope accurately catches heap allocations and Eigen
+/// versions from vcpkg.json and that NoAllocationScope accurately catches heap allocations 
 /// runtime malloc state transitions.
 
 #include "cxxgpr/core/build_info.hpp"
 
-#include <Eigen/Core>
 #include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 #include <fstream>
+#include <array>
 #include <map>
 #include <string>
 #include <vector>
@@ -53,7 +53,7 @@ namespace
     }
 
     /// @brief Verifies build_info() metadata completeness, vcpkg pin parity, and JSON schema consistency.
-    /// @details Checks that provenance fields are non-empty, reported Eigen and nlohmann_json versions
+    /// @details Checks that provenance fields are non-empty, reported dependency versions
     /// match vcpkg.json overrides, and build_info_json() roundtrips the same fields.
     TEST(BuildInfoTest, MatchesManifestPinsAndJsonSchema)
     {
@@ -99,30 +99,23 @@ namespace
         EXPECT_EQ(json_deps, actual_deps);
     }
 
-    /// @brief Verifies NoAllocationScope permits stack-allocated Eigen arithmetic and restores malloc state.
-    /// @details Confirms AuditMode::CppAndEigen disables Eigen runtime malloc inside the scope, observes
-    /// zero tracked allocations for fixed-size matrix multiplication, and restores malloc on scope exit.
-    TEST(AllocationAuditTest, FixedSizeEigenWorkAllocatesZero)
+    /// @brief Verifies NoAllocationScope permits stack-allocated arithmetic with zero heap allocations.
+    TEST(AllocationAuditTest, FixedSizeStackWorkAllocatesZero)
     {
-        Eigen::Matrix2d a;
-        a << 1.0, 0.2, 0.2, 1.5;
-        Eigen::Matrix2d b;
-        b << 2.0, -0.1, 0.3, 0.8;
-        Eigen::Matrix2d c = Eigen::Matrix2d::Zero();
-
-        // Eigen runtime malloc must start enabled and be disabled only within the audit scope.
-        EXPECT_TRUE(Eigen::internal::is_malloc_allowed());
+        const std::array<double, 4> a{1.0, 0.2, 0.2, 1.5};
+        const std::array<double, 4> b{2.0, -0.1, 0.3, 0.8};
+        std::array<double, 4> c{0.0, 0.0, 0.0, 0.0};
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppAndEigen);
-            EXPECT_FALSE(Eigen::internal::is_malloc_allowed());
-            c.noalias() = a * b;
+            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+            c[0] = (a[0] * b[0]) + (a[1] * b[2]);
+            c[1] = (a[0] * b[1]) + (a[1] * b[3]);
+            c[2] = (a[2] * b[0]) + (a[3] * b[2]);
+            c[3] = (a[2] * b[1]) + (a[3] * b[3]);
             // Pin c via volatile sink so dead-store elimination cannot elide the multiply.
             cxxgpr::test_support::touch_for_test(c.data());
             EXPECT_EQ(scope.delta_allocations(), 0U);
         }
-        // Scope destructor must restore Eigen's prior runtime malloc state.
-        EXPECT_TRUE(Eigen::internal::is_malloc_allowed());
-        EXPECT_NEAR(c(0, 0), 2.06, 1e-15);
+        EXPECT_NEAR(c[0], 2.06, 1e-15);
     }
 
     /// @brief Negative control verifying NoAllocationScope detects dynamic C++ heap allocations.

@@ -2,11 +2,10 @@
 /// @file allocation_audit.cpp
 /// @brief Implementation of global operator new allocation counters and NoAllocationScope guards.
 /// @details Overrides all standard aligned and unaligned global operator new/delete variants to increment
-/// a thread-local counter without triggering recursive allocations, and toggles Eigen's runtime malloc guard.
+/// a thread-local counter without triggering recursive allocations,.
 
 #include "allocation_audit.hpp"
 
-#include <Eigen/Core>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -286,37 +285,25 @@ namespace cxxgpr::test_support
         g_escape_sink = ptr;
     }
 
-    /// @brief Snapshots thread_allocation_count() and optionally disables Eigen runtime malloc.
-    /// @details Saves Eigen::internal::is_malloc_allowed() prior to disabling it so nested scopes restore properly.
-    /// @param[in] mode Allocation auditing mode selecting C++ and Eigen checks or C++ tracking only.
+    /// @brief Snapshots thread_allocation_count().
+    /// @details Records baseline C++ allocation counters for the active scope.
+    /// @param[in] mode Allocation auditing mode.
     /// @param[in] expectation Whether destruction asserts zero tracked allocations.
     /// @param[in] loc Caller source location used for scope-exit failure diagnostics.
     NoAllocationScope::NoAllocationScope(
-        AuditMode mode, AuditExpectation expectation, std::source_location loc
+        AuditMode /*mode*/, AuditExpectation expectation, std::source_location loc
     ) noexcept :
         start_count_(g_thread_alloc_count),
-        mode_(mode),
         expectation_(expectation),
-        prev_eigen_allowed_(Eigen::internal::is_malloc_allowed()),
         loc_(loc)
     {
-        // Only suppress Eigen runtime malloc when both C++ and Eigen auditing are requested.
-        if (mode_ == AuditMode::CppAndEigen)
-        {
-            Eigen::internal::set_is_malloc_allowed(false);
-        }
     }
 
-    /// @brief Restores Eigen runtime malloc state and asserts zero allocations when configured.
+    /// @brief Asserts zero allocations when configured.
     /// @details Preserves nesting invariants by restoring prev_eigen_allowed_ before reporting any GoogleTest failure.
     NoAllocationScope::~NoAllocationScope() noexcept
     {
         const std::size_t delta = g_thread_alloc_count - start_count_;
-        // Restore the exact pre-scope Eigen malloc state so outer audit scopes remain intact.
-        if (mode_ == AuditMode::CppAndEigen)
-        {
-            Eigen::internal::set_is_malloc_allowed(prev_eigen_allowed_);
-        }
         if (expectation_ == AuditExpectation::AssertZeroOnExit && delta != 0U)
         {
             ADD_FAILURE_AT(loc_.file_name(), static_cast<int>(loc_.line()))

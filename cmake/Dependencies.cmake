@@ -3,16 +3,6 @@
 find_package(nlohmann_json 3.12 CONFIG REQUIRED)
 find_package(OpenMP COMPONENTS CXX)
 
-if(CXXGPR_BUILD_TESTS OR CXXGPR_BUILD_CANARY)
-    find_package(Eigen3 5.0 CONFIG REQUIRED)
-    add_library(cxxgpr_eigen INTERFACE)
-    add_library(cxxgpr::eigen ALIAS cxxgpr_eigen)
-    target_link_libraries(cxxgpr_eigen INTERFACE Eigen3::Eigen)
-    target_compile_definitions(cxxgpr_eigen INTERFACE
-        EIGEN_MPL2_ONLY
-        EIGEN_DONT_PARALLELIZE
-    )
-endif()
 
 set(CXXGPR_ACTIVE_BLAS_BACKEND "MKL")
 set(CXXGPR_BLAS_TARGET "")

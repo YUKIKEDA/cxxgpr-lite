@@ -4,8 +4,6 @@
 
 #include "linalg/rfp.hpp"
 
-#include <Eigen/Cholesky>
-#include <Eigen/Dense>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -108,10 +106,67 @@ namespace
         }
     }
 
+    template <typename Scalar>
+    std::vector<Scalar> ref_cholesky_lower_colmajor(const std::vector<Scalar>& dense_a, std::size_t n)
+    {
+        std::vector<Scalar> l(n * n, Scalar{0});
+        for (std::size_t j = 0; j < n; ++j)
+        {
+            for (std::size_t i = j; i < n; ++i)
+            {
+                double sum = static_cast<double>(dense_a[(j * n) + i]);
+                for (std::size_t k = 0; k < j; ++k)
+                {
+                    sum -= static_cast<double>(l[(k * n) + i]) * static_cast<double>(l[(k * n) + j]);
+                }
+                if (i == j)
+                {
+                    EXPECT_GT(sum, 0.0);
+                    l[(j * n) + j] = static_cast<Scalar>(std::sqrt(sum));
+                }
+                else
+                {
+                    l[(j * n) + i] = static_cast<Scalar>(sum / static_cast<double>(l[(j * n) + j]));
+                }
+            }
+        }
+        return l;
+    }
+
+    template <typename Scalar>
+    std::vector<Scalar> ref_solve_lower(const std::vector<Scalar>& l, std::size_t n, const std::vector<Scalar>& rhs)
+    {
+        std::vector<Scalar> x = rhs;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            double sum = static_cast<double>(x[i]);
+            for (std::size_t k = 0; k < i; ++k)
+            {
+                sum -= static_cast<double>(l[(k * n) + i]) * static_cast<double>(x[k]);
+            }
+            x[i] = static_cast<Scalar>(sum / static_cast<double>(l[(i * n) + i]));
+        }
+        return x;
+    }
+
+    template <typename Scalar>
+    std::vector<Scalar> ref_solve_llt(const std::vector<Scalar>& l, std::size_t n, const std::vector<Scalar>& rhs)
+    {
+        std::vector<Scalar> x = ref_solve_lower(l, n, rhs);
+        for (std::size_t i = n; i-- > 0;)
+        {
+            double sum = static_cast<double>(x[i]);
+            for (std::size_t k = i + 1U; k < n; ++k)
+            {
+                sum -= static_cast<double>(l[(i * n) + k]) * static_cast<double>(x[k]);
+            }
+            x[i] = static_cast<Scalar>(sum / static_cast<double>(l[(i * n) + i]));
+        }
+        return x;
+    }
+
     template <typename Scalar> void verify_cholesky_solve_loo_symv_parity()
     {
-        using Mat = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
-        using Vec = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
         const double l_tol = std::is_same_v<Scalar, double> ? 1e-11 : 1e-4;
         const double s_tol = std::is_same_v<Scalar, double> ? 1e-10 : 5e-4;
         const Scalar shift = std::is_same_v<Scalar, double> ? static_cast<Scalar>(0.05) : static_cast<Scalar>(0.1);
@@ -119,11 +174,7 @@ namespace
         for (const std::size_t n : {1U, 2U, 3U, 4U, 5U, 15U, 16U, 33U, 64U})
         {
             const auto dense_a = make_rbf_gram_dense<Scalar>(n, shift);
-            Mat a_eig = Eigen::Map<const Mat>(dense_a.data(), static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n))
-                            .template selfadjointView<Eigen::Lower>();
-            Eigen::LLT<Mat> llt(a_eig);
-            ASSERT_EQ(llt.info(), Eigen::Success);
-            const Mat l_ref = llt.matrixL();
+            const auto l_ref = ref_cholesky_lower_colmajor<Scalar>(dense_a, n);
 
             auto rfp_a = make_rbf_gram_rfp<Scalar>(n, shift);
             auto rfp_l = rfp_a;
@@ -134,11 +185,7 @@ namespace
             {
                 for (std::size_t r = c; r < n; ++r)
                 {
-                    EXPECT_NEAR(
-                        static_cast<double>(lv(r, c)),
-                        static_cast<double>(l_ref(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c))),
-                        l_tol
-                    );
+                    EXPECT_NEAR(static_cast<double>(lv(r, c)), static_cast<double>(l_ref[(c * n) + r]), l_tol);
                 }
             }
 
@@ -148,57 +195,53 @@ namespace
             double ref_ldet = 0.0;
             for (std::size_t i = 0; i < n; ++i)
             {
-                ref_ldet += 2.0 * std::log(static_cast<double>(l_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(i))));
+                ref_ldet += 2.0 * std::log(static_cast<double>(l_ref[(i * n) + i]));
             }
             EXPECT_NEAR(*rfp_ldet, ref_ldet, l_tol * static_cast<double>(n));
 
             // Forward / backward / LLT vector solves
-            Vec rhs(static_cast<Eigen::Index>(n));
+            std::vector<Scalar> rhs(n);
             for (std::size_t i = 0; i < n; ++i)
             {
-                rhs(static_cast<Eigen::Index>(i)) = static_cast<Scalar>(std::sin(0.37 * static_cast<double>(i + 1U)));
+                rhs[i] = static_cast<Scalar>(std::sin(0.37 * static_cast<double>(i + 1U)));
             }
 
-            std::vector<Scalar> fwd(rhs.data(), rhs.data() + n);
+            std::vector<Scalar> fwd = rhs;
             ASSERT_TRUE(rfp_solve_lower_in_place(lv, std::span<Scalar>(fwd)).has_value());
-            const Vec ref_fwd = l_ref.template triangularView<Eigen::Lower>().solve(rhs);
+            const auto ref_fwd = ref_solve_lower<Scalar>(l_ref, n, rhs);
             for (std::size_t i = 0; i < n; ++i)
             {
-                EXPECT_NEAR(static_cast<double>(fwd[i]), static_cast<double>(ref_fwd(static_cast<Eigen::Index>(i))), s_tol);
+                EXPECT_NEAR(static_cast<double>(fwd[i]), static_cast<double>(ref_fwd[i]), s_tol);
             }
 
-            const Vec ref_sol = llt.solve(rhs);
-
-            std::vector<Scalar> sol(rhs.data(), rhs.data() + n);
+            const auto ref_sol = ref_solve_llt<Scalar>(l_ref, n, rhs);
+            std::vector<Scalar> sol = rhs;
             ASSERT_TRUE(rfp_solve_llt_in_place(lv, std::span<Scalar>(sol)).has_value());
             for (std::size_t i = 0; i < n; ++i)
             {
-                EXPECT_NEAR(static_cast<double>(sol[i]), static_cast<double>(ref_sol(static_cast<Eigen::Index>(i))), s_tol);
+                EXPECT_NEAR(static_cast<double>(sol[i]), static_cast<double>(ref_sol[i]), s_tol);
             }
 
             // Multi-RHS solve
             constexpr std::size_t nrhs = 3U;
-            Mat b_mat(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(nrhs));
+            std::vector<Scalar> b_mat(n * nrhs);
             for (std::size_t c = 0; c < nrhs; ++c)
             {
                 for (std::size_t r = 0; r < n; ++r)
                 {
-                    b_mat(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)) =
-                        static_cast<Scalar>(std::cos(0.21 * static_cast<double>((c * n) + r + 1U)));
+                    b_mat[(c * n) + r] = static_cast<Scalar>(std::cos(0.21 * static_cast<double>((c * n) + r + 1U)));
                 }
             }
-            std::vector<Scalar> m_sol(b_mat.data(), b_mat.data() + (n * nrhs));
+            std::vector<Scalar> m_sol = b_mat;
             ASSERT_TRUE(rfp_solve_llt_in_place(lv, MatrixMut<Scalar>(m_sol.data(), n, nrhs)).has_value());
-            const Mat ref_m = llt.solve(b_mat);
             for (std::size_t c = 0; c < nrhs; ++c)
             {
+                std::vector<Scalar> col_rhs(b_mat.begin() + static_cast<std::ptrdiff_t>(c * n),
+                                            b_mat.begin() + static_cast<std::ptrdiff_t>((c + 1U) * n));
+                const auto ref_col = ref_solve_llt<Scalar>(l_ref, n, col_rhs);
                 for (std::size_t r = 0; r < n; ++r)
                 {
-                    EXPECT_NEAR(
-                        static_cast<double>(m_sol[(c * n) + r]),
-                        static_cast<double>(ref_m(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c))),
-                        s_tol
-                    );
+                    EXPECT_NEAR(static_cast<double>(m_sol[(c * n) + r]), static_cast<double>(ref_col[r]), s_tol);
                 }
             }
 
@@ -206,24 +249,22 @@ namespace
             std::vector<double> rfp_q(n, 0.0);
             std::vector<Scalar> rfp_scratch(checked_rfp_size(n).value(), Scalar{0});
             ASSERT_TRUE(rfp_inv_diag_from_l(lv, RfpMut<Scalar>(rfp_scratch.data(), n), std::span<double>(rfp_q)).has_value());
-            const Mat a_inv = llt.solve(Mat::Identity(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n)));
             for (std::size_t i = 0; i < n; ++i)
             {
-                EXPECT_NEAR(
-                    rfp_q[i],
-                    static_cast<double>(a_inv(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(i))),
-                    s_tol
-                );
+                std::vector<Scalar> e_i(n, Scalar{0});
+                e_i[i] = Scalar{1};
+                const auto inv_col = ref_solve_llt<Scalar>(l_ref, n, e_i);
+                EXPECT_NEAR(rfp_q[i], static_cast<double>(inv_col[i]), s_tol);
             }
         }
     }
 
-    TEST(RfpLinalgTest, ParityWithEigenDoubleAcrossOddAndEvenSizes)
+    TEST(RfpLinalgTest, ParityWithReferenceDoubleAcrossOddAndEvenSizes)
     {
         verify_cholesky_solve_loo_symv_parity<double>();
     }
 
-    TEST(RfpLinalgTest, ParityWithEigenFloatAcrossOddAndEvenSizes)
+    TEST(RfpLinalgTest, ParityWithReferenceFloatAcrossOddAndEvenSizes)
     {
         verify_cholesky_solve_loo_symv_parity<float>();
     }

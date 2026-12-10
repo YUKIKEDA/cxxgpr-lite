@@ -208,7 +208,7 @@ namespace cxxgpr::persist::detail
     /// @brief Reads, depth-checks, parses, and validates config.json into a ParsedConfig struct.
     /// @details Enforces MAX_JSON_NESTING_DEPTH prior to JSON parsing, checks model/distance checkpoint
     /// compatibility, validates format_version and factor_kind == "llt", and deserializes kernels,
-    /// likelihood, jitter, and transforms.
+    /// likelihood, and transforms.
     /// @param[in] path Filesystem path to config.json.
     /// @param[in] registry Registry supplying custom kernel and transform deserialization factories.
     /// @param[in] distance True to parse a supplied-distance checkpoint, false for a coordinate checkpoint.
@@ -325,7 +325,7 @@ namespace cxxgpr::persist::detail
             return std::unexpected(config_err("missing required configuration sections"));
         }
 
-        // Parse nested kernel, likelihood, jitter, and transform subsections inside a JSON type-error guard.
+        // Parse nested kernel, likelihood, and transform subsections inside a JSON type-error guard.
         try
         {
             ErrorSlot err;

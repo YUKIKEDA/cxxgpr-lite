@@ -56,7 +56,7 @@ namespace
     }
 
     /// @brief Verifies parallel_for_lower_blocks() visits every column exactly once with zero allocations.
-    /// @details Executes across thread counts {1, 2, 4, 8} inside AuditMode::CppAndEigen
+    /// @details Executes across thread counts {1, 2, 4, 8} inside AuditMode::CppOnly
     /// NoAllocationScope and asserts each column in [0, 129) is visited once.
     TEST(ParallelLinalgTest, ParallelForLowerBlocksVisitsEachColumnOnceWithZeroAllocations)
     {
@@ -66,7 +66,7 @@ namespace
             std::vector<int> visits(n, 0);
             // Audit the parallel loop body for zero dynamic allocations across worker dispatches.
             {
-                const NoAllocationScope audit(AuditMode::CppAndEigen);
+                const NoAllocationScope audit(AuditMode::CppOnly);
                 cxxgpr::linalg::parallel_for_lower_blocks(
                     n, threads, [&](std::size_t col_begin, std::size_t col_end)
                 {

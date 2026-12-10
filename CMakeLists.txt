@@ -41,7 +41,7 @@ add_custom_target(cxxgpr_git_revision
     VERBATIM
 )
 
-# Public headers under include/cxxgpr/ stay free of Eigen, nlohmann/json, and OpenMP.
+# Public headers under include/cxxgpr/ stay free of nlohmann/json and OpenMP.
 add_library(cxxgpr STATIC
     src/core/build_info.cpp
     src/core/checked.cpp
@@ -120,7 +120,7 @@ endif()
 if(CXXGPR_BUILD_CANARY)
     add_executable(cxxgpr_numeric_canary qa/numeric_canary/main.cpp)
     cxxgpr_configure_target(cxxgpr_numeric_canary)
-    target_link_libraries(cxxgpr_numeric_canary PRIVATE cxxgpr cxxgpr::eigen)
+    target_link_libraries(cxxgpr_numeric_canary PRIVATE cxxgpr)
 endif()
 
 if(CXXGPR_BUILD_TESTS AND BUILD_TESTING)

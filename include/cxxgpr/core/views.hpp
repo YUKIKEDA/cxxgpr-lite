@@ -2,7 +2,7 @@
 /// @file views.hpp
 /// @brief Matrix views, prediction result types, and triangular/variance enumerations.
 /// @details Defines lightweight non-owning column-major matrix views (MatrixRef, MatrixMut) that
-/// keep Eigen and internal storage types out of public headers, together with prediction options
+/// keep internal storage types out of public headers, together with prediction options
 /// and output structs.
 
 #pragma once

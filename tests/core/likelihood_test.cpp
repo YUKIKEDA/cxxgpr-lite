@@ -210,7 +210,7 @@ namespace
 
     /// @brief Verifies all GaussianLikelihood hot-path operations allocate zero heap memory.
     /// @details Executes get_params, set_params, bounds_into, add_noise_diag, and noise_grad_diag
-    /// inside AuditMode::CppAndEigen NoAllocationScope and asserts zero allocation delta.
+    /// inside AuditMode::CppOnly NoAllocationScope and asserts zero allocation delta.
     TEST(GaussianLikelihoodTest, HotPathOperationsAllocateZero)
     {
         auto lik = cxxgpr::GaussianLikelihood::create(0.2);
@@ -226,7 +226,7 @@ namespace
         bool all_ok = false;
         // Audit all parameter and diagonal operations in one scope without triggering GTest allocations.
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppAndEigen);
+            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             const bool ok1 = lik->get_params(params).has_value();
             const bool ok2 = lik->set_params(updated).has_value();
             const bool ok3 = lik->bounds_into(ivs).has_value();

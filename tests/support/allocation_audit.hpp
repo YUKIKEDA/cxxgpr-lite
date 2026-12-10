@@ -2,7 +2,7 @@
 /// @file allocation_audit.hpp
 /// @brief Thread-local heap allocation auditing utilities for zero-allocation hot-path tests.
 /// @details Provides a thread-local allocation counter backed by global operator new overrides and an
-/// RAII scope guard that tracks C++ heap allocations and optionally forbids Eigen runtime malloc.
+/// RAII scope guard that tracks C++ heap allocations.
 
 #pragma once
 
@@ -14,11 +14,9 @@ namespace cxxgpr::test_support
 {
 
     /// @brief Selects which heap allocation mechanisms are audited within NoAllocationScope.
-    /// @details Controls whether Eigen's runtime malloc flag is disabled alongside C++ operator new tracking.
+    /// @details Selects the allocation auditing scope mode.
     enum class AuditMode
     {
-        /// @brief Tracks global C++ operator new allocations and forbids Eigen runtime malloc.
-        CppAndEigen,
         /// @brief Tracks global C++ operator new allocations without modifying Eigen runtime malloc state.
         CppOnly,
     };
@@ -42,29 +40,29 @@ namespace cxxgpr::test_support
     /// @param[in] ptr Pointer to test data whose computation must not be eliminated as dead code.
     void touch_for_test(const void* ptr) noexcept;
 
-    /// @brief RAII scope tracking C++ heap allocations and optionally forbidding Eigen runtime malloc.
+    /// @brief RAII scope tracking C++ heap allocations.
     /// @details Snapshots the thread-local allocation counter on entry and optionally disables Eigen's
     /// internal runtime malloc flag until destruction restores the previous state.
     class NoAllocationScope final
     {
     public:
         /// @brief Enters an allocation audit scope and snapshots the current thread allocation count.
-        /// @details When mode is AuditMode::CppAndEigen, disables Eigen runtime malloc until destruction.
-        /// @param[in] mode Allocation auditing mode selecting C++ and Eigen checks or C++ tracking only.
+        /// @details Tracks C++ operator new/delete allocations until destruction.
+        /// @param[in] mode Allocation auditing mode.
         /// @param[in] expectation Whether destruction asserts zero tracked allocations.
         /// @param[in] loc Source location reported if AssertZeroOnExit detects allocations.
         explicit NoAllocationScope(
-            AuditMode mode = AuditMode::CppAndEigen,
+            AuditMode mode = AuditMode::CppOnly,
             AuditExpectation expectation = AuditExpectation::AssertZeroOnExit,
             std::source_location loc = std::source_location::current()
         ) noexcept;
 
-        /// @brief Exits the allocation audit scope, checks expectations, and restores Eigen malloc state.
-        /// @details Restores Eigen::internal::is_malloc_allowed() if AuditMode::CppAndEigen was active.
+        /// @brief Exits the allocation audit scope, checks expectations.
+        /// @details Verifies zero allocation delta when AssertZeroOnExit is active.
         ~NoAllocationScope() noexcept;
 
         /// @brief Deleted copy constructor because an RAII audit guard owns a scoped state transition.
-        /// @details Copying a scope guard would corrupt Eigen runtime malloc restoration on destruction.
+        /// @details Scope guards are non-copyable.
         NoAllocationScope(const NoAllocationScope&) = delete;
 
         /// @brief Deleted copy assignment operator to preserve single-scope lifetime semantics.
@@ -89,12 +87,8 @@ namespace cxxgpr::test_support
     private:
         /// @brief Thread-local allocation counter snapshot captured at scope entry.
         std::size_t start_count_;
-        /// @brief Auditing mode active for the lifetime of this scope guard.
-        AuditMode mode_;
         /// @brief Scope-exit assertion policy.
         AuditExpectation expectation_;
-        /// @brief Saved Eigen::internal::is_malloc_allowed() flag restored on scope exit.
-        bool prev_eigen_allowed_;
         /// @brief Caller source location used for scope-exit failure diagnostics.
         std::source_location loc_;
     };

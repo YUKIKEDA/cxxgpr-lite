@@ -4,7 +4,6 @@
   "license": "Apache-2.0",
   "builtin-baseline": "2ec0f1747d8186a5c9babe276e2ad57cd2b12d2a",
   "dependencies": [
-    "eigen3",
     "intel-mkl",
     "nlohmann-json"
   ],
@@ -26,10 +25,6 @@
     {
       "name": "benchmark",
       "version-semver": "1.9.5"
-    },
-    {
-      "name": "eigen3",
-      "version": "5.0.1"
     },
     {
       "name": "gtest",

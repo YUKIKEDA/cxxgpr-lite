@@ -198,7 +198,7 @@ namespace
 
     /// @brief Verifies all RNG sampling methods allocate zero heap memory on the hot path.
     /// @details Exercises next_u64(), unit(), open_unit(), unit_normal(), and up_to() inside
-    /// AuditMode::CppAndEigen NoAllocationScope and checks delta_allocations() == 0.
+    /// AuditMode::CppOnly NoAllocationScope and checks delta_allocations() == 0.
     TEST(RngTest, GenerationAllocatesZero)
     {
         cxxgpr::Xoshiro256PlusPlus rng(99);
@@ -209,7 +209,7 @@ namespace
 
         // Touch accumulated outputs before leaving scope so no RNG draw is optimized away.
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppAndEigen);
+            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             for (int i = 0; i < 64; ++i)
             {
                 word ^= rng.next_u64();
