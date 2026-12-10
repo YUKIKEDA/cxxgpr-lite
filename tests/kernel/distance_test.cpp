@@ -282,26 +282,65 @@ namespace
             const cxxgpr::MatrixRef<double> q(q_raw.data(), m, d, m);
             std::vector<double> cross_out(n * m, 0.0);
             std::vector<double> cross_scratch(n * m, 0.0);
-            auto nested_cross = coord_no_lin.make_nested_buffers(n, m);
-            ASSERT_TRUE(coord_no_lin.apply_cross_points(
+            auto nested_cross = coord_full.make_nested_buffers(n, m);
+            ASSERT_TRUE(coord_full.apply_cross_points(
                 x, q, cxxgpr::MatrixMut<double>(cross_out.data(), n, m, n),
                 cxxgpr::MatrixMut<double>(cross_scratch.data(), n, m, n), nested_cross
             ).has_value());
+
+            // 距離行列渡し ARD クロス予測も検証
+            std::vector<double> cross_d2(n * m, 0.0);
+            std::vector<std::vector<double>> cross_ard_dims(d, std::vector<double>(n * m, 0.0));
+            std::vector<cxxgpr::MatrixRef<double>> cross_ard_refs;
+            cross_ard_refs.reserve(d);
+            for (std::size_t dim = 0U; dim < d; ++dim)
+            {
+                for (std::size_t j = 0U; j < m; ++j)
+                {
+                    for (std::size_t i = 0U; i < n; ++i)
+                    {
+                        const double diff = x(i, dim) - q(j, dim);
+                        const double v = diff * diff;
+                        cross_ard_dims[dim][(j * n) + i] = v;
+                        cross_d2[(j * n) + i] += v;
+                    }
+                }
+                cross_ard_refs.emplace_back(cross_ard_dims[dim].data(), n, m, n);
+            }
+            cxxgpr::DistanceSource cross_src;
+            cross_src.bind_scalar(sdist.slot(), cxxgpr::MatrixRef<double>(cross_d2.data(), n, m, n));
+            cross_src.bind_ard(adist.slot(), cross_ard_refs);
+            const auto cross_store = dist_comp.prepare_cross(cross_src);
+            ASSERT_TRUE(cross_store.has_value());
+            std::vector<double> cross_dist_out(n * m, 0.0);
+            auto nested_dcross = dist_comp.make_nested_buffers(n, m);
+            ASSERT_TRUE(dist_comp.apply_cross(
+                *cross_store, std::nullopt, std::nullopt,
+                cxxgpr::MatrixMut<double>(cross_dist_out.data(), n, m, n),
+                cxxgpr::MatrixMut<double>(cross_scratch.data(), n, m, n), nested_dcross
+            ).has_value());
+
             const cxxgpr::MatrixRef<double> vc(cross_out.data(), n, m, n);
+            const cxxgpr::MatrixRef<double> vdc(cross_dist_out.data(), n, m, n);
             for (const std::size_t j : {std::size_t{0U}, std::size_t{5U}, m - 1U})
             {
                 for (const std::size_t i : {std::size_t{0U}, std::size_t{255U}, std::size_t{256U}, n - 1U})
                 {
                     double sq = 0.0;
                     double s2 = 0.0;
+                    double dot = 0.0;
                     for (std::size_t dim = 0U; dim < d; ++dim)
                     {
-                        const double diff = x(i, dim) - q(j, dim);
+                        const double xi = x(i, dim);
+                        const double qj = q(j, dim);
+                        const double diff = xi - qj;
                         sq += diff * diff;
                         s2 += (diff * diff) / (ls[dim] * ls[dim]);
+                        dot += xi * qj;
                     }
-                    const double ref = std::exp(-0.5 * sq / (1.3 * 1.3)) + std::exp(-0.5 * s2);
-                    EXPECT_NEAR(vc(i, j), ref, 1e-11);
+                    const double ref_dist = std::exp(-0.5 * sq / (1.3 * 1.3)) + std::exp(-0.5 * s2);
+                    EXPECT_NEAR(vdc(i, j), ref_dist, 1e-11);
+                    EXPECT_NEAR(vc(i, j), ref_dist + 0.25 * dot, 1e-11);
                 }
             }
         }

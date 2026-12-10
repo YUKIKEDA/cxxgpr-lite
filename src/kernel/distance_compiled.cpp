@@ -1006,13 +1006,33 @@ namespace cxxgpr
                     const auto c = static_cast<std::size_t>(c_s);
                     const std::size_t src_col = col_begin + c;
                     const std::size_t col_offset = src_col * n_rows;
-                    T* col_ptr = &out(0U, c);
-                    detail::scale_set_slice(col_ptr, &blocks[col_offset], weights[0U], n_rows);
-                    for (std::size_t m = 1U; m < weights.size(); ++m)
+                    const std::size_t d_w = weights.size();
+                    T* const col_ptr = &out(0U, c);
+                    constexpr std::size_t k_tile = 256U;
+                    for (std::size_t t0 = 0U; t0 < n_rows; t0 += k_tile)
                     {
-                        detail::axpy_slice(col_ptr, &blocks[(m * block_len) + col_offset], weights[m], n_rows);
+                        const std::size_t tlen = std::min(k_tile, n_rows - t0);
+                        T* const tile_ptr = col_ptr + t0;
+                        const T* const base = &blocks[col_offset + t0];
+                        detail::scale_set_slice(tile_ptr, base, weights[0U], tlen);
+                        std::size_t m = 1U;
+                        for (; m + 4U <= d_w; m += 4U)
+                        {
+                            detail::axpy_slice_4(
+                                tile_ptr,
+                                base + (m * block_len), weights[m],
+                                base + ((m + 1U) * block_len), weights[m + 1U],
+                                base + ((m + 2U) * block_len), weights[m + 2U],
+                                base + ((m + 3U) * block_len), weights[m + 3U],
+                                tlen
+                            );
+                        }
+                        for (; m < d_w; ++m)
+                        {
+                            detail::axpy_slice(tile_ptr, base + (m * block_len), weights[m], tlen);
+                        }
+                        slice_fn(tile_ptr, tlen);
                     }
-                    slice_fn(col_ptr, n_rows);
                 }
             };
             if (std::holds_alternative<RbfArdKernel>(leaf))

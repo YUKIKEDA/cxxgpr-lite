@@ -534,13 +534,31 @@ namespace cxxgpr::detail
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        T* col_ptr = &out(0U, col);
-                        detail::set_dot_slice(col_ptr, x1.col(0U).data(), x2(col, 0U), n1);
-                        for (std::size_t dim = 1U; dim < d; ++dim)
+                        T* const col_ptr = &out(0U, col);
+                        constexpr std::size_t k_tile = 256U;
+                        for (std::size_t t0 = 0U; t0 < n1; t0 += k_tile)
                         {
-                            detail::add_dot_slice(col_ptr, x1.col(dim).data(), x2.col(dim)[col], n1);
+                            const std::size_t tlen = std::min(k_tile, n1 - t0);
+                            T* const tile_ptr = col_ptr + t0;
+                            detail::set_dot_slice(tile_ptr, x1.col(0U).data() + t0, x2(col, 0U), tlen);
+                            std::size_t dim = 1U;
+                            for (; dim + 4U <= d; dim += 4U)
+                            {
+                                detail::axpy_slice_4(
+                                    tile_ptr,
+                                    x1.col(dim).data() + t0, x2.col(dim)[col],
+                                    x1.col(dim + 1U).data() + t0, x2.col(dim + 1U)[col],
+                                    x1.col(dim + 2U).data() + t0, x2.col(dim + 2U)[col],
+                                    x1.col(dim + 3U).data() + t0, x2.col(dim + 3U)[col],
+                                    tlen
+                                );
+                            }
+                            for (; dim < d; ++dim)
+                            {
+                                detail::add_dot_slice(tile_ptr, x1.col(dim).data() + t0, x2.col(dim)[col], tlen);
+                            }
+                            detail::scale_set_slice(tile_ptr, tile_ptr, var, tlen);
                         }
-                        detail::scale_set_slice(col_ptr, col_ptr, var, n1);
                     }
                     return {};
                 }
