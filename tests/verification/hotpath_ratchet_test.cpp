@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -119,5 +121,219 @@ namespace
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
     }
+
+
+    /// @brief 高次元（d = 40, n = 260）における座標・距離行列ホットパスのゼロアロケーションおよび増分更新ラチェット。
+    TEST(HotpathRatchetTest, HighDimZeroAllocCoordDistanceAndIncrementalArd)
+    {
+        constexpr std::size_t n = 260U;  // L1 タイル境界 (256) を跨ぐサイズ
+        constexpr std::size_t m = 12U;   // バッチ予測 (n2 > 8)
+        constexpr std::size_t d = 40U;   // 32 < d <= 64（インライン ARD 差分バッファ拡張域）
+
+        std::vector<double> x_f64(n * d);
+        std::vector<double> y_f64(n);
+        std::vector<float> x_f32(n * d);
+        std::vector<float> y_f32(n);
+        for (std::size_t dim = 0U; dim < d; ++dim)
+        {
+            for (std::size_t i = 0U; i < n; ++i)
+            {
+                const double v = 0.02 * static_cast<double>((i * 5U + dim * 11U) % 47U) - 0.5;
+                x_f64[(dim * n) + i] = v;
+                x_f32[(dim * n) + i] = static_cast<float>(v);
+            }
+        }
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            y_f64[i] = std::sin(0.1 * static_cast<double>(i));
+            y_f32[i] = static_cast<float>(y_f64[i]);
+        }
+        std::vector<double> q_f64(m * d, 0.15);
+
+        std::vector<double> ls(d, 1.2);
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.1).value())
+            * cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(ls).value())
+            + cxxgpr::KernelSpec(cxxgpr::LinearKernel::create(0.1).value());
+
+        // 1. 高次元座標 ARD + Linear の factor_and_mll ゼロアロケーション検証
+        {
+            const auto compiled = spec.compile<float>();
+            const auto lik = cxxgpr::GaussianLikelihood::create(0.1).value();
+            const cxxgpr::MatrixRef<float> xf(x_f32.data(), n, d, n);
+            auto bufs = cxxgpr::FitBuffers::create(n, false).value();
+            ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
+            EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+
+        // 2. 高次元座標 ARD の 40 次元同時変更 LeafCache 増分更新ゼロアロケーション検証（k_inline_ard_delta_cap = 64）
+        {
+            const auto ard_only = cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(ls).value()).compile<float>();
+            const cxxgpr::MatrixRef<float> xf(x_f32.data(), n, d, n);
+            auto bufs = cxxgpr::FitBuffers::create(n, false).value();
+            bufs.core.nested.resize_rfp(ard_only.nested_depth(), n);
+            cxxgpr::LeafCache<float> lcache;
+            std::vector<double> params(d, 0.18);
+            ASSERT_TRUE(lcache.prime(ard_only, xf, nullptr, params, bufs.core.k_mut(), bufs.core.exp_mut(), bufs.core.nested).has_value());
+
+            std::vector<double> params2(d, 0.25);
+            std::vector<std::size_t> all_changed(d);
+            for (std::size_t dim = 0U; dim < d; ++dim)
+            {
+                all_changed[dim] = dim;
+            }
+            auto ard_mod = ard_only;
+            ASSERT_TRUE(ard_mod.set_params(params2).has_value());
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            ASSERT_TRUE(lcache.evaluate_incremental(
+                ard_mod, xf, nullptr, params2, all_changed, d, bufs.core.k_mut(), bufs.core.exp_mut(), bufs.core.nested, true
+            ).has_value());
+            EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+
+        // 3. 高次元バッチ予測 predict_into のゼロアロケーション検証
+        {
+            const cxxgpr::MatrixRef<double> xr(x_f64.data(), n, d, n);
+            const cxxgpr::MatrixRef<double> qr(q_f64.data(), m, d, m);
+            auto fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec)
+                              .with_noise_variance(0.1)
+                              .value()
+                              .factor(xr, y_f64);
+            ASSERT_TRUE(fitted.has_value());
+            cxxgpr::Prediction<double> out;
+            ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
+            EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+
+        // 4. 距離行列渡し ARD（RFP 格納）のゼロアロケーション評価検証
+        {
+            constexpr std::size_t d_dist = 17U;
+            std::vector<std::vector<float>> dmats(d_dist, std::vector<float>(n * n, 0.0F));
+            std::vector<cxxgpr::MatrixRef<float>> refs;
+            refs.reserve(d_dist);
+            for (std::size_t dim = 0U; dim < d_dist; ++dim)
+            {
+                auto& mat = dmats[dim];
+                for (std::size_t j = 0U; j < n; ++j)
+                {
+                    for (std::size_t i = j + 1U; i < n; ++i)
+                    {
+                        const float diff = x_f32[(dim * n) + i] - x_f32[(dim * n) + j];
+                        const float v = diff * diff;
+                        mat[(j * n) + i] = v;
+                        mat[(i * n) + j] = v;
+                    }
+                }
+                refs.emplace_back(mat.data(), n, n, n);
+            }
+            const auto adist = cxxgpr::ArdDistance::create(d_dist).value();
+            const std::vector<double> ls_dist(d_dist, 1.3);
+            const auto dk = adist.rbf_ard(cxxgpr::RbfArdKernel::create(ls_dist).value()).value();
+            const auto compiled = dk.compile<float>();
+            cxxgpr::DistanceSource src_dist;
+            src_dist.bind_ard(adist.slot(), refs);
+            const auto store = compiled.prepare_square(src_dist);
+            ASSERT_TRUE(store.has_value());
+
+            const std::size_t rfp_len = cxxgpr::checked_rfp_size(n).value();
+            std::vector<float> out(rfp_len, 0.0F);
+            std::vector<float> scratch(rfp_len, 0.0F);
+            auto nested = compiled.make_rfp_nested_buffers(n);
+            ASSERT_TRUE(compiled.apply(*store, std::nullopt, cxxgpr::RfpMut<float>(out.data(), n),
+                cxxgpr::RfpMut<float>(scratch.data(), n), nested).has_value());
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            ASSERT_TRUE(compiled.apply(*store, std::nullopt, cxxgpr::RfpMut<float>(out.data(), n),
+                cxxgpr::RfpMut<float>(scratch.data(), n), nested).has_value());
+            EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+    }
+
+#ifdef NDEBUG
+    /// @brief Release ビルドにおける高次元 ARD（座標渡し・距離行列渡し）の性能後退検知ラチェット。
+    TEST(HotpathRatchetTest, HighDimArdPerformanceRatchet)
+    {
+        constexpr std::size_t n = 512U;
+        constexpr std::size_t d = 32U;
+        std::vector<float> x_f32(n * d);
+        for (std::size_t dim = 0U; dim < d; ++dim)
+        {
+            for (std::size_t i = 0U; i < n; ++i)
+            {
+                x_f32[(dim * n) + i] = 0.02F * static_cast<float>((i * 7U + dim * 13U) % 53U);
+            }
+        }
+        const cxxgpr::MatrixRef<float> xf(x_f32.data(), n, d, n);
+        const std::vector<double> ls(d, 1.5);
+        const std::size_t rfp_len = cxxgpr::checked_rfp_size(n).value();
+        std::vector<float> out(rfp_len, 0.0F);
+        std::vector<float> scratch(rfp_len, 0.0F);
+
+        auto measure_median_ms = [](auto&& fn)
+        {
+            fn();  // warmup
+            std::array<double, 5> samples{};
+            for (double& s : samples)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                fn();
+                const auto t1 = std::chrono::steady_clock::now();
+                s = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            }
+            std::ranges::sort(samples);
+            return samples[2U];
+        };
+
+        // 1. 座標渡し ARD (n=512, d=32): 実測 ~0.15 ms に対し 15 ms 上限で大幅な性能後退を検知
+        {
+            const auto ck = cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(ls).value()).compile<float>();
+            auto nested = ck.make_rfp_nested_buffers(n);
+            const double med_ms = measure_median_ms([&]()
+            {
+                ASSERT_TRUE(ck.apply_points(xf, cxxgpr::RfpMut<float>(out.data(), n),
+                    cxxgpr::RfpMut<float>(scratch.data(), n), nested).has_value());
+            });
+            EXPECT_LT(med_ms, 15.0);
+        }
+
+        // 2. 距離行列渡し ARD (n=512, d=32, RFP 格納): 実測 ~0.25 ms に対し 15 ms 上限で gather 後退を検知
+        {
+            std::vector<std::vector<float>> dmats(d, std::vector<float>(n * n, 0.0F));
+            std::vector<cxxgpr::MatrixRef<float>> refs;
+            refs.reserve(d);
+            for (std::size_t dim = 0U; dim < d; ++dim)
+            {
+                auto& mat = dmats[dim];
+                for (std::size_t j = 0U; j < n; ++j)
+                {
+                    for (std::size_t i = j + 1U; i < n; ++i)
+                    {
+                        const float diff = x_f32[(dim * n) + i] - x_f32[(dim * n) + j];
+                        const float v = diff * diff;
+                        mat[(j * n) + i] = v;
+                        mat[(i * n) + j] = v;
+                    }
+                }
+                refs.emplace_back(mat.data(), n, n, n);
+            }
+            const auto adist = cxxgpr::ArdDistance::create(d).value();
+            const auto dk = adist.rbf_ard(cxxgpr::RbfArdKernel::create(ls).value()).value();
+            const auto ck = dk.compile<float>();
+            cxxgpr::DistanceSource src_dist;
+            src_dist.bind_ard(adist.slot(), refs);
+            const auto store = ck.prepare_square(src_dist);
+            ASSERT_TRUE(store.has_value());
+            auto nested = ck.make_rfp_nested_buffers(n);
+            const double med_ms = measure_median_ms([&]()
+            {
+                ASSERT_TRUE(ck.apply(*store, std::nullopt, cxxgpr::RfpMut<float>(out.data(), n),
+                    cxxgpr::RfpMut<float>(scratch.data(), n), nested).has_value());
+            });
+            EXPECT_LT(med_ms, 15.0);
+        }
+    }
+#endif
 
 }  // namespace
