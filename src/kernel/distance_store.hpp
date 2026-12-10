@@ -120,8 +120,7 @@ namespace cxxgpr::detail
     );
 
     /// @brief Widens a pre-validated @c float store into a @c double store for mixed-precision residual refinement.
-    /// @details Preserves packed lower-triangular layout where allowed by @p kernel64; expands to dense if a
-    /// @c CustomKernel leaf requires a full matrix view.
+    /// @details Preserves the packed lower-triangular layout across all distance slots.
     /// @param[in] kernel64 Double-precision compiled kernel matching the store's slots.
     /// @param[in] store32 Validated single-precision training store.
     /// @return Double-precision store with identical validated entries, or GprError on empty/allocation error.
@@ -192,13 +191,6 @@ namespace cxxgpr::detail
         const CompiledDistanceKernel<T>& kernel
     ) noexcept;
 
-    /// @brief Returns the peak `NestedBuffers` depth required by `distance_weighted_grads`.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @return Required number of n x n weight-accumulation buffers for product subtrees.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::size_t distance_weighted_depth(const CompiledDistanceKernel<T>& kernel) noexcept;
-
     /// @brief Maps a global kernel hyperparameter index to its owning leaf index.
     /// @tparam T Storage scalar type.
     /// @param[in] kernel Compiled distance kernel.
@@ -208,34 +200,6 @@ namespace cxxgpr::detail
     [[nodiscard]] std::expected<std::size_t, GprError> distance_leaf_index_for_param(
         const CompiledDistanceKernel<T>& kernel, std::size_t param_idx
     );
-
-    /// @brief Evaluates @p kernel over @p store and @p x while capturing packed lower-triangular ARD $s^2$ buffers.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @param[in] store Pre-validated square supplied-distance store.
-    /// @param[in] x Optional coordinate matrix for `WithPoints` trees.
-    /// @param[out] out Destination square Gram matrix `(n, n)`.
-    /// @param[in] uplo Triangle to populate.
-    /// @param[in,out] scratch Non-aliasing n x n scratch matrix.
-    /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-    /// @param[out] ard_s2_buf Pre-allocated packed $s^2$ storage sized for `distance_ard_leaf_count(kernel)` leaves.
-    /// @param[in,out] ard_s2_ready Readiness flags cleared and populated with `1` for captured ARD leaves.
-    /// @return Empty expected on success or GprError on validation/workspace failure.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> distance_apply_capturing_s2(
-        const CompiledDistanceKernel<T>& kernel,
-        const CheckedDistanceStore<T>& store,
-        std::optional<MatrixRef<T>> x,
-        MatrixMut<T> out,
-        Triangle uplo,
-        MatrixMut<T> scratch,
-        NestedBuffers<T>& nested,
-        std::span<T> ard_s2_buf,
-        std::span<std::uint8_t> ard_s2_ready
-    );
-
-
-
 
     /// @brief Evaluates lower-triangle square columns `[col_begin, col_end)` over rows `[col_begin, n)` into @p out.
     /// @details Reads only the lower triangle of @p store symmetrically, writes zero on upper corner entries
@@ -291,31 +255,6 @@ namespace cxxgpr::detail
         MatrixMut<T> scratch,
         NestedBuffers<T>& nested
     );
-
-
-    /// @brief Evaluates `kernel` directly into normal lower RFP storage while capturing RFP-ordered ARD $s^2$.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @param[in] store Pre-validated square supplied-distance store.
-    /// @param[in] x Optional coordinate matrix for `WithPoints` trees.
-    /// @param[out] out Normal lower RFP destination Gram matrix of order `n`.
-    /// @param[in,out] scratch Non-aliasing RFP scratch buffer of order `n`.
-    /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-    /// @param[out] ard_s2_buf Pre-allocated RFP-ordered $s^2$ storage sized for `distance_ard_leaf_count(kernel)`.
-    /// @param[in,out] ard_s2_ready Readiness flags cleared and populated with `1` for captured ARD leaves.
-    /// @return Empty expected on success or GprError on validation/workspace failure.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> distance_apply_capturing_s2(
-        const CompiledDistanceKernel<T>& kernel,
-        const CheckedDistanceStore<T>& store,
-        std::optional<MatrixRef<T>> x,
-        RfpMut<T> out,
-        RfpMut<T> scratch,
-        NestedBuffers<T>& nested,
-        std::span<T> ard_s2_buf,
-        std::span<std::uint8_t> ard_s2_ready
-    );
-
 
 
     /// @brief Commits accepted lengthscales of `leaf_idx` to its RFP-ordered `ard_s2_cache` baseline.

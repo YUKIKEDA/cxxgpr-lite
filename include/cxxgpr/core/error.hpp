@@ -65,10 +65,6 @@ namespace cxxgpr
         CholeskyFailed,
         /// @brief Matrix failed a strict positive-definiteness check without jitter recovery.
         NonPositiveDefiniteMatrix,
-        /// @brief A user-defined hyperparameter optimizer gave up without converging.
-        /// @details The built-in optimizers never return it; they report non-convergence through
-        /// OptimizerResult::converged and fit() still succeeds.
-        OptimizationNotConverged,
         /// @brief Caller-provided workspace or scratch buffer is smaller than required.
         WorkspaceTooSmall,
         /// @brief Model persistence save or load failed due to I/O, JSON, tensor, or registry errors.
@@ -241,25 +237,17 @@ namespace cxxgpr
         /// @return GprError with code GprErrorCode::UnsupportedKernelOperation.
         [[nodiscard]] static GprError unsupported_kernel_operation(std::string reason);
 
-        /// @brief Constructs a CholeskyFailed error recording the last jitter attempted, matrix size, and stage.
-        /// @details Populates jitter(), matrix_size(), and cholesky_stage().
-        /// @param[in] jitter Final diagonal jitter value already attempted before failure.
+        /// @brief Constructs a CholeskyFailed error recording the matrix size and lifecycle stage.
+        /// @details Populates matrix_size() and cholesky_stage().
         /// @param[in] matrix_size Order of the square matrix whose factorization failed.
         /// @param[in] stage Model lifecycle stage at which factorization failed.
         /// @return GprError with code GprErrorCode::CholeskyFailed.
-        [[nodiscard]] static GprError cholesky_failed(double jitter, std::size_t matrix_size, CholeskyStage stage);
+        [[nodiscard]] static GprError cholesky_failed(std::size_t matrix_size, CholeskyStage stage);
 
         /// @brief Constructs a NonPositiveDefiniteMatrix error.
         /// @details Uses a static diagnostic message for strict definiteness checks without jitter recovery.
         /// @return GprError with code GprErrorCode::NonPositiveDefiniteMatrix.
         [[nodiscard]] static GprError non_positive_definite_matrix();
-
-        /// @brief Constructs an OptimizationNotConverged error recording completed iterations.
-        /// @details Populates iterations() alongside a formatted diagnostic message. Intended for user-defined
-        /// optimizers that give up; Gpr::fit() returns the error unchanged.
-        /// @param[in] iterations Number of optimization iterations completed before stopping.
-        /// @return GprError with code GprErrorCode::OptimizationNotConverged.
-        [[nodiscard]] static GprError optimization_not_converged(std::size_t iterations);
 
         /// @brief Constructs a WorkspaceTooSmall error.
         /// @details Uses a static diagnostic message indicating insufficient caller buffer capacity.
@@ -314,11 +302,6 @@ namespace cxxgpr
         /// @return Required minimum training sample count, or std::nullopt.
         [[nodiscard]] std::optional<std::size_t> min_points() const noexcept { return min_points_; }
 
-        /// @brief Returns the last diagonal jitter applied for CholeskyFailed, if applicable.
-        /// @details Only populated when constructed via cholesky_failed().
-        /// @return Last attempted jitter value, or std::nullopt.
-        [[nodiscard]] std::optional<double> jitter() const noexcept { return jitter_; }
-
         /// @brief Returns the square matrix order for CholeskyFailed, if applicable.
         /// @details Only populated when constructed via cholesky_failed().
         /// @return Square matrix dimension n, or std::nullopt.
@@ -328,11 +311,6 @@ namespace cxxgpr
         /// @details Only populated when constructed via cholesky_failed().
         /// @return Cholesky call site stage, or std::nullopt.
         [[nodiscard]] std::optional<CholeskyStage> cholesky_stage() const noexcept { return cholesky_stage_; }
-
-        /// @brief Returns the completed iteration count for OptimizationNotConverged, if applicable.
-        /// @details Only populated when constructed via optimization_not_converged().
-        /// @return Completed optimizer iteration count, or std::nullopt.
-        [[nodiscard]] std::optional<std::size_t> iterations() const noexcept { return iterations_; }
 
         /// @brief Returns the interval error subtype for InvalidInterval, if applicable.
         /// @details Set by invalid_interval_bounds() and invalid_interval_out_of_range().
@@ -465,14 +443,10 @@ namespace cxxgpr
         std::optional<std::size_t> n_points_;
         /// @brief Minimum required sample count for InsufficientData.
         std::optional<std::size_t> min_points_;
-        /// @brief Last attempted diagonal jitter for CholeskyFailed.
-        std::optional<double> jitter_;
         /// @brief Matrix order n for CholeskyFailed.
         std::optional<std::size_t> matrix_size_;
         /// @brief Factorization lifecycle stage for CholeskyFailed.
         std::optional<CholeskyStage> cholesky_stage_;
-        /// @brief Completed iteration count for OptimizationNotConverged.
-        std::optional<std::size_t> iterations_;
         /// @brief Subtype tag for InvalidInterval.
         std::optional<IntervalErrorKind> interval_error_kind_;
         /// @brief Out-of-range candidate value for InvalidInterval::OutOfRange.

@@ -134,23 +134,6 @@ namespace cxxgpr::linalg::rfp
         return rfp_blocks(view.data(), view.order());
     }
 
-    /// @brief Copies the lower triangle of a dense column-major matrix into normal lower RFP storage.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] dense Square dense input matrix view (reads only `row >= col`).
-    /// @param[out] rfp Mutable RFP destination view of matching order.
-    /// @return Empty expected on success, or `GprError` on empty, overflow, or shape mismatch.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> dense_lower_to_rfp(MatrixRef<T> dense, RfpMut<T> rfp);
-
-    /// @brief Expands a normal lower RFP buffer into the lower triangle of a dense matrix, zeroing strictly upper
-    /// entries.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] rfp Input RFP view of order `n`.
-    /// @param[out] dense Mutable `n x n` dense column-major destination view.
-    /// @return Empty expected on success, or `GprError` on empty, overflow, or shape mismatch.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> rfp_to_dense_lower(RfpView<T> rfp, MatrixMut<T> dense);
-
     /// @brief Verifies that every stored scalar in an RFP view is finite (`!NaN && !Inf`).
     /// @tparam T Scalar type (`double` or `float`).
     /// @param[in] a RFP matrix view to validate.
@@ -181,31 +164,6 @@ namespace cxxgpr::linalg::rfp
     [[nodiscard]] std::expected<double, GprError> rfp_log_det_from_l(
         RfpView<T> l, linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
     );
-
-    /// @brief Computes deterministic full symmetric Frobenius inner product `<A, B>_F` between two RFP views.
-    /// @details Counts diagonal entries once and off-diagonal entries twice in fixed ascending index order, supporting
-    /// bitwise thread-count invariance across OpenMP thread counts.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] a First symmetric RFP matrix view.
-    /// @param[in] b Second symmetric RFP matrix view of matching order.
-    /// @param[in,out] col_partials Optional caller scratch of length `>= a.order()` (reduces serially when sized).
-    /// @return Symmetric Frobenius inner product `<A, B>_F` accumulated in double precision.
-    template <KernelScalarConcept T>
-    [[nodiscard]] double rfp_frobenius(RfpView<T> a, RfpView<T> b, std::span<double> col_partials) noexcept;
-
-    /// @brief Evaluates symmetric matrix-vector product `y = alpha * A * x + beta * y` directly from RFP storage.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] a Symmetric RFP matrix view of order `n`.
-    /// @param[in] alpha Multiplier for `A * x`.
-    /// @param[in] x Contiguous input vector of length `n`.
-    /// @param[in] beta Multiplier for existing entries of `y`.
-    /// @param[in,out] y Contiguous output vector of length `n`.
-    /// @return Empty expected on success, or `GprError` on invalid views or non-finite inputs.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> rfp_symv(
-        RfpView<T> a, T alpha, std::span<const T> x, T beta, std::span<T> y
-    );
-
 
     /// @brief Attempts in-place RFP Cholesky factorization without allocating diagnostic strings on non-SPD failure.
     /// @tparam T Scalar type (`double` or `float`).
@@ -247,32 +205,6 @@ namespace cxxgpr::linalg::rfp
     /// @return Empty expected on success, or `GprError`.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> rfp_solve_lower_in_place(
-        RfpView<T> l,
-        std::span<T> rhs,
-        linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
-    );
-
-    /// @brief Solves `L^T * X = B` in place given an RFP Cholesky factor `L` and column-major right-hand side `rhs`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Column-major right-hand side matrix overwritten with solution `X`.
-    /// @param[in] validation Controls whether factor validation runs before solving.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> rfp_solve_lower_transpose_in_place(
-        RfpView<T> l,
-        MatrixMut<T> rhs,
-        linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
-    );
-
-    /// @brief Vector overload solving `L^T * x = b` in place from an RFP Cholesky factor `L`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Right-hand side vector overwritten in place with `x`.
-    /// @param[in] validation Controls whether factor validation runs before solving.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> rfp_solve_lower_transpose_in_place(
         RfpView<T> l,
         std::span<T> rhs,
         linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
@@ -322,12 +254,6 @@ namespace cxxgpr::linalg::rfp
         linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
     );
 
-    extern template std::expected<void, GprError> dense_lower_to_rfp<double>(MatrixRef<double>, RfpMut<double>);
-    extern template std::expected<void, GprError> dense_lower_to_rfp<float>(MatrixRef<float>, RfpMut<float>);
-
-    extern template std::expected<void, GprError> rfp_to_dense_lower<double>(RfpView<double>, MatrixMut<double>);
-    extern template std::expected<void, GprError> rfp_to_dense_lower<float>(RfpView<float>, MatrixMut<float>);
-
     extern template std::expected<void, GprError> rfp_require_finite<double>(RfpView<double>);
     extern template std::expected<void, GprError> rfp_require_finite<float>(RfpView<float>);
 
@@ -344,15 +270,6 @@ namespace cxxgpr::linalg::rfp
         RfpView<float>, linalg::detail::FactorValidation
     );
 
-    extern template double rfp_frobenius<double>(RfpView<double>, RfpView<double>, std::span<double>) noexcept;
-    extern template double rfp_frobenius<float>(RfpView<float>, RfpView<float>, std::span<double>) noexcept;
-
-    extern template std::expected<void, GprError> rfp_symv<double>(
-        RfpView<double>, double, std::span<const double>, double, std::span<double>
-    );
-    extern template std::expected<void, GprError> rfp_symv<float>(
-        RfpView<float>, float, std::span<const float>, float, std::span<float>
-    );
 
     extern template std::expected<bool, GprError> rfp_try_cholesky_in_place<double>(RfpMut<double>);
     extern template std::expected<bool, GprError> rfp_try_cholesky_in_place<float>(RfpMut<float>);
@@ -372,19 +289,6 @@ namespace cxxgpr::linalg::rfp
         RfpView<double>, std::span<double>, linalg::detail::FactorValidation
     );
     extern template std::expected<void, GprError> rfp_solve_lower_in_place<float>(
-        RfpView<float>, std::span<float>, linalg::detail::FactorValidation
-    );
-
-    extern template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<double>(
-        RfpView<double>, MatrixMut<double>, linalg::detail::FactorValidation
-    );
-    extern template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<float>(
-        RfpView<float>, MatrixMut<float>, linalg::detail::FactorValidation
-    );
-    extern template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<double>(
-        RfpView<double>, std::span<double>, linalg::detail::FactorValidation
-    );
-    extern template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<float>(
         RfpView<float>, std::span<float>, linalg::detail::FactorValidation
     );
 

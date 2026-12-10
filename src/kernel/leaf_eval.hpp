@@ -28,9 +28,8 @@ namespace cxxgpr::detail
 
     /// @brief Atomically updates all leaf hyperparameters in leaves from log-space params without hot-path allocations
     /// for built-in leaves.
-    /// @details When leaves contains only built-in leaf types, validates every parameter against its leaf bounds before
-    /// updating leaves in place so neither validation nor update allocates. When a CustomKernel is present, stages a
-    /// copy of leaves so any custom set_params() error rolls back all leaves atomically.
+    /// @details Validates every parameter against its leaf bounds before updating leaves in place so neither
+    /// validation nor update allocates.
     /// @param[in,out] leaves Compiled kernel leaf vector to update.
     /// @param[in] params Log-space parameter span of length expected_params.
     /// @param[in] expected_params Expected flattened parameter count across leaves.
@@ -43,7 +42,7 @@ namespace cxxgpr::detail
     );
 
     /// @brief Returns the coordinate representation mode required by a single kernel leaf.
-    /// @details Maps isotropic leaves and CustomKernel to Dist, ARD and Linear leaves to Points,
+    /// @details Maps isotropic leaves to Dist, ARD and Linear leaves to Points,
     /// and ConstantKernel/WhiteKernel to Either.
     /// @param[in] leaf Kernel leaf variant to inspect.
     /// @return Required CoordMode for leaf.
@@ -85,13 +84,12 @@ namespace cxxgpr::detail
 
 
     /// @brief Evaluates a rectangular cross-covariance matrix for a leaf from squared distances.
-    /// @details Supports isotropic distance leaves, ConstantKernel, WhiteKernel (writes 0), and CustomKernel.
+    /// @details Supports isotropic distance leaves, ConstantKernel, and WhiteKernel (writes 0).
     /// @tparam T Kernel evaluation scalar type (double or float).
     /// @param[in] leaf Kernel leaf variant to evaluate.
     /// @param[in] dist Column-major n1 x n2 squared-distance matrix.
     /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.
     /// @param[in] validate_entries When true, verifies all entries of `dist` are finite before evaluation.
-    /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
     /// @return Empty expected on success or GprError on invalid inputs or coordinate-only leaf.
     /// @retval GprErrorCode::EmptyInput When dist is empty.
     /// @retval GprErrorCode::LengthMismatch When out shape differs from dist.
@@ -102,12 +100,11 @@ namespace cxxgpr::detail
         const KernelLeaf& leaf,
         MatrixRef<T> dist,
         MatrixMut<T> out,
-        bool validate_entries = true,
-        MatrixRef<double> dist_f64 = {}
+        bool validate_entries = true
     );
 
     /// @brief Evaluates a rectangular cross-covariance matrix for a leaf from coordinate matrices x1, x2.
-    /// @details Computes k(x1_i, x2_j) across all pairs for any built-in leaf; rejects CustomKernel.
+    /// @details Computes k(x1_i, x2_j) across all pairs for any built-in leaf.
     /// @tparam T Kernel evaluation scalar type (double or float).
     /// @param[in] leaf Kernel leaf variant to evaluate.
     /// @param[in] x1 First point matrix of shape n1 x d in column-major order.
@@ -115,12 +112,11 @@ namespace cxxgpr::detail
     /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.
     /// @param[in] cached_ls Pre-cached ARD lengthscales in double, or empty to read from leaf.
     /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
-    /// @return Empty expected on success or GprError on invalid inputs, shape/dim mismatch, or CustomKernel.
+    /// @return Empty expected on success or GprError on invalid inputs or shape/dim mismatch.
     /// @retval GprErrorCode::EmptyInput When x1 or x2 is empty.
     /// @retval GprErrorCode::LengthMismatch When out shape is not n1 x n2.
     /// @retval GprErrorCode::DimensionMismatch When x1.cols() != x2.cols() or disagrees with ARD dims.
     /// @retval GprErrorCode::NonFiniteInput When any entry of x1 or x2 is non-finite.
-    /// @retval GprErrorCode::UnsupportedKernelOperation When leaf is CustomKernel.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_cross_points(
         const KernelLeaf& leaf,
@@ -133,7 +129,7 @@ namespace cxxgpr::detail
 
     /// @brief Fills the training diagonal k(x_i, x_i) for a single kernel leaf over points x.
     /// @details Evaluates stationary leaves to 1, ConstantKernel to constant(), WhiteKernel to variance(),
-    /// LinearKernel to variance * ||x_i||_2^2, and delegates CustomKernel to KernelTerm::fill_diag().
+    /// and LinearKernel to variance * ||x_i||_2^2.
     /// @tparam T Kernel evaluation scalar type (double or float).
     /// @param[in] leaf Kernel leaf variant to evaluate.
     /// @param[in] x Column-major n x d input coordinate matrix.
@@ -168,15 +164,13 @@ namespace cxxgpr::detail
     /// @param[in] dist Column-major n x n squared-distance matrix.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
     /// @param[in] validate_entries When true, verifies active `dist` entries are finite.
-    /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
     /// @return Empty expected on success, or validation/operation error.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_dist_rfp(
         const KernelLeaf& leaf,
         MatrixRef<T> dist,
         RfpMut<T> out,
-        bool validate_entries = true,
-        MatrixRef<double> dist_f64 = {}
+        bool validate_entries = true
     );
 
     /// @brief Evaluates a square Gram matrix directly into normal lower RFP storage from packed lower squared
@@ -203,15 +197,13 @@ namespace cxxgpr::detail
     /// @param[in] x Column-major n x d coordinate matrix.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
     /// @param[in] cached_ls Optional cached ARD lengthscales.
-    /// @param[out] out_ard_s2_rfp Optional RFP-ordered $s^2$ destination buffer of length `rfp_size(n)`.
     /// @return Empty expected on success, or validation/dimension/operation error.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_points_rfp(
         const KernelLeaf& leaf,
         MatrixRef<T> x,
         RfpMut<T> out,
-        std::span<const double> cached_ls = {},
-        std::span<T> out_ard_s2_rfp = {}
+        std::span<const double> cached_ls = {}
     );
 
     /// @brief Evaluates an ARD kernel leaf directly into normal lower RFP storage from packed or borrowed
@@ -219,12 +211,9 @@ namespace cxxgpr::detail
     /// @tparam T Storage floating-point scalar type.
     /// @param[in] leaf ARD kernel leaf variant.
     /// @param[in] ls Per-dimension lengthscale values.
-    /// @param[in] ard_packed Lower-packed `(dx_d)^2` buffer, or empty when `ard_borrowed` is supplied.
+    /// @param[in] ard_packed Lower-packed `(dx_d)^2` buffer.
     /// @param[in] n Matrix order.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
-    /// @param[out] out_ard_s2_rfp Optional RFP-ordered $s^2$ buffer of length `rfp_size(n)`.
-    /// @param[in] ard_borrowed Optional borrowed per-dimension `(n, n)` views when `ard_packed` is empty.
-    /// @param[in] ard_borrowed_f64 Optional borrowed double per-dimension `(n, n)` views narrowed on the fly.
     /// @return Empty expected on success, or validation/shape/operation error.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_ard_packed_rfp(
@@ -232,10 +221,7 @@ namespace cxxgpr::detail
         std::span<const double> ls,
         std::span<const T> ard_packed,
         std::size_t n,
-        RfpMut<T> out,
-        std::span<T> out_ard_s2_rfp = {},
-        std::span<const MatrixRef<T>> ard_borrowed = {},
-        std::span<const MatrixRef<double>> ard_borrowed_f64 = {}
+        RfpMut<T> out
     );
 
     /// @brief Evaluates an ARD kernel leaf incrementally directly into normal lower RFP storage.
@@ -243,7 +229,7 @@ namespace cxxgpr::detail
     /// @tparam T Storage floating-point scalar type.
     /// @param[in] leaf ARD kernel leaf variant.
     /// @param[in] ls Current per-dimension lengthscales.
-    /// @param[in] x Coordinate matrix `(n, d)` when `ard_packed` and `ard_borrowed` are empty.
+    /// @param[in] x Coordinate matrix `(n, d)` when `ard_packed` is empty.
     /// @param[in] ard_packed Lower-packed `(dx_d)^2` buffer, or empty.
     /// @param[in] n Matrix order.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
@@ -252,8 +238,6 @@ namespace cxxgpr::detail
     /// @param[in,out] s2_valid True while `ard_s2_cache` matches `prev_ls`.
     /// @param[in,out] inc_steps Consecutive incremental updates applied since last rebuild.
     /// @param[in] commit_s2 True to mutate `ard_s2_cache` / `prev_ls`; false for non-destructive trials.
-    /// @param[in] ard_borrowed Optional borrowed per-dimension `(n, n)` views.
-    /// @param[in] ard_borrowed_f64 Optional borrowed double per-dimension `(n, n)` views narrowed on the fly.
     /// @return Empty expected on success, or validation/shape/operation error.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_ard_incremental_rfp(
@@ -267,24 +251,20 @@ namespace cxxgpr::detail
         std::span<double> prev_ls,
         bool& s2_valid,
         std::size_t& inc_steps,
-        bool commit_s2 = true,
-        std::span<const MatrixRef<T>> ard_borrowed = {},
-        std::span<const MatrixRef<double>> ard_borrowed_f64 = {}
+        bool commit_s2 = true
     );
 
     /// @brief Commits accepted ARD lengthscales to an RFP-ordered `ard_s2_cache` baseline.
     /// @tparam T Storage floating-point scalar type.
     /// @param[in] leaf ARD kernel leaf variant.
     /// @param[in] ls Accepted per-dimension lengthscales.
-    /// @param[in] x Coordinate matrix `(n, d)` when `ard_packed` and `ard_borrowed` are empty.
+    /// @param[in] x Coordinate matrix `(n, d)` when `ard_packed` is empty.
     /// @param[in] ard_packed Lower-packed `(dx_d)^2` buffer, or empty.
     /// @param[in] n Matrix order.
     /// @param[in,out] ard_s2_cache Caller-owned RFP-ordered $s^2$ cache of length `rfp_size(n)`.
     /// @param[in,out] prev_ls Caller-owned lengthscale baseline buffer.
     /// @param[in,out] s2_valid True while `ard_s2_cache` matches `prev_ls`.
     /// @param[in,out] inc_steps Consecutive incremental updates applied since last rebuild.
-    /// @param[in] ard_borrowed Optional borrowed per-dimension `(n, n)` views.
-    /// @param[in] ard_borrowed_f64 Optional borrowed double per-dimension `(n, n)` views narrowed on the fly.
     /// @return Empty expected on success, or validation/shape/operation error.
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_commit_ard_s2_rfp(
@@ -296,9 +276,7 @@ namespace cxxgpr::detail
         std::span<T> ard_s2_cache,
         std::span<double> prev_ls,
         bool& s2_valid,
-        std::size_t& inc_steps,
-        std::span<const MatrixRef<T>> ard_borrowed = {},
-        std::span<const MatrixRef<double>> ard_borrowed_f64 = {}
+        std::size_t& inc_steps
     );
 
 

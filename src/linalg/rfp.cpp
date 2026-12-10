@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file rfp.cpp
 /// @brief Implementations and explicit instantiations of normal lower RFP linear algebra routines.
-/// @details Implements dense <-> RFP conversion, Cholesky factorization with hysteresis jitter, triangular solves,
-/// in-place inverse-Gram W = alpha * alpha^T - A^-1 without n x n scratch, LOO diagonal inversion, deterministic
-/// symmetric Frobenius inner products, RFP SYMV, and float-to-double promoted residuals.
+/// @details Implements dense <-> RFP conversion, Cholesky factorization, triangular solves,
+/// LOO diagonal inversion, RFP SYMV, and float-to-double promoted residuals.
 
 #include "linalg/rfp.hpp"
 
@@ -27,36 +26,74 @@
 #endif
 
 #include "linalg/blas_backend.hpp"
-#include "linalg/eigen_map.hpp"
+#include "core/finite_simd.hpp"
 
 namespace cxxgpr::linalg::rfp
 {
 
     namespace
     {
-
-        /// @brief Selects the tiered OpenMP thread count for RFP routines of order `n`.
-        /// @param[in] n Matrix order.
-        /// @param[in] min_n Minimum order required to use more than one thread.
-        /// @return Thread count to request (`1` below `min_n`, at most `4` below 384, at most `8` below 768, full team
-        /// at
-        /// `>= 768`).
-        [[nodiscard]] inline std::size_t rfp_openmp_threads(std::size_t n, std::size_t min_n) noexcept
+        template <typename MatView>
+        [[nodiscard]] std::expected<void, GprError> validate_matrix_view(MatView mat, bool require_square)
         {
-            const std::size_t max_t = cxxgpr::linalg::openmp_max_threads();
-            if (max_t <= 1U || n < min_n)
+            if (mat.is_empty() || mat.data() == nullptr)
             {
-                return 1U;
+                return std::unexpected(GprError::empty_input());
             }
-            if (n < 384U)
+            const auto len_check = checked_mul(mat.col_stride(), mat.cols());
+            if (!len_check.has_value())
             {
-                return std::min<std::size_t>(max_t, 4U);
+                return std::unexpected(len_check.error());
             }
-            if (n < 768U)
+            if (mat.col_stride() < mat.rows())
             {
-                return std::min<std::size_t>(max_t, 8U);
+                return std::unexpected(
+                    GprError::length_mismatch("matrix column stride must be at least the number of rows")
+                );
             }
-            return max_t;
+            if (require_square && !mat.is_square())
+            {
+                return std::unexpected(GprError::length_mismatch("matrix must be square"));
+            }
+            return {};
+        }
+
+        template <KernelScalarConcept T>
+        [[nodiscard]] std::expected<void, GprError> require_matrix_finite(MatrixRef<T> mat)
+        {
+            const std::size_t rows = mat.rows();
+            const std::size_t cols = mat.cols();
+            if (mat.is_contiguous())
+            {
+                if (!cxxgpr::detail::all_finite_simd(mat.data(), rows * cols))
+                {
+                    return std::unexpected(GprError::non_finite_input());
+                }
+                return {};
+            }
+            for (std::size_t col = 0U; col < cols; ++col)
+            {
+                if (!cxxgpr::detail::all_finite_simd(mat.col(col).data(), rows))
+                {
+                    return std::unexpected(GprError::non_finite_input());
+                }
+            }
+            return {};
+        }
+
+        template <KernelScalarConcept T>
+        [[nodiscard]] std::expected<void, GprError> require_span_finite(std::span<const T> values)
+        {
+            if (!cxxgpr::detail::all_finite_simd(values.data(), values.size()))
+            {
+                return std::unexpected(GprError::non_finite_input());
+            }
+            return {};
+        }
+
+        template <KernelScalarConcept T> [[nodiscard]] MatrixRef<T> as_ref(MatrixMut<T> mat) noexcept
+        {
+            return MatrixRef<T>(mat.data(), mat.rows(), mat.cols(), mat.col_stride());
         }
 
         /// @brief Validates non-emptiness and RFP scalar count overflow on an RFP view.
@@ -139,7 +176,7 @@ namespace cxxgpr::linalg::rfp
             {
                 return l_ok;
             }
-            if (const auto rhs_ok = linalg::detail::validate_matrix_view(rhs, false); !rhs_ok.has_value())
+            if (const auto rhs_ok = validate_matrix_view(rhs, false); !rhs_ok.has_value())
             {
                 return rhs_ok;
             }
@@ -149,7 +186,7 @@ namespace cxxgpr::linalg::rfp
                     GprError::length_mismatch("right-hand side row count must match factor dimension")
                 );
             }
-            return linalg::detail::require_matrix_finite(linalg::detail::as_ref(rhs));
+            return require_matrix_finite(as_ref(rhs));
         }
 
         /// @brief Validates both RFP factor `l` and vector right-hand side `rhs` prior to in-place solve.
@@ -175,7 +212,7 @@ namespace cxxgpr::linalg::rfp
             {
                 return std::unexpected(GprError::length_mismatch("right-hand side length must match factor order"));
             }
-            return linalg::detail::require_span_finite(std::span<const T>(rhs));
+            return require_span_finite(std::span<const T>(rhs));
         }
 
         /// @brief Executes raw in-place RFP Cholesky decomposition (`DPFTRF` / `SPFTRF` equivalent).
@@ -277,145 +314,6 @@ namespace cxxgpr::linalg::rfp
 
     }  // namespace
 
-    /// @brief Packs the lower triangle of a dense column-major matrix into normal lower RFP storage.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] dense Read-only column-major `n x n` dense matrix view.
-    /// @param[out] rfp Mutable normal lower RFP destination view.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T> std::expected<void, GprError> dense_lower_to_rfp(MatrixRef<T> dense, RfpMut<T> rfp)
-    {
-        if (const auto d_ok = linalg::detail::validate_matrix_view(dense, true); !d_ok.has_value())
-        {
-            return d_ok;
-        }
-        if (const auto r_ok = validate_rfp_view(rfp); !r_ok.has_value())
-        {
-            return std::unexpected(r_ok.error());
-        }
-        if (dense.rows() != rfp.order())
-        {
-            return std::unexpected(GprError::length_mismatch("dense and RFP matrix orders must match"));
-        }
-        const std::size_t n = rfp.order();
-        const auto blk = rfp_blocks(rfp);
-        const auto n1_s = static_cast<std::ptrdiff_t>(blk.n1);
-        const auto k_s = static_cast<std::ptrdiff_t>(blk.k);
-        // Copy A11+A21 directly down columns and transpose A22's lower triangle into upper T22 rows.
-#ifdef _OPENMP
-        const std::size_t nt = rfp_openmp_threads(n, 512U);
-#    pragma omp parallel if (nt > 1U) num_threads(static_cast<int>(nt))
-        {
-#    pragma omp for schedule(static)
-            for (std::ptrdiff_t c = 0; c < n1_s; ++c)
-            {
-                const auto col = static_cast<std::size_t>(c);
-                const T* const src = &dense(col, col);
-                T* const dst = blk.a11 + (col * blk.lda) + col;
-                std::copy_n(src, n - col, dst);
-            }
-#    pragma omp for schedule(static)
-            for (std::ptrdiff_t r = 0; r < k_s; ++r)
-            {
-                const auto r2 = static_cast<std::size_t>(r);
-                T* const dst = blk.t22 + (r2 * blk.lda);
-                for (std::size_t c2 = 0U; c2 <= r2; ++c2)
-                {
-                    dst[c2] = dense(blk.n1 + r2, blk.n1 + c2);
-                }
-            }
-        }
-#else
-        (void)n1_s;
-        (void)k_s;
-        for (std::size_t col = 0U; col < blk.n1; ++col)
-        {
-            std::copy_n(&dense(col, col), n - col, blk.a11 + (col * blk.lda) + col);
-        }
-        for (std::size_t r2 = 0U; r2 < blk.k; ++r2)
-        {
-            T* const dst = blk.t22 + (r2 * blk.lda);
-            for (std::size_t c2 = 0U; c2 <= r2; ++c2)
-            {
-                dst[c2] = dense(blk.n1 + r2, blk.n1 + c2);
-            }
-        }
-#endif
-        return {};
-    }
-
-    /// @brief Unpacks a normal lower RFP buffer into the lower triangle of a dense column-major matrix and zeros the
-    /// strictly upper triangle.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] rfp Read-only normal lower RFP source view.
-    /// @param[out] dense Mutable column-major `n x n` destination view.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T>
-    std::expected<void, GprError> rfp_to_dense_lower(RfpView<T> rfp, MatrixMut<T> dense)
-    {
-        if (const auto r_ok = validate_rfp_view(rfp); !r_ok.has_value())
-        {
-            return std::unexpected(r_ok.error());
-        }
-        if (const auto d_ok = linalg::detail::validate_matrix_view(dense, true); !d_ok.has_value())
-        {
-            return d_ok;
-        }
-        if (dense.rows() != rfp.order())
-        {
-            return std::unexpected(GprError::length_mismatch("dense and RFP matrix orders must match"));
-        }
-        const std::size_t n = rfp.order();
-        const auto blk = rfp_blocks(rfp);
-        const auto n1_s = static_cast<std::ptrdiff_t>(blk.n1);
-        const auto k_s = static_cast<std::ptrdiff_t>(blk.k);
-#ifdef _OPENMP
-        const std::size_t nt = rfp_openmp_threads(n, 512U);
-#    pragma omp parallel if (nt > 1U) num_threads(static_cast<int>(nt))
-        {
-#    pragma omp for schedule(static)
-            for (std::ptrdiff_t c = 0; c < n1_s; ++c)
-            {
-                const auto col = static_cast<std::size_t>(c);
-                T* const d_col = dense.col(col).data();
-                std::fill_n(d_col, col, T{0});
-                std::copy_n(blk.a11 + (col * blk.lda) + col, n - col, d_col + col);
-            }
-#    pragma omp for schedule(static)
-            for (std::ptrdiff_t c = 0; c < k_s; ++c)
-            {
-                const auto c2 = static_cast<std::size_t>(c);
-                const std::size_t col = blk.n1 + c2;
-                T* const d_col = dense.col(col).data();
-                std::fill_n(d_col, col, T{0});
-                for (std::size_t r2 = c2; r2 < blk.k; ++r2)
-                {
-                    d_col[blk.n1 + r2] = blk.t22[(r2 * blk.lda) + c2];
-                }
-            }
-        }
-#else
-        (void)n1_s;
-        (void)k_s;
-        for (std::size_t col = 0U; col < blk.n1; ++col)
-        {
-            T* const d_col = dense.col(col).data();
-            std::fill_n(d_col, col, T{0});
-            std::copy_n(blk.a11 + (col * blk.lda) + col, n - col, d_col + col);
-        }
-        for (std::size_t c2 = 0U; c2 < blk.k; ++c2)
-        {
-            const std::size_t col = blk.n1 + c2;
-            T* const d_col = dense.col(col).data();
-            std::fill_n(d_col, col, T{0});
-            for (std::size_t r2 = c2; r2 < blk.k; ++r2)
-            {
-                d_col[blk.n1 + r2] = blk.t22[(r2 * blk.lda) + c2];
-            }
-        }
-#endif
-        return {};
-    }
-
     /// @brief Validates that every scalar in an RFP buffer is finite (`!isnan && !isinf`).
     /// @tparam T Scalar type (`double` or `float`).
     /// @param[in] a Read-only RFP view.
@@ -440,7 +338,7 @@ namespace cxxgpr::linalg::rfp
                 const std::size_t end = (total * (tid + 1U)) / nthreads;
                 if (begin < end && all_ok.load(std::memory_order_relaxed))
                 {
-                    if (!linalg::detail::all_finite_contiguous(a.data() + begin, end - begin))
+                    if (!cxxgpr::detail::all_finite_simd(a.data() + begin, end - begin))
                     {
                         all_ok.store(false, std::memory_order_relaxed);
                     }
@@ -453,7 +351,7 @@ namespace cxxgpr::linalg::rfp
             return {};
         }
 #endif
-        if (!linalg::detail::all_finite_contiguous(a.data(), total))
+        if (!cxxgpr::detail::all_finite_simd(a.data(), total))
         {
             return std::unexpected(GprError::non_finite_input());
         }
@@ -591,167 +489,6 @@ namespace cxxgpr::linalg::rfp
         return sum + comp;
     }
 
-    /// @brief Computes deterministic symmetric Frobenius inner product `sum_{i,j} A_ij * B_ij` in binary64.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] a First symmetric RFP matrix view.
-    /// @param[in] b Second symmetric RFP matrix view.
-    /// @param[out] col_partials Preallocated per-column partial buffer of length `n` preserving thread determinism.
-    /// @return Frobenius inner product `tr(A B)` in double precision.
-    template <KernelScalarConcept T>
-    double rfp_frobenius(RfpView<T> a, RfpView<T> b, std::span<double> col_partials) noexcept
-    {
-        if (a.is_empty() || b.is_empty() || a.order() != b.order())
-        {
-            return 0.0;
-        }
-        const std::size_t n = a.order();
-        const auto ba = rfp_blocks(a);
-        const auto bb = rfp_blocks(b);
-        // Each column sums diagonal plus 2x strictly off-diagonal inner products in deterministic ascending index
-        // order.
-        auto col_contribution = [&](std::size_t col) noexcept -> double
-        {
-            if (col < ba.n1)
-            {
-                const T* const ca = ba.a11 + (col * ba.lda) + col;
-                const T* const cb = bb.a11 + (col * bb.lda) + col;
-                const double diag = static_cast<double>(ca[0]) * static_cast<double>(cb[0]);
-                const double off =
-                    (n - col > 1U) ? cxxgpr::detail::dot_promoted_f64(ca + 1U, cb + 1U, n - col - 1U) : 0.0;
-                return diag + (2.0 * off);
-            }
-            const std::size_t r2 = col - ba.n1;
-            const T* const ta = ba.t22 + (r2 * ba.lda);
-            const T* const tb = bb.t22 + (r2 * bb.lda);
-            const double off = (r2 > 0U) ? cxxgpr::detail::dot_promoted_f64(ta, tb, r2) : 0.0;
-            const double diag = static_cast<double>(ta[r2]) * static_cast<double>(tb[r2]);
-            return diag + (2.0 * off);
-        };
-
-        const std::size_t nt = rfp_openmp_threads(n, 384U);
-        if (col_partials.size() >= n && nt > 1U)
-        {
-            const auto n_s = static_cast<std::ptrdiff_t>(n);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) num_threads(static_cast<int>(nt))
-#endif
-            for (std::ptrdiff_t c = 0; c < n_s; ++c)
-            {
-                const auto col = static_cast<std::size_t>(c);
-                col_partials[col] = col_contribution(col);
-            }
-            double total = 0.0;
-            for (std::size_t c = 0U; c < n; ++c)
-            {
-                total += col_partials[c];
-            }
-            return total;
-        }
-        double total = 0.0;
-        for (std::size_t c = 0U; c < n; ++c)
-        {
-            total += col_contribution(c);
-        }
-        return total;
-    }
-
-    /// @brief Computes `y <- alpha * A * x + beta * y` for a symmetric matrix stored in normal lower RFP layout.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] a Symmetric RFP matrix view.
-    /// @param[in] alpha Multiplier for `A * x`.
-    /// @param[in] x Contiguous input vector.
-    /// @param[in] beta Multiplier for `y`.
-    /// @param[in,out] y Contiguous output vector.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T>
-    std::expected<void, GprError> rfp_symv(RfpView<T> a, T alpha, std::span<const T> x, T beta, std::span<T> y)
-    {
-        if (const auto sz = validate_rfp_view(a); !sz.has_value())
-        {
-            return std::unexpected(sz.error());
-        }
-        if (x.empty() || y.empty() || x.data() == nullptr || y.data() == nullptr)
-        {
-            return std::unexpected(GprError::empty_input());
-        }
-        const std::size_t n = a.order();
-        if (x.size() != n || y.size() != n)
-        {
-            return std::unexpected(GprError::length_mismatch("vector lengths must match RFP order"));
-        }
-        if (x.data() == y.data())
-        {
-            return std::unexpected(GprError::invalid_config("rfp_symv input x and output y must not alias"));
-        }
-        if (!std::isfinite(alpha) || !std::isfinite(beta))
-        {
-            return std::unexpected(GprError::non_finite_input());
-        }
-        if (const auto fin_a = rfp_require_finite(a); !fin_a.has_value())
-        {
-            return fin_a;
-        }
-        if (const auto fin_x = linalg::detail::require_span_finite(x); !fin_x.has_value())
-        {
-            return fin_x;
-        }
-        if (beta != T{0})
-        {
-            if (const auto fin_y = linalg::detail::require_span_finite(std::span<const T>(y)); !fin_y.has_value())
-            {
-                return fin_y;
-            }
-        }
-
-        if (beta == T{0})
-        {
-            std::fill_n(y.data(), n, T{0});
-        }
-        else if (beta != T{1})
-        {
-            for (std::size_t i = 0U; i < n; ++i)
-            {
-                y[i] *= beta;
-            }
-        }
-        if (alpha == T{0})
-        {
-            return {};
-        }
-
-        const auto blk = rfp_blocks(a);
-        for (std::size_t col = 0U; col < blk.n1; ++col)
-        {
-            const T* const a_col = blk.a11 + (col * blk.lda);
-            const T ax = alpha * x[col];
-            y[col] += a_col[col] * ax;
-            T acc = T{0};
-            for (std::size_t row = col + 1U; row < n; ++row)
-            {
-                const T v = a_col[row];
-                y[row] += v * ax;
-                acc += v * x[row];
-            }
-            y[col] += alpha * acc;
-        }
-        for (std::size_t r2 = 0U; r2 < blk.k; ++r2)
-        {
-            const std::size_t row = blk.n1 + r2;
-            const T* const t_col = blk.t22 + (r2 * blk.lda);
-            const T ax = alpha * x[row];
-            T acc = T{0};
-            for (std::size_t c2 = 0U; c2 < r2; ++c2)
-            {
-                const T v = t_col[c2];
-                y[blk.n1 + c2] += v * ax;
-                acc += v * x[blk.n1 + c2];
-            }
-            y[row] += (alpha * acc) + (t_col[r2] * ax);
-        }
-        return {};
-    }
-
-
     /// @brief Attempts non-throwing in-place RFP Cholesky factorization without modifying `GprError` on SPD failure.
     /// @tparam T Scalar type (`double` or `float`).
     /// @param[in,out] a Mutable RFP matrix overwritten with `L` on success.
@@ -806,7 +543,7 @@ namespace cxxgpr::linalg::rfp
         }
         if (!*ok)
         {
-            return std::unexpected(GprError::cholesky_failed(0.0, a.order(), stage));
+            return std::unexpected(GprError::cholesky_failed(a.order(), stage));
         }
         return {};
     }
@@ -848,44 +585,6 @@ namespace cxxgpr::linalg::rfp
             return ok;
         }
         run_rfp_solve_lower_matrix(l, MatrixMut<T>(rhs.data(), l.order(), 1U, l.order()));
-        return {};
-    }
-
-    /// @brief Solves `L^T * X = B` in place for a dense right-hand side matrix `B` and RFP Cholesky factor `L`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Mutable dense matrix overwritten with `L^{-T} * rhs`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T>
-    std::expected<void, GprError> rfp_solve_lower_transpose_in_place(
-        RfpView<T> l, MatrixMut<T> rhs, linalg::detail::FactorValidation validation
-    )
-    {
-        if (const auto ok = validate_rfp_solve_matrix(l, rhs, validation); !ok.has_value())
-        {
-            return ok;
-        }
-        run_rfp_solve_lower_transpose_matrix(l, rhs);
-        return {};
-    }
-
-    /// @brief Vector overload of `rfp_solve_lower_transpose_in_place`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Contiguous vector overwritten with `L^{-T} * rhs`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
-    template <KernelScalarConcept T>
-    std::expected<void, GprError> rfp_solve_lower_transpose_in_place(
-        RfpView<T> l, std::span<T> rhs, linalg::detail::FactorValidation validation
-    )
-    {
-        if (const auto ok = validate_rfp_solve_vec(l, rhs, validation); !ok.has_value())
-        {
-            return ok;
-        }
-        run_rfp_solve_lower_transpose_matrix(l, MatrixMut<T>(rhs.data(), l.order(), 1U, l.order()));
         return {};
     }
 
@@ -963,7 +662,7 @@ namespace cxxgpr::linalg::rfp
         {
             return std::unexpected(GprError::length_mismatch("alpha length must match factor order"));
         }
-        if (const auto fin_a = linalg::detail::require_span_finite(alpha); !fin_a.has_value())
+        if (const auto fin_a = require_span_finite(alpha); !fin_a.has_value())
         {
             return std::unexpected(fin_a.error());
         }
@@ -1019,7 +718,7 @@ namespace cxxgpr::linalg::rfp
         const auto n1_s = static_cast<std::ptrdiff_t>(blk.n1);
         const auto k_s = static_cast<std::ptrdiff_t>(blk.k);
 #ifdef _OPENMP
-        const std::size_t nt = rfp_openmp_threads(n, 384U);
+        const std::size_t nt = (n >= 384U) ? cxxgpr::linalg::openmp_max_threads() : 1U;
 #    pragma omp parallel if (nt > 1U) num_threads(static_cast<int>(nt))
         {
 #    pragma omp for schedule(static)
@@ -1064,12 +763,6 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    template std::expected<void, GprError> dense_lower_to_rfp<double>(MatrixRef<double>, RfpMut<double>);
-    template std::expected<void, GprError> dense_lower_to_rfp<float>(MatrixRef<float>, RfpMut<float>);
-
-    template std::expected<void, GprError> rfp_to_dense_lower<double>(RfpView<double>, MatrixMut<double>);
-    template std::expected<void, GprError> rfp_to_dense_lower<float>(RfpView<float>, MatrixMut<float>);
-
     template std::expected<void, GprError> rfp_require_finite<double>(RfpView<double>);
     template std::expected<void, GprError> rfp_require_finite<float>(RfpView<float>);
 
@@ -1086,15 +779,6 @@ namespace cxxgpr::linalg::rfp
         RfpView<float>, linalg::detail::FactorValidation
     );
 
-    template double rfp_frobenius<double>(RfpView<double>, RfpView<double>, std::span<double>) noexcept;
-    template double rfp_frobenius<float>(RfpView<float>, RfpView<float>, std::span<double>) noexcept;
-
-    template std::expected<void, GprError> rfp_symv<double>(
-        RfpView<double>, double, std::span<const double>, double, std::span<double>
-    );
-    template std::expected<void, GprError> rfp_symv<float>(
-        RfpView<float>, float, std::span<const float>, float, std::span<float>
-    );
 
     template std::expected<bool, GprError> rfp_try_cholesky_in_place<double>(RfpMut<double>);
     template std::expected<bool, GprError> rfp_try_cholesky_in_place<float>(RfpMut<float>);
@@ -1114,19 +798,6 @@ namespace cxxgpr::linalg::rfp
         RfpView<double>, std::span<double>, linalg::detail::FactorValidation
     );
     template std::expected<void, GprError> rfp_solve_lower_in_place<float>(
-        RfpView<float>, std::span<float>, linalg::detail::FactorValidation
-    );
-
-    template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<double>(
-        RfpView<double>, MatrixMut<double>, linalg::detail::FactorValidation
-    );
-    template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<float>(
-        RfpView<float>, MatrixMut<float>, linalg::detail::FactorValidation
-    );
-    template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<double>(
-        RfpView<double>, std::span<double>, linalg::detail::FactorValidation
-    );
-    template std::expected<void, GprError> rfp_solve_lower_transpose_in_place<float>(
         RfpView<float>, std::span<float>, linalg::detail::FactorValidation
     );
 

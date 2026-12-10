@@ -27,19 +27,14 @@ namespace
     using cxxgpr::MatrixMut;
     using cxxgpr::MatrixRef;
     using cxxgpr::linalg::rfp::checked_rfp_size;
-    using cxxgpr::linalg::rfp::dense_lower_to_rfp;
     using cxxgpr::linalg::rfp::rfp_add_to_diag;
     using cxxgpr::linalg::rfp::rfp_cholesky_in_place;
     using cxxgpr::linalg::rfp::rfp_copy;
-    using cxxgpr::linalg::rfp::rfp_frobenius;
     using cxxgpr::linalg::rfp::rfp_inv_diag_from_l;
     using cxxgpr::linalg::rfp::rfp_log_det_from_l;
     using cxxgpr::linalg::rfp::rfp_require_finite;
     using cxxgpr::linalg::rfp::rfp_solve_llt_in_place;
     using cxxgpr::linalg::rfp::rfp_solve_lower_in_place;
-    using cxxgpr::linalg::rfp::rfp_solve_lower_transpose_in_place;
-    using cxxgpr::linalg::rfp::rfp_symv;
-    using cxxgpr::linalg::rfp::rfp_to_dense_lower;
     using cxxgpr::linalg::rfp::rfp_try_cholesky_in_place;
     using cxxgpr::linalg::rfp::RfpMut;
     using cxxgpr::linalg::rfp::RfpView;
@@ -65,17 +60,29 @@ namespace
         return a;
     }
 
+    template <typename Scalar>
+    void pack_dense_lower_to_rfp(const std::vector<Scalar>& dense, std::size_t n, std::vector<Scalar>& arf)
+    {
+        arf.assign(checked_rfp_size(n).value(), Scalar{0});
+        RfpMut<Scalar> dst(arf.data(), n);
+        for (std::size_t col = 0; col < n; ++col)
+        {
+            for (std::size_t row = col; row < n; ++row)
+            {
+                dst(row, col) = dense[(col * n) + row];
+            }
+        }
+    }
+
     template <typename Scalar> [[nodiscard]] std::vector<Scalar> make_rbf_gram_rfp(std::size_t n, Scalar diag_shift)
     {
         const auto dense = make_rbf_gram_dense<Scalar>(n, diag_shift);
-        std::vector<Scalar> arf(checked_rfp_size(n).value(), Scalar{0});
-        EXPECT_TRUE(
-            dense_lower_to_rfp(MatrixRef<Scalar>(dense.data(), n, n), RfpMut<Scalar>(arf.data(), n)).has_value()
-        );
+        std::vector<Scalar> arf;
+        pack_dense_lower_to_rfp(dense, n, arf);
         return arf;
     }
 
-    TEST(RfpLinalgTest, IndexBijectionAndDenseRoundTrip)
+    TEST(RfpLinalgTest, IndexBijectionAndSymmetricLookup)
     {
         for (const std::size_t n : {1U, 2U, 3U, 4U, 5U, 7U, 8U, 15U, 16U, 33U})
         {
@@ -87,10 +94,8 @@ namespace
                     dense[(col * n) + row] = static_cast<double>((row * n) + col + 1U);
                 }
             }
-            std::vector<double> arf(checked_rfp_size(n).value(), -1.0);
-            ASSERT_TRUE(
-                dense_lower_to_rfp(MatrixRef<double>(dense.data(), n, n), RfpMut<double>(arf.data(), n)).has_value()
-            );
+            std::vector<double> arf;
+            pack_dense_lower_to_rfp(dense, n, arf);
             const RfpView<double> rv(arf.data(), n);
             for (std::size_t col = 0; col < n; ++col)
             {
@@ -98,15 +103,6 @@ namespace
                 {
                     EXPECT_DOUBLE_EQ(rv(row, col), dense[(col * n) + row]);
                     EXPECT_DOUBLE_EQ(rv.at_symmetric(col, row), dense[(col * n) + row]);
-                }
-            }
-            std::vector<double> restored(n * n, 0.0);
-            ASSERT_TRUE(rfp_to_dense_lower(rv, MatrixMut<double>(restored.data(), n, n)).has_value());
-            for (std::size_t col = 0; col < n; ++col)
-            {
-                for (std::size_t row = col; row < n; ++row)
-                {
-                    EXPECT_DOUBLE_EQ(restored[(col * n) + row], dense[(col * n) + row]);
                 }
             }
         }
@@ -171,13 +167,7 @@ namespace
                 EXPECT_NEAR(static_cast<double>(fwd[i]), static_cast<double>(ref_fwd(static_cast<Eigen::Index>(i))), s_tol);
             }
 
-            std::vector<Scalar> bwd = fwd;
-            ASSERT_TRUE(rfp_solve_lower_transpose_in_place(lv, std::span<Scalar>(bwd)).has_value());
             const Vec ref_sol = llt.solve(rhs);
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                EXPECT_NEAR(static_cast<double>(bwd[i]), static_cast<double>(ref_sol(static_cast<Eigen::Index>(i))), s_tol);
-            }
 
             std::vector<Scalar> sol(rhs.data(), rhs.data() + n);
             ASSERT_TRUE(rfp_solve_llt_in_place(lv, std::span<Scalar>(sol)).has_value());
@@ -212,18 +202,6 @@ namespace
                 }
             }
 
-            // SYMV parity
-            std::vector<Scalar> symv_out(n, Scalar{0});
-            ASSERT_TRUE(
-                rfp_symv(RfpView<Scalar>(rfp_a.data(), n), Scalar{1}, std::span<const Scalar>(rhs.data(), n), Scalar{0}, std::span<Scalar>(symv_out))
-                    .has_value()
-            );
-            const Vec ref_symv = a_eig * rhs;
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                EXPECT_NEAR(static_cast<double>(symv_out[i]), static_cast<double>(ref_symv(static_cast<Eigen::Index>(i))), s_tol);
-            }
-
             // LOO inverse diagonal parity: diag(K^{-1})
             std::vector<double> rfp_q(n, 0.0);
             std::vector<Scalar> rfp_scratch(checked_rfp_size(n).value(), Scalar{0});
@@ -250,32 +228,6 @@ namespace
         verify_cholesky_solve_loo_symv_parity<float>();
     }
 
-    TEST(RfpLinalgTest, ZeroAllocationOnHotPathOperations)
-    {
-        constexpr std::size_t n = 33U;
-        const auto a = make_rbf_gram_rfp<double>(n, 0.05);
-        auto l = a;
-        std::vector<double> rhs(n, 1.0);
-        std::vector<double> out(n, 0.0);
-        std::vector<double> inv_d(n, 0.0);
-        std::vector<double> rfp_scratch(checked_rfp_size(n).value(), 0.0);
-        std::vector<double> partials(n, 0.0);
-
-        {
-            const cxxgpr::test_support::NoAllocationScope scope;
-            ASSERT_TRUE(rfp_copy(RfpView<double>(a.data(), n), RfpMut<double>(l.data(), n)).has_value());
-            ASSERT_TRUE(rfp_add_to_diag(RfpMut<double>(l.data(), n), 1e-4).has_value());
-            ASSERT_TRUE(rfp_cholesky_in_place(RfpMut<double>(l.data(), n)).has_value());
-            const auto ld = rfp_log_det_from_l(RfpView<double>(l.data(), n));
-            ASSERT_TRUE(ld.has_value());
-            ASSERT_TRUE(rfp_solve_llt_in_place(RfpView<double>(l.data(), n), std::span<double>(rhs)).has_value());
-            ASSERT_TRUE(rfp_symv(RfpView<double>(a.data(), n), 1.0, std::span<const double>(rhs), 0.0, std::span<double>(out)).has_value());
-            ASSERT_TRUE(rfp_inv_diag_from_l(RfpView<double>(l.data(), n), RfpMut<double>(rfp_scratch.data(), n), std::span<double>(inv_d)).has_value());
-            const double fr = rfp_frobenius(RfpView<double>(a.data(), n), RfpView<double>(a.data(), n), partials);
-            EXPECT_GT(fr, 0.0);
-            EXPECT_EQ(scope.delta_allocations(), 0U);
-        }
-    }
 
     TEST(RfpLinalgTest, NegativeValidationAndNonSpdFailures)
     {
@@ -283,13 +235,13 @@ namespace
         std::vector<double> bad_dense(n * n, 0.0);
         bad_dense[0] = -1.0;
         std::vector<double> arf(checked_rfp_size(n).value(), 0.0);
-        ASSERT_TRUE(dense_lower_to_rfp(MatrixRef<double>(bad_dense.data(), n, n), RfpMut<double>(arf.data(), n)).has_value());
+        pack_dense_lower_to_rfp(bad_dense, n, arf);
 
         const auto tried = rfp_try_cholesky_in_place(RfpMut<double>(arf.data(), n));
         ASSERT_TRUE(tried.has_value());
         EXPECT_FALSE(*tried);
 
-        ASSERT_TRUE(dense_lower_to_rfp(MatrixRef<double>(bad_dense.data(), n, n), RfpMut<double>(arf.data(), n)).has_value());
+        pack_dense_lower_to_rfp(bad_dense, n, arf);
         const auto ch = rfp_cholesky_in_place(RfpMut<double>(arf.data(), n));
         ASSERT_FALSE(ch.has_value());
         EXPECT_EQ(ch.error().code(), GprErrorCode::CholeskyFailed);

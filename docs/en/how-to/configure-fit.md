@@ -6,7 +6,7 @@ Every snippet assumes `using namespace cxxgpr;` and the headers `cxxgpr/gpr/gpr.
 
 ## Start from a trainer
 
-`Gpr<O, K>` is the *unfitted* trainer. Its two template parameters are the optimizer `O` (default `optimizer::NelderMead`) and the kernel specification `K` (always `KernelSpec`). Precision is fixed to mixed precision (`float` RFP Cholesky + `double` kernel re-evaluation refinement with automatic `double` RFP fallback), so there is no precision template parameter `P`. A trainer offers no `predict`; training turns it into a `FittedGpr` (see {doc}`predict-and-sample`).
+`Gpr<O>` is the *unfitted* trainer. Its template parameter is the optimizer `O` (default `optimizer::NelderMead`). Precision is fixed to mixed precision (`float` RFP Cholesky + `double` kernel re-evaluation refinement with automatic `double` RFP fallback), so there is no precision template parameter `P`. A trainer offers no `predict`; training turns it into a `FittedGpr` (see {doc}`predict-and-sample`).
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -197,7 +197,6 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `kernel_spec`, `optimizer`, `likelihood`, `jitter`, `kernel_exp`, `fit_policy` | Trainer getters (also on `FittedGpr`). |
 | `fit`, `factor` | Train with / without optimization; `const`, strong guarantee. |
 | `FittedGpr`, `Storage`, `Refine` | Trained model and its scalar types. |
-| `n_train`, `n_features`, `factor_jitter`, `neg_log_marginal_likelihood`, `alpha`, `l_factor`, `l_factor_f64`, `uses_f64_factor`, `x_raw`, `y_raw` | Fitted-model inspectors. |
 | `input_transform`, `target_transform`, `unfitted_input_transform`, `unfitted_target_transform` | Fitted and prototype transforms. |
 | `refinement_summary`, `optimizer_result` | Diagnostics of refinement and optimization. |
 | `GaussianLikelihood`, `create`, `from_log_noise_variance`, `with_bounds`, `noise_variance`, `bounds` | Observation noise (more in {doc}`tune-hyperparameters`). |

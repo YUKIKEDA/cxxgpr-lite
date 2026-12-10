@@ -136,7 +136,7 @@ namespace cxxgpr
             {
                 fill_lower_range(0U, n);
             }
-            // Mirror lower triangle into upper triangle in tiled passes so either Triangle view reads it directly.
+            // Mirror lower triangle into upper triangle in tiled passes so full-matrix reads see symmetric entries.
             for (std::size_t col = 0U; col < n; ++col)
             {
                 for (std::size_t row = col + 1U; row < n; ++row)

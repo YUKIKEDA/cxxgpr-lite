@@ -21,6 +21,12 @@
 /// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
 namespace cxxgpr
 {
+    /// @brief Internal implementation helpers for incremental leaf caching.
+    namespace detail
+    {
+        /// @brief Library-private policy-driven leaf-cache state machine shared across engines.
+        struct LeafCacheOps;
+    }
 
     /// @brief Concept matching optimizer types that expose a static boolean uses_change_indices member.
     /// @details Enables compile-time dispatch for incremental single-coordinate objective evaluation.
@@ -166,7 +172,7 @@ namespace cxxgpr
 
         /// @brief Commits or discards the pending non-destructive trial staged by evaluate_incremental().
         /// @details When accepted is true, commits accepted ARD $s^2$ updates in $O(n^2)$ per changed dim (or rebuilds
-        /// cleanly on step saturation) and advances last_params(); when accepted is false, discards in $O(1)$ while
+        /// cleanly on step saturation) and advances the baseline parameters; when accepted is false, discards in $O(1)$ while
         /// marking only overwritten leaf Grams stale without mutating the accepted ARD $s^2$ baseline.
         /// @param[in] accepted True if the pending trial became the accepted state; false to discard it.
         /// @param[in] kernel Compiled kernel currently configured with the pending candidate parameters.
@@ -179,7 +185,7 @@ namespace cxxgpr
 
         /// @brief Returns true when the cached leaf Grams match the recorded parameter vector.
         /// @details False before the first record() call or after invalidate() or resize().
-        /// @return True if primed against last_params().
+        /// @return True if primed against the recorded baseline parameters.
         [[nodiscard]] bool is_primed() const noexcept { return primed_; }
 
         /// @brief Returns true if leaf_idx is marked dirty and needs recomputation.
@@ -211,12 +217,8 @@ namespace cxxgpr
         /// @return Immutable RFP view of `leaf_idx` storage.
         [[nodiscard]] RfpRef<T> leaf_gram_rfp(std::size_t leaf_idx) const noexcept;
 
-        /// @brief Returns the baseline parameter vector recorded on the last successful step.
-        /// @details Empty prior to the first successful record() call.
-        /// @return Immutable span over the recorded parameter vector.
-        [[nodiscard]] std::span<const double> last_params() const noexcept { return last_params_; }
-
     private:
+        friend struct detail::LeafCacheOps;
         /// @brief Default per-leaf lengthscale snapshot capacity when caller uses 2-arg resize without ARD dims.
         static constexpr std::size_t k_default_ls_cap_ = 64U;
         /// @brief Sentinel indicating a leaf does not own an ARD $s^2$ cache slot.

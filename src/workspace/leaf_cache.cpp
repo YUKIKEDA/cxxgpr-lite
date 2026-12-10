@@ -7,6 +7,7 @@
 #include "cxxgpr/workspace/leaf_cache.hpp"
 
 #include "cxxgpr/core/checked.hpp"
+#include "workspace/leaf_cache_ops.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -185,72 +186,10 @@ namespace cxxgpr
         std::size_t total_params
     )
     {
-        if (params.size() != total_params)
-        {
-            return std::unexpected(GprError::length_mismatch("parameter vector length mismatch"));
-        }
-        if (auto valid = require_change_indices(change_indices, total_params); !valid.has_value())
-        {
-            return valid;
-        }
-        if (dirty_.size() != n_leaves_ || trial_modified_.size() != n_leaves_
-            || stale_after_reject_.size() != n_leaves_)
-        {
-            dirty_.assign(n_leaves_, 1U);
-            trial_modified_.assign(n_leaves_, 0U);
-            stale_after_reject_.assign(n_leaves_, 0U);
-            ard_s2_valid_.assign(n_leaves_, 0U);
-            ard_inc_steps_.assign(n_leaves_, 0U);
-            primed_ = false;
-            has_pending_ = false;
-        }
-
-        // Force full leaf recomputation on the first step or if parameter dimension changed.
-        if (!primed_ || last_eval_params_.size() != total_params)
-        {
-            std::ranges::fill(dirty_, 1U);
-            std::ranges::fill(ard_s2_valid_, 0U);
-            std::ranges::fill(ard_inc_steps_, 0U);
-            std::ranges::fill(stale_after_reject_, 0U);
-            return {};
-        }
-
-        // Enforce bit-exact invariance on all parameters omitted from change_indices against the last evaluated vector.
-        for (std::size_t j = 0; j < total_params; ++j)
-        {
-            const auto prev_bits = std::bit_cast<std::uint64_t>(last_eval_params_[j]);
-            const auto next_bits = std::bit_cast<std::uint64_t>(params[j]);
-            if (prev_bits != next_bits)
-            {
-                const bool listed = std::ranges::find(change_indices, j) != change_indices.end();
-                if (!listed)
-                {
-                    return std::unexpected(
-                        GprError::index_out_of_range("parameter changed outside declared change indices")
-                    );
-                }
-            }
-        }
-
-        // Keep leaves marked stale by an earlier rejected trial dirty alongside leaves changed in this step.
-        std::ranges::copy(stale_after_reject_, dirty_.begin());
-        const std::size_t n_kernel = kernel.num_params();
-        for (const std::size_t j : change_indices)
-        {
-            if (j < n_kernel)
-            {
-                auto leaf_idx = kernel.leaf_index_for_param(j);
-                if (!leaf_idx.has_value())
-                {
-                    return std::unexpected(std::move(leaf_idx).error());
-                }
-                if (*leaf_idx < dirty_.size())
-                {
-                    dirty_[*leaf_idx] = 1U;
-                }
-            }
-        }
-        return {};
+        return detail::LeafCacheOps::prepare_step(
+            *this, params, change_indices, kernel.num_params(),
+            [&kernel](std::size_t param_idx) { return kernel.leaf_index_for_param(param_idx); }, total_params
+        );
     }
 
     /// @brief Marks every leaf as dirty so the next evaluation recomputes all leaf Gram matrices.
@@ -309,55 +248,13 @@ namespace cxxgpr
         bool accepted, const CompiledKernel<T>& kernel, MatrixRef<T> x, const DistanceCache<T>* dist_cache
     )
     {
-        if (!has_pending_)
-        {
-            return {};
-        }
-        if (!accepted)
-        {
-            for (std::size_t leaf_idx = 0U; leaf_idx < n_leaves_; ++leaf_idx)
-            {
-                if (trial_modified_[leaf_idx] != 0U)
-                {
-                    stale_after_reject_[leaf_idx] = 1U;
-                    trial_modified_[leaf_idx] = 0U;
-                }
+        return detail::LeafCacheOps::commit_candidate(
+            *this, accepted,
+            [&](std::size_t leaf_idx, std::span<T> s2_buf, std::span<double> prev_ls, bool& s2_valid,
+                std::size_t& inc_steps) {
+                return kernel.commit_leaf_ard_s2_rfp(leaf_idx, x, dist_cache, s2_buf, prev_ls, s2_valid, inc_steps);
             }
-            has_pending_ = false;
-            return {};
-        }
-
-        for (std::size_t leaf_idx = 0U; leaf_idx < n_leaves_; ++leaf_idx)
-        {
-            if (trial_modified_[leaf_idx] == 0U)
-            {
-                continue;
-            }
-            if (ard_s2_offsets_[leaf_idx] != k_no_s2_slot_ && ard_ls_capacities_[leaf_idx] > 0U)
-            {
-                const std::span<T> s2_buf(ard_s2_storage_.data() + ard_s2_offsets_[leaf_idx], ard_per_dim_);
-                const std::span<double> prev_ls(
-                    ard_prev_ls_.data() + ard_ls_offsets_[leaf_idx], ard_ls_capacities_[leaf_idx]
-                );
-                bool s2_valid = ard_s2_valid_[leaf_idx] != 0U;
-                std::size_t inc_steps = ard_inc_steps_[leaf_idx];
-                auto res = kernel.commit_leaf_ard_s2_rfp(leaf_idx, x, dist_cache, s2_buf, prev_ls, s2_valid, inc_steps);
-                if (!res.has_value())
-                {
-                    invalidate();
-                    return res;
-                }
-                ard_s2_valid_[leaf_idx] = s2_valid ? 1U : 0U;
-                ard_inc_steps_[leaf_idx] = inc_steps;
-            }
-            trial_modified_[leaf_idx] = 0U;
-            stale_after_reject_[leaf_idx] = 0U;
-        }
-        last_params_.resize(pending_params_.size());
-        std::ranges::copy(pending_params_, last_params_.begin());
-        primed_ = true;
-        has_pending_ = false;
-        return {};
+        );
     }
 
     /// @brief Returns true if leaf_idx is marked dirty and needs recomputation.
@@ -405,68 +302,19 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::empty_input());
         }
-        if (auto sized = resize_rfp(kernel.num_leaves(), x.rows(), kernel.ard_dims_per_leaf()); !sized.has_value())
-        {
-            return sized;
-        }
-        if (auto prep = prepare_step(params, change_indices, kernel, total_params); !prep.has_value())
-        {
-            return prep;
-        }
-
-        std::ranges::fill(trial_modified_, 0U);
-
-        for (std::size_t leaf_idx = 0U; leaf_idx < n_leaves_; ++leaf_idx)
-        {
-            if (dirty_[leaf_idx] == 0U)
-            {
-                continue;
-            }
-            RfpMut<T> slot = leaf_gram_rfp_mut(leaf_idx);
-            const std::span<T> s2_buf = (ard_s2_offsets_[leaf_idx] != k_no_s2_slot_)
-                ? std::span<T>(ard_s2_storage_.data() + ard_s2_offsets_[leaf_idx], ard_per_dim_)
-                : std::span<T>{};
-            const std::span<double> prev_ls(
-                ard_prev_ls_.data() + ard_ls_offsets_[leaf_idx], ard_ls_capacities_[leaf_idx]
-            );
-            bool s2_valid = ard_s2_valid_[leaf_idx] != 0U;
-            std::size_t inc_steps = ard_inc_steps_[leaf_idx];
-            auto eval_res = kernel.apply_leaf_incremental(
-                leaf_idx, x, dist_cache, slot, nested, s2_buf, prev_ls, s2_valid, inc_steps, commit_immediately
-            );
-            if (!eval_res.has_value())
-            {
-                invalidate();
-                return eval_res;
-            }
-            if (commit_immediately)
-            {
-                ard_s2_valid_[leaf_idx] = s2_valid ? 1U : 0U;
-                ard_inc_steps_[leaf_idx] = inc_steps;
-                stale_after_reject_[leaf_idx] = 0U;
-            }
-            else
-            {
-                trial_modified_[leaf_idx] = 1U;
-            }
-            dirty_[leaf_idx] = 0U;
-        }
-
-        if (auto comb = kernel.combine_from_leaf_grams(rfp_views_, out, scratch, nested); !comb.has_value())
-        {
-            invalidate();
-            return comb;
-        }
-        if (commit_immediately)
-        {
-            return record(params);
-        }
-        last_eval_params_.resize(params.size());
-        std::ranges::copy(params, last_eval_params_.begin());
-        pending_params_.resize(params.size());
-        std::ranges::copy(params, pending_params_.begin());
-        has_pending_ = true;
-        return {};
+        return detail::LeafCacheOps::evaluate_incremental(
+            *this, kernel.num_leaves(), x.rows(), kernel.ard_dims_per_leaf(), params, change_indices,
+            kernel.num_params(),
+            [&kernel](std::size_t param_idx) { return kernel.leaf_index_for_param(param_idx); }, total_params,
+            commit_immediately,
+            [&](std::size_t leaf_idx, RfpMut<T> slot, std::span<T> s2_buf, std::span<double> prev_ls, bool& s2_valid,
+                std::size_t& inc_steps, bool commit_s2) {
+                return kernel.apply_leaf_incremental(
+                    leaf_idx, x, dist_cache, slot, nested, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
+                );
+            },
+            [&](std::span<const RfpRef<T>> views) { return kernel.combine_from_leaf_grams(views, out, scratch, nested); }
+        );
     }
 
     /// @brief Primes all leaf RFP slots at `params` and combines the composite RFP Gram matrix.
@@ -494,40 +342,16 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::empty_input());
         }
-        if (auto sized = resize_rfp(kernel.num_leaves(), x.rows(), kernel.ard_dims_per_leaf()); !sized.has_value())
-        {
-            return sized;
-        }
-        mark_all_dirty();
-        for (std::size_t leaf_idx = 0U; leaf_idx < n_leaves_; ++leaf_idx)
-        {
-            RfpMut<T> slot = leaf_gram_rfp_mut(leaf_idx);
-            const std::span<T> s2_buf = (ard_s2_offsets_[leaf_idx] != k_no_s2_slot_)
-                ? std::span<T>(ard_s2_storage_.data() + ard_s2_offsets_[leaf_idx], ard_per_dim_)
-                : std::span<T>{};
-            const std::span<double> prev_ls(
-                ard_prev_ls_.data() + ard_ls_offsets_[leaf_idx], ard_ls_capacities_[leaf_idx]
-            );
-            bool s2_valid = false;
-            std::size_t inc_steps = 0U;
-            if (auto res = kernel.apply_leaf_incremental(
-                    leaf_idx, x, dist_cache, slot, nested, s2_buf, prev_ls, s2_valid, inc_steps, true
+        return detail::LeafCacheOps::prime(
+            *this, kernel.num_leaves(), x.rows(), kernel.ard_dims_per_leaf(), params,
+            [&](std::size_t leaf_idx, RfpMut<T> slot, std::span<T> s2_buf, std::span<double> prev_ls, bool& s2_valid,
+                std::size_t& inc_steps, bool commit_s2) {
+                return kernel.apply_leaf_incremental(
+                    leaf_idx, x, dist_cache, slot, nested, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
                 );
-                !res.has_value())
-            {
-                invalidate();
-                return res;
-            }
-            ard_s2_valid_[leaf_idx] = s2_valid ? 1U : 0U;
-            ard_inc_steps_[leaf_idx] = inc_steps;
-            dirty_[leaf_idx] = 0U;
-        }
-        if (auto comb = kernel.combine_from_leaf_grams(rfp_views_, out, scratch, nested); !comb.has_value())
-        {
-            invalidate();
-            return comb;
-        }
-        return record(params);
+            },
+            [&](std::span<const RfpRef<T>> views) { return kernel.combine_from_leaf_grams(views, out, scratch, nested); }
+        );
     }
 
 

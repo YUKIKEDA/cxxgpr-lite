@@ -20,6 +20,7 @@
 #include "kernel/exp_simd.hpp"
 #include "kernel/leaf_eval.hpp"
 #include "kernel/rfp_ops.hpp"
+#include "kernel/tree_eval.hpp"
 #include "linalg/rfp.hpp"
 
 #ifdef _OPENMP
@@ -34,7 +35,7 @@ namespace cxxgpr
     {
 
         /// @brief Returns true if evaluating `leaf` can consume a shared scalar squared-distance cache.
-        /// @details Isotropic distance leaves and `CustomKernel` read scalar squared distances; coordinate-only and
+        /// @details Isotropic distance leaves read scalar squared distances; coordinate-only and
         /// constant/white leaves do not.
         /// @param[in] leaf Kernel leaf variant.
         /// @return True when `leaf` consumes scalar squared distances.
@@ -77,86 +78,6 @@ namespace cxxgpr
                 return a;
             }
             return CoordMode::Mixed;
-        }
-
-        /// @brief Populates a full symmetric squared Euclidean distance matrix from training points `x`.
-        /// @details Sets diagonal entries to zero and computes each strictly lower-triangular pair once before
-        /// mirroring to the upper triangle.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] x Input point matrix of shape `(n, d)`.
-        /// @param[out] dist Target square squared-distance matrix of shape `(n, n)`.
-        template <KernelScalarConcept T> void fill_square_sq_dist(MatrixRef<T> x, MatrixMut<T> dist) noexcept
-        {
-            const std::size_t n = x.rows();
-            const std::size_t d = x.cols();
-            if (n == 0U || d == 0U)
-            {
-                return;
-            }
-            auto run_lower = [&](std::size_t col_begin, std::size_t col_end)
-            {
-                for (std::size_t col = col_begin; col < col_end; ++col)
-                {
-                    const std::size_t len = n - col;
-                    T* col_ptr = &dist(col, col);
-                    detail::set_scaled_sq_diff_slice(col_ptr, x.col(0U).data() + col, x(col, 0U), T{1}, len);
-                    for (std::size_t k = 1U; k < d; ++k)
-                    {
-                        detail::add_scaled_sq_diff_slice(col_ptr, x.col(k).data() + col, x(col, k), T{1}, len);
-                    }
-                    dist(col, col) = T{0};
-                }
-            };
-            if (n >= 256U)
-            {
-                linalg::parallel_for_lower_blocks(n, 0U, run_lower);
-            }
-            else
-            {
-                run_lower(0U, n);
-            }
-            for (std::size_t col = 0U; col < n; ++col)
-            {
-                for (std::size_t row = col + 1U; row < n; ++row)
-                {
-                    const std::size_t r1 = row;
-                    const std::size_t r2 = col;
-                    dist(r2, r1) = dist(r1, r2);
-                }
-            }
-        }
-
-        /// @brief Populates a rectangular cross squared Euclidean distance matrix between `x1` and `x2`.
-        /// @details Vectorizes each column slice along feature dimensions using `set_scaled_sq_diff_slice` and
-        /// `add_scaled_sq_diff_slice`, parallelizing across columns when `(x1.rows() * x2.rows()) >= 65536U`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] x1 First point matrix of shape `(n1, d)`.
-        /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-        /// @param[out] dist Target rectangular squared-distance matrix of shape `(n1, n2)`.
-        template <KernelScalarConcept T>
-        void fill_cross_sq_dist(MatrixRef<T> x1, MatrixRef<T> x2, MatrixMut<T> dist) noexcept
-        {
-            const std::size_t n1 = x1.rows();
-            const std::size_t n2 = x2.rows();
-            const std::size_t d = x1.cols();
-            if (n1 == 0U || n2 == 0U || d == 0U)
-            {
-                return;
-            }
-            const auto n2_s = static_cast<std::ptrdiff_t>(n2);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n1 * n2) >= 65536U)
-#endif
-            for (std::ptrdiff_t col_s = 0; col_s < n2_s; ++col_s)
-            {
-                const auto col = static_cast<std::size_t>(col_s);
-                T* col_ptr = &dist(0U, col);
-                detail::set_scaled_sq_diff_slice(col_ptr, x1.col(0U).data(), x2(col, 0U), T{1}, n1);
-                for (std::size_t k = 1U; k < d; ++k)
-                {
-                    detail::add_scaled_sq_diff_slice(col_ptr, x1.col(k).data(), x2(col, k), T{1}, n1);
-                }
-            }
         }
 
         /// @brief Validates that every entry of a column-major matrix view is finite using branchless SSE2 scans.
@@ -207,292 +128,10 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Applies an element-wise binary mutation `op(dst(row, col), src(row, col))` over `uplo`.
-        /// @details Uses area-balanced `linalg::parallel_for_lower_blocks` (`n_cols >= 384U`) for square `Lower`
-        /// matrices and column-parallel OpenMP (`n_cols >= 384U`) for `Upper` or `Full`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @tparam Op Callable mutating `T& dst_elem` using `T src_elem`.
-        /// @param[in,out] dst Destination matrix updated in place.
-        /// @param[in] src Source matrix read over the active region.
-        /// @param[in] uplo Active matrix region (`Lower`, `Upper`, or `Full`).
-        /// @param[in] op Element-wise update functor.
-        template <KernelScalarConcept T, typename Op>
-        void apply_binary_op(MatrixMut<T> dst, MatrixRef<T> src, Triangle uplo, Op&& op) noexcept
-        {
-            const std::size_t n_rows = dst.rows();
-            const std::size_t n_cols = dst.cols();
-            // Restrict updates to the active triangle on square outputs and parallelize disjoint columns.
-            if (uplo == Triangle::Lower && n_rows == n_cols)
-            {
-                auto run_lower = [&](std::size_t col_begin, std::size_t col_end)
-                {
-                    for (std::size_t col = col_begin; col < col_end; ++col)
-                    {
-                        for (std::size_t row = col; row < n_rows; ++row)
-                        {
-                            op(dst(row, col), src(row, col));
-                        }
-                    }
-                };
-                if (n_cols >= 384U)
-                {
-                    linalg::parallel_for_lower_blocks(n_cols, 0U, run_lower);
-                }
-                else
-                {
-                    run_lower(0U, n_cols);
-                }
-                return;
-            }
-            const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
-            if (uplo == Triangle::Upper && n_rows == n_cols)
-            {
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (n_cols >= 384U)
-#endif
-                for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
-                {
-                    const auto col = static_cast<std::size_t>(col_s);
-                    for (std::size_t row = 0; row <= col; ++row)
-                    {
-                        op(dst(row, col), src(row, col));
-                    }
-                }
-                return;
-            }
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (n_cols >= 384U)
-#endif
-            for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
-            {
-                const auto col = static_cast<std::size_t>(col_s);
-                for (std::size_t row = 0; row < n_rows; ++row)
-                {
-                    op(dst(row, col), src(row, col));
-                }
-            }
-        }
-
-        /// @brief Copies `src` into `dst` over the specified matrix region `uplo`.
-        /// @details Delegates column-parallel assignment to `apply_binary_op`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[out] dst Destination matrix.
-        /// @param[in] src Source matrix.
-        /// @param[in] uplo Active matrix region (`Lower`, `Upper`, or `Full`).
-        template <KernelScalarConcept T> void copy_into(MatrixMut<T> dst, MatrixRef<T> src, Triangle uplo) noexcept
-        {
-            apply_binary_op(dst, src, uplo, [](T& d, T s) { d = s; });
-        }
-
-        /// @brief Accumulates `dst += src` over the specified matrix region `uplo`.
-        /// @details Delegates column-parallel addition to `apply_binary_op`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in,out] dst Destination matrix accumulated in place.
-        /// @param[in] src Summand matrix.
-        /// @param[in] uplo Active matrix region (`Lower`, `Upper`, or `Full`).
-        template <KernelScalarConcept T> void add_into(MatrixMut<T> dst, MatrixRef<T> src, Triangle uplo) noexcept
-        {
-            apply_binary_op(dst, src, uplo, [](T& d, T s) { d += s; });
-        }
-
-        /// @brief Accumulates Hadamard product `dst *= src` over the specified matrix region `uplo`.
-        /// @details Delegates column-parallel element-wise multiplication to `apply_binary_op`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in,out] dst Destination matrix scaled in place.
-        /// @param[in] src Multiplier matrix.
-        /// @param[in] uplo Active matrix region (`Lower`, `Upper`, or `Full`).
-        template <KernelScalarConcept T> void mul_into(MatrixMut<T> dst, MatrixRef<T> src, Triangle uplo) noexcept
-        {
-            apply_binary_op(dst, src, uplo, [](T& d, T s) { d *= s; });
-        }
-
-        /// @brief Multiplies the lower triangle (including diagonal) of `dst` by scalar `scale`.
-        /// @details Uses vectorized `scale_set_slice` per contiguous column slice and area-balanced OpenMP (`n >=
-        /// 384U`).
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in,out] dst Square matrix whose lower triangle is scaled in place.
-        /// @param[in] scale Scalar multiplier.
-        template <KernelScalarConcept T> void scale_lower(MatrixMut<T> dst, T scale) noexcept
-        {
-            const std::size_t n = dst.rows();
-            auto run_range = [&](std::size_t col_begin, std::size_t col_end)
-            {
-                for (std::size_t col = col_begin; col < col_end; ++col)
-                {
-                    T* const col_ptr = &dst(col, col);
-                    detail::scale_set_slice(col_ptr, col_ptr, scale, n - col);
-                }
-            };
-            if (n >= 384U)
-            {
-                linalg::parallel_for_lower_blocks(n, 0U, run_range);
-            }
-            else
-            {
-                run_range(0U, n);
-            }
-        }
-
-        /// @brief Scales all active entries in `dst` over `uplo` by scalar `scale` in place.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in,out] dst Target matrix view scaled in place.
-        /// @param[in] scale Scalar multiplier (returns immediately when `scale == 1`).
-        /// @param[in] uplo Active matrix region (`Lower`, `Upper`, or `Full`).
-        template <KernelScalarConcept T> void scale_region(MatrixMut<T> dst, T scale, Triangle uplo) noexcept
-        {
-            if (scale == T{1})
-            {
-                return;
-            }
-            const std::size_t n_rows = dst.rows();
-            const std::size_t n_cols = dst.cols();
-            if (uplo == Triangle::Lower && n_rows == n_cols)
-            {
-                scale_lower(dst, scale);
-                return;
-            }
-            const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (n_cols >= 384U)
-#endif
-            for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
-            {
-                const auto col = static_cast<std::size_t>(col_s);
-                const std::size_t len = (uplo == Triangle::Upper && n_rows == n_cols) ? (col + 1U) : n_rows;
-                T* const col_ptr = &dst(0U, col);
-                detail::scale_set_slice(col_ptr, col_ptr, scale, len);
-            }
-        }
-
-        /// @brief Populates all active entries in `dst` over `uplo` with scalar constant `val`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[out] dst Destination matrix view populated in place.
-        /// @param[in] val Constant fill scalar.
-        /// @param[in] uplo Active matrix region (`Lower`, `Upper`, or `Full`).
-        template <KernelScalarConcept T> void fill_region(MatrixMut<T> dst, T val, Triangle uplo) noexcept
-        {
-            const std::size_t n_rows = dst.rows();
-            const std::size_t n_cols = dst.cols();
-            if (uplo == Triangle::Lower && n_rows == n_cols)
-            {
-                auto run_range = [&](std::size_t col_begin, std::size_t col_end)
-                {
-                    for (std::size_t col = col_begin; col < col_end; ++col)
-                    {
-                        std::fill_n(&dst(col, col), n_rows - col, val);
-                    }
-                };
-                if (n_cols >= 384U)
-                {
-                    linalg::parallel_for_lower_blocks(n_cols, 0U, run_range);
-                }
-                else
-                {
-                    run_range(0U, n_cols);
-                }
-                return;
-            }
-            const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (n_cols >= 384U)
-#endif
-            for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
-            {
-                const auto col = static_cast<std::size_t>(col_s);
-                const std::size_t len = (uplo == Triangle::Upper && n_rows == n_cols) ? (col + 1U) : n_rows;
-                std::fill_n(&dst(0U, col), len, val);
-            }
-        }
-
-        /// @brief Computes the symmetric Frobenius inner product $\langle A, B \rangle_F$ from lower triangles.
-        /// @details Evaluates each column's `diag + 2 * strictly_lower` inner product in `double` across OpenMP
-        /// workers (`n >= 384U`) into `col_partials`, then reduces `col_partials` serially in ascending column index
-        /// order so the floating-point result is bit-for-bit independent of thread count.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] a First symmetric matrix (only lower triangle read).
-        /// @param[in] b Second symmetric matrix (only lower triangle read).
-        /// @param[in,out] col_partials Pre-allocated per-column partial sum buffer of length at least `a.rows()`.
-        /// @return Full symmetric Frobenius inner product in `double`.
-        template <KernelScalarConcept T>
-        [[nodiscard]] double lower_frobenius(MatrixRef<T> a, MatrixRef<T> b, std::span<double> col_partials) noexcept
-        {
-            const std::size_t n = a.rows();
-            const auto n_cols = static_cast<std::ptrdiff_t>(n);
-            // Compute column-wise symmetric contributions (diag + 2 * strictly lower) in parallel.
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (n >= 384U)
-#endif
-            for (std::ptrdiff_t col_s = 0; col_s < n_cols; ++col_s)
-            {
-                const auto col = static_cast<std::size_t>(col_s);
-                const double diag = static_cast<double>(a(col, col)) * static_cast<double>(b(col, col));
-                double off = 0.0;
-                for (std::size_t row = col + 1U; row < n; ++row)
-                {
-                    off += static_cast<double>(a(row, col)) * static_cast<double>(b(row, col));
-                }
-                col_partials[col] = diag + (2.0 * off);
-            }
-            // Reduce column partials serially in ascending column order for bit-identical OpenMP determinism.
-            double total = 0.0;
-            for (std::size_t col = 0; col < n; ++col)
-            {
-                total += col_partials[col];
-            }
-            return total;
-        }
-
-        /// @brief Computes the sum of all entries $\sum_{i,j} W_{ij}$ of a symmetric matrix from its lower triangle.
-        /// @details Used to contract against constant matrices (`ConstantKernel`). Computes column-wise partials in
-        /// parallel (`n >= 384U`) and sums them serially in ascending column order for deterministic OpenMP reductions.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] w Symmetric matrix whose lower triangle is summed.
-        /// @param[in,out] col_partials Pre-allocated per-column partial sum buffer of length at least `w.rows()`.
-        /// @return Sum of all $n^2$ symmetric entries in `double`.
-        template <KernelScalarConcept T>
-        [[nodiscard]] double lower_sum(MatrixRef<T> w, std::span<double> col_partials) noexcept
-        {
-            const std::size_t n = w.rows();
-            const auto n_cols = static_cast<std::ptrdiff_t>(n);
-            // Accumulate diag + 2 * strictly lower per column in parallel.
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (n >= 384U)
-#endif
-            for (std::ptrdiff_t col_s = 0; col_s < n_cols; ++col_s)
-            {
-                const auto col = static_cast<std::size_t>(col_s);
-                const auto diag = static_cast<double>(w(col, col));
-                double off = 0.0;
-                for (std::size_t row = col + 1U; row < n; ++row)
-                {
-                    off += static_cast<double>(w(row, col));
-                }
-                col_partials[col] = diag + (2.0 * off);
-            }
-            // Reduce column partials serially in ascending column order for bit-identical results.
-            double total = 0.0;
-            for (std::size_t col = 0; col < n; ++col)
-            {
-                total += col_partials[col];
-            }
-            return total;
-        }
-
-        /// @brief Computes the trace $\sum_i W_{ii}$ from the diagonal of `w`.
-        /// @details Used to contract against `WhiteKernel`, whose derivative is nonzero only on the diagonal.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] w Symmetric square matrix.
-        /// @return Sum of diagonal entries in `double`.
-        template <KernelScalarConcept T> [[nodiscard]] double lower_diag_sum(MatrixRef<T> w) noexcept
-        {
-            const std::size_t n = w.rows();
-            double total = 0.0;
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                total += static_cast<double>(w(i, i));
-            }
-            return total;
-        }
+        using detail::add_into;
+        using detail::fill_region;
+        using detail::mul_into;
+        using detail::scale_region;
 
     }  // namespace
 
@@ -868,38 +507,6 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Returns the half-open global parameter range `[begin, end)` owned by `term`.
-        /// @details Inspects `LeafRef`, `SumTerm`, or `ProductTerm` variant fields.
-        /// @param[in] term Compiled AST node.
-        /// @return Pair `(begin, end)` of global parameter indices.
-        static std::pair<std::size_t, std::size_t> param_range(const Term& term) noexcept
-        {
-            if (const auto* leaf = std::get_if<LeafRef>(&term))
-            {
-                return {leaf->param_begin, leaf->param_begin + leaf->param_count};
-            }
-            if (const auto* s = std::get_if<SumTerm>(&term))
-            {
-                return {s->param_begin, s->param_end};
-            }
-            if (const auto* p = std::get_if<ProductTerm>(&term))
-            {
-                return {p->param_begin, p->param_end};
-            }
-            return {0, 0};
-        }
-
-        /// @brief Checks whether global hyperparameter index `param_idx` lies inside `term`'s subtree.
-        /// @details Evaluates `param_idx >= begin && param_idx < end` using `param_range`.
-        /// @param[in] term Compiled AST node.
-        /// @param[in] param_idx Global hyperparameter index to query.
-        /// @return True if `term` owns `param_idx`.
-        static bool contains_param(const Term& term, std::size_t param_idx) noexcept
-        {
-            const auto [begin, end] = param_range(term);
-            return param_idx >= begin && param_idx < end;
-        }
-
         /// @brief Computes the nested intermediate buffer depth required to evaluate `term` without allocation.
         /// @details Leaf terms require depth 0 (they evaluate directly into caller-provided `out` or `scratch`); each
         /// non-leaf child adds one nested level above its own required depth.
@@ -1130,24 +737,12 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Validates kernel mode compatibility, dimensions, and finiteness for squared-distance calls.
-        /// @details Rejects kernels with coordinate-only leaves (`Points` or `Mixed`), enforces non-empty and optional
-        /// squareness constraints on `dist`, verifies matching `out` shape, and scans the active region of `dist` for
-        /// finite values.
-        /// @param[in] dist Input squared-distance matrix view.
-        /// @param[in] out Reference output matrix view.
-        /// @param[in] uplo Active matrix triangle when `square == true`.
-        /// @param[in] square True for square self-covariance/derivative calls, false for cross-covariance calls.
-        /// @return Empty expected on success, or mode/empty/shape/finiteness error.
-        /// @retval GprErrorCode::UnsupportedKernelOperation If the compiled tree depends on raw coordinates.
-        /// @retval GprErrorCode::EmptyInput If `dist` has zero rows or columns.
-        /// @retval GprErrorCode::LengthMismatch If `square && dist.rows() != dist.cols()` or `out` shape mismatches.
-        /// @retval GprErrorCode::NonFiniteInput If any accessed entry of `dist` is non-finite.
-        [[nodiscard]] std::expected<void, GprError> validate_dist_call(
-            MatrixRef<T> dist, MatrixRef<T> out, Triangle uplo, bool square
-        ) const
+        /// @brief Validates rectangular squared-distance matrix `dist` and output `out` before cross evaluation.
+        /// @param[in] dist Input squared-distance matrix.
+        /// @param[in] out Output matrix view.
+        /// @return Empty expected on success, or validation error.
+        [[nodiscard]] std::expected<void, GprError> validate_dist_call(MatrixRef<T> dist, MatrixRef<T> out) const
         {
-            // Reject distance-only evaluation when any leaf requires coordinate vectors.
             if (coord_mode == CoordMode::Points || coord_mode == CoordMode::Mixed)
             {
                 return std::unexpected(
@@ -1160,19 +755,13 @@ namespace cxxgpr
             {
                 return std::unexpected(GprError::empty_input());
             }
-            if (square && dist.rows() != dist.cols())
-            {
-                return std::unexpected(
-                    GprError::length_mismatch("distance matrix for square evaluation must be square")
-                );
-            }
             if (out.rows() != dist.rows() || out.cols() != dist.cols())
             {
                 return std::unexpected(GprError::length_mismatch("output matrix shape mismatch"));
             }
             const std::size_t n_rows = dist.rows();
             const std::size_t n_cols = dist.cols();
-            if (!square && dist.is_contiguous())
+            if (dist.is_contiguous())
             {
                 if (!detail::all_finite_slice(dist.data(), n_rows * n_cols))
                 {
@@ -1182,54 +771,12 @@ namespace cxxgpr
             }
             for (std::size_t col = 0; col < n_cols; ++col)
             {
-                const std::size_t row_begin = (square && uplo == Triangle::Lower) ? col : 0U;
-                const std::size_t row_end = (square && uplo == Triangle::Upper) ? (col + 1U) : n_rows;
-                if (!detail::all_finite_slice(&dist(row_begin, col), row_end - row_begin))
+                if (!detail::all_finite_slice(&dist(0U, col), n_rows))
                 {
                     return std::unexpected(GprError::non_finite_input());
                 }
             }
             return {};
-        }
-
-        /// @brief Validates point matrix emptiness, square output shape, and ARD feature dimensionality.
-        /// @details Checks structural preconditions without scanning coordinate values; callers performing full-matrix
-        /// evaluation follow up with `require_matrix_finite_simd(x)`.
-        /// @param[in] x Input point coordinate matrix of shape `(n, d)`.
-        /// @param[in] out Reference square output matrix of shape `(n, n)`.
-        /// @return Empty expected on success, or shape/dimension validation error.
-        /// @retval GprErrorCode::EmptyInput If `x` has zero rows or columns.
-        /// @retval GprErrorCode::LengthMismatch If `out` is not `(x.rows(), x.rows())`.
-        /// @retval GprErrorCode::DimensionMismatch If `x.cols()` mismatches an ARD leaf's dimensionality.
-        [[nodiscard]] std::expected<void, GprError> validate_points_shape(MatrixRef<T> x, MatrixRef<T> out) const
-        {
-            if (x.rows() == 0 || x.cols() == 0)
-            {
-                return std::unexpected(GprError::empty_input());
-            }
-            if (out.rows() != x.rows() || out.cols() != x.rows())
-            {
-                return std::unexpected(GprError::length_mismatch("output matrix shape mismatch"));
-            }
-            return validate_ard_dims(x.cols());
-        }
-
-        /// @brief Validates point matrix shape, square output shape, ARD dimensions, and coordinate finiteness.
-        /// @details Enforces empty -> shape -> ARD dimension -> finite scan order before point-based tree evaluation.
-        /// @param[in] x Input point coordinate matrix of shape `(n, d)`.
-        /// @param[in] out Reference square output matrix of shape `(n, n)`.
-        /// @return Empty expected on success, or validation error.
-        /// @retval GprErrorCode::EmptyInput If `x` has zero rows or columns.
-        /// @retval GprErrorCode::LengthMismatch If `out` is not `(x.rows(), x.rows())`.
-        /// @retval GprErrorCode::DimensionMismatch If `x.cols()` mismatches an ARD leaf's dimensionality.
-        /// @retval GprErrorCode::NonFiniteInput If any entry in `x` is non-finite.
-        [[nodiscard]] std::expected<void, GprError> validate_points_call(MatrixRef<T> x, MatrixRef<T> out) const
-        {
-            if (auto shape = validate_points_shape(x, out); !shape.has_value())
-            {
-                return shape;
-            }
-            return require_matrix_finite_simd(x);
         }
 
         /// @brief Validates point matrices `x1` and `x2` and rectangular output `out` for cross-covariance evaluation.
@@ -1271,25 +818,6 @@ namespace cxxgpr
 
         // --- Evaluation helpers ---
 
-        /// @brief Verifies that `nested` has enough buffer depth and element capacity for `level_idx`.
-        /// @details Returns `GprErrorCode::WorkspaceTooSmall` without allocating if capacity is insufficient.
-        /// @param[in,out] nested Caller-supplied nested buffer pool.
-        /// @param[in] level_idx Required zero-based buffer level index.
-        /// @param[in] rows Required row capacity.
-        /// @param[in] cols Required column capacity.
-        /// @return Empty expected when `nested` suffices, or workspace error.
-        /// @retval GprErrorCode::WorkspaceTooSmall If depth or matrix dimensions are too small.
-        [[nodiscard]] std::expected<void, GprError> ensure_nested(
-            NestedBuffers<T>& nested, std::size_t level_idx, std::size_t rows, std::size_t cols
-        ) const
-        {
-            if (nested.depth() <= level_idx || nested.rows() < rows || nested.cols() < cols)
-            {
-                return std::unexpected(GprError::workspace_too_small());
-            }
-            return {};
-        }
-
         /// @brief Writes WorkspaceTooSmall into `err` out-of-line so recursive frames construct no `GprError`.
         /// @param[out] err Destination error slot.
         /// @return Always false.
@@ -1305,15 +833,6 @@ namespace cxxgpr
         [[nodiscard]] static CXXGPR_NOINLINE bool fail_empty_composite(std::optional<GprError>& err)
         {
             err = GprError::unsupported_kernel_operation("composite kernel has no terms");
-            return false;
-        }
-
-        /// @brief Writes IndexOutOfRange for a parameter index into `err` out-of-line.
-        /// @param[out] err Destination error slot.
-        /// @return Always false.
-        [[nodiscard]] static CXXGPR_NOINLINE bool fail_param_out_of_range(std::optional<GprError>& err)
-        {
-            err = GprError::index_out_of_range("kernel parameter index out of range");
             return false;
         }
 
@@ -1359,8 +878,6 @@ namespace cxxgpr
         /// @tparam LeafEval Callable evaluating a single leaf term.
         template <typename LeafEval> struct TermEvalCtx
         {
-            /// @brief Active matrix region (`Lower`, `Upper`, or `Full`).
-            Triangle uplo;
             /// @brief Pre-allocated intermediate buffer pool for nested subtrees.
             NestedBuffers<T>& nested;
             /// @brief Out-of-line error slot populated on failure.
@@ -1390,239 +907,54 @@ namespace cxxgpr
             const TermEvalCtx<LeafEval>& ctx
         ) const
         {
-            struct EvalTermFrame
-            {
-                const Term* term{nullptr};
-                T* out_data{nullptr};
-                std::size_t out_stride{0U};
-                T* scratch_data{nullptr};
-                std::size_t scratch_stride{0U};
-                T* pending_rhs_data{nullptr};
-                std::size_t pending_rhs_stride{0U};
-                std::size_t level_idx{0U};
-                std::size_t child_idx{0U};
-                T scale{T{1}};
-                bool is_sum{false};
-                bool has_varying{false};
-            };
-
             const std::size_t rows = root_out.rows();
             const std::size_t cols = root_out.cols();
-            constexpr std::size_t k_inline_depth = 16U;
-            std::array<EvalTermFrame, k_inline_depth> inline_frames{};
-            std::optional<std::vector<EvalTermFrame>> overflow_frames;
-            std::size_t depth = 0U;
-
-            auto push_frame = [&](const EvalTermFrame& frame)
+            struct Ops
             {
-                if (depth < k_inline_depth)
+                const Impl* self;
+                const TermEvalCtx<LeafEval>& ctx;
+                std::size_t rows;
+                std::size_t cols;
+
+                [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+                [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
                 {
-                    inline_frames[depth] = frame;
+                    return std::holds_alternative<SumTerm>(t) ? std::get<SumTerm>(t).terms
+                                                              : std::get<ProductTerm>(t).terms;
                 }
-                else
+                [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+                [[nodiscard]] T constant_scale(const std::vector<Term>& ts) const noexcept
                 {
-                    if (!overflow_frames.has_value())
-                    {
-                        overflow_frames.emplace();
-                    }
-                    overflow_frames->push_back(frame);
+                    return self->constant_scale(ts);
                 }
-                ++depth;
+                [[nodiscard]] bool eval_leaf(const Term& t, MatrixMut<T> dst, std::size_t lvl) const
+                {
+                    return ctx.eval_leaf(std::get<LeafRef>(t).leaf_idx, dst, lvl, ctx.err);
+                }
+                [[nodiscard]] bool ensure_nested(std::size_t lvl) const
+                {
+                    return self->ensure_nested_ok(ctx.nested, lvl, rows, cols, ctx.err);
+                }
+                [[nodiscard]] MatrixMut<T> nested_level(std::size_t lvl) const
+                {
+                    return ctx.nested.level(lvl, rows, cols);
+                }
+                void add_buf(MatrixMut<T> dst, MatrixMut<T> src) const noexcept
+                {
+                    add_into(dst, src.as_ref());
+                }
+                void mul_buf(MatrixMut<T> dst, MatrixMut<T> src) const noexcept
+                {
+                    mul_into(dst, src.as_ref());
+                }
+                void fill(MatrixMut<T> dst, T val) const noexcept { fill_region(dst, val); }
+                void scale(MatrixMut<T> dst, T val) const noexcept { scale_region(dst, val); }
+                [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx.err); }
             };
-            auto top_frame = [&]() noexcept -> EvalTermFrame&
-            {
-                return (depth <= k_inline_depth) ? inline_frames[depth - 1U] : overflow_frames->back();
-            };
-            auto pop_frame = [&]() noexcept
-            {
-                if (depth > k_inline_depth)
-                {
-                    overflow_frames->pop_back();
-                }
-                --depth;
-            };
-
-            const Term* cur_term = &root_term;
-            T* cur_out_data = root_out.data();
-            std::size_t cur_out_stride = root_out.col_stride();
-            T* cur_scratch_data = root_scratch.data();
-            std::size_t cur_scratch_stride = root_scratch.col_stride();
-            std::size_t cur_level = root_level_idx;
-
-            for (;;)
-            {
-                bool has_completed = false;
-
-                if (const auto* leaf = std::get_if<LeafRef>(cur_term))
-                {
-                    if (!ctx.eval_leaf(
-                            leaf->leaf_idx, MatrixMut<T>(cur_out_data, rows, cols, cur_out_stride), cur_level, ctx.err
-                        ))
-                    {
-                        return false;
-                    }
-                    has_completed = true;
-                }
-                else
-                {
-                    const bool is_sum = std::holds_alternative<SumTerm>(*cur_term);
-                    const auto& terms =
-                        is_sum ? std::get<SumTerm>(*cur_term).terms : std::get<ProductTerm>(*cur_term).terms;
-                    if (terms.empty())
-                    {
-                        return fail_empty_composite(ctx.err);
-                    }
-                    EvalTermFrame frame{};
-                    frame.term = cur_term;
-                    frame.out_data = cur_out_data;
-                    frame.out_stride = cur_out_stride;
-                    frame.scratch_data = cur_scratch_data;
-                    frame.scratch_stride = cur_scratch_stride;
-                    frame.level_idx = cur_level;
-                    frame.is_sum = is_sum;
-                    if (is_sum)
-                    {
-                        frame.child_idx = 1U;
-                        push_frame(frame);
-                        cur_term = &terms[0];
-                        continue;
-                    }
-                    frame.scale = constant_scale(terms);
-                    frame.child_idx = 0U;
-                    frame.has_varying = false;
-                    push_frame(frame);
-                    has_completed = true;
-                }
-
-                while (has_completed)
-                {
-                    if (depth == 0U)
-                    {
-                        return true;
-                    }
-                    EvalTermFrame& top = top_frame();
-                    const MatrixMut<T> out_mat(top.out_data, rows, cols, top.out_stride);
-                    if (top.pending_rhs_data != nullptr)
-                    {
-                        const MatrixRef<T> rhs_ref(top.pending_rhs_data, rows, cols, top.pending_rhs_stride);
-                        if (top.is_sum)
-                        {
-                            add_into(out_mat, rhs_ref, ctx.uplo);
-                        }
-                        else
-                        {
-                            mul_into(out_mat, rhs_ref, ctx.uplo);
-                        }
-                        top.pending_rhs_data = nullptr;
-                    }
-
-                    const auto& terms =
-                        top.is_sum ? std::get<SumTerm>(*top.term).terms : std::get<ProductTerm>(*top.term).terms;
-
-                    if (top.is_sum)
-                    {
-                        if (top.child_idx < terms.size())
-                        {
-                            const Term& child = terms[top.child_idx++];
-                            if (std::holds_alternative<LeafRef>(child))
-                            {
-                                top.pending_rhs_data = top.scratch_data;
-                                top.pending_rhs_stride = top.scratch_stride;
-                                cur_term = &child;
-                                cur_out_data = top.scratch_data;
-                                cur_out_stride = top.scratch_stride;
-                                cur_scratch_data = top.out_data;
-                                cur_scratch_stride = top.out_stride;
-                                cur_level = top.level_idx;
-                            }
-                            else
-                            {
-                                if (!ensure_nested_ok(ctx.nested, top.level_idx, rows, cols, ctx.err))
-                                {
-                                    return false;
-                                }
-                                const auto buf = ctx.nested.level(top.level_idx, rows, cols);
-                                top.pending_rhs_data = buf.data();
-                                top.pending_rhs_stride = buf.col_stride();
-                                cur_term = &child;
-                                cur_out_data = buf.data();
-                                cur_out_stride = buf.col_stride();
-                                cur_scratch_data = top.scratch_data;
-                                cur_scratch_stride = top.scratch_stride;
-                                cur_level = top.level_idx + 1U;
-                            }
-                            has_completed = false;
-                        }
-                        else
-                        {
-                            pop_frame();
-                        }
-                    }
-                    else
-                    {
-                        while (top.child_idx < terms.size())
-                        {
-                            const Term& child = terms[top.child_idx++];
-                            if (is_constant_term(child))
-                            {
-                                continue;
-                            }
-                            if (!top.has_varying)
-                            {
-                                top.has_varying = true;
-                                top.pending_rhs_data = nullptr;
-                                cur_term = &child;
-                                cur_out_data = top.out_data;
-                                cur_out_stride = top.out_stride;
-                                cur_scratch_data = top.scratch_data;
-                                cur_scratch_stride = top.scratch_stride;
-                                cur_level = top.level_idx;
-                            }
-                            else if (std::holds_alternative<LeafRef>(child))
-                            {
-                                top.pending_rhs_data = top.scratch_data;
-                                top.pending_rhs_stride = top.scratch_stride;
-                                cur_term = &child;
-                                cur_out_data = top.scratch_data;
-                                cur_out_stride = top.scratch_stride;
-                                cur_scratch_data = top.out_data;
-                                cur_scratch_stride = top.out_stride;
-                                cur_level = top.level_idx;
-                            }
-                            else
-                            {
-                                if (!ensure_nested_ok(ctx.nested, top.level_idx, rows, cols, ctx.err))
-                                {
-                                    return false;
-                                }
-                                const auto buf = ctx.nested.level(top.level_idx, rows, cols);
-                                top.pending_rhs_data = buf.data();
-                                top.pending_rhs_stride = buf.col_stride();
-                                cur_term = &child;
-                                cur_out_data = buf.data();
-                                cur_out_stride = buf.col_stride();
-                                cur_scratch_data = top.scratch_data;
-                                cur_scratch_stride = top.scratch_stride;
-                                cur_level = top.level_idx + 1U;
-                            }
-                            has_completed = false;
-                            break;
-                        }
-                        if (has_completed)
-                        {
-                            if (!top.has_varying)
-                            {
-                                fill_region(out_mat, top.scale, ctx.uplo);
-                            }
-                            else if (top.scale != T{1})
-                            {
-                                scale_region(out_mat, top.scale, ctx.uplo);
-                            }
-                            pop_frame();
-                        }
-                    }
-                }
-            }
+            return detail::eval_kernel_tree<Term, MatrixMut<T>, T>(
+                root_term, root_out, root_scratch, root_level_idx, Ops{this, ctx, rows, cols}
+            );
         }
 
         /// @brief Evaluates one cross-distance leaf out-of-line so recursive frames stay free of `std::expected`.
@@ -1665,7 +997,6 @@ namespace cxxgpr
                 return eval_leaf_cross_dist_step(leaf_idx, dist, dst, e);
             };
             const TermEvalCtx<decltype(leaf_eval)> ctx{
-                .uplo = Triangle::Full,
                 .nested = nested,
                 .err = err,
                 .eval_leaf = leaf_eval,
@@ -1755,7 +1086,6 @@ namespace cxxgpr
                 return eval_leaf_cross_points_step(leaf_idx, x1, x2, dst, nested, depth, e);
             };
             const TermEvalCtx<decltype(leaf_eval)> ctx{
-                .uplo = Triangle::Full,
                 .nested = nested,
                 .err = err,
                 .eval_leaf = leaf_eval,
@@ -1836,130 +1166,34 @@ namespace cxxgpr
             const Term& root_term, std::span<T> root_out, std::size_t root_level_idx, const FillDiagCtx& ctx
         ) const
         {
-            struct DiagFrame
+            struct Ops
             {
-                const Term* term{nullptr};
-                T* out_data{nullptr};
-                T* pending_sub{nullptr};
-                std::size_t level_idx{0U};
-                std::size_t child_idx{0U};
-                bool is_sum{false};
+                const Impl* self;
+                const FillDiagCtx* ctx;
+
+                [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+                [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
+                {
+                    return is_sum(t) ? std::get<SumTerm>(t).terms : std::get<ProductTerm>(t).terms;
+                }
+                [[nodiscard]] bool eval_leaf(const Term& t, std::span<T> out) const
+                {
+                    return self->fill_diag_leaf_step(std::get<LeafRef>(t).leaf_idx, ctx->x, out, ctx->err);
+                }
+                [[nodiscard]] T* scratch_slice(std::size_t level_idx, std::size_t n) const
+                {
+                    const std::size_t slice_offset = level_idx * n;
+                    if (ctx->scratch_vec.size() < slice_offset + n)
+                    {
+                        (void)fail_diag_scratch_too_small(ctx->err);
+                        return nullptr;
+                    }
+                    return ctx->scratch_vec.data() + slice_offset;
+                }
+                [[nodiscard]] bool fail_empty() const noexcept { return fail_empty_composite(ctx->err); }
             };
-
-            const std::size_t n = root_out.size();
-            constexpr std::size_t k_inline_depth = 16U;
-            std::array<DiagFrame, k_inline_depth> inline_frames{};
-            std::optional<std::vector<DiagFrame>> overflow_frames;
-            std::size_t depth = 0U;
-
-            auto push_frame = [&](const DiagFrame& frame)
-            {
-                if (depth < k_inline_depth)
-                {
-                    inline_frames[depth] = frame;
-                }
-                else
-                {
-                    if (!overflow_frames.has_value())
-                    {
-                        overflow_frames.emplace();
-                    }
-                    overflow_frames->push_back(frame);
-                }
-                ++depth;
-            };
-            auto top_frame = [&]() noexcept -> DiagFrame&
-            {
-                return (depth <= k_inline_depth) ? inline_frames[depth - 1U] : overflow_frames->back();
-            };
-            auto pop_frame = [&]() noexcept
-            {
-                if (depth > k_inline_depth)
-                {
-                    overflow_frames->pop_back();
-                }
-                --depth;
-            };
-
-            const Term* cur_term = &root_term;
-            T* cur_out = root_out.data();
-            std::size_t cur_level = root_level_idx;
-
-            for (;;)
-            {
-                bool has_completed = false;
-                if (const auto* leaf = std::get_if<LeafRef>(cur_term))
-                {
-                    if (!fill_diag_leaf_step(leaf->leaf_idx, ctx.x, std::span<T>(cur_out, n), ctx.err))
-                    {
-                        return false;
-                    }
-                    has_completed = true;
-                }
-                else
-                {
-                    const bool is_sum = std::holds_alternative<SumTerm>(*cur_term);
-                    const auto& terms =
-                        is_sum ? std::get<SumTerm>(*cur_term).terms : std::get<ProductTerm>(*cur_term).terms;
-                    if (terms.empty())
-                    {
-                        return fail_empty_composite(ctx.err);
-                    }
-                    DiagFrame frame{};
-                    frame.term = cur_term;
-                    frame.out_data = cur_out;
-                    frame.level_idx = cur_level;
-                    frame.child_idx = 1U;
-                    frame.is_sum = is_sum;
-                    push_frame(frame);
-                    cur_term = &terms[0];
-                    continue;
-                }
-
-                while (has_completed)
-                {
-                    if (depth == 0U)
-                    {
-                        return true;
-                    }
-                    DiagFrame& top = top_frame();
-                    if (top.pending_sub != nullptr)
-                    {
-                        for (std::size_t idx = 0U; idx < n; ++idx)
-                        {
-                            if (top.is_sum)
-                            {
-                                top.out_data[idx] += top.pending_sub[idx];
-                            }
-                            else
-                            {
-                                top.out_data[idx] *= top.pending_sub[idx];
-                            }
-                        }
-                        top.pending_sub = nullptr;
-                    }
-                    const auto& terms =
-                        top.is_sum ? std::get<SumTerm>(*top.term).terms : std::get<ProductTerm>(*top.term).terms;
-                    if (top.child_idx < terms.size())
-                    {
-                        const std::size_t slice_offset = top.level_idx * n;
-                        if (ctx.scratch_vec.size() < slice_offset + n)
-                        {
-                            return fail_diag_scratch_too_small(ctx.err);
-                        }
-                        T* sub_ptr = ctx.scratch_vec.data() + slice_offset;
-                        top.pending_sub = sub_ptr;
-                        cur_term = &terms[top.child_idx++];
-                        cur_out = sub_ptr;
-                        cur_level = top.level_idx + 1U;
-                        has_completed = false;
-                    }
-                    else
-                    {
-                        pop_frame();
-                    }
-                }
-            }
+            return detail::eval_kernel_diag_tree(root_term, root_out, root_level_idx, Ops{this, &ctx});
         }
 
         /// @brief Recursively evaluates the self-covariance diagonal $k(x_i, x_i)$ of a compiled `Term`.
@@ -2130,216 +1364,43 @@ namespace cxxgpr
             const RfpEvalCtx<LeafEval>& ctx
         ) const
         {
-            struct EvalRfpFrame
-            {
-                const Term* term{nullptr};
-                T* out_data{nullptr};
-                T* scratch_data{nullptr};
-                T* pending_rhs{nullptr};
-                std::size_t level_idx{0U};
-                std::size_t child_idx{0U};
-                T scale{T{1}};
-                bool is_sum{false};
-                bool has_varying{false};
-            };
-
             const std::size_t n = root_out.order();
-            constexpr std::size_t k_inline_depth = 16U;
-            std::array<EvalRfpFrame, k_inline_depth> inline_frames{};
-            std::optional<std::vector<EvalRfpFrame>> overflow_frames;
-            std::size_t depth = 0U;
-
-            auto push_frame = [&](const EvalRfpFrame& frame)
+            struct Ops
             {
-                if (depth < k_inline_depth)
+                const Impl* self;
+                const RfpEvalCtx<LeafEval>& ctx;
+                std::size_t n;
+
+                [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+                [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
                 {
-                    inline_frames[depth] = frame;
+                    return std::holds_alternative<SumTerm>(t) ? std::get<SumTerm>(t).terms
+                                                              : std::get<ProductTerm>(t).terms;
                 }
-                else
+                [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+                [[nodiscard]] T constant_scale(const std::vector<Term>& ts) const noexcept
                 {
-                    if (!overflow_frames.has_value())
-                    {
-                        overflow_frames.emplace();
-                    }
-                    overflow_frames->push_back(frame);
+                    return self->constant_scale(ts);
                 }
-                ++depth;
+                [[nodiscard]] bool eval_leaf(const Term& t, RfpMut<T> dst, std::size_t lvl) const
+                {
+                    return ctx.eval_leaf(std::get<LeafRef>(t).leaf_idx, dst, lvl, ctx.err);
+                }
+                [[nodiscard]] bool ensure_nested(std::size_t lvl) const
+                {
+                    return self->ensure_rfp_nested_ok(ctx.nested, lvl, n, ctx.err);
+                }
+                [[nodiscard]] RfpMut<T> nested_level(std::size_t lvl) const { return ctx.nested.rfp_level(lvl, n); }
+                void add_buf(RfpMut<T> dst, RfpMut<T> src) const noexcept { detail::add_rfp(dst, src.as_ref()); }
+                void mul_buf(RfpMut<T> dst, RfpMut<T> src) const noexcept { detail::mul_rfp(dst, src.as_ref()); }
+                void fill(RfpMut<T> dst, T val) const noexcept { detail::fill_rfp(dst, val); }
+                void scale(RfpMut<T> dst, T val) const noexcept { detail::scale_rfp(dst, val); }
+                [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx.err); }
             };
-            auto top_frame = [&]() noexcept -> EvalRfpFrame&
-            {
-                return (depth <= k_inline_depth) ? inline_frames[depth - 1U] : overflow_frames->back();
-            };
-            auto pop_frame = [&]() noexcept
-            {
-                if (depth > k_inline_depth)
-                {
-                    overflow_frames->pop_back();
-                }
-                --depth;
-            };
-
-            const Term* cur_term = &root_term;
-            T* cur_out = root_out.data();
-            T* cur_scratch = root_scratch.data();
-            std::size_t cur_level = root_level_idx;
-
-            for (;;)
-            {
-                bool has_completed = false;
-
-                if (const auto* leaf = std::get_if<LeafRef>(cur_term))
-                {
-                    if (!ctx.eval_leaf(leaf->leaf_idx, RfpMut<T>(cur_out, n), cur_level, ctx.err))
-                    {
-                        return false;
-                    }
-                    has_completed = true;
-                }
-                else
-                {
-                    const bool is_sum = std::holds_alternative<SumTerm>(*cur_term);
-                    const auto& terms =
-                        is_sum ? std::get<SumTerm>(*cur_term).terms : std::get<ProductTerm>(*cur_term).terms;
-                    if (terms.empty())
-                    {
-                        return fail_empty_composite(ctx.err);
-                    }
-                    EvalRfpFrame frame{};
-                    frame.term = cur_term;
-                    frame.out_data = cur_out;
-                    frame.scratch_data = cur_scratch;
-                    frame.level_idx = cur_level;
-                    frame.is_sum = is_sum;
-                    if (is_sum)
-                    {
-                        frame.child_idx = 1U;
-                        frame.pending_rhs = nullptr;
-                        push_frame(frame);
-                        cur_term = &terms[0];
-                        continue;
-                    }
-                    frame.scale = constant_scale(terms);
-                    frame.child_idx = 0U;
-                    frame.has_varying = false;
-                    frame.pending_rhs = nullptr;
-                    push_frame(frame);
-                    has_completed = true;
-                }
-
-                while (has_completed)
-                {
-                    if (depth == 0U)
-                    {
-                        return true;
-                    }
-                    EvalRfpFrame& top = top_frame();
-                    const RfpMut<T> out_rfp(top.out_data, n);
-                    if (top.pending_rhs != nullptr)
-                    {
-                        if (top.is_sum)
-                        {
-                            detail::add_rfp(out_rfp, RfpRef<T>(top.pending_rhs, n));
-                        }
-                        else
-                        {
-                            detail::mul_rfp(out_rfp, RfpRef<T>(top.pending_rhs, n));
-                        }
-                        top.pending_rhs = nullptr;
-                    }
-
-                    const auto& terms =
-                        top.is_sum ? std::get<SumTerm>(*top.term).terms : std::get<ProductTerm>(*top.term).terms;
-
-                    if (top.is_sum)
-                    {
-                        if (top.child_idx < terms.size())
-                        {
-                            const Term& child = terms[top.child_idx++];
-                            if (std::holds_alternative<LeafRef>(child))
-                            {
-                                top.pending_rhs = top.scratch_data;
-                                cur_term = &child;
-                                cur_out = top.scratch_data;
-                                cur_scratch = top.out_data;
-                                cur_level = top.level_idx;
-                            }
-                            else
-                            {
-                                if (!ensure_rfp_nested_ok(ctx.nested, top.level_idx, n, ctx.err))
-                                {
-                                    return false;
-                                }
-                                const auto buf = ctx.nested.rfp_level(top.level_idx, n);
-                                top.pending_rhs = buf.data();
-                                cur_term = &child;
-                                cur_out = buf.data();
-                                cur_scratch = top.scratch_data;
-                                cur_level = top.level_idx + 1U;
-                            }
-                            has_completed = false;
-                        }
-                        else
-                        {
-                            pop_frame();
-                        }
-                    }
-                    else
-                    {
-                        while (top.child_idx < terms.size())
-                        {
-                            const Term& child = terms[top.child_idx++];
-                            if (is_constant_term(child))
-                            {
-                                continue;
-                            }
-                            if (!top.has_varying)
-                            {
-                                top.has_varying = true;
-                                top.pending_rhs = nullptr;
-                                cur_term = &child;
-                                cur_out = top.out_data;
-                                cur_scratch = top.scratch_data;
-                                cur_level = top.level_idx;
-                            }
-                            else if (std::holds_alternative<LeafRef>(child))
-                            {
-                                top.pending_rhs = top.scratch_data;
-                                cur_term = &child;
-                                cur_out = top.scratch_data;
-                                cur_scratch = top.out_data;
-                                cur_level = top.level_idx;
-                            }
-                            else
-                            {
-                                if (!ensure_rfp_nested_ok(ctx.nested, top.level_idx, n, ctx.err))
-                                {
-                                    return false;
-                                }
-                                const auto buf = ctx.nested.rfp_level(top.level_idx, n);
-                                top.pending_rhs = buf.data();
-                                cur_term = &child;
-                                cur_out = buf.data();
-                                cur_scratch = top.scratch_data;
-                                cur_level = top.level_idx + 1U;
-                            }
-                            has_completed = false;
-                            break;
-                        }
-                        if (has_completed)
-                        {
-                            if (!top.has_varying)
-                            {
-                                detail::fill_rfp(out_rfp, top.scale);
-                            }
-                            else if (top.scale != T{1})
-                            {
-                                detail::scale_rfp(out_rfp, top.scale);
-                            }
-                            pop_frame();
-                        }
-                    }
-                }
-            }
+            return detail::eval_kernel_tree<Term, RfpMut<T>, T>(
+                root_term, root_out, root_scratch, root_level_idx, Ops{this, ctx, n}
+            );
         }
 
         /// @brief Evaluates one kernel leaf from squared distances into RFP storage.
@@ -2367,50 +1428,24 @@ namespace cxxgpr
         /// @param[in] out Normal lower RFP destination view.
         /// @param[in,out] nested Dense nested buffer pool used for custom leaves.
         /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @param[out] ard_s2_buf Optional buffer capturing RFP-ordered ARD $s^2$.
-        /// @param[in,out] ard_s2_ready Readiness byte flags updated when ARD $s^2$ is captured.
         /// @return Empty expected on success, or GprError.
         [[nodiscard]] std::expected<void, GprError> eval_leaf_at_rfp(
             std::size_t leaf_idx,
             MatrixRef<T> x,
             RfpMut<T> out,
             NestedBuffers<T>& /*nested*/,
-            const DistanceCache<T>* cache = nullptr,
-            std::span<T> ard_s2_buf = {},
-            std::span<std::uint8_t> ard_s2_ready = {}
+            const DistanceCache<T>* cache = nullptr
         ) const
         {
             const KernelLeaf& kl = leaves[leaf_idx];
             if (cache != nullptr && cache->has_dist() && leaf_reads_distances(kl))
             {
                 const MatrixRef<T> dv = cache->dist_view();
-                    return detail::leaf_apply_dist_rfp(kl, dv, out);
+                return detail::leaf_apply_dist_rfp(kl, dv, out);
             }
-            if (leaf_needs_ard(kl))
+            if (leaf_needs_ard(kl) && cache != nullptr && cache->has_ard())
             {
-                std::span<T> out_ard_s2{};
-                const std::size_t slot = leaf_ard_slots[leaf_idx];
-                const std::size_t per_dim = rfp_size(x.rows());
-                if (slot < ard_s2_ready.size() && per_dim > 0U && (ard_s2_buf.size() / per_dim) > slot)
-                {
-                    out_ard_s2 = ard_s2_buf.subspan(slot * per_dim, per_dim);
-                }
-                std::expected<void, GprError> res;
-                if (cache != nullptr && cache->has_ard())
-                {
-                    res = detail::leaf_apply_ard_packed_rfp(
-                        kl, cached_ls[leaf_idx], cache->ard_packed(), x.rows(), out, out_ard_s2
-                    );
-                }
-                else
-                {
-                    res = detail::leaf_apply_points_rfp(kl, x, out, cached_ls[leaf_idx], out_ard_s2);
-                }
-                if (res.has_value() && !out_ard_s2.empty())
-                {
-                    ard_s2_ready[slot] = 1U;
-                }
-                return res;
+                return detail::leaf_apply_ard_packed_rfp(kl, cached_ls[leaf_idx], cache->ard_packed(), x.rows(), out);
             }
             return detail::leaf_apply_points_rfp(kl, x, out, cached_ls[leaf_idx]);
         }
@@ -2421,8 +1456,6 @@ namespace cxxgpr
         /// @param[out] out Normal lower RFP destination view.
         /// @param[in,out] nested Dense nested scratch pool.
         /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @param[out] ard_s2_buf Optional captured ARD $s^2$ buffer.
-        /// @param[in,out] ard_s2_ready Captured ARD $s^2$ readiness flags.
         /// @param[out] err Error slot.
         /// @return True on success, false on error.
         [[nodiscard]] CXXGPR_NOINLINE bool eval_leaf_points_rfp_step(
@@ -2431,12 +1464,10 @@ namespace cxxgpr
             RfpMut<T> out,
             NestedBuffers<T>& nested,
             const DistanceCache<T>* cache,
-            std::span<T> ard_s2_buf,
-            std::span<std::uint8_t> ard_s2_ready,
             std::optional<GprError>& err
         ) const
         {
-            return capture_expected(eval_leaf_at_rfp(leaf_idx, x, out, nested, cache, ard_s2_buf, ard_s2_ready), err);
+            return capture_expected(eval_leaf_at_rfp(leaf_idx, x, out, nested, cache), err);
         }
 
         /// @brief Recursively evaluates a coordinate kernel AST term into RFP storage.
@@ -2448,8 +1479,6 @@ namespace cxxgpr
         /// @param[in] level_idx Recursion depth index.
         /// @param[in] cache Optional precomputed distance/ARD cache.
         /// @param[out] err Shared error slot.
-        /// @param[out] ard_s2_buf Optional captured ARD $s^2$ buffer.
-        /// @param[in,out] ard_s2_ready Captured ARD $s^2$ readiness flags.
         /// @return True on success, false when `err` records a failure.
         [[nodiscard]] bool eval_term_points_rfp_rec(
             const Term& term,
@@ -2459,17 +1488,15 @@ namespace cxxgpr
             NestedBuffers<T>& nested,
             std::size_t level_idx,
             const DistanceCache<T>* cache,
-            std::optional<GprError>& err,
-            std::span<T> ard_s2_buf = {},
-            std::span<std::uint8_t> ard_s2_ready = {}
+            std::optional<GprError>& err
         ) const
         {
             const auto leaf_eval =
-                [this, &x, &nested, cache, ard_s2_buf, ard_s2_ready](
+                [this, &x, &nested, cache](
                     std::size_t leaf_idx, const RfpMut<T>& dst, std::size_t /*depth*/, std::optional<GprError>& e
                 )
             {
-                return eval_leaf_points_rfp_step(leaf_idx, x, dst, nested, cache, ard_s2_buf, ard_s2_ready, e);
+                return eval_leaf_points_rfp_step(leaf_idx, x, dst, nested, cache, e);
             };
             const RfpEvalCtx<decltype(leaf_eval)> ctx{
                 .nested = nested,
@@ -2517,8 +1544,6 @@ namespace cxxgpr
         /// @param[in,out] nested Nested buffer pool.
         /// @param[in] level_idx Initial nested level index.
         /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @param[out] ard_s2_buf Optional captured ARD $s^2$ buffer.
-        /// @param[in,out] ard_s2_ready Captured ARD $s^2$ readiness flags.
         /// @return Empty expected on success, or GprError.
         [[nodiscard]] std::expected<void, GprError> eval_term_points_rfp(
             const Term& term,
@@ -2527,14 +1552,12 @@ namespace cxxgpr
             RfpMut<T> scratch,
             NestedBuffers<T>& nested,
             std::size_t level_idx,
-            const DistanceCache<T>* cache = nullptr,
-            std::span<T> ard_s2_buf = {},
-            std::span<std::uint8_t> ard_s2_ready = {}
+            const DistanceCache<T>* cache = nullptr
         ) const
         {
             std::optional<GprError> err;
             if (!eval_term_points_rfp_rec(
-                    term, x, out, scratch, nested, level_idx, cache, err, ard_s2_buf, ard_s2_ready
+                    term, x, out, scratch, nested, level_idx, cache, err
                 ))
             {
                 return std::unexpected(
@@ -2796,7 +1819,7 @@ namespace cxxgpr
 
     /// @brief Compiles a `KernelSpec` expression tree into a flattened `CompiledKernel<T>`.
     /// @details Flattens associative sums and products, derives `CoordMode`, `reads_distances`, `needs_ard_sq_diff`,
-    /// `nested_depth` (adding one level when `CustomKernel` requires a temporary squared-distance matrix), and
+    /// `nested_depth`, and
     /// populates cached ARD lengthscale vectors.
     /// @tparam T Storage floating-point scalar type.
     /// @param[in] spec Declaration-layer kernel expression tree.
@@ -2927,7 +1950,7 @@ namespace cxxgpr
     }
 
 
-    /// @brief Allocates packed RFP nested buffers (plus dense scratch only when a `CustomKernel` leaf is present).
+    /// @brief Allocates packed RFP nested buffers for symmetric evaluation.
     /// @tparam T Storage floating-point scalar type.
     /// @param[in] order Matrix order `n`.
     /// @return Pre-sized `NestedBuffers<T>` configured for RFP evaluation.
@@ -3038,7 +2061,7 @@ namespace cxxgpr
         {
             return sc;
         }
-        if (auto v = impl_->validate_dist_call(dist, out.as_ref(), Triangle::Full, false); !v.has_value())
+        if (auto v = impl_->validate_dist_call(dist, out.as_ref()); !v.has_value())
         {
             return v;
         }

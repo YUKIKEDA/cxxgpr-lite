@@ -93,8 +93,6 @@ namespace
     {
         // Confirm Observation is the default VarianceKind and Triangle aliases match across namespaces.
         EXPECT_EQ(cxxgpr::PredictOptions{}.variance_kind, cxxgpr::VarianceKind::Observation);
-        EXPECT_NE(cxxgpr::Triangle::Lower, cxxgpr::Triangle::Upper);
-        EXPECT_EQ(cxxgpr::kernel::Triangle::Full, cxxgpr::Triangle::Full);
 
         cxxgpr::Prediction<double> pred_d;
         EXPECT_EQ(pred_d.variance_kind, cxxgpr::VarianceKind::Observation);

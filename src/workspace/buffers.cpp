@@ -17,7 +17,7 @@ namespace cxxgpr
 
     /// @brief Allocates core buffers sized for n training points.
     /// @details Validates n > 0 and checks rfp_size(n) overflow before zero-initializing k_matrix, exp_buf,
-    /// rhs, and col_partials.
+    /// and rhs.
     /// @param[in] n Training sample count (matrix order).
     /// @return Allocated WorkspaceCore, or GprError if n == 0 or rfp_size(n) overflows.
     /// @retval GprErrorCode::EmptyInput When n == 0.
@@ -35,19 +35,12 @@ namespace cxxgpr
             return std::unexpected(std::move(rfp_n).error());
         }
 
-        auto cp_len = checked_mul(n, std::size_t{3});
-        if (!cp_len.has_value())
-        {
-            return std::unexpected(std::move(cp_len).error());
-        }
-
-        // Pre-allocate primary RFP and length-n/3*n reduction buffers; derivative scratch remains lazy.
+        // Pre-allocate primary RFP and length-n solve buffers.
         WorkspaceCore core;
         core.order_ = n;
         core.k_matrix.assign(*rfp_n, Storage{0});
         core.exp_buf.assign(*rfp_n, Storage{0});
         core.rhs.assign(n, Storage{0});
-        core.col_partials.assign(*cp_len, 0.0);
         return core;
     }
 
@@ -70,117 +63,6 @@ namespace cxxgpr
     RfpMut<float> WorkspaceCore::exp_mut() noexcept
     {
         return {exp_buf.data(), order_};
-    }
-
-    /// @brief Returns an immutable normal lower RFP view of exp_buf.
-    /// @return Immutable normal lower RFP view of exp_buf.
-    RfpRef<float> WorkspaceCore::exp_ref() const noexcept
-    {
-        return {exp_buf.data(), order_};
-    }
-
-    /// @brief Ensures weighted holds at least n_bufs RFP buffers without reallocating when sufficient.
-    /// @details Grows RFP NestedBuffers only if depth or stride fall below the requested shape.
-    /// @param[in] n_bufs Minimum number of RFP buffer levels required in weighted.
-    /// @return Empty expected on success, or GprError if order_ == 0.
-    /// @retval GprErrorCode::EmptyInput When order_ == 0.
-        std::expected<void, GprError> WorkspaceCore::ensure_weighted(std::size_t n_bufs)
-    {
-        if (order_ == 0U)
-        {
-            return std::unexpected(GprError::empty_input());
-        }
-        // Preserve existing RFP NestedBuffers storage whenever depth and stride already suffice.
-        if (weighted.rfp_depth() < n_bufs || weighted.rfp_stride() < rfp_size(order_))
-        {
-            weighted.resize_rfp(n_bufs, order_);
-        }
-        return {};
-    }
-
-    /// @brief Ensures packed lower-triangular ARD $s^2$ buffers fit `n_ard_leaves` without shrinking.
-    /// @details Grows monotonically so warmed evaluations reuse allocated capacity with zero heap allocations.
-    /// @param[in] n_ard_leaves Number of ARD leaf slots required by the compiled kernel.
-    /// @return Empty expected on success, or GprError if `order_ == 0` or total size overflows `std::size_t`.
-    /// @retval GprErrorCode::EmptyInput When `order_ == 0`.
-    /// @retval GprErrorCode::SizeOverflow When `n_ard_leaves * order_ * (order_ + 1) / 2` overflows `std::size_t`.
-        std::expected<void, GprError> WorkspaceCore::ensure_ard_s2(std::size_t n_ard_leaves)
-    {
-        if (order_ == 0U)
-        {
-            return std::unexpected(GprError::empty_input());
-        }
-        if (n_ard_leaves == 0U)
-        {
-            ard_s2_ready.clear();
-            return {};
-        }
-        auto np1 = checked_add(order_, std::size_t{1});
-        if (!np1.has_value())
-        {
-            return std::unexpected(std::move(np1).error());
-        }
-        auto n_np1 = checked_mul(order_, *np1);
-        if (!n_np1.has_value())
-        {
-            return std::unexpected(std::move(n_np1).error());
-        }
-        const std::size_t per_dim = *n_np1 / 2U;
-        auto total = checked_mul(n_ard_leaves, per_dim);
-        if (!total.has_value())
-        {
-            return std::unexpected(std::move(total).error());
-        }
-        if (ard_s2_storage.size() < *total)
-        {
-            ard_s2_storage.assign(*total, Storage{0});
-        }
-        if (ard_s2_ready.size() < n_ard_leaves)
-        {
-            ard_s2_ready.assign(n_ard_leaves, std::uint8_t{0});
-        }
-        std::fill_n(ard_s2_ready.begin(), n_ard_leaves, std::uint8_t{0});
-        return {};
-    }
-
-    /// @brief Resets forward ARD $s^2$ readiness flags while preserving backing capacity.
-    void WorkspaceCore::clear_ard_s2_ready() noexcept
-    {
-        std::ranges::fill(ard_s2_ready, std::uint8_t{0});
-    }
-
-    /// @brief Returns a mutable packed lower-triangular $s^2$ view for ARD leaf slot `ard_slot`.
-    /// @param[in] ard_slot Zero-based ARD leaf slot index.
-    /// @return Mutable packed span or empty span if out of range.
-        std::span<float> WorkspaceCore::ard_s2_mut(std::size_t ard_slot) noexcept
-    {
-        if (order_ == 0U)
-        {
-            return {};
-        }
-        const std::size_t per_dim = (order_ * (order_ + 1U)) / 2U;
-        if (per_dim == 0U || ard_slot >= (ard_s2_storage.size() / per_dim))
-        {
-            return {};
-        }
-        return std::span<Storage>(ard_s2_storage.data() + (ard_slot * per_dim), per_dim);
-    }
-
-    /// @brief Returns an immutable packed lower-triangular $s^2$ view for ARD leaf slot `ard_slot` when ready.
-    /// @param[in] ard_slot Zero-based ARD leaf slot index.
-    /// @return Immutable packed span when ready, or empty span if unready or out of range.
-        std::span<const float> WorkspaceCore::ard_s2_ref(std::size_t ard_slot) const noexcept
-    {
-        if (order_ == 0U || ard_slot >= ard_s2_ready.size() || ard_s2_ready[ard_slot] == 0U)
-        {
-            return {};
-        }
-        const std::size_t per_dim = (order_ * (order_ + 1U)) / 2U;
-        if (per_dim == 0U || ard_slot >= (ard_s2_storage.size() / per_dim))
-        {
-            return {};
-        }
-        return std::span<const Storage>(ard_s2_storage.data() + (ard_slot * per_dim), per_dim);
     }
 
     /// @brief Allocates training buffers for n points, optionally enabling the distance cache.

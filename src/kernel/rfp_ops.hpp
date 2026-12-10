@@ -347,98 +347,66 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Computes deterministic symmetric Frobenius inner product $\langle A, B \rangle_F$ from normal lower RFP
-    /// views.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] a First symmetric RFP matrix view.
-    /// @param[in] b Second symmetric RFP matrix view of equal order.
-    /// @param[in,out] col_partials Per-slice partial sum scratch of length `>= a.order()`.
-    /// @return Full symmetric Frobenius inner product in `double`, bit-identical across thread counts.
-    template <KernelScalarConcept T>
-    [[nodiscard]] inline double lower_frobenius_rfp(RfpRef<T> a, RfpRef<T> b, std::span<double> col_partials) noexcept
+    /// @brief Applies an in-place element-wise binary operation `op(dst(r, c), src(r, c))` across all entries.
+    template <KernelScalarConcept T, typename Op>
+    inline void apply_binary_op(MatrixMut<T> dst, MatrixRef<T> src, Op&& op) noexcept
     {
-        const std::size_t n = a.order();
-        parallel_for_rfp_slices(
-            n, 384U, [&](std::size_t s_begin, std::size_t s_end)
+        const std::size_t n_rows = dst.rows();
+        const std::size_t n_cols = dst.cols();
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && n_cols >= 16U)
+#endif
+        for (std::size_t col = 0U; col < n_cols; ++col)
         {
-            for (std::size_t s = s_begin; s < s_end; ++s)
+            T* dst_col = &dst(0U, col);
+            const T* src_col = &src(0U, col);
+            for (std::size_t row = 0U; row < n_rows; ++row)
             {
-                const auto sa = rfp_slice(a, s);
-                const auto sb = rfp_slice(b, s);
-                const T* const ap = sa.ptr;
-                const T* const bp = sb.ptr;
-                const double diag = static_cast<double>(ap[sa.diag_pos]) * static_cast<double>(bp[sa.diag_pos]);
-                double off = 0.0;
-                for (std::size_t k = 0U; k < sa.len; ++k)
-                {
-                    if (k != sa.diag_pos)
-                    {
-                        off += static_cast<double>(ap[k]) * static_cast<double>(bp[k]);
-                    }
-                }
-                col_partials[s] = diag + (2.0 * off);
+                op(dst_col[row], src_col[row]);
             }
         }
-        );
-        double total = 0.0;
-        for (std::size_t s = 0U; s < n; ++s)
-        {
-            total += col_partials[s];
-        }
-        return total;
     }
 
-    /// @brief Computes deterministic symmetric sum $\sum_{i,j} W_{ij}$ from a normal lower RFP view.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] w Symmetric RFP matrix view.
-    /// @param[in,out] col_partials Per-slice partial sum scratch of length `>= w.order()`.
-    /// @return Sum of all $n^2$ entries in `double`, bit-identical across thread counts.
-    template <KernelScalarConcept T>
-    [[nodiscard]] inline double lower_sum_rfp(RfpRef<T> w, std::span<double> col_partials) noexcept
+    /// @brief Accumulates `dst += src` element-wise across all entries.
+    template <KernelScalarConcept T> inline void add_into(MatrixMut<T> dst, MatrixRef<T> src) noexcept
     {
-        const std::size_t n = w.order();
-        parallel_for_rfp_slices(
-            n, 384U, [&](std::size_t s_begin, std::size_t s_end)
+        apply_binary_op(dst, src, [](T& d, T s) { d += s; });
+    }
+
+    /// @brief Multiplies `dst *= src` element-wise across all entries.
+    template <KernelScalarConcept T> inline void mul_into(MatrixMut<T> dst, MatrixRef<T> src) noexcept
+    {
+        apply_binary_op(dst, src, [](T& d, T s) { d *= s; });
+    }
+
+    /// @brief Scales all entries in `dst` by scalar `scale` in place.
+    template <KernelScalarConcept T> inline void scale_region(MatrixMut<T> dst, T scale) noexcept
+    {
+        if (scale == T{1})
         {
-            for (std::size_t s = s_begin; s < s_end; ++s)
+            return;
+        }
+        const std::size_t n_rows = dst.rows();
+        const std::size_t n_cols = dst.cols();
+        for (std::size_t col = 0U; col < n_cols; ++col)
+        {
+            T* col_ptr = &dst(0U, col);
+            for (std::size_t row = 0U; row < n_rows; ++row)
             {
-                const auto sw = rfp_slice(w, s);
-                const T* const wp = sw.ptr;
-                const auto diag = static_cast<double>(wp[sw.diag_pos]);
-                double off = 0.0;
-                for (std::size_t k = 0U; k < sw.len; ++k)
-                {
-                    if (k != sw.diag_pos)
-                    {
-                        off += static_cast<double>(wp[k]);
-                    }
-                }
-                col_partials[s] = diag + (2.0 * off);
+                col_ptr[row] *= scale;
             }
         }
-        );
-        double total = 0.0;
-        for (std::size_t s = 0U; s < n; ++s)
-        {
-            total += col_partials[s];
-        }
-        return total;
     }
 
-    /// @brief Computes trace $\sum_i W_{ii}$ directly from the diagonal entries of a normal lower RFP view.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] w Symmetric RFP matrix view.
-    /// @return Trace of `w` in `double`.
-    template <KernelScalarConcept T> [[nodiscard]] inline double lower_diag_sum_rfp(RfpRef<T> w) noexcept
+    /// @brief Populates all entries in `dst` with scalar constant `val`.
+    template <KernelScalarConcept T> inline void fill_region(MatrixMut<T> dst, T val) noexcept
     {
-        const std::size_t n = w.order();
-        double total = 0.0;
-        for (std::size_t s = 0U; s < n; ++s)
+        const std::size_t n_rows = dst.rows();
+        const std::size_t n_cols = dst.cols();
+        for (std::size_t col = 0U; col < n_cols; ++col)
         {
-            const auto sw = rfp_slice(w, s);
-            total += static_cast<double>(sw.ptr[sw.diag_pos]);
+            std::fill_n(&dst(0U, col), n_rows, val);
         }
-        return total;
     }
 
 }  // namespace cxxgpr::detail

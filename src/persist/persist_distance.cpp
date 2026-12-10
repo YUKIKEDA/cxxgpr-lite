@@ -24,6 +24,7 @@
 
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
+#include "persist_common.hpp"
 #include "kernel/distance_desc.hpp"
 #include "linalg/rfp.hpp"
 #include "persist/save_id.hpp"
@@ -46,15 +47,6 @@ namespace cxxgpr::persist
             }
             // Halve the even factor first so that the product is exact whenever the result fits.
             return (n % 2U == 0U) ? checked_mul(n / 2U, n + 1U) : checked_mul(n, (n + 1U) / 2U);
-        }
-
-        /// @brief Views a typed span as raw bytes.
-        /// @tparam T Element type.
-        /// @param[in] s Span to view.
-        /// @return Byte view of the same memory.
-        template <typename T> [[nodiscard]] std::span<const std::byte> bytes_of(std::span<const T> s) noexcept
-        {
-            return std::as_bytes(s);
         }
 
         /// @brief Returns whether every element of a span is finite.
@@ -179,7 +171,7 @@ namespace cxxgpr::persist
             {
                 return std::unexpected(GprError::empty_input());
             }
-            if (!std::isfinite(input.factor_jitter) || !all_finite(input.x_raw) || !all_finite(input.y_raw)
+            if (!all_finite(input.x_raw) || !all_finite(input.y_raw)
                 || !all_finite(input.l_f64) || !all_finite(input.l_f32) || !all_finite(input.alpha_f64)
                 || !all_finite(input.alpha_f32))
             {
@@ -231,12 +223,12 @@ namespace cxxgpr::persist
                         .name = "x",
                         .dtype = TensorDtype::F64,
                         .shape = {n, input.n_features},
-                        .bytes = bytes_of(input.x_raw)
+                        .bytes = detail::as_bytes(input.x_raw)
                 }
                 );
             }
             tensors.push_back(
-                TensorWriteView{.name = "y", .dtype = TensorDtype::F64, .shape = {n}, .bytes = bytes_of(input.y_raw)}
+                TensorWriteView{.name = "y", .dtype = TensorDtype::F64, .shape = {n}, .bytes = detail::as_bytes(input.y_raw)}
             );
             if (input.has_factor)
             {
@@ -246,7 +238,7 @@ namespace cxxgpr::persist
                         .name = "l",
                         .dtype = l_double ? TensorDtype::F64 : TensorDtype::F32,
                         .shape = {packed_len},
-                        .bytes = l_double ? bytes_of(input.l_f64) : bytes_of(input.l_f32)
+                        .bytes = l_double ? detail::as_bytes(input.l_f64) : detail::as_bytes(input.l_f32)
                     }
                 );
                 const bool a_double = !input.alpha_f64.empty();
@@ -255,7 +247,7 @@ namespace cxxgpr::persist
                         .name = "alpha",
                         .dtype = a_double ? TensorDtype::F64 : TensorDtype::F32,
                         .shape = {n},
-                        .bytes = a_double ? bytes_of(input.alpha_f64) : bytes_of(input.alpha_f32)
+                        .bytes = a_double ? detail::as_bytes(input.alpha_f64) : detail::as_bytes(input.alpha_f32)
                     }
                 );
             }
@@ -272,8 +264,8 @@ namespace cxxgpr::persist
                         .name = names[k],
                         .dtype = as_double ? TensorDtype::F64 : TensorDtype::F32,
                         .shape = std::move(shape),
-                        .bytes = as_double ? bytes_of(std::span<const double>(packed_f64[k]))
-                                           : bytes_of(std::span<const float>(packed_f32[k]))
+                        .bytes = as_double ? detail::as_bytes(std::span<const double>(packed_f64[k]))
+                                           : detail::as_bytes(std::span<const float>(packed_f32[k]))
                     }
                 );
             }
@@ -313,8 +305,6 @@ namespace cxxgpr::persist
         bool has_factor{false};
         /// @brief Whether the double factor views the memory-mapped checkpoint instead of an owned copy.
         bool has_mmap_factor{false};
-        /// @brief Accepted diagonal jitter reported by the checkpoint.
-        double factor_jitter{0.0};
         /// @brief Optional optimizer configuration restored from config.json.
         std::optional<detail::OptimizerVariant> optimizer;
         /// @brief Compact JSON text of the persisted optimizer section for inspection/logging.
@@ -371,13 +361,9 @@ namespace cxxgpr::persist
                     return std::unexpected(std::move(rfp_len).error());
                 }
                 const std::array<std::size_t, 1> rfp_shape{*rfp_len};
-                const std::array<std::size_t, 2> dense_shape{n, n};
                 const std::array<std::size_t, 1> a_shape{n};
-                std::vector<double> packed_l_f64;
-                std::vector<float> packed_l_f32;
                 std::variant<std::span<const float>, std::span<const double>> l_var;
                 std::span<const Refine> a_span;
-                const bool is_rfp_layout = (cfg.factor_layout == detail::FactorLayout::Rfp);
                 const auto dtype = st.dtype_of("l");
                 if (!dtype.has_value())
                 {
@@ -386,65 +372,24 @@ namespace cxxgpr::persist
                     );
                 }
                 const bool load_as_f64 = (*dtype == detail::TensorDtype::F64);
-                if (is_rfp_layout)
+                if (load_as_f64)
                 {
-                    if (load_as_f64)
+                    auto l = st.read_f64("l", rfp_shape);
+                    if (!l.has_value())
                     {
-                        auto l = st.read_f64("l", rfp_shape);
-                        if (!l.has_value())
-                        {
-                            return std::unexpected(std::move(l).error());
-                        }
-                        l_var = *l;
-                        out_is_mmap = true;
+                        return std::unexpected(std::move(l).error());
                     }
-                    else
-                    {
-                        auto l = st.read_f32("l", rfp_shape);
-                        if (!l.has_value())
-                        {
-                            return std::unexpected(std::move(l).error());
-                        }
-                        l_var = *l;
-                        out_is_mmap = false;
-                    }
+                    l_var = *l;
+                    out_is_mmap = true;
                 }
                 else
                 {
-                    if (load_as_f64)
+                    auto l = st.read_f32("l", rfp_shape);
+                    if (!l.has_value())
                     {
-                        auto l = st.read_f64("l", dense_shape);
-                        if (!l.has_value())
-                        {
-                            return std::unexpected(std::move(l).error());
-                        }
-                        packed_l_f64.resize(*rfp_len);
-                        if (auto pk = linalg::rfp::dense_lower_to_rfp(
-                                MatrixRef<double>(l->data(), n, n, n), RfpMut<double>(packed_l_f64.data(), n)
-                            );
-                            !pk.has_value())
-                        {
-                            return std::unexpected(std::move(pk).error());
-                        }
-                        l_var = std::span<const double>(packed_l_f64);
+                        return std::unexpected(std::move(l).error());
                     }
-                    else
-                    {
-                        auto l = st.read_f32("l", dense_shape);
-                        if (!l.has_value())
-                        {
-                            return std::unexpected(std::move(l).error());
-                        }
-                        packed_l_f32.resize(*rfp_len);
-                        if (auto pk = linalg::rfp::dense_lower_to_rfp(
-                                MatrixRef<float>(l->data(), n, n, n), RfpMut<float>(packed_l_f32.data(), n)
-                            );
-                            !pk.has_value())
-                        {
-                            return std::unexpected(std::move(pk).error());
-                        }
-                        l_var = std::span<const float>(packed_l_f32);
-                    }
+                    l_var = *l;
                     out_is_mmap = false;
                 }
                 auto a = st.read_f64("alpha", a_shape);
@@ -461,7 +406,7 @@ namespace cxxgpr::persist
                 payload = cxxgpr::detail::assemble_distance_payload<C>(
                     kernel, likelihood, source, x_raw, d, y_raw, x_fit,
                     std::shared_ptr<const transform::FittedTargetTransform>(std::move(cfg.y_transform)), l_var, a_span,
-                    cfg.factor_jitter, out_is_mmap ? keepalive : nullptr
+                    out_is_mmap ? keepalive : nullptr
                 );
             }
             else
@@ -529,14 +474,10 @@ namespace cxxgpr::persist
                 )
             );
         }
-        auto st = detail::MappedSafetensors::open(dir / "model.safetensors");
+        auto st = detail::open_paired_safetensors(dir, cfg->save_id);
         if (!st.has_value())
         {
             return std::unexpected(std::move(st).error());
-        }
-        if (auto paired = detail::check_save_id_pairing(cfg->save_id, (*st)->save_id()); !paired.has_value())
-        {
-            return std::unexpected(std::move(paired).error());
         }
         const std::size_t n = cfg->n;
         const std::size_t d = cfg->d;
@@ -644,7 +585,6 @@ namespace cxxgpr::persist
             .d = d,
             .has_factor = cfg->has_factor,
             .has_mmap_factor = has_mmap_factor,
-            .factor_jitter = cfg->factor_jitter,
             .optimizer = std::move(cfg->optimizer),
             .optimizer_config_json = std::move(cfg->optimizer_config_json),
         });
@@ -730,14 +670,6 @@ namespace cxxgpr::persist
         return impl_->has_mmap_factor;
     }
 
-    /// @brief Returns the accepted diagonal jitter of the factor.
-    /// @tparam C Distance mode.
-    /// @return Jitter offset as reported by the checkpoint.
-    template <DistanceModeConcept C> double LoadedDistanceGpr<C>::factor_jitter() const
-    {
-        return std::visit([](const auto& m) { return m.factor_jitter(); }, impl_->model);
-    }
-
     /// @brief Returns the kernel with its freshly issued slots.
     /// @tparam C Distance mode.
     /// @return Kernel carrying the fitted hyperparameters.
@@ -768,11 +700,7 @@ namespace cxxgpr::persist
     template <DistanceModeConcept C>
     std::optional<PersistOptimizerKind> LoadedDistanceGpr<C>::optimizer_kind() const noexcept
     {
-        if (!impl_->optimizer.has_value())
-        {
-            return std::nullopt;
-        }
-        return detail::optimizer_kind_of(*impl_->optimizer);
+        return detail::optimizer_kind_opt(impl_->optimizer);
     }
 
     /// @brief Returns the compact JSON serialization of the persisted optimizer section.
@@ -781,11 +709,7 @@ namespace cxxgpr::persist
     template <DistanceModeConcept C>
     std::optional<std::string_view> LoadedDistanceGpr<C>::optimizer_config_json() const noexcept
     {
-        if (!impl_->optimizer_config_json.has_value())
-        {
-            return std::nullopt;
-        }
-        return std::string_view(*impl_->optimizer_config_json);
+        return detail::optimizer_config_json_opt(impl_->optimizer_config_json);
     }
 
     /// @brief Returns the persist_id of a persisted custom optimizer.
@@ -794,16 +718,7 @@ namespace cxxgpr::persist
     template <DistanceModeConcept C>
     std::optional<std::string_view> LoadedDistanceGpr<C>::custom_optimizer_persist_id() const noexcept
     {
-        if (!impl_->optimizer.has_value())
-        {
-            return std::nullopt;
-        }
-        const auto* custom = std::get_if<detail::CustomOptimizerDesc>(&*impl_->optimizer);
-        if (custom == nullptr)
-        {
-            return std::nullopt;
-        }
-        return std::string_view(custom->persist_id);
+        return detail::custom_optimizer_persist_id_opt(impl_->optimizer);
     }
 
     /// @brief Returns the serialized state string of a persisted custom optimizer.
@@ -812,16 +727,7 @@ namespace cxxgpr::persist
     template <DistanceModeConcept C>
     std::optional<std::string_view> LoadedDistanceGpr<C>::custom_optimizer_state_json() const noexcept
     {
-        if (!impl_->optimizer.has_value())
-        {
-            return std::nullopt;
-        }
-        const auto* custom = std::get_if<detail::CustomOptimizerDesc>(&*impl_->optimizer);
-        if (custom == nullptr)
-        {
-            return std::nullopt;
-        }
-        return std::string_view(custom->state_json);
+        return detail::custom_optimizer_state_json_opt(impl_->optimizer);
     }
 
     /// @brief Returns a pointer to the persisted optimizer descriptor, or nullptr when absent.
@@ -835,52 +741,6 @@ namespace cxxgpr::persist
 
     namespace
     {
-
-        /// @brief Resolves a persisted OptimizerVariant into a runnable CustomOptimizerHandle for distance refit.
-        /// @param[in] opt Persisted optimizer descriptor.
-        /// @param[in] registry Registry consulted when opt holds CustomOptimizerDesc.
-        /// @return Pair of (CustomOptimizerHandle, should_optimize) or GprError.
-        [[nodiscard]] std::expected<std::pair<CustomOptimizerHandle, bool>, GprError> resolve_distance_optimizer(
-            const detail::OptimizerVariant& opt, const PersistRegistry& registry
-        )
-        {
-            return std::visit(
-                [&registry](const auto& o) -> std::expected<std::pair<CustomOptimizerHandle, bool>, GprError>
-            {
-                using T = std::decay_t<decltype(o)>;
-                if constexpr (std::same_as<T, detail::CustomOptimizerDesc>)
-                {
-                    auto handle = registry.create_optimizer(o.persist_id, o.state_json);
-                    if (!handle.has_value())
-                    {
-                        return std::unexpected(std::move(handle).error());
-                    }
-                    if (!handle->optimize)
-                    {
-                        return std::unexpected(
-                            GprError::persist_failed(
-                                PersistErrorKind::Config, "custom optimizer factory returned empty optimize callback"
-                            )
-                        );
-                    }
-                    return std::pair<CustomOptimizerHandle, bool>{std::move(*handle), true};
-                }
-                else
-                {
-                    const bool should_opt = !std::same_as<T, optimizer::Fixed>;
-                    CustomOptimizerHandle h{
-                        .optimize = [o](optimizer::Objective& obj, std::span<const double> init)
-                    { return cxxgpr::detail::invoke_optimizer(o, obj, init); },
-                        .uses_change_indices = optimizer_uses_change_indices_v<T>,
-                        .value_only = std::same_as<T, optimizer::NelderMead>
-                            || std::same_as<T, optimizer::FastSimulatedAnnealing>,
-                    };
-                    return std::pair<CustomOptimizerHandle, bool>{std::move(h), should_opt};
-                }
-            }, opt
-            );
-        }
-
 
         /// @brief Refits a LoadedDistanceGpr<C> for its active precision variant using a resolved optimizer handle.
         /// @tparam C Distance mode.
@@ -908,7 +768,7 @@ namespace cxxgpr::persist
                     )
                 );
             }
-            auto resolved = resolve_distance_optimizer(*src.optimizer, registry);
+            auto resolved = detail::resolve_optimizer_handle(*src.optimizer, registry);
             if (!resolved.has_value())
             {
                 return std::unexpected(std::move(resolved).error());
@@ -933,7 +793,6 @@ namespace cxxgpr::persist
                     .retain_distances = true,
                     .optimize = should_opt,
                     .use_change_indices = handle.uses_change_indices,
-                    .value_only = !should_opt || handle.value_only,
                 };
                 auto payload = cxxgpr::detail::train_distance_payload<C>(
                     train_cfg, cxxgpr::detail::DistanceTableRef<Storage>(&train), x, cxxgpr::detail::TargetSpanRef(y),
@@ -945,7 +804,6 @@ namespace cxxgpr::persist
                 }
                 const std::size_t new_n = payload->n_train;
                 const std::size_t new_d = payload->n_features;
-                const double new_jitter = payload->factor_jitter;
                 auto fitted = detail::DistanceModelAccess::make<optimizer::NelderMead, C>(
                     std::make_shared<const cxxgpr::detail::DistanceFittedPayload<C>>(std::move(*payload)),
                     optimizer::NelderMead{},
@@ -958,7 +816,6 @@ namespace cxxgpr::persist
                     .d = new_d,
                     .has_factor = true,
                     .has_mmap_factor = false,
-                    .factor_jitter = new_jitter,
                     .optimizer = src.optimizer,
                     .optimizer_config_json = src.optimizer_config_json,
                 });
@@ -1003,7 +860,6 @@ namespace cxxgpr::persist
                     .n_train = payload.n_train,
                     .n_features = payload.n_features,
                     .has_factor = with_factor,
-                    .factor_jitter = payload.factor_jitter,
                     .kernel = &payload.kernel,
                     .store = payload.store.get(),
                     .likelihood = payload.likelihood,

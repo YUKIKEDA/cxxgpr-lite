@@ -26,6 +26,7 @@
 
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
+#include "persist_common.hpp"
 #include "linalg/rfp.hpp"
 #include "persist/save_id.hpp"
 #include "safetensors.hpp"
@@ -112,15 +113,6 @@ namespace cxxgpr::persist
             return it->second(state_json);
         }
 
-        /// @brief Reinterprets a contiguous typed read-only span as raw byte view for Safetensors output.
-        /// @tparam T Element scalar type.
-        /// @param[in] s Typed read-only span.
-        /// @return Non-owning byte span covering s.
-        template <typename T> [[nodiscard]] std::span<const std::byte> as_bytes(std::span<const T> s) noexcept
-        {
-            return std::as_bytes(s);
-        }
-
         /// @brief Precision-typed runtime inference state held inside LoadedGpr::Impl.
         /// @details Stores compiled kernel, transformed training tensors, Cholesky factor L view (zero-copy
         /// mmap when F64 and has_factor, owned otherwise), weights alpha, and reusable query workspace.
@@ -169,7 +161,6 @@ namespace cxxgpr::persist
         /// @param[in] x_raw Raw column-major training features in double precision (n * d).
         /// @param[in] y_raw Raw training targets in double precision (n).
         /// @param[out] out_is_mmap Output flag set true iff L is backed directly by zero-copy mmap.
-        /// @param[out] out_factor_jitter Output adopted diagonal jitter matching the built factor.
         /// @return Constructed LoadedTypedState on success, or GprError on transform, tensor, or factor failure.
         /// @retval GprErrorCode::PersistFailed When transforms fail, tensor validation fails, or L_ii <= 0.
         /// @retval GprErrorCode::CholeskyFailed When factor reconstruction fails when has_factor is false.
@@ -178,8 +169,7 @@ namespace cxxgpr::persist
             const std::shared_ptr<const detail::MappedSafetensors>& st,
             std::span<const double> x_raw,
             std::span<const double> y_raw,
-            bool& out_is_mmap,
-            double& out_factor_jitter
+            bool& out_is_mmap
         )
         {
             using Storage = float;
@@ -254,9 +244,7 @@ namespace cxxgpr::persist
                     return std::unexpected(std::move(rfp_len).error());
                 }
                 const std::array<std::size_t, 1> rfp_shape{*rfp_len};
-                const std::array<std::size_t, 2> dense_shape{n, n};
                 const std::array<std::size_t, 1> a_shape{n};
-                const bool is_rfp_layout = (cfg.factor_layout == detail::FactorLayout::Rfp);
                 const auto dtype = st->dtype_of("l");
                 if (!dtype.has_value())
                 {
@@ -265,71 +253,26 @@ namespace cxxgpr::persist
                     );
                 }
                 const bool load_f64_for_mixed = (*dtype == detail::TensorDtype::F64);
-                if (is_rfp_layout)
+                // Bind persisted RFP factor L directly via zero-copy mmap for F64 fallback, or copy F32 Storage.
+                if (load_f64_for_mixed)
                 {
-                    // Bind persisted RFP factor L directly via zero-copy mmap for F64 fallback, or copy F32 Storage.
-                    if (load_f64_for_mixed)
+                    auto l_sp = st->read_f64("l", rfp_shape);
+                    if (!l_sp.has_value())
                     {
-                        auto l_sp = st->read_f64("l", rfp_shape);
-                        if (!l_sp.has_value())
-                        {
-                            return std::unexpected(std::move(l_sp).error());
-                        }
-                        state.l_f64_view = *l_sp;
-                        out_is_mmap = true;
+                        return std::unexpected(std::move(l_sp).error());
                     }
-                    else
-                    {
-                        auto l_sp = st->read_f32("l", rfp_shape);
-                        if (!l_sp.has_value())
-                        {
-                            return std::unexpected(std::move(l_sp).error());
-                        }
-                        state.l_owned.assign(l_sp->begin(), l_sp->end());
-                        state.l_view = state.l_owned;
-                        out_is_mmap = false;
-                    }
+                    state.l_f64_view = *l_sp;
+                    out_is_mmap = true;
                 }
                 else
                 {
-                    // Legacy dense [n, n] layout: validate finiteness via read_f64/read_f32 and pack lower triangle.
-                    if (load_f64_for_mixed)
+                    auto l_sp = st->read_f32("l", rfp_shape);
+                    if (!l_sp.has_value())
                     {
-                        auto l_sp = st->read_f64("l", dense_shape);
-                        if (!l_sp.has_value())
-                        {
-                            return std::unexpected(std::move(l_sp).error());
-                        }
-                        std::span<const double> l_dense = *l_sp;
-                        state.l_f64_owned.resize(*rfp_len);
-                        if (auto pk = linalg::rfp::dense_lower_to_rfp(
-                                MatrixRef<double>(l_dense.data(), n, n, n),
-                                RfpMut<double>(state.l_f64_owned.data(), n)
-                            );
-                            !pk.has_value())
-                        {
-                            return std::unexpected(std::move(pk).error());
-                        }
-                        state.l_f64_view = state.l_f64_owned;
+                        return std::unexpected(std::move(l_sp).error());
                     }
-                    else
-                    {
-                        auto l_sp = st->read_f32("l", dense_shape);
-                        if (!l_sp.has_value())
-                        {
-                            return std::unexpected(std::move(l_sp).error());
-                        }
-                        std::span<const float> l_dense = *l_sp;
-                        state.l_owned.resize(*rfp_len);
-                        if (auto pk = linalg::rfp::dense_lower_to_rfp(
-                                MatrixRef<float>(l_dense.data(), n, n, n), RfpMut<float>(state.l_owned.data(), n)
-                            );
-                            !pk.has_value())
-                        {
-                            return std::unexpected(std::move(pk).error());
-                        }
-                        state.l_view = state.l_owned;
-                    }
+                    state.l_owned.assign(l_sp->begin(), l_sp->end());
+                    state.l_view = state.l_owned;
                     out_is_mmap = false;
                 }
                 {
@@ -386,7 +329,6 @@ namespace cxxgpr::persist
                     std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(*cfg.kernel_spec));
                 state.compiled_kernel_f64 = std::move(ck64);
                 state.x_train_f64 = std::move(x_trans);
-                out_factor_jitter = cfg.factor_jitter;
                 return state;
             }
 
@@ -410,7 +352,6 @@ namespace cxxgpr::persist
             state.alpha_owned = std::move(res->alpha);
             state.alpha_view = state.alpha_owned;
             state.neg_log_marginal_likelihood = res->neg_log_marginal_likelihood;
-            out_factor_jitter = res->factor_jitter;
             return state;
         }
 
@@ -693,8 +634,6 @@ namespace cxxgpr::persist
         bool has_factor{false};
         /// @brief True if the active F64 Cholesky factor is directly backed by read-only mmap.
         bool has_mmap_factor{false};
-        /// @brief Accepted diagonal jitter offset recorded during factorization.
-        double factor_jitter{0.0};
         /// @brief Restored kernel specification and hyperparameters.
         KernelSpec kernel_spec;
         /// @brief Restored Gaussian observation noise likelihood.
@@ -767,14 +706,10 @@ namespace cxxgpr::persist
         {
             return std::unexpected(std::move(cfg).error());
         }
-        auto st = detail::MappedSafetensors::open(dir / "model.safetensors");
+        auto st = detail::open_paired_safetensors(dir, cfg->save_id);
         if (!st.has_value())
         {
             return std::unexpected(std::move(st).error());
-        }
-        if (auto paired = detail::check_save_id_pairing(cfg->save_id, (*st)->save_id()); !paired.has_value())
-        {
-            return std::unexpected(std::move(paired).error());
         }
 
         // Validate mandatory raw F64 training tensors x (n x d) and y (n).
@@ -803,7 +738,6 @@ namespace cxxgpr::persist
             .d = cfg->d,
             .has_factor = cfg->has_factor,
             .has_mmap_factor = false,
-            .factor_jitter = cfg->factor_jitter,
                 .kernel_spec = std::move(*cfg->kernel_spec),
             .likelihood = *cfg->likelihood,
             .x_unfitted = std::move(cfg->x_unfitted),
@@ -822,8 +756,6 @@ namespace cxxgpr::persist
             .n = impl->n,
             .d = impl->d,
             .has_factor = impl->has_factor,
-            .factor_layout = cfg->factor_layout,
-            .factor_jitter = impl->factor_jitter,
                 .kernel_spec = impl->kernel_spec,
             .likelihood = impl->likelihood,
             .x_unfitted = impl->x_unfitted->clone(),
@@ -839,7 +771,7 @@ namespace cxxgpr::persist
 
         {
             auto s = build_typed_state(
-                cfg_view, *st, impl->x_raw, impl->y_raw, impl->has_mmap_factor, impl->factor_jitter
+                cfg_view, *st, impl->x_raw, impl->y_raw, impl->has_mmap_factor
             );
             if (!s.has_value())
             {
@@ -878,13 +810,6 @@ namespace cxxgpr::persist
         return impl_->has_mmap_factor;
     }
 
-    /// @brief Returns the accepted Cholesky diagonal jitter offset.
-    /// @return Recorded diagonal jitter scalar.
-    double LoadedGpr::factor_jitter() const noexcept
-    {
-        return impl_->factor_jitter;
-    }
-
     /// @brief Returns the restored kernel specification.
     /// @return Constant reference to KernelSpec.
     const KernelSpec& LoadedGpr::kernel_spec() const noexcept
@@ -910,54 +835,28 @@ namespace cxxgpr::persist
     /// @return PersistOptimizerKind tag, or std::nullopt when absent.
     std::optional<PersistOptimizerKind> LoadedGpr::optimizer_kind() const noexcept
     {
-        if (!impl_->optimizer.has_value())
-        {
-            return std::nullopt;
-        }
-        return detail::optimizer_kind_of(*impl_->optimizer);
+        return detail::optimizer_kind_opt(impl_->optimizer);
     }
 
     /// @brief Returns the compact JSON serialization of the persisted optimizer section.
     /// @return JSON text view, or std::nullopt when absent.
     std::optional<std::string_view> LoadedGpr::optimizer_config_json() const noexcept
     {
-        if (!impl_->optimizer_config_json.has_value())
-        {
-            return std::nullopt;
-        }
-        return std::string_view(*impl_->optimizer_config_json);
+        return detail::optimizer_config_json_opt(impl_->optimizer_config_json);
     }
 
     /// @brief Returns the persist_id of a persisted custom optimizer.
     /// @return Identifier view when custom, or std::nullopt otherwise.
     std::optional<std::string_view> LoadedGpr::custom_optimizer_persist_id() const noexcept
     {
-        if (!impl_->optimizer.has_value())
-        {
-            return std::nullopt;
-        }
-        const auto* custom = std::get_if<detail::CustomOptimizerDesc>(&*impl_->optimizer);
-        if (custom == nullptr)
-        {
-            return std::nullopt;
-        }
-        return std::string_view(custom->persist_id);
+        return detail::custom_optimizer_persist_id_opt(impl_->optimizer);
     }
 
     /// @brief Returns the serialized state string of a persisted custom optimizer.
     /// @return State string view when custom, or std::nullopt otherwise.
     std::optional<std::string_view> LoadedGpr::custom_optimizer_state_json() const noexcept
     {
-        if (!impl_->optimizer.has_value())
-        {
-            return std::nullopt;
-        }
-        const auto* custom = std::get_if<detail::CustomOptimizerDesc>(&*impl_->optimizer);
-        if (custom == nullptr)
-        {
-            return std::nullopt;
-        }
-        return std::string_view(custom->state_json);
+        return detail::custom_optimizer_state_json_opt(impl_->optimizer);
     }
 
     /// @brief Returns a pointer to the persisted optimizer descriptor, or nullptr when absent.
@@ -969,51 +868,6 @@ namespace cxxgpr::persist
 
     namespace
     {
-
-        /// @brief Resolves a persisted OptimizerVariant into a runnable CustomOptimizerHandle and optimize flag.
-        /// @param[in] opt Persisted optimizer descriptor.
-        /// @param[in] registry Extension registry consulted only for Custom optimizers.
-        /// @return Pair of (CustomOptimizerHandle, should_optimize) or GprError.
-        [[nodiscard]] std::expected<std::pair<CustomOptimizerHandle, bool>, GprError> resolve_optimizer_handle(
-            const detail::OptimizerVariant& opt, const PersistRegistry& registry
-        )
-        {
-            return std::visit(
-                [&registry](const auto& o) -> std::expected<std::pair<CustomOptimizerHandle, bool>, GprError>
-            {
-                using T = std::decay_t<decltype(o)>;
-                if constexpr (std::same_as<T, detail::CustomOptimizerDesc>)
-                {
-                    auto handle = registry.create_optimizer(o.persist_id, o.state_json);
-                    if (!handle.has_value())
-                    {
-                        return std::unexpected(std::move(handle).error());
-                    }
-                    if (!handle->optimize)
-                    {
-                        return std::unexpected(
-                            GprError::persist_failed(
-                                PersistErrorKind::Config, "custom optimizer factory returned empty optimize callback"
-                            )
-                        );
-                    }
-                    return std::pair<CustomOptimizerHandle, bool>{std::move(*handle), true};
-                }
-                else
-                {
-                    const bool should_opt = !std::same_as<T, optimizer::Fixed>;
-                    CustomOptimizerHandle h{
-                        .optimize = [o](optimizer::Objective& obj, std::span<const double> init)
-                    { return cxxgpr::detail::invoke_optimizer(o, obj, init); },
-                        .uses_change_indices = optimizer_uses_change_indices_v<T>,
-                        .value_only = std::same_as<T, optimizer::NelderMead>
-                            || std::same_as<T, optimizer::FastSimulatedAnnealing>,
-                    };
-                    return std::pair<CustomOptimizerHandle, bool>{std::move(h), should_opt};
-                }
-            }, opt
-            );
-        }
 
         /// @brief Builds a LoadedTypedState owning all buffers produced by a fresh FittedPayload.
         /// @param[in,out] payload Freshly trained payload whose vectors are moved into the state.
@@ -1060,7 +914,6 @@ namespace cxxgpr::persist
                 .target_transform = *src.y_unfitted,
                 .optimize = should_optimize,
                 .use_change_indices = handle.uses_change_indices,
-                .value_only = handle.value_only,
             };
             auto cb = [](void* ctx, optimizer::Objective& obj,
                           std::span<const double> init) -> std::expected<optimizer::OptimizerResult, GprError>
@@ -1078,7 +931,6 @@ namespace cxxgpr::persist
                 .d = payload->n_features,
                 .has_factor = true,
                 .has_mmap_factor = false,
-                .factor_jitter = payload->factor_jitter,
                         .kernel_spec = std::move(payload->kernel_spec),
                 .likelihood = payload->likelihood,
                 .x_unfitted = src.x_unfitted->clone(),
@@ -1150,7 +1002,6 @@ namespace cxxgpr::persist
                 .n_train = impl.n,
                 .n_features = impl.d,
                 .has_factor = with_factor,
-                        .factor_jitter = impl.factor_jitter,
                 .kernel_spec = impl.kernel_spec,
                 .likelihood = impl.likelihood,
                 .unfitted_input = *impl.x_unfitted,
@@ -1187,7 +1038,7 @@ namespace cxxgpr::persist
                 )
             );
         }
-        auto resolved = resolve_optimizer_handle(*impl_->optimizer, registry);
+        auto resolved = detail::resolve_optimizer_handle(*impl_->optimizer, registry);
         if (!resolved.has_value())
         {
             return std::unexpected(std::move(resolved).error());
@@ -1376,7 +1227,6 @@ namespace cxxgpr::persist
             .alpha = std::vector<double>(st.alpha_view.begin(), st.alpha_view.end()),
             .n_train = impl_->n,
             .n_features = impl_->d,
-            .factor_jitter = impl_->factor_jitter,
             .neg_log_marginal_likelihood = st.neg_log_marginal_likelihood,
             .refinement_summary = std::nullopt,
             .optimizer_result = {},
@@ -1466,7 +1316,7 @@ namespace cxxgpr::persist
         /// @param[in] registry Unused extension registry parameter kept for API symmetry.
         /// @return Empty expected on success, or GprError on validation, serialization, or I/O failure.
         /// @retval GprErrorCode::EmptyInput When n_train or n_features is zero.
-        /// @retval GprErrorCode::NonFiniteInput When factor_jitter or any persisted tensor element is non-finite.
+        /// @retval GprErrorCode::NonFiniteInput When any persisted tensor element is non-finite.
         /// @retval GprErrorCode::PersistFailed When config serialization, directory creation, writes, or renames fail.
         std::expected<void, GprError> save_model_impl(
             const SaveInput& input, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
@@ -1475,10 +1325,6 @@ namespace cxxgpr::persist
             if (input.n_train == 0U || input.n_features == 0U)
             {
                 return std::unexpected(GprError::empty_input());
-            }
-            if (!std::isfinite(input.factor_jitter))
-            {
-                return std::unexpected(GprError::non_finite_input());
             }
             // Verify finiteness across all raw and optional factor/alpha spans before creating directories.
             auto check_finite_span = [](auto sp) -> std::expected<void, GprError>
@@ -1541,7 +1387,7 @@ namespace cxxgpr::persist
                     .name = "x",
                     .dtype = TensorDtype::F64,
                     .shape = {input.n_train, input.n_features},
-                    .bytes = as_bytes(input.x_raw),
+                    .bytes = detail::as_bytes(input.x_raw),
             }
             );
             tensors.push_back(
@@ -1549,7 +1395,7 @@ namespace cxxgpr::persist
                     .name = "y",
                     .dtype = TensorDtype::F64,
                     .shape = {input.n_train},
-                    .bytes = as_bytes(input.y_raw),
+                    .bytes = detail::as_bytes(input.y_raw),
                 }
             );
             if (input.has_factor)
@@ -1566,7 +1412,7 @@ namespace cxxgpr::persist
                             .name = "l",
                             .dtype = TensorDtype::F64,
                             .shape = {*rfp_len},
-                            .bytes = as_bytes(input.l_f64),
+                            .bytes = detail::as_bytes(input.l_f64),
                         }
                     );
                 }
@@ -1577,7 +1423,7 @@ namespace cxxgpr::persist
                             .name = "l",
                             .dtype = TensorDtype::F32,
                             .shape = {*rfp_len},
-                            .bytes = as_bytes(input.l_f32),
+                            .bytes = detail::as_bytes(input.l_f32),
                         }
                     );
                 }
@@ -1588,7 +1434,7 @@ namespace cxxgpr::persist
                             .name = "alpha",
                             .dtype = TensorDtype::F64,
                             .shape = {input.n_train},
-                            .bytes = as_bytes(input.alpha_f64),
+                            .bytes = detail::as_bytes(input.alpha_f64),
                         }
                     );
                 }
@@ -1599,7 +1445,7 @@ namespace cxxgpr::persist
                             .name = "alpha",
                             .dtype = TensorDtype::F32,
                             .shape = {input.n_train},
-                            .bytes = as_bytes(input.alpha_f32),
+                            .bytes = detail::as_bytes(input.alpha_f32),
                         }
                     );
                 }

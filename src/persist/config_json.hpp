@@ -29,18 +29,8 @@
 namespace cxxgpr::persist::detail
 {
 
-    /// @brief Storage layout of the persisted Cholesky factor tensor `l`.
-    enum class FactorLayout
-    {
-        /// @brief Legacy column-major dense `n x n` lower-triangular factor layout.
-        Dense,
-        /// @brief Normal lower Rectangular Full Packed 1D layout (`n * (n + 1) / 2` scalars).
-        Rfp,
-    };
-
     /// @brief Validated configuration metadata parsed from a persisted config.json file.
-    /// @details Holds model dimensions, factor metadata, precision policy, kernel tree, likelihood,
-    /// jitter policy, and both unfitted and fitted input/target transforms.
+    /// @details Holds model dimensions, factor metadata, kernel tree, likelihood, and both unfitted and fitted input/target transforms.
     struct ParsedConfig
     {
         /// @brief Number of training samples n.
@@ -49,17 +39,10 @@ namespace cxxgpr::persist::detail
         std::size_t d{0};
         /// @brief True when model.safetensors stores precomputed Cholesky factor l and weight vector alpha.
         bool has_factor{false};
-        /// @brief Persisted Cholesky factor tensor layout (`"rfp"` or legacy `"dense"`).
-        FactorLayout factor_layout{FactorLayout::Dense};
-        /// @brief Accepted diagonal jitter offset recorded during the persisted factorization.
-        double factor_jitter{0.0};
-        /// @brief Exponential evaluation backend mode (Accurate or FastApprox).
-        /// @brief Distance matrix caching policy for training factor reconstruction.
         /// @brief Deserialized kernel expression specification with hyperparameters and bounds.
         std::optional<KernelSpec> kernel_spec;
         /// @brief Deserialized Gaussian observation noise likelihood with bounds.
         std::optional<GaussianLikelihood> likelihood;
-        /// @brief Deserialized Cholesky stabilization jitter policy.
         /// @brief Reconstructed unfitted input transform for refit and into_trainer workflows.
         std::unique_ptr<transform::UnfittedInputTransform> x_unfitted;
         /// @brief Reconstructed fitted input transform applied to training and query features.

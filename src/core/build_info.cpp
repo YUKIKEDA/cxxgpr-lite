@@ -9,7 +9,6 @@
 #include "cxxgpr/build_config.hpp"
 #include "cxxgpr/git_revision.hpp"
 
-#include <Eigen/Core>
 #include <nlohmann/json.hpp>
 
 #include <format>
@@ -20,7 +19,7 @@ namespace cxxgpr
 
     /// @brief Constructs a BuildInfo snapshot from generated build and dependency macros.
     /// @details Populates git metadata, normalized platform key, build configuration, and
-    /// Eigen/nlohmann_json versions.
+    /// nlohmann_json and BLAS backend versions.
     /// @return Populated BuildInfo value.
     BuildInfo build_info()
     {
@@ -38,10 +37,6 @@ namespace cxxgpr
         info.floating_point = CXXGPR_FLOATING_POINT;
         // Record exact major.minor.patch versions of linked dependencies.
         info.dependencies = {
-            DependencyVersion{
-                              .name = "eigen",
-                              .version = std::format("{}.{}.{}", EIGEN_MAJOR_VERSION, EIGEN_MINOR_VERSION, EIGEN_PATCH_VERSION),
-                              },
             DependencyVersion{
                               .name = "nlohmann_json",
                               .version = std::format(

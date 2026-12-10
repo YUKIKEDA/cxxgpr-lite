@@ -128,8 +128,6 @@ namespace cxxgpr
             std::size_t n_train{0};
             /// @brief Coordinate dimension (0 for DistanceOnly).
             std::size_t n_features{0};
-            /// @brief Accepted diagonal jitter offset.
-            double factor_jitter{0.0};
             /// @brief Negative log marginal likelihood at the fitted hyperparameters.
             double neg_log_marginal_likelihood{0.0};
             /// @brief Optimizer trajectory summary.
@@ -203,7 +201,6 @@ namespace cxxgpr
             bool use_change_indices = false;
             /// @brief True when optimization uses only objective values or no optimization runs (reuses Cholesky
             /// buffer).
-            bool value_only = false;
         };
 
         /// @brief Variant referencing either a caller DistanceSource or a pre-validated CheckedDistanceStore.
@@ -255,7 +252,6 @@ namespace cxxgpr
         /// @param[in] target_transform Fitted target transform.
         /// @param[in] l_factor Lower Cholesky factor in normal lower RFP storage (`float` or `double` span).
         /// @param[in] alpha Weights in the transformed target space.
-        /// @param[in] factor_jitter Accepted diagonal jitter.
         /// @param[in] l_keepalive Owner of a read-only mapping behind l_factor; when non-null and the factor scalar is
         /// double, the payload views l_factor instead of copying it.
         /// @return Fitted payload, or GprError describing the first failing check.
@@ -274,7 +270,6 @@ namespace cxxgpr
             const std::shared_ptr<const transform::FittedTargetTransform>& target_transform,
             std::variant<std::span<const float>, std::span<const double>> l_factor,
             std::span<const double> alpha,
-            double factor_jitter,
             std::shared_ptr<const void> l_keepalive
         );
 
@@ -320,7 +315,6 @@ namespace cxxgpr
             /// @brief True when the optimizer uses incremental LeafCache updates.
             bool use_change_indices;
             /// @brief True when optimization uses only objective values.
-            bool value_only;
         };
 
         /// @brief Estimates peak, fallback-peak, fitted, and per-buffer heap bytes for DistanceGpr.
@@ -670,10 +664,6 @@ namespace cxxgpr
         /// @brief Returns the coordinate dimension (0 for DistanceOnly).
         /// @return Feature count d.
         [[nodiscard]] std::size_t n_features() const noexcept { return payload_->n_features; }
-
-        /// @brief Returns the accepted diagonal jitter offset.
-        /// @return Jitter added during the final factorization.
-        [[nodiscard]] double factor_jitter() const noexcept { return payload_->factor_jitter; }
 
         /// @brief Returns the negative log marginal likelihood (the minimized objective) at the fitted values.
         /// @return Negative log marginal likelihood.
@@ -1195,14 +1185,11 @@ namespace cxxgpr
         ) const
         {
             const bool active_opt = optimize && !std::same_as<O, optimizer::Fixed>;
-            const bool value_only = !active_opt
-                || std::same_as<O, optimizer::NelderMead> || std::same_as<O, optimizer::FastSimulatedAnnealing>;
             const detail::DistanceEstimateConfig<C> cfg{
                 .kernel = kernel_,
                 .retain_distances = retain_distances_,
                 .optimize = active_opt,
                 .use_change_indices = optimizer_uses_change_indices_v<O>,
-                .value_only = value_only,
             };
             return detail::estimate_distance_memory<C>(cfg, n_samples, n_features);
         }
@@ -1228,8 +1215,6 @@ namespace cxxgpr
                 .retain_distances = retain_distances_,
                 .optimize = optimize && !std::same_as<O, optimizer::Fixed>,
                 .use_change_indices = optimizer_uses_change_indices_v<O>,
-                .value_only = !optimize || std::same_as<O, optimizer::Fixed> || std::same_as<O, optimizer::NelderMead>
-                    || std::same_as<O, optimizer::FastSimulatedAnnealing>,
             };
             auto cb = [](void* ctx, optimizer::Objective& obj,
                           std::span<const double> init) -> std::expected<optimizer::OptimizerResult, GprError>

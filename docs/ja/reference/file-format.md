@@ -40,7 +40,6 @@
 | `has_factor` | 真偽値 | はい | — | `model.safetensors` に `l` と `alpha` があれば `true` |
 | `factor_kind` | 文字列 | はい | — | `"llt"`（コレスキー $LL^\top$）でなければならない |
 | `factor_layout` | 文字列 | いいえ | `"dense"` | `"rfp"`（`[n(n+1)/2]`）または旧 `"dense"`（`[n, n]`）。`save_with_factor` は `"rfp"` を出力し、`save` は省略する |
-| `factor_jitter` | 数値、$\ge 0$ | いいえ | `0.0` | モデルを分解したときに採用された対角ジッタ |
 | `precision` | 文字列 | いいえ | `"mixed"` | `"mixed"`（cxxgpr-lite は 固定の混合精度 のみ） |
 | `residual` | 文字列 | いいえ | `"reevaluate_kernel"` | `"reevaluate_kernel"`（固定の混合精度 のみ） |
 | `math` | 文字列 | いいえ | `"fast_approx"` | `"fast_approx"`（高速 SIMD 指数関数のみ） |
@@ -243,7 +242,6 @@ cxxgpr-lite では 固定の混合精度 のみをサポートし、他の精度
 | `x` | `[n, d]` | `F64` | 常に（距離のみのモデルは $d = 0$ なので省く） | 入力変換の前の学習入力 |
 | `y` | `[n]` | `F64` | 常に | 目的変数変換の前の学習目的変数 |
 | `l` | `[n(n+1)/2]`（`"rfp"`）または `[n, n]`（旧 `"dense"`） | `double`: `F64`、`single`: `F32`、`mixed`: `F32`（フォールバック時は `F64`） | `has_factor` が `true` | $K + (\sigma_n^2 + j) I$ の下三角コレスキー因子 $L$。`"rfp"` では 1 次元 normal lower RFP（`TRANSR='N'`、`UPLO='L'`）、`"dense"` では上三角を 0 で埋めた列優先行列 |
-| `alpha` | `[n]` | `single`: `F32`、`double` と `mixed`: `F64` | `has_factor` が `true` | 変換後の目的変数空間での重み $\alpha = (K + (\sigma_n^2 + j) I)^{-1}\mathbf{y}'$。$j$ は `factor_jitter` |
 | `d2.<k>` | スカラースロット: `[n(n+1)/2]`、ARD スロット: `[dims, n(n+1)/2]` | `double`: `F64`、`single` と `mixed`: `F32` | 供給距離のモデル。スロット $k$ ごとに 1 つ | スロット $k$ の、検査済みの学習距離の下三角（下記） |
 
 すべてのテンソルのすべての要素は、有限でなければならない。

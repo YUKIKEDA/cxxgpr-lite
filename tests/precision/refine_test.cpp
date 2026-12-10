@@ -211,7 +211,13 @@ namespace
                     a_f64[(col * n_) + row] = rbf_entry(pts_[row], pts_[col], inv_two_ell2_);
                 }
             }
-            cxxgpr::symmetrize_lower(cxxgpr::MatrixMut<double>{a_f64.data(), n_, n_});
+            for (std::size_t col = 0; col < n_; ++col)
+            {
+                for (std::size_t row = col + 1; row < n_; ++row)
+                {
+                    a_f64[(row * n_) + col] = a_f64[(col * n_) + row];
+                }
+            }
 
             for (std::size_t idx = 0; idx < n_ * n_; ++idx)
             {
@@ -549,20 +555,6 @@ namespace
         const std::array<double, 3> with_nan{1.0, std::numeric_limits<double>::quiet_NaN(), 2.0};
         EXPECT_TRUE(std::isnan(cxxgpr::inf_norm(with_nan)));
 
-        // Symmetrize lower triangle on a padded stride-4 3x3 matrix.
-        std::array<double, 12> mat_raw{1.0, -2.0, 3.0, 99.0, 0.0, 4.0, -5.0, 99.0, 0.0, 0.0, 6.0, 99.0};
-        cxxgpr::symmetrize_lower(cxxgpr::MatrixMut<double>{mat_raw.data(), 3U, 3U, 4U});
-        const cxxgpr::MatrixRef<double> mat_view{mat_raw.data(), 3U, 3U, 4U};
-        EXPECT_DOUBLE_EQ(mat_view(0U, 1U), -2.0);
-        EXPECT_DOUBLE_EQ(mat_view(0U, 2U), 3.0);
-        EXPECT_DOUBLE_EQ(mat_view(1U, 2U), -5.0);
-        EXPECT_DOUBLE_EQ(mat_raw[3], 99.0);
-
-        // Non-square symmetrize_lower is a safe no-op.
-        std::array<double, 6> rect{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
-        cxxgpr::symmetrize_lower(cxxgpr::MatrixMut<double>{rect.data(), 2U, 3U});
-        EXPECT_EQ(rect, (std::array<double, 6>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}));
-
         // meets_relative_residual guards zero denom, invalid tolerances, and non-finite inputs.
         const std::array<double, 2> w{1.0, -1.0};
         const std::array<double, 2> b{2.0, 0.0};
@@ -816,7 +808,7 @@ namespace
                 {1.0},
                 {1.0}
             };
-            sys.fail_correct = cxxgpr::GprError::cholesky_failed(0.0, 3U, cxxgpr::CholeskyStage::Predict);
+            sys.fail_correct = cxxgpr::GprError::cholesky_failed(3U, cxxgpr::CholeskyStage::Predict);
             std::vector<double> w(3, 0.0);
             std::vector<double> resid(3, 0.0);
             const auto err = cxxgpr::refine_in_place(sys, w, resid);
@@ -843,13 +835,12 @@ namespace
                 {1e-16}
             };
             sys.accept_result = false;
-            sys.fail_fallback = cxxgpr::GprError::cholesky_failed(1e-3, 3U, cxxgpr::CholeskyStage::Predict);
+            sys.fail_fallback = cxxgpr::GprError::cholesky_failed(3U, cxxgpr::CholeskyStage::Predict);
             std::vector<double> w{1.0, 0.0, 0.0};
             std::vector<double> resid(3, 0.0);
             const auto err = cxxgpr::refine_in_place(sys, w, resid);
             ASSERT_FALSE(err.has_value());
             EXPECT_EQ(err.error().code(), cxxgpr::GprErrorCode::CholeskyFailed);
-            EXPECT_EQ(err.error().jitter(), 1e-3);
         }
     }
 

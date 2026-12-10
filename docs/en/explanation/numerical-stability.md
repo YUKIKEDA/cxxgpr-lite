@@ -107,7 +107,6 @@ Subnormal numbers are valid finite values and are processed normally; the librar
 Adding many numbers of different size loses low-order digits. cxxgpr uses Neumaier's compensated summation in two places, where sums collect many terms and an order must be fixed:
 
 1. `linalg::log_det_from_l` and `half_log_det_from_l` sum $2\log L_{ii}$ over all pivots.
-2. `linalg::parallel_lower_reduce_cols` sums per-column contributions in fixed index order after parallel evaluation.
 
 For a running sum $s$ with compensation $c$ and a new term $x$:
 
@@ -121,4 +120,4 @@ Other reductions are plain `double` accumulations in a fixed ascending order: `l
 
 ## Signals the library gives you
 
-You do not have to guess whether a fit was numerically comfortable. A fitted model reports `factor_jitter()` (zero means the plain factorization worked), `refinement_summary()` for mixed precision (status, corrections, final residual), the optimizer result, and the negative log marginal likelihood. Errors identify the stage, the matrix size and the last jitter tried. Together with {doc}`determinism-and-performance`, which explains why these numbers are reproducible, they let you tell a numerical problem from a modelling problem.
+You do not have to guess whether a fit was numerically comfortable. A fitted model reports `refinement_summary()` for mixed precision (status, corrections, final residual), the optimizer result, and the negative log marginal likelihood. Errors identify the stage, the matrix size and the last jitter tried. Together with {doc}`determinism-and-performance`, which explains why these numbers are reproducible, they let you tell a numerical problem from a modelling problem.

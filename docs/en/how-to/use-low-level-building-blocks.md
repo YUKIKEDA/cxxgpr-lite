@@ -43,10 +43,8 @@ openmp_max_threads() >= 1: 1
 | `openmp_max_threads()` | The OpenMP thread budget (1 without OpenMP) |
 | `parallel_for_lower_blocks(n, num_threads, fn)` | Calls `fn(col_begin, col_end)` once per non-empty block; every column belongs to exactly one block, so writes to per-column slots need no locking |
 | `parallel_for_lower_blocks_raw(n, num_threads, fn, ctx)` | The same with a plain function pointer `void(*)(size_t, size_t, void*)` and a context pointer |
-| `parallel_lower_reduce_cols(n, num_threads, col_partials, fn)` | Evaluates `fn(col)` for every column in parallel into `col_partials`, then sums them in ascending column order with Neumaier compensation. The result is bit-identical for every thread count |
-| `parallel_lower_reduce_cols_raw(n, num_threads, col_partials, fn, ctx)` | The same with a function pointer `double(*)(size_t, void*)` |
 
-`num_threads == 0` means "use `openmp_max_threads()`". The callable is forwarded by pointer through a captureless trampoline, so these templates allocate nothing. `col_partials` must have exactly `n` elements; the `_raw` variant also returns `InvalidConfig` for a null function pointer.
+`num_threads == 0` means "use `openmp_max_threads()`". The callable is forwarded by pointer through a captureless trampoline, so these templates allocate nothing. The `_raw` variant also returns `InvalidConfig` for a null function pointer.
 
 ## Marginal likelihood on your own buffers
 
@@ -66,7 +64,7 @@ with respect to the log-space parameters $\theta$ (all kernel parameters, then $
 :dedent: 4
 ```
 
-`FitBuffers::create(n, policy)` allocates everything for $n$ training points once (see the tables below). `factor_and_mll` builds $A$, factors it, solves $A\alpha = y$ and returns $\mathcal{L}$. It leaves $L$ in `buffers.core.k_matrix` (packed RFP view: `core.k_ref()`, which unpacks to dense via `unpack_lower`), $\alpha$ in `buffers.core.rhs` and the adopted jitter in `core.factor_jitter`. The example recomputes $\mathcal{L}$ from those pieces with `linalg::dot` and `linalg::half_log_det_from_l`.
+`FitBuffers::create(n, policy)` allocates everything for $n$ training points once (see the tables below). `factor_and_mll` builds $A$, factors it, solves $A\alpha = y$ and returns $\mathcal{L}$. It leaves $L$ in `buffers.core.k_matrix` (packed RFP view: `core.k_ref()`, which unpacks to dense via `unpack_lower`), $\alpha$ in `buffers.core.rhs`. The example recomputes $\mathcal{L}$ from those pieces with `linalg::dot` and `linalg::half_log_det_from_l`.
 
 
 
@@ -117,10 +115,6 @@ same neg-MLL under both policies: 1
 | `ensure_kernel_scratch()` | Allocates `kernel_scratch` once |
 | `rhs` | $y$ before the solve, $\alpha$ after |
 | `theta` | Parameter backup for rollback after a failed factorization |
-| `col_partials` | Per-column partial sums for deterministic reductions (length $3n$) |
-| `nested`, `weighted`, `ensure_weighted(n_bufs)` | `NestedBuffers` for kernel tree evaluation |
-| `ard_s2_storage`, `ard_s2_ready`, `ensure_ard_s2(n_ard_leaves)`, `clear_ard_s2_ready()`, `ard_s2_mut(slot)`, `ard_s2_ref(slot)` | Pre-allocated per-ARD-leaf packed $s^2$ storage captured on the forward pass for incremental ARD updates |
-| `factor_jitter` | The jitter used by the last successful factorization |
 
 
 ## Incremental Gram updates with `LeafCache`
@@ -316,7 +310,6 @@ The tables above list every function with its role. As a checklist of the header
 
 | Header | Symbols |
 |---|---|
-| `linalg/parallel.hpp` | `lower_area`, `lower_block_start`, `openmp_max_threads`, `parallel_for_lower_blocks`, `parallel_for_lower_blocks_raw`, `parallel_lower_reduce_cols`, `parallel_lower_reduce_cols_raw` |
 | `workspace/mll.hpp` | `factor_and_mll` |
 | `workspace/inference.hpp` | `predict_into`, `predict`, `loo_predict_into`, `loo_predict`, `loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`, `OptimizerTraits`, `optimizer_uses_change_indices_v`, `require_change_indices`, `LeafCache` |

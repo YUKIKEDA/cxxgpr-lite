@@ -39,7 +39,6 @@ flowchart LR
   S --> R["結果: スレッド数によらず同一"]
 ```
 
-公開ヘルパーの `linalg::parallel_lower_reduce_cols` は、まさにこのパターンを実装している。自分の総和にも使える（{doc}`../how-to/use-low-level-building-blocks`）。部分和の配列は、`WorkspaceCore` が事前確保する `col_partials` バッファである。そのため縮約も、確保を必要としない。
 
 ### 均衡のとれたブロック
 

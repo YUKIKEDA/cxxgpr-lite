@@ -77,10 +77,8 @@ namespace
         {
             actual_deps.emplace(dep.name, dep.version);
         }
-        ASSERT_TRUE(actual_deps.contains("eigen"));
         ASSERT_TRUE(actual_deps.contains("nlohmann_json"));
         ASSERT_TRUE(actual_deps.contains("blas_backend"));
-        EXPECT_EQ(actual_deps.at("eigen"), overrides.at("eigen3"));
         EXPECT_EQ(actual_deps.at("nlohmann_json"), overrides.at("nlohmann-json"));
         EXPECT_FALSE(actual_deps.at("blas_backend").empty());
 

@@ -97,8 +97,6 @@ namespace cxxgpr::persist
             optimize;
         /// @brief True when the optimizer uses incremental coordinate-change updates.
         bool uses_change_indices{false};
-        /// @brief True when the optimizer evaluates only objective values without gradients or Hessians.
-        bool value_only{false};
     };
 
     /// @brief Factory callback reconstructing a CustomOptimizerHandle from its serialized JSON state.
@@ -412,10 +410,6 @@ namespace cxxgpr::persist
         /// @return True when an F64 factor (double-precision fallback) is memory-mapped.
         [[nodiscard]] bool has_mmap_factor() const noexcept;
 
-        /// @brief Returns the accepted Cholesky jitter offset.
-        /// @return Diagonal jitter scalar recorded during factorization.
-        [[nodiscard]] double factor_jitter() const noexcept;
-
         /// @brief Returns the restored kernel specification.
         /// @return Constant reference to the deserialized KernelSpec.
         [[nodiscard]] const KernelSpec& kernel_spec() const noexcept;
@@ -601,7 +595,7 @@ namespace cxxgpr::persist
             return refit(*view, y, registry);
         }
 
-        /// @brief Extracts a typed FittedGpr<O, KernelSpec> using Retain policy when P matches
+        /// @brief Extracts a typed FittedGpr<O> using the supplied optimizer
         /// precision_kind(); returns PersistFailed(WrongModel) on precision mismatch.
         /// @details Copies restored tensors into an independent FittedPayload paired with cloned
         /// unfitted/fitted transforms so the resulting FittedGpr is completely decoupled from mmap lifetimes.
@@ -611,15 +605,15 @@ namespace cxxgpr::persist
         /// PersistFailed(WrongModel) on mismatch.
         /// @retval GprErrorCode::PersistFailed When P::persist_kind() != precision_kind().
         template <typename O = optimizer::NelderMead>
-        [[nodiscard]] std::expected<FittedGpr<O, KernelSpec>, GprError> into_fitted(O optimizer = O{}) const;
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> into_fitted(O optimizer = O{}) const;
 
-        /// @brief Extracts a typed FittedGpr<O, KernelSpec> using the built-in optimizer stored in config.json.
+        /// @brief Extracts a typed FittedGpr<O> using the built-in optimizer stored in config.json.
         /// @details Restores optimizer O from the persisted optimizer configuration before delegating to into_fitted().
         /// @tparam O Built-in optimizer type matching the checkpoint's persisted optimizer.
         /// @return Typed FittedGpr with the restored optimizer, or PersistFailed(WrongModel) on mismatch.
         /// @retval GprErrorCode::PersistFailed When precision or persisted optimizer does not match <O, P>.
         template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
-        [[nodiscard]] std::expected<FittedGpr<O, KernelSpec>, GprError> into_fitted_saved() const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> into_fitted_saved() const
         {
             auto opt = restore_optimizer<O>();
             if (!opt.has_value())
@@ -679,7 +673,7 @@ namespace cxxgpr::persist
     /// @return Typed FittedGpr, or GprError on precision mismatch.
     /// @retval GprErrorCode::PersistFailed When P::persist_kind() does not match precision_kind().
     template <typename O>
-    std::expected<FittedGpr<O, KernelSpec>, GprError> LoadedGpr::into_fitted(O optimizer) const
+    std::expected<FittedGpr<O>, GprError> LoadedGpr::into_fitted(O optimizer) const
     {
         // Extract owned copies of tensors and transforms so FittedGpr outlives any mmap backing.
         std::unique_ptr<transform::UnfittedInputTransform> unfitted_in;
@@ -689,7 +683,7 @@ namespace cxxgpr::persist
         {
             return std::unexpected(std::move(payload).error());
         }
-        return FittedGpr<O, KernelSpec>(
+        return FittedGpr<O>(
             std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt)
         );
     }
@@ -711,8 +705,6 @@ namespace cxxgpr::persist
             std::size_t n_features{0};
             /// @brief True when l and alpha tensors are persisted alongside raw training data.
             bool has_factor{false};
-            /// @brief Accepted diagonal jitter offset added during final Cholesky factorization.
-            double factor_jitter{0.0};
             /// @brief Fitted kernel specification to serialize into config.json.
             const KernelSpec& kernel_spec;
             /// @brief Fitted Gaussian observation noise likelihood to serialize.
@@ -766,9 +758,9 @@ namespace cxxgpr::persist
     /// @param[in] registry Optional custom extension registry.
     /// @return Empty expected on success, or GprError on non-persistable components or I/O failure.
     /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or I/O fails.
-    template <typename O, typename K>
+    template <typename O>
     [[nodiscard]] std::expected<void, GprError> save(
-        const FittedGpr<O, K>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedGpr<O>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     )
     {
         auto opt_desc = detail::make_optimizer_save_desc(model.optimizer());
@@ -780,7 +772,6 @@ namespace cxxgpr::persist
             .n_train = model.n_train(),
             .n_features = model.n_features(),
             .has_factor = false,
-            .factor_jitter = model.factor_jitter(),
             .kernel_spec = model.kernel_spec(),
             .likelihood = model.likelihood(),
             .unfitted_input = model.unfitted_input_transform(),
@@ -808,9 +799,9 @@ namespace cxxgpr::persist
     /// @param[in] registry Optional custom extension registry.
     /// @return Empty expected on success, or GprError on non-persistable components or I/O failure.
     /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or I/O fails.
-    template <typename O, typename K>
+    template <typename O>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
-        const FittedGpr<O, K>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedGpr<O>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     )
     {
         auto opt_desc = detail::make_optimizer_save_desc(model.optimizer());
@@ -836,7 +827,6 @@ namespace cxxgpr::persist
             .n_train = n,
             .n_features = model.n_features(),
             .has_factor = true,
-            .factor_jitter = model.factor_jitter(),
             .kernel_spec = model.kernel_spec(),
             .likelihood = model.likelihood(),
             .unfitted_input = model.unfitted_input_transform(),
@@ -953,8 +943,6 @@ namespace cxxgpr::persist
             /// @brief Whether the factor and weights are written.
             bool has_factor{false};
             /// @brief Exponential mode.
-            /// @brief Accepted diagonal jitter.
-            double factor_jitter{0.0};
             /// @brief Kernel of the model (its mode selects DistanceOnly or WithPoints).
             std::variant<const DistanceKernel<DistanceOnly>*, const DistanceKernel<WithPoints>*> kernel;
             /// @brief Validated training tables (the scalar selects the stored precision).
@@ -1045,8 +1033,7 @@ namespace cxxgpr::persist
                 .n_train = payload.n_train,
                 .n_features = payload.n_features,
                 .has_factor = with_factor,
-                .factor_jitter = payload.factor_jitter,
-                .kernel = &payload.kernel,
+                    .kernel = &payload.kernel,
                 .store = payload.store.get(),
                 .likelihood = payload.likelihood,
                 .unfitted_input = DistanceModelAccess::unfitted_input(model),
@@ -1156,10 +1143,6 @@ namespace cxxgpr::persist
         /// replacing it through save() is safe. into_fitted() copies the factor so it does not depend on the file.
         /// @return True when the factor is memory-mapped, false when it is owned.
         [[nodiscard]] bool has_mmap_factor() const noexcept;
-
-        /// @brief Returns the accepted diagonal jitter of the factor.
-        /// @return Jitter offset.
-        [[nodiscard]] double factor_jitter() const;
 
         /// @brief Returns the kernel with its freshly issued slots.
         /// @return Kernel carrying the fitted hyperparameters.

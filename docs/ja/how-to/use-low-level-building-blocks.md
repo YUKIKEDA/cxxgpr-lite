@@ -43,10 +43,8 @@ openmp_max_threads() >= 1: 1
 | `openmp_max_threads()` | OpenMP のスレッド数の上限（OpenMP なしなら 1） |
 | `parallel_for_lower_blocks(n, num_threads, fn)` | 空でない各ブロックについて `fn(col_begin, col_end)` を 1 回ずつ呼ぶ。どの列もちょうど 1 つのブロックに属するので、列ごとのスロットへの書き込みにロックは要らない |
 | `parallel_for_lower_blocks_raw(n, num_threads, fn, ctx)` | 同じ働きを、関数ポインタ `void(*)(size_t, size_t, void*)` とコンテキストポインタで行う |
-| `parallel_lower_reduce_cols(n, num_threads, col_partials, fn)` | すべての列について `fn(col)` を並列に評価して `col_partials` に入れ、列番号の昇順に Neumaier の補償付きで足し上げる。結果はスレッド数によらずビット単位で一致する |
-| `parallel_lower_reduce_cols_raw(n, num_threads, col_partials, fn, ctx)` | 同じ働きを、関数ポインタ `double(*)(size_t, void*)` で行う |
 
-`num_threads == 0` は「`openmp_max_threads()` を使う」の意味である。呼び出し可能オブジェクトは、キャプチャなしのトランポリン経由でポインタとして渡されるので、これらのテンプレートは確保を行わない。`col_partials` の要素数はちょうど `n` でなければならない。`_raw` 版は、関数ポインタがヌルのとき `InvalidConfig` も返す。
+`num_threads == 0` は「`openmp_max_threads()` を使う」の意味である。呼び出し可能オブジェクトは、キャプチャなしのトランポリン経由でポインタとして渡されるので、これらのテンプレートは確保を行わない。`_raw` 版は、関数ポインタがヌルのとき `InvalidConfig` も返す。
 
 ## 自分のバッファで周辺尤度を計算する
 
@@ -66,7 +64,7 @@ $$
 :dedent: 4
 ```
 
-`FitBuffers::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`。密下三角へは `unpack_lower` で展開できる）、$\alpha$ は `buffers.core.rhs`、採用したジッターは `core.factor_jitter` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
+`FitBuffers::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`。密下三角へは `unpack_lower` で展開できる）、$\alpha$ は `buffers.core.rhs` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
 
 
 
@@ -117,10 +115,6 @@ buffer caching は距離キャッシュ方針 `distance_cache`（`prefer_speed()
 | `ensure_kernel_scratch()` | `kernel_scratch` を 1 回確保する |
 | `rhs` | 求解前は $y$、求解後は $\alpha$ |
 | `theta` | 因子分解の失敗後にパラメータを戻すためのバックアップ |
-| `col_partials` | 決定的な縮約のための、列ごとの部分和（長さ $3n$） |
-| `nested`、`weighted`、`ensure_weighted(n_bufs)` | カーネル木の評価用 `NestedBuffers` |
-| `ard_s2_storage`、`ard_s2_ready`、`ensure_ard_s2(n_ard_leaves)`、`clear_ard_s2_ready()`、`ard_s2_mut(slot)`、`ard_s2_ref(slot)` | 順方向パスで捕捉し ARD の差分更新で再利用する、ARD 葉ごとのパック済み $s^2$ の事前確保領域 |
-| `factor_jitter` | 直近に成功した因子分解で使ったジッター |
 
 
 ## `LeafCache` で増分的にグラム行列を更新する
@@ -316,7 +310,6 @@ refine(): ||r||_inf = 1.521e-14, ||A||_inf = 2.459e+01, tolerance met: 1, error 
 
 | ヘッダー | シンボル |
 |---|---|
-| `linalg/parallel.hpp` | `lower_area`、`lower_block_start`、`openmp_max_threads`、`parallel_for_lower_blocks`、`parallel_for_lower_blocks_raw`、`parallel_lower_reduce_cols`、`parallel_lower_reduce_cols_raw` |
 | `workspace/mll.hpp` | `factor_and_mll` |
 | `workspace/inference.hpp` | `predict_into`、`predict`、`loo_predict_into`、`loo_predict`、`loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`、`OptimizerTraits`、`optimizer_uses_change_indices_v`、`require_change_indices`、`LeafCache` |

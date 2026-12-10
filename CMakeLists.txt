@@ -49,13 +49,18 @@ add_library(cxxgpr STATIC
     src/core/interval.cpp
     src/core/likelihood.cpp
     src/core/rng.cpp
-    src/gpr/distance_engine.cpp
+    src/gpr/distance_predict.cpp
+    src/gpr/distance_train.cpp
     src/gpr/gpr_engine.cpp
     src/kernel/compiled.cpp
-    src/kernel/distance.cpp
+    src/kernel/distance_compiled.cpp
+    src/kernel/distance_spec.cpp
+    src/kernel/distance_store.cpp
     src/kernel/distance_cache.cpp
     src/kernel/exp.cpp
-    src/kernel/leaf_eval.cpp
+    src/kernel/leaf_eval_cross.cpp
+    src/kernel/leaf_eval_rfp.cpp
+    src/kernel/leaf_params.cpp
     src/kernel/leaves.cpp
     src/kernel/spec.cpp
     src/linalg/blas_backend.cpp
@@ -66,6 +71,9 @@ add_library(cxxgpr STATIC
     src/optimizer/fsa.cpp
     src/optimizer/nelder_mead.cpp
     src/persist/config_json.cpp
+    src/persist/config_json_kernel.cpp
+    src/persist/config_json_optimizer.cpp
+    src/persist/config_json_transform.cpp
     src/persist/persist.cpp
     src/persist/persist_distance.cpp
     src/persist/safetensors.cpp
@@ -100,8 +108,6 @@ target_compile_definitions(cxxgpr
 
 target_link_libraries(cxxgpr
     PRIVATE
-        $<BUILD_INTERFACE:cxxgpr::eigen>
-        $<INSTALL_INTERFACE:Eigen3::Eigen>
         nlohmann_json::nlohmann_json
 )
 if(NOT "${CXXGPR_BLAS_TARGET}" STREQUAL "")

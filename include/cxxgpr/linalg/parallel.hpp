@@ -70,48 +70,4 @@ namespace cxxgpr::linalg
         }, fn_ptr);
     }
 
-    /// @brief Evaluates fn(col, ctx) in parallel into col_partials and reduces deterministically in ascending order.
-    /// @details Computes each column scalar independently across area-balanced OpenMP blocks into col_partials[col],
-    /// then performs a serial Neumaier compensated sum over columns 0..n-1 for bit-identical determinism.
-    /// @param[in] n Number of columns to evaluate and reduce.
-    /// @param[in] num_threads Requested thread count, or 0 to query openmp_max_threads().
-    /// @param[in,out] col_partials Preallocated workspace of length n storing per-column partial results.
-    /// @param[in] fn Callback returning the partial double contribution for column col.
-    /// @param[in,out] ctx Opaque context pointer forwarded unchanged to fn.
-    /// @return Deterministically reduced sum in double precision, or GprError on invalid arguments.
-    /// @retval GprErrorCode::EmptyInput When n == 0 or col_partials is empty.
-    /// @retval GprErrorCode::LengthMismatch When col_partials.size() != n.
-    /// @retval GprErrorCode::InvalidConfig When fn is null.
-    [[nodiscard]] std::expected<double, GprError> parallel_lower_reduce_cols_raw(
-        std::size_t n,
-        std::size_t num_threads,
-        std::span<double> col_partials,
-        double (*fn)(std::size_t col, void* ctx),
-        void* ctx
-    );
-
-    /// @brief Evaluates fn(col) in parallel into col_partials and reduces deterministically in ascending order.
-    /// @details Wraps fn in a stateless trampoline and delegates to parallel_lower_reduce_cols_raw with zero heap
-    /// allocations.
-    /// @tparam Fn Callable type returning double when invoked as fn(std::size_t col).
-    /// @param[in] n Number of columns to evaluate and reduce.
-    /// @param[in] num_threads Requested thread count, or 0 to query openmp_max_threads().
-    /// @param[in,out] col_partials Preallocated workspace of length n storing per-column partial results.
-    /// @param[in] fn Callable returning the partial double contribution for column col.
-    /// @return Deterministically reduced sum in double precision, or GprError on invalid arguments.
-    /// @retval GprErrorCode::EmptyInput When n == 0 or col_partials is empty.
-    /// @retval GprErrorCode::LengthMismatch When col_partials.size() != n.
-    template <typename Fn>
-    [[nodiscard]] std::expected<double, GprError> parallel_lower_reduce_cols(
-        std::size_t n, std::size_t num_threads, std::span<double> col_partials, Fn&& fn
-    )
-    {
-        // Forward Fn by raw pointer through a captureless lambda to avoid std::function heap allocations.
-        auto* fn_ptr = std::addressof(fn);
-        using FnPtr = decltype(fn_ptr);
-        return parallel_lower_reduce_cols_raw(n, num_threads, col_partials, [](std::size_t col, void* ctx) -> double {
-            return (*static_cast<FnPtr>(ctx))(col);
-        }, fn_ptr);
-    }
-
 }  // namespace cxxgpr::linalg

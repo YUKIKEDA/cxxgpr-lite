@@ -75,7 +75,6 @@ A `LoadedGpr` reports what the file contained:
 | `n`, `d` | number of training samples and features |
 | `has_factor` | whether the file stored $L$ and $\alpha$ |
 | `has_mmap_factor` | whether $L$ is read directly from the memory-mapped file |
-| `factor_jitter` | the diagonal jitter that was accepted when the factorization succeeded |
 | `kernel_spec` | the restored `KernelSpec`, with the fitted hyperparameters |
 | `likelihood` | the restored `GaussianLikelihood` (noise variance and its interval) |
 | `has_optimizer`, `optimizer_kind`, `optimizer_config_json` | Presence, kind, and compact JSON of the saved optimizer configuration |
@@ -83,7 +82,7 @@ A `LoadedGpr` reports what the file contained:
 | `restore_optimizer<O>`, `into_fitted_saved<O>` | Restore the saved built-in optimizer or extract a typed model using it |
 | `refit`, `save` / `save_with_factor(LoadedGpr)` | Type-erased refit using the persisted precision and optimizer, then re-save directly |
 
-`optimizer_kind()` returns a `PersistOptimizerKind` value (`NelderMead`, `FastSimulatedAnnealing`, `Fixed`, or `PersistOptimizerKind::Custom`). Custom optimizers opt into persistence by satisfying `PersistableOptimizerConcept` (providing `persist_id()` and `persist_state_json()`); saving a model fitted with a custom optimizer that does not satisfy `PersistableOptimizerConcept` fails with `PersistErrorKind::NotPersistable` before writing to disk. To refit a checkpoint saved with a custom optimizer via `refit()`, register a `CustomOptimizerFactory` with `PersistRegistry::register_optimizer` (which `PersistRegistry::create_optimizer` invokes to produce a `CustomOptimizerHandle` specifying `optimize`, `uses_change_indices`, and `value_only`).
+`optimizer_kind()` returns a `PersistOptimizerKind` value (`NelderMead`, `FastSimulatedAnnealing`, `Fixed`, or `PersistOptimizerKind::Custom`). Custom optimizers opt into persistence by satisfying `PersistableOptimizerConcept` (providing `persist_id()` and `persist_state_json()`); saving a model fitted with a custom optimizer that does not satisfy `PersistableOptimizerConcept` fails with `PersistErrorKind::NotPersistable` before writing to disk. To refit a checkpoint saved with a custom optimizer via `refit()`, register a `CustomOptimizerFactory` with `PersistRegistry::register_optimizer` (which `PersistRegistry::create_optimizer` invokes to produce a `CustomOptimizerHandle` specifying `optimize` and `uses_change_indices`).
 
 ### Predict from a loaded model
 
@@ -269,7 +268,7 @@ Loading issues **fresh slots**. A `ScalarDistance` or `ArdDistance` that you use
 :end-before: // [end]
 ```
 
-`LoadedDistanceGpr` offers `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `predict`, `loo_predict` and `into_fitted`. The query methods take the same tables as `FittedDistanceGpr` (and the query coordinates for `WithPoints`) and return `double` results. `into_fitted` gives back a typed `FittedDistanceGpr` for the precision policy that was saved.
+`LoadedDistanceGpr` offers `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `kernel`, `likelihood`, `predict`, `loo_predict` and `into_fitted`. The query methods take the same tables as `FittedDistanceGpr` (and the query coordinates for `WithPoints`) and return `double` results. `into_fitted` gives back a typed `FittedDistanceGpr` for the precision policy that was saved.
 
 - With `save_with_factor`, the factor and weights are restored as stored, and every prediction is bit-identical to the model before saving. An `F64` RFP factor (from a fixed mixed precision fallback) is read through a read-only memory map, as for `LoadedGpr` (`has_mmap_factor()` is `true`), so the same rule holds: do not rewrite the file in place while the model or a copy of it is alive. `into_fitted` copies the factor, so the model it returns does not depend on the file. With `save`, the factor is computed again at load, and predictions agree to rounding.
 - A loaded mixed-precision model has no `refinement_summary`, and its `neg_log_marginal_likelihood` is recomputed from the stored factor and the refined weights, so it can differ slightly from the value reported at training, which comes from the single-precision solve.
@@ -292,7 +291,6 @@ A mixed-precision model stores its tables in single precision, which is the prec
 | `RESERVED_PREFIX` | the `cxxgpr.` prefix that custom identifiers must not use |
 | `save` | write a model without the factor; atomic per file |
 | `save_with_factor` | write a model with $L$ and $\alpha$ |
-| `LoadedDistanceGpr` | the loaded supplied-distance model of mode `DistanceOnly` or `WithPoints`: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `predict`, `loo_predict`, `into_fitted` |
 | `PersistRegistry` | factories for custom components: `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target`, `register_optimizer`, and `create_unfitted_input`, `create_fitted_input`, `create_unfitted_target`, `create_fitted_target`, `create_optimizer` |
 | `validate_persist_id` | checks an identifier against the empty-string, reserved-prefix and UTF-8 rules |
 | `UnfittedInputFactory`, `FittedInputFactory`, `UnfittedTargetFactory`, `FittedTargetFactory`, `CustomOptimizerFactory` | factory function types |

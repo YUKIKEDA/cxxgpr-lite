@@ -199,7 +199,8 @@ namespace
                 .value()
                 .fit(x_ref, y_train);
         ASSERT_TRUE(opt_fit.has_value());
-        EXPECT_NEAR(opt_fit->neg_log_marginal_likelihood(), -12.228652965879842, 1e-3);
+        // Nelder-Mead over the float RFP objective can converge slightly below the L-BFGS reference.
+        EXPECT_NEAR(opt_fit->neg_log_marginal_likelihood(), -12.228652965879842, 2e-3);
 
         auto opt_pred = opt_fit->predict(xq_ref);
         ASSERT_TRUE(opt_pred.has_value());

@@ -160,7 +160,7 @@ namespace
             }
             if (!cholesky_lower_in_place(l))
             {
-                return std::unexpected(cxxgpr::GprError::cholesky_failed(0.0, a_f64_.rows(), cxxgpr::CholeskyStage::Fit));
+                return std::unexpected(cxxgpr::GprError::cholesky_failed(a_f64_.rows(), cxxgpr::CholeskyStage::Fit));
             }
             std::ranges::copy(b_, w.begin());
             solve_llt_in_place(l.as_ref(), w);
@@ -240,7 +240,13 @@ int main()
     {
         l32[i] = static_cast<float>(a[i]);
     }
-    symmetrize_lower(MatrixMut<float>(l32.data(), n, n));
+    for (std::size_t col = 0; col < n; ++col)
+    {
+        for (std::size_t row = col + 1; row < n; ++row)
+        {
+            l32[(row * n) + col] = l32[(col * n) + row];
+        }
+    }
     if (!cholesky_lower_in_place(MatrixMut<float>(l32.data(), n, n)))
     {
         std::cerr << "float Cholesky failed\n";

@@ -99,11 +99,6 @@ namespace cxxgpr
         /// @return Immutable span of length d * n * (n + 1) / 2 (or empty if unpopulated).
         [[nodiscard]] std::span<const T> ard_packed() const noexcept { return ard_sq_diff_; }
 
-        /// @brief Returns a mutable span over the packed lower-triangular ARD squared differences.
-        /// @details Uses the same dimension-major, column-major lower-triangular packed layout as ard_packed().
-        /// @return Mutable span of length d * n * (n + 1) / 2 (or empty if unpopulated).
-        [[nodiscard]] std::span<T> ard_packed_mut() noexcept { return ard_sq_diff_; }
-
     private:
         /// @brief Number of training points n currently represented by the cache.
         std::size_t num_points_ = 0;

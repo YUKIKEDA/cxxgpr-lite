@@ -46,10 +46,9 @@ namespace
             {cxxgpr::GprError::distance_slot(cxxgpr::SlotErrorKind::Duplicate, 0), cxxgpr::GprErrorCode::DistanceSlot},
             {cxxgpr::GprError::unsupported_kernel_operation("coordinates unsupported"),
              cxxgpr::GprErrorCode::UnsupportedKernelOperation},
-            {cxxgpr::GprError::cholesky_failed(1e-6, 4, cxxgpr::CholeskyStage::Fit),
+            {cxxgpr::GprError::cholesky_failed(4, cxxgpr::CholeskyStage::Fit),
              cxxgpr::GprErrorCode::CholeskyFailed},
             {cxxgpr::GprError::non_positive_definite_matrix(), cxxgpr::GprErrorCode::NonPositiveDefiniteMatrix},
-            {cxxgpr::GprError::optimization_not_converged(25), cxxgpr::GprErrorCode::OptimizationNotConverged},
             {cxxgpr::GprError::workspace_too_small(), cxxgpr::GprErrorCode::WorkspaceTooSmall},
             {cxxgpr::GprError::persist_failed(cxxgpr::PersistErrorKind::Tensor, "missing alpha"),
              cxxgpr::GprErrorCode::PersistFailed},
@@ -65,7 +64,7 @@ namespace
     }
 
     /// @brief Verifies structured diagnostic payload accessors return exact factory arguments and strings.
-    /// @details Checks DimensionMismatch, InsufficientData, CholeskyFailed, OptimizationNotConverged,
+    /// @details Checks DimensionMismatch, InsufficientData, CholeskyFailed,
     /// InvalidInterval (bounds vs. out-of-range), PersistFailed, and UnsupportedPersistVersion payloads.
     TEST(ErrorTest, StructuredPayloadAccessorsMatchConstructedValues)
     {
@@ -82,15 +81,11 @@ namespace
         EXPECT_EQ(data_err.message(), "insufficient data: n=2, at least 5 points required");
 
         // CholeskyFailed captures final jitter, matrix dimension, and Fit vs. Predict call stage.
-        const auto chol_err = cxxgpr::GprError::cholesky_failed(1e-6, 4, cxxgpr::CholeskyStage::Predict);
-        EXPECT_EQ(chol_err.jitter(), 1e-6);
+        const auto chol_err = cxxgpr::GprError::cholesky_failed(4, cxxgpr::CholeskyStage::Predict);
         EXPECT_EQ(chol_err.matrix_size(), 4U);
         EXPECT_EQ(chol_err.cholesky_stage(), cxxgpr::CholeskyStage::Predict);
         EXPECT_NE(chol_err.message().find("stage=Predict"), std::string::npos);
         EXPECT_NE(chol_err.message().find("size=4"), std::string::npos);
-
-        const auto opt_err = cxxgpr::GprError::optimization_not_converged(100);
-        EXPECT_EQ(opt_err.iterations(), 100U);
 
         // InvalidInterval separates InvalidBounds (no offending value) from OutOfRange.
         const auto bounds_err = cxxgpr::GprError::invalid_interval_bounds(5.0, 2.0);

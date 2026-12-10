@@ -7,7 +7,6 @@
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/linalg/parallel.hpp"
 
-#include <Eigen/Cholesky>
 
 #include <algorithm>
 #include <array>
@@ -31,18 +30,6 @@ namespace cxxgpr::detail
 
     namespace
     {
-
-        /// @brief Column-major mutable Eigen map with dynamic dimensions and runtime outer stride.
-        /// @tparam T Scalar floating-point element type.
-        template <typename T>
-        using ColMap =
-            Eigen::Map<Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>, 0, Eigen::OuterStride<>>;
-
-        /// @brief Column-major immutable Eigen map with dynamic dimensions and runtime outer stride.
-        /// @tparam T Scalar floating-point element type.
-        template <typename T>
-        using ConstColMap = Eigen::
-            Map<const Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>, 0, Eigen::OuterStride<>>;
 
         /// @brief Vendor BLAS integer type matching Intel oneMKL CBLAS signatures.
         using BlasInt = MKL_INT;
@@ -133,17 +120,23 @@ namespace cxxgpr::detail
         }
         if (k == 0U)
         {
-            ColMap<double> c_mat(
-                c, static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n),
-                Eigen::OuterStride<>(static_cast<Eigen::Index>(ldc))
-            );
             if (beta == 0.0)
             {
-                c_mat.setZero();
+                for (std::size_t col = 0U; col < n; ++col)
+                {
+                    std::fill_n(c + (col * ldc), m, 0.0);
+                }
             }
             else if (beta != 1.0)
             {
-                c_mat *= beta;
+                for (std::size_t col = 0U; col < n; ++col)
+                {
+                    double* const col_ptr = c + (col * ldc);
+                    for (std::size_t row = 0U; row < m; ++row)
+                    {
+                        col_ptr[row] *= beta;
+                    }
+                }
             }
             return;
         }
@@ -191,17 +184,23 @@ namespace cxxgpr::detail
         }
         if (k == 0U)
         {
-            ColMap<float> c_mat(
-                c, static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n),
-                Eigen::OuterStride<>(static_cast<Eigen::Index>(ldc))
-            );
             if (beta == 0.0F)
             {
-                c_mat.setZero();
+                for (std::size_t col = 0U; col < n; ++col)
+                {
+                    std::fill_n(c + (col * ldc), m, 0.0F);
+                }
             }
             else if (beta != 1.0F)
             {
-                c_mat *= beta;
+                for (std::size_t col = 0U; col < n; ++col)
+                {
+                    float* const col_ptr = c + (col * ldc);
+                    for (std::size_t row = 0U; row < m; ++row)
+                    {
+                        col_ptr[row] *= beta;
+                    }
+                }
             }
             return;
         }

@@ -1,7 +1,6 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(Eigen3 5.0 CONFIG)
 find_dependency(nlohmann_json 3.12 CONFIG)
 if(NOT DEFINED MKL_INTERFACE_FULL)
     set(MKL_INTERFACE_FULL "@MKL_INTERFACE_FULL@")

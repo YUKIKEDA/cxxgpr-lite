@@ -331,23 +331,17 @@ namespace cxxgpr
         return {GprErrorCode::UnsupportedKernelOperation, std::format("unsupported kernel operation: {}", reason)};
     }
 
-    /// @brief Constructs a CholeskyFailed error recording the last jitter attempted, matrix size, and stage.
-    /// @details Populates jitter_, matrix_size_, and cholesky_stage_.
-    /// @param[in] jitter Last diagonal jitter value applied prior to failure.
+    /// @brief Constructs a CholeskyFailed error recording the matrix size and stage.
+    /// @details Populates matrix_size_ and cholesky_stage_.
     /// @param[in] matrix_size Square matrix order n.
     /// @param[in] stage Factorization call site stage.
     /// @return GprError with code GprErrorCode::CholeskyFailed.
-    GprError GprError::cholesky_failed(double jitter, std::size_t matrix_size, CholeskyStage stage)
+    GprError GprError::cholesky_failed(std::size_t matrix_size, CholeskyStage stage)
     {
-        // Record numeric jitter and matrix order alongside the lifecycle stage.
         GprError err(
             GprErrorCode::CholeskyFailed,
-            std::format(
-                "Cholesky factorization failed (stage={}, size={}, jitter={} already applied)", stage_label(stage),
-                matrix_size, jitter
-            )
+            std::format("Cholesky factorization failed (stage={}, size={})", stage_label(stage), matrix_size)
         );
-        err.jitter_ = jitter;
         err.matrix_size_ = matrix_size;
         err.cholesky_stage_ = stage;
         return err;
@@ -359,21 +353,6 @@ namespace cxxgpr
     GprError GprError::non_positive_definite_matrix()
     {
         return {GprErrorCode::NonPositiveDefiniteMatrix, std::string_view{"matrix is not positive semidefinite"}};
-    }
-
-    /// @brief Constructs an OptimizationNotConverged error recording completed iterations.
-    /// @details Populates iterations_ alongside the convergence failure message.
-    /// @param[in] iterations Number of completed optimizer iterations.
-    /// @return GprError with code GprErrorCode::OptimizationNotConverged.
-    GprError GprError::optimization_not_converged(std::size_t iterations)
-    {
-        // Preserve the iteration count reported by the user-defined optimizer that gave up.
-        GprError err(
-            GprErrorCode::OptimizationNotConverged,
-            std::format("optimizer did not converge after {} iterations", iterations)
-        );
-        err.iterations_ = iterations;
-        return err;
     }
 
     /// @brief Constructs a WorkspaceTooSmall error.

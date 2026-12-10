@@ -39,7 +39,6 @@ flowchart LR
   S --> R["Result: identical for any number of threads"]
 ```
 
-The public helper `linalg::parallel_lower_reduce_cols` implements exactly this pattern and you can use it for your own sums ({doc}`../how-to/use-low-level-building-blocks`). The partials array is the `col_partials` buffer that `WorkspaceCore` preallocates, which is why the reduction needs no allocation either.
 
 ### Balanced blocks
 

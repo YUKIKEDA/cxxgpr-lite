@@ -48,29 +48,6 @@ namespace cxxgpr
     /// @return Maximum absolute entry, 0.0 if empty, or NaN if any entry is NaN.
     [[nodiscard]] double inf_norm(std::span<const double> values) noexcept;
 
-    /// @brief Copies the strictly lower triangle of a square matrix view into its upper triangle in-place.
-    /// @details No-ops if matrix is empty, null, or non-square; writes matrix(col, row) = matrix(row, col)
-    /// for all row > col.
-    /// @tparam T Kernel storage scalar type (float or double).
-    /// @param[in,out] matrix Mutable column-major square matrix view to symmetrize.
-    template <KernelScalarConcept T> void symmetrize_lower(MatrixMut<T> matrix) noexcept
-    {
-        // Guard against empty, null, or non-square views before indexing across triangles.
-        if (matrix.is_empty() || matrix.data() == nullptr || !matrix.is_square())
-        {
-            return;
-        }
-        const std::size_t n = matrix.rows();
-        // Mirror each column's subdiagonal entries into the symmetric upper-triangular row.
-        for (std::size_t col = 0; col < n; ++col)
-        {
-            for (std::size_t row = col + 1; row < n; ++row)
-            {
-                matrix(col, row) = matrix(row, col);
-            }
-        }
-    }
-
     /// @brief Evaluates whether ||residual||_inf / (b_inf * ||w||_inf + ||b||_inf) < tol with denom > 0.
     /// @details Rejects non-finite operands, non-positive tolerances, and zero or non-finite denominators.
     /// @param[in] b_inf Operator infinity norm ||B||_inf of the system matrix.

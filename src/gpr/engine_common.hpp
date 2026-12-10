@@ -1,0 +1,775 @@
+// SPDX-License-Identifier: Apache-2.0
+/// @file engine_common.hpp
+/// @brief Shared library-private helpers for coordinate and supplied-distance GPR engines.
+
+#pragma once
+
+#include "cxxgpr/core/checked.hpp"
+#include "cxxgpr/core/error.hpp"
+#include "cxxgpr/core/interval.hpp"
+#include "cxxgpr/core/likelihood.hpp"
+#include "cxxgpr/core/views.hpp"
+#include "cxxgpr/gpr/gpr.hpp"
+#include "cxxgpr/precision/refine.hpp"
+#include "cxxgpr/transform/target.hpp"
+#include "cxxgpr/workspace/inference.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <numbers>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "gpr/mixed_refine.hpp"
+#include "linalg/rfp.hpp"
+
+namespace cxxgpr::detail
+{
+
+    /// @brief Computes inner product of two equal-length spans accumulated in double precision.
+    template <typename T>
+    [[nodiscard]] inline double engine_dot_f64(std::span<const T> a, std::span<const T> b) noexcept
+    {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+        {
+            sum += static_cast<double>(a[i]) * static_cast<double>(b[i]);
+        }
+        return sum;
+    }
+
+    /// @brief Tracks the parameter vector and negative MLL paired with the live Cholesky factor in fit buffers.
+    class LastFactorTracker
+    {
+    public:
+        explicit LastFactorTracker(std::size_t dim) : params_(dim, 0.0) {}
+
+        void invalidate() noexcept { valid_ = false; }
+
+        void record(std::span<const double> params, double mll) noexcept
+        {
+            std::ranges::copy(params, params_.begin());
+            mll_ = mll;
+            valid_ = true;
+        }
+
+        [[nodiscard]] bool matches(std::span<const double> params) const noexcept
+        {
+            if (!valid_ || params.size() != params_.size())
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < params.size(); ++i)
+            {
+                if (std::bit_cast<std::uint64_t>(params[i]) != std::bit_cast<std::uint64_t>(params_[i]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] double last_mll() const noexcept { return mll_; }
+
+    private:
+        std::vector<double> params_;
+        double mll_{0.0};
+        bool valid_{false};
+    };
+
+    /// @brief Validates parameter vector length and applies kernel and likelihood parameters.
+    template <typename KernelT>
+    [[nodiscard]] inline std::expected<void, GprError> apply_kernel_and_likelihood_params(
+        KernelT& kernel, GaussianLikelihood& likelihood, std::span<const double> params
+    )
+    {
+        const std::size_t nk = kernel.num_params();
+        if (params.size() != nk + 1U)
+        {
+            return std::unexpected(GprError::length_mismatch("parameter length must match kernel + noise params"));
+        }
+        if (auto kp = kernel.set_params(params.subspan(0, nk)); !kp.has_value())
+        {
+            return kp;
+        }
+        return likelihood.set_params(params.subspan(nk, 1U));
+    }
+
+    /// @brief Validates interval buffer length and writes kernel bounds followed by likelihood noise bound.
+    template <typename KernelT>
+    [[nodiscard]] inline std::expected<void, GprError> fill_kernel_and_likelihood_intervals(
+        const KernelT& kernel, const GaussianLikelihood& likelihood, std::span<Interval> out
+    )
+    {
+        const std::size_t nk = kernel.num_params();
+        if (out.size() != nk + 1U)
+        {
+            return std::unexpected(GprError::length_mismatch("interval buffer length must match parameter count"));
+        }
+        if (auto kb = kernel.bounds_into(out.subspan(0, nk)); !kb.has_value())
+        {
+            return kb;
+        }
+        return likelihood.bounds_into(out.subspan(nk, 1U));
+    }
+
+    /// @brief Adds noise variance to the assembled float RFP Gram matrix, factors L, solves alpha, and computes MLL.
+    template <typename CoreWs>
+    [[nodiscard]] inline std::expected<double, GprError> factor_assembled_k_rfp_and_mll(
+        const GaussianLikelihood& likelihood, std::span<const float> y_train, CoreWs& core
+    )
+    {
+        const std::size_t n = y_train.size();
+        const auto noise_var = static_cast<float>(likelihood.noise_variance());
+        if (auto diag = linalg::rfp::rfp_add_to_diag(core.k_mut(), noise_var); !diag.has_value())
+        {
+            return std::unexpected(std::move(diag).error());
+        }
+        auto chol = linalg::rfp::rfp_try_cholesky_in_place(core.k_mut());
+        if (!chol.has_value())
+        {
+            return std::unexpected(std::move(chol).error());
+        }
+        if (!*chol)
+        {
+            return std::unexpected(GprError::cholesky_failed(n, CholeskyStage::Fit));
+        }
+
+        std::ranges::copy(y_train, core.rhs.begin());
+        if (auto solve = linalg::rfp::rfp_solve_llt_in_place(
+                core.k_ref(), std::span<float>(core.rhs), linalg::detail::FactorValidation::AlreadyValidated
+            );
+            !solve.has_value())
+        {
+            return std::unexpected(std::move(solve).error());
+        }
+        auto logdet =
+            linalg::rfp::rfp_log_det_from_l(core.k_ref(), linalg::detail::FactorValidation::AlreadyValidated);
+        if (!logdet.has_value())
+        {
+            return std::unexpected(std::move(logdet).error());
+        }
+        const double y_alpha = engine_dot_f64(y_train, std::span<const float>(core.rhs));
+        const double mll =
+            0.5 * (y_alpha + *logdet + (static_cast<double>(n) * std::log(2.0 * std::numbers::pi)));
+        if (!std::isfinite(mll))
+        {
+            return std::unexpected(GprError::non_finite_kernel_value());
+        }
+        return mll;
+    }
+
+    /// @brief Computes mean and latent variance updates for one column block in f64 fallback prediction.
+    [[nodiscard]] inline std::expected<void, GprError> accumulate_f64_predict_block(
+        RfpRef<double> l_f64,
+        std::span<const double> alpha,
+        std::span<const double> k_ss,
+        MatrixMut<double> k_block,
+        std::size_t col_begin,
+        std::span<double> out_mean,
+        std::span<double> out_variance
+    )
+    {
+        const std::size_t n = k_block.rows();
+        const std::size_t cols_cur = k_block.cols();
+        const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
+#endif
+        for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
+        {
+            const auto c = static_cast<std::size_t>(c_s);
+            const double* col_ptr = k_block.data() + (c * n);
+            out_mean[col_begin + c] = engine_dot_f64(std::span<const double>(col_ptr, n), alpha);
+        }
+
+        if (auto sv = linalg::rfp::rfp_solve_lower_in_place(
+                l_f64, k_block, linalg::detail::FactorValidation::AlreadyValidated
+            );
+            !sv.has_value())
+        {
+            return sv;
+        }
+
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
+#endif
+        for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
+        {
+            const auto c = static_cast<std::size_t>(c_s);
+            const double* v_col = k_block.data() + (c * n);
+            const double sq_norm = engine_dot_f64(std::span<const double>(v_col, n), std::span<const double>(v_col, n));
+            out_variance[col_begin + c] = k_ss[col_begin + c] - sq_norm;
+        }
+        return {};
+    }
+
+    /// @brief Validates finiteness, clamps negative numerical latent variance to zero, and adds observation noise.
+    [[nodiscard]] inline std::expected<void, GprError> finalize_predict_variances(
+        const GaussianLikelihood& likelihood, VarianceKind variance_kind, std::span<double> out_variance
+    )
+    {
+        const double noise_var = (variance_kind == VarianceKind::Observation) ? likelihood.noise_variance() : 0.0;
+        for (double& slot : out_variance)
+        {
+            if (!std::isfinite(slot))
+            {
+                return std::unexpected(GprError::non_finite_kernel_value());
+            }
+            slot = std::max(0.0, slot) + noise_var;
+        }
+        return {};
+    }
+
+    /// @brief Computes negative MLL from an already evaluated log-determinant and solved alpha.
+    [[nodiscard]] inline std::expected<double, GprError> compute_mll_from_logdet_and_alpha(
+        double logdet, std::span<const double> y_f64, std::span<const double> alpha
+    )
+    {
+        const double y_alpha = engine_dot_f64(y_f64, alpha);
+        const double mll =
+            0.5 * (y_alpha + logdet + (static_cast<double>(y_f64.size()) * std::log(2.0 * std::numbers::pi)));
+        if (!std::isfinite(mll))
+        {
+            return std::unexpected(GprError::non_finite_kernel_value());
+        }
+        return mll;
+    }
+
+    /// @brief Computes negative log marginal likelihood from float RFP factor L and double weights alpha.
+    [[nodiscard]] inline std::expected<double, GprError> compute_mll_from_factor_and_alpha(
+        RfpRef<float> l_ref, std::span<const double> y_f64, std::span<const double> alpha
+    )
+    {
+        auto logdet = linalg::rfp::rfp_log_det_from_l(l_ref);
+        if (!logdet.has_value())
+        {
+            return std::unexpected(std::move(logdet).error());
+        }
+        return compute_mll_from_logdet_and_alpha(*logdet, y_f64, alpha);
+    }
+
+    /// @brief Shared mixed-precision RefineSystem adapter for coordinate and supplied-distance GPR engines.
+    /// @tparam Adapter Policy providing `matvec_and_inf_norm(v, av_out, compute_b_inf, diag_offset)`,
+    /// `release_scratch()`, and `eval_full_rfp(a_mut, scratch_mut)`.
+    template <typename Adapter> class MixedRefineSystem final : public RefineSystem
+    {
+    public:
+        MixedRefineSystem(
+            Adapter adapter,
+            std::span<const double> y_f64,
+            std::vector<float>& l_f32_vec,
+            double diag_offset
+        ) :
+            adapter_(std::move(adapter)),
+            y_f64_(y_f64),
+            l_f32_vec_(&l_f32_vec),
+            l_f32_(l_f32_vec.data(), y_f64.size()),
+            diag_offset_(diag_offset),
+            r_f32_buf_(y_f64.size(), 0.0F)
+        {
+        }
+
+        [[nodiscard]] std::span<const double> rhs() const noexcept override { return y_f64_; }
+
+        [[nodiscard]] std::expected<double, GprError> residual(
+            std::span<const double> w, std::span<double> r_out
+        ) override
+        {
+            const std::size_t n = y_f64_.size();
+            std::vector<double> av(n, 0.0);
+            auto norm = matvec_and_inf_norm(w, av, true);
+            if (!norm.has_value())
+            {
+                return std::unexpected(std::move(norm).error());
+            }
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                r_out[i] = y_f64_[i] - av[i];
+            }
+            return *norm;
+        }
+
+        [[nodiscard]] std::expected<double, GprError> matvec_and_inf_norm(
+            std::span<const double> v, std::span<double> av_out, bool compute_b_inf
+        )
+        {
+            return adapter_.matvec_and_inf_norm(v, av_out, compute_b_inf, diag_offset_);
+        }
+
+        [[nodiscard]] std::expected<void, GprError> apply_preconditioner(
+            std::span<const double> r, std::span<double> z
+        )
+        {
+            return apply_scaled_f32_preconditioner(l_f32_.as_ref(), r, std::span<float>(r_f32_buf_), z);
+        }
+
+        [[nodiscard]] std::expected<void, GprError> correct(std::span<const double> r, std::span<double> w) override
+        {
+            const std::size_t n = r.size();
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                r_f32_buf_[i] = static_cast<float>(r[i]);
+            }
+            if (auto solve = linalg::rfp::rfp_solve_llt_in_place(
+                    l_f32_.as_ref(), std::span<float>(r_f32_buf_),
+                    linalg::detail::FactorValidation::AlreadyValidated
+                );
+                !solve.has_value())
+            {
+                return solve;
+            }
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                w[i] += static_cast<double>(r_f32_buf_[i]);
+            }
+            return {};
+        }
+
+        [[nodiscard]] std::expected<bool, GprError> accept(std::span<const double> /*w*/, double /*tol*/) override
+        {
+            return true;
+        }
+
+        [[nodiscard]] std::expected<void, GprError> fallback(std::span<double> w) override
+        {
+            adapter_.release_scratch();
+            std::vector<float>{}.swap(r_f32_buf_);
+            if (l_f32_vec_ != nullptr)
+            {
+                std::vector<float>{}.swap(*l_f32_vec_);
+            }
+            l_f32_ = RfpMut<float>{};
+
+            const std::size_t n = y_f64_.size();
+            auto rfp_len = checked_rfp_size(n);
+            if (!rfp_len.has_value())
+            {
+                return std::unexpected(std::move(rfp_len).error());
+            }
+            std::vector<double> a_f64(*rfp_len);
+            std::vector<double> scratch_f64(*rfp_len);
+            RfpMut<double> a_mut(a_f64.data(), n);
+            RfpMut<double> sc_mut(scratch_f64.data(), n);
+
+            if (auto ap = adapter_.eval_full_rfp(a_mut, sc_mut); !ap.has_value())
+            {
+                return ap;
+            }
+            std::vector<double>{}.swap(scratch_f64);
+            if (auto dg = linalg::rfp::rfp_add_to_diag(a_mut, diag_offset_); !dg.has_value())
+            {
+                return dg;
+            }
+            if (auto ch = linalg::rfp::rfp_cholesky_in_place(a_mut, CholeskyStage::Fit); !ch.has_value())
+            {
+                return ch;
+            }
+            std::ranges::copy(y_f64_, w.begin());
+            if (auto sv = linalg::rfp::rfp_solve_llt_in_place(
+                    a_mut.as_ref(), w, linalg::detail::FactorValidation::AlreadyValidated
+                );
+                !sv.has_value())
+            {
+                return sv;
+            }
+            auto logdet =
+                linalg::rfp::rfp_log_det_from_l(a_mut.as_ref(), linalg::detail::FactorValidation::AlreadyValidated);
+            if (!logdet.has_value())
+            {
+                return std::unexpected(std::move(logdet).error());
+            }
+            fallback_logdet_ = *logdet;
+            fallback_l_f64_ = std::move(a_f64);
+            used_f64_fallback_ = true;
+            return {};
+        }
+
+        [[nodiscard]] bool used_f64_fallback() const noexcept { return used_f64_fallback_; }
+
+        [[nodiscard]] std::vector<double> take_fallback_l_f64() noexcept { return std::move(fallback_l_f64_); }
+
+        [[nodiscard]] const std::optional<double>& fallback_logdet() const noexcept { return fallback_logdet_; }
+
+    private:
+        Adapter adapter_;
+        std::span<const double> y_f64_;
+        std::vector<float>* l_f32_vec_{nullptr};
+        RfpMut<float> l_f32_;
+        double diag_offset_{0.0};
+        std::vector<float> r_f32_buf_;
+        std::vector<double> fallback_l_f64_;
+        bool used_f64_fallback_{false};
+        std::optional<double> fallback_logdet_;
+    };
+
+    /// @brief Runs float-solve + stationary refinement or direct double fallback after rfp_try_cholesky_in_place().
+    template <typename SysT>
+    [[nodiscard]] inline std::expected<void, GprError> finish_mixed_refine_after_try_chol(
+        bool chol_ok,
+        RfpRef<float> l_f32_ref,
+        std::span<const double> y_f64,
+        SysT& sys,
+        std::vector<double>& out_alpha,
+        std::vector<double>& out_l_factor_f64,
+        std::optional<RefinementSummary>& out_summary,
+        double& in_out_mll
+    )
+    {
+        const std::size_t n = y_f64.size();
+        if (chol_ok)
+        {
+            std::vector<float> init_tmp_f32(n, 0.0F);
+            std::optional<double> float_solve_mll;
+            {
+                std::vector<float> y_f32(n);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    y_f32[i] = static_cast<float>(y_f64[i]);
+                    init_tmp_f32[i] = y_f32[i];
+                }
+                if (auto sv = linalg::rfp::rfp_solve_llt_in_place(
+                        l_f32_ref, std::span<float>(init_tmp_f32),
+                        linalg::detail::FactorValidation::AlreadyValidated
+                    );
+                    sv.has_value())
+                {
+                    auto logdet_f32 = linalg::rfp::rfp_log_det_from_l(
+                        l_f32_ref, linalg::detail::FactorValidation::AlreadyValidated
+                    );
+                    const double y_alpha_f32 =
+                        engine_dot_f64(std::span<const float>(y_f32), std::span<const float>(init_tmp_f32));
+                    if (logdet_f32.has_value() && std::isfinite(y_alpha_f32))
+                    {
+                        const double val =
+                            0.5 * (y_alpha_f32 + *logdet_f32 + (static_cast<double>(n) * std::log(2.0 * std::numbers::pi)));
+                        if (std::isfinite(val))
+                        {
+                            float_solve_mll = val;
+                        }
+                    }
+                }
+            }
+            if (auto init_sv = apply_scaled_f32_preconditioner(
+                    l_f32_ref, y_f64, std::span<float>(init_tmp_f32), out_alpha
+                );
+                !init_sv.has_value())
+            {
+                std::ranges::fill(out_alpha, 0.0);
+            }
+            auto summary = refine_reevaluate_stationary(sys, out_alpha);
+            if (!summary.has_value())
+            {
+                return std::unexpected(std::move(summary).error());
+            }
+            if (!sys.used_f64_fallback() && float_solve_mll.has_value())
+            {
+                in_out_mll = *float_solve_mll;
+            }
+            else
+            {
+                auto mll = sys.fallback_logdet().has_value()
+                    ? compute_mll_from_logdet_and_alpha(*sys.fallback_logdet(), y_f64, out_alpha)
+                    : compute_mll_from_factor_and_alpha(l_f32_ref, y_f64, out_alpha);
+                if (!mll.has_value())
+                {
+                    return std::unexpected(std::move(mll).error());
+                }
+                in_out_mll = *mll;
+            }
+            if (sys.used_f64_fallback())
+            {
+                out_l_factor_f64 = sys.take_fallback_l_f64();
+            }
+            out_summary = *summary;
+            return {};
+        }
+
+        if (auto fb = sys.fallback(out_alpha); !fb.has_value())
+        {
+            return fb;
+        }
+        auto mll = sys.fallback_logdet().has_value()
+            ? compute_mll_from_logdet_and_alpha(*sys.fallback_logdet(), y_f64, out_alpha)
+            : compute_mll_from_factor_and_alpha(l_f32_ref, y_f64, out_alpha);
+        if (!mll.has_value())
+        {
+            return std::unexpected(std::move(mll).error());
+        }
+        in_out_mll = *mll;
+        out_l_factor_f64 = sys.take_fallback_l_f64();
+        out_summary = RefinementSummary{
+            .status = RefinementStatus::FloatFactorFailed,
+            .iterations = 0U,
+            .final_relative_residual = 0.0,
+        };
+        return {};
+    }
+
+    /// @brief Computes closed-form LOO-CV moments on the original target scale for either f64 fallback or f32 factor.
+    [[nodiscard]] inline std::expected<Prediction<double>, GprError> loo_predict_with_target_transform(
+        const GaussianLikelihood& likelihood,
+        std::size_t n_train,
+        std::span<const double> l_factor_f64,
+        std::span<const float> l_factor_f32,
+        std::span<const double> alpha,
+        std::span<const double> y_transformed,
+        const PredictOptions& options,
+        const transform::FittedTargetTransform& target_transform
+    )
+    {
+        std::expected<Prediction<double>, GprError> loo = std::unexpected(GprError::empty_input());
+        if (!l_factor_f64.empty())
+        {
+            const RfpRef<double> l_f64_ref(l_factor_f64.data(), n_train);
+            loo = loo_predict_f64(likelihood, l_f64_ref, alpha, y_transformed, options);
+        }
+        else
+        {
+            const RfpRef<float> l_f32_ref(l_factor_f32.data(), n_train);
+            loo = loo_predict(likelihood, l_f32_ref, alpha, y_transformed, options);
+        }
+        if (!loo.has_value())
+        {
+            return loo;
+        }
+        if (auto r = target_transform.inverse_transform_mean(loo->mean); !r.has_value())
+        {
+            return std::unexpected(std::move(r).error());
+        }
+        if (auto r = target_transform.inverse_transform_variance(loo->variance); !r.has_value())
+        {
+            return std::unexpected(std::move(r).error());
+        }
+        return loo;
+    }
+
+
+    /// @brief Checked variadic addition returning GprError::size_overflow() on overflow.
+    template <typename... Args>
+    [[nodiscard]] inline std::expected<std::size_t, GprError> checked_add_all(Args... vals)
+    {
+        std::expected<std::size_t, GprError> acc = 0U;
+        ((acc = acc.has_value() ? checked_add(*acc, static_cast<std::size_t>(vals)) : acc), ...);
+        return acc;
+    }
+
+    /// @brief Checked variadic multiplication returning GprError::size_overflow() on overflow.
+    template <typename... Args>
+    [[nodiscard]] inline std::expected<std::size_t, GprError> checked_mul_all(Args... vals)
+    {
+        std::expected<std::size_t, GprError> acc = 1U;
+        ((acc = acc.has_value() ? checked_mul(*acc, static_cast<std::size_t>(vals)) : acc), ...);
+        return acc;
+    }
+
+    /// @brief Shared inputs for computing FitMemoryEstimate across coordinate and distance GPR engines.
+    struct FitMemoryCommonInputs
+    {
+        std::size_t n_samples{0U};
+        std::size_t nd{0U};
+        std::size_t rfp_len{0U};
+        std::size_t np{0U};
+        std::size_t nested_depth{0U};
+        std::size_t nested_depth64{0U};
+        std::size_t rfp_buf_count{0U};
+        std::size_t leaf_cache_bufs{0U};
+        std::size_t training_data_bytes{0U};
+        std::size_t train_phase_distance_bytes{0U};
+        std::size_t reported_distance_cache_bytes{0U};
+        std::size_t refine_live_base_bytes{0U};
+        std::size_t panel_count{0U};
+        std::size_t ir_vec_f64_count{0U};
+        std::size_t fitted_extra_bytes{0U};
+    };
+
+    /// @brief Computes core, refinement, fallback, and fitted memory estimates shared by both GPR engines.
+    [[nodiscard]] inline std::expected<FitMemoryEstimate, GprError> finalize_fit_memory_estimate(
+        const FitMemoryCommonInputs& in
+    )
+    {
+        constexpr std::size_t f32_bytes = sizeof(float);
+        constexpr std::size_t f64_bytes = sizeof(double);
+
+        auto km_rfp_bytes = checked_mul_all(in.rfp_buf_count, in.rfp_len, f32_bytes);
+        if (!km_rfp_bytes.has_value())
+        {
+            return std::unexpected(std::move(km_rfp_bytes).error());
+        }
+        const std::size_t core_vec_bytes = (in.n_samples * f32_bytes) + (3U * in.n_samples * f64_bytes);
+        auto km_res = checked_add(*km_rfp_bytes, core_vec_bytes);
+        if (!km_res.has_value())
+        {
+            return std::unexpected(std::move(km_res).error());
+        }
+        const std::size_t kernel_matrix_bytes = *km_res;
+
+        auto lc_res = checked_mul_all(in.leaf_cache_bufs, in.rfp_len, f32_bytes);
+        if (!lc_res.has_value())
+        {
+            return std::unexpected(std::move(lc_res).error());
+        }
+        const std::size_t leaf_cache_bytes = *lc_res;
+        const std::size_t optimizer_scratch_bytes = in.np * f64_bytes;
+
+        auto train_res = checked_add_all(
+            in.training_data_bytes, in.train_phase_distance_bytes, kernel_matrix_bytes, leaf_cache_bytes,
+            optimizer_scratch_bytes
+        );
+        if (!train_res.has_value())
+        {
+            return std::unexpected(std::move(train_res).error());
+        }
+        const std::size_t train_phase_bytes = *train_res;
+
+        const std::size_t block_cols = detail::refinement_sym_block_cols(in.n_samples);
+        auto k_f32_bytes = checked_mul_all(in.rfp_len, f32_bytes);
+        auto col_partials_bytes = checked_mul_all(3U, in.n_samples, f64_bytes);
+        if (!k_f32_bytes.has_value() || !col_partials_bytes.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        auto live_base = checked_add_all(in.refine_live_base_bytes, *k_f32_bytes, *col_partials_bytes);
+        if (!live_base.has_value())
+        {
+            return std::unexpected(std::move(live_base).error());
+        }
+
+        auto asm_rfp_bytes = checked_mul_all(1U + in.nested_depth, in.rfp_len, f32_bytes);
+        auto asm_extra_bytes = checked_mul_all(in.n_samples, f32_bytes);
+        if (!asm_rfp_bytes.has_value() || !asm_extra_bytes.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        auto asm_scratch = checked_add(*asm_rfp_bytes, *asm_extra_bytes);
+        if (!asm_scratch.has_value())
+        {
+            return std::unexpected(std::move(asm_scratch).error());
+        }
+
+        auto panel_bytes = checked_mul_all(in.panel_count, in.n_samples, block_cols, f64_bytes);
+        auto ir_vec_f32 = checked_mul_all(2U, in.n_samples, f32_bytes);
+        auto ir_vec_f64 = checked_mul_all(in.ir_vec_f64_count, in.n_samples, f64_bytes);
+        if (!panel_bytes.has_value() || !ir_vec_f32.has_value() || !ir_vec_f64.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        auto ir_scratch = checked_add_all(*panel_bytes, *ir_vec_f32, *ir_vec_f64);
+        if (!ir_scratch.has_value())
+        {
+            return std::unexpected(std::move(ir_scratch).error());
+        }
+
+        const std::size_t refinement_bytes = std::max(*asm_scratch, *ir_scratch);
+        auto refine_phase_bytes = checked_add(*live_base, refinement_bytes);
+        if (!refine_phase_bytes.has_value())
+        {
+            return std::unexpected(std::move(refine_phase_bytes).error());
+        }
+        const std::size_t peak_bytes = std::max(train_phase_bytes, *refine_phase_bytes);
+
+        auto fb_rfp_bytes = checked_mul_all(2U + in.nested_depth64, in.rfp_len, f64_bytes);
+        if (!fb_rfp_bytes.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        auto fallback_phase_bytes =
+            checked_add_all(in.refine_live_base_bytes, *col_partials_bytes, *fb_rfp_bytes);
+        if (!fallback_phase_bytes.has_value())
+        {
+            return std::unexpected(std::move(fallback_phase_bytes).error());
+        }
+        const std::size_t fallback_peak_bytes = std::max(peak_bytes, *fallback_phase_bytes);
+
+        auto fitted_x = checked_mul_all(in.nd, (2U * f64_bytes) + f32_bytes);
+        auto fitted_y = checked_mul_all(in.n_samples, 3U * f64_bytes);
+        auto fitted_l = checked_mul_all(in.rfp_len, f32_bytes);
+        if (!fitted_x.has_value() || !fitted_y.has_value() || !fitted_l.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        auto fitted_res = checked_add_all(*fitted_x, *fitted_y, *fitted_l, in.fitted_extra_bytes);
+        if (!fitted_res.has_value())
+        {
+            return std::unexpected(std::move(fitted_res).error());
+        }
+
+        return FitMemoryEstimate{
+            .peak_bytes = peak_bytes,
+            .fallback_peak_bytes = fallback_peak_bytes,
+            .fitted_bytes = *fitted_res,
+            .training_data_bytes = in.training_data_bytes,
+            .distance_cache_bytes = in.reported_distance_cache_bytes,
+            .kernel_matrix_bytes = kernel_matrix_bytes,
+            .leaf_cache_bytes = leaf_cache_bytes,
+            .optimizer_scratch_bytes = optimizer_scratch_bytes,
+            .refinement_bytes = refinement_bytes,
+        };
+    }
+
+    /// @brief Runs blocked double-precision fallback prediction over query columns and finalizes variances.
+    template <typename NestedT, typename EvalCrossBlockFn>
+    [[nodiscard]] inline std::expected<void, GprError> run_f64_fallback_predict_blocks(
+        std::size_t n,
+        std::size_t m,
+        std::size_t block_cols,
+        std::size_t need_depth64,
+        RfpRef<double> l_f64,
+        std::span<const double> alpha,
+        std::span<const double> k_ss64,
+        const GaussianLikelihood& likelihood,
+        const PredictOptions& options,
+        std::vector<double>& k_block64,
+        std::vector<double>& scratch_block64,
+        NestedT& nested64,
+        Prediction<double>& out,
+        EvalCrossBlockFn&& eval_cross_block
+    )
+    {
+        if (k_block64.size() < n * block_cols)
+        {
+            k_block64.resize(n * block_cols);
+        }
+        if (scratch_block64.size() < n * block_cols)
+        {
+            scratch_block64.resize(n * block_cols);
+        }
+        if (nested64.depth() < need_depth64 || nested64.rows() < n || nested64.cols() < block_cols)
+        {
+            nested64.resize(
+                std::max(nested64.depth(), need_depth64), std::max(nested64.rows(), n),
+                std::max(nested64.cols(), block_cols)
+            );
+        }
+
+        out.mean.resize(m);
+        out.variance.resize(m);
+        out.variance_kind = options.variance_kind;
+
+        for (std::size_t col_begin = 0U; col_begin < m; col_begin += block_cols)
+        {
+            const std::size_t cols_cur = std::min(block_cols, m - col_begin);
+            MatrixMut<double> kb64(k_block64.data(), n, cols_cur, n);
+            MatrixMut<double> sb64(scratch_block64.data(), n, cols_cur, n);
+            if (auto ap64 = eval_cross_block(col_begin, cols_cur, kb64, sb64); !ap64.has_value())
+            {
+                return ap64;
+            }
+            if (auto acc = accumulate_f64_predict_block(
+                    l_f64, alpha, k_ss64, kb64, col_begin, out.mean, out.variance
+                );
+                !acc.has_value())
+            {
+                return acc;
+            }
+        }
+        return finalize_predict_variances(likelihood, options.variance_kind, out.variance);
+    }
+
+}  // namespace cxxgpr::detail

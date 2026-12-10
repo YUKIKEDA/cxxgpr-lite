@@ -128,7 +128,7 @@ namespace
         }
     }
 
-    TEST(PersistTest, RejectsMissingDirectoryAndUnsupportedPrecision)
+    TEST(PersistTest, RejectsMissingDirectoryAndInvalidFactorKind)
     {
         auto missing = cxxgpr::persist::LoadedGpr::load("/tmp/cxxgpr_lite_definitely_missing_dir_xyz");
         ASSERT_FALSE(missing.has_value());
@@ -144,17 +144,17 @@ namespace
         ASSERT_TRUE(fitted.has_value());
         ASSERT_TRUE(cxxgpr::persist::save(*fitted, dir.path).has_value());
 
-        // Corrupt precision policy in config.json to removed DoublePrecision.
+        // Corrupt factor_kind in config.json to an unsupported value.
         const auto cfg_path = dir.path / "config.json";
         std::string content;
         {
             std::ifstream in(cfg_path);
             content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
-        const auto pos = content.find("mixed");
+        const auto pos = content.find("llt");
         if (pos != std::string::npos)
         {
-            content.replace(pos, std::string("mixed").size(), "double");
+            content.replace(pos, std::string("llt").size(), "qr");
             std::ofstream out(cfg_path, std::ios::trunc);
             out << content;
         }

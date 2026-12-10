@@ -40,7 +40,6 @@ The file is a single JSON object. The writer emits it with two-space indentation
 | `has_factor` | boolean | yes | — | `true` if `model.safetensors` contains `l` and `alpha` |
 | `factor_kind` | string | yes | — | must be `"llt"` (Cholesky $LL^\top$) |
 | `factor_layout` | string | no | `"dense"` | `"rfp"` (`[n(n+1)/2]`) or legacy `"dense"` (`[n, n]`); `save_with_factor` writes `"rfp"` and `save` omits it |
-| `factor_jitter` | number, $\ge 0$ | no | `0.0` | diagonal jitter accepted when the model was factored |
 | `precision` | string | no | `"mixed"` | `"mixed"` (fixed mixed precision only in cxxgpr-lite) |
 | `residual` | string | no | `"reevaluate_kernel"` | `"reevaluate_kernel"` (fixed mixed precision only) |
 | `math` | string | no | `"fast_approx"` | `"fast_approx"` (fast SIMD exponential only) |
@@ -242,7 +241,6 @@ The writer pads the header so that $8 + H$ is a multiple of 8, and starts every 
 | `x` | `[n, d]` | `F64` | always (omitted for a distance-only model, where $d = 0$) | training inputs before the input transform |
 | `y` | `[n]` | `F64` | always | training targets before the target transform |
 | `l` | `[n(n+1)/2]` (`"rfp"`) or `[n, n]` (legacy `"dense"`) | `double`: `F64`; `single`: `F32`; `mixed`: `F32` (or `F64` on fallback) | `has_factor` is `true` | lower-triangular Cholesky factor $L$ of $K + (\sigma_n^2 + j) I$: 1D normal lower RFP (`TRANSR='N'`, `UPLO='L'`) under `"rfp"`, or zero-upper-filled column-major matrix under `"dense"` |
-| `alpha` | `[n]` | `single`: `F32`; `double`, `mixed`: `F64` | `has_factor` is `true` | weights $\alpha = (K + (\sigma_n^2 + j) I)^{-1}\mathbf{y}'$ in transformed target space, where $j$ is `factor_jitter` |
 | `d2.<k>` | scalar slot: `[n(n+1)/2]`; ARD slot: `[dims, n(n+1)/2]` | `double`: `F64`; `single`, `mixed`: `F32` | supplied-distance models, one per slot $k$ | the lower triangle of the validated training distances of slot $k$ (see below) |
 
 Every element of every tensor must be finite.

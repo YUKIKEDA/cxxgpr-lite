@@ -27,18 +27,6 @@ namespace cxxgpr
     template <typename T>
     concept KernelScalarConcept = std::same_as<T, float> || std::same_as<T, double>;
 
-    /// @brief Selects which triangular or full region of a symmetric matrix is written or read.
-    /// @details Used by kernel evaluation and distance-matrix routines to avoid redundant symmetric work.
-    enum class Triangle : std::uint8_t
-    {
-        /// @brief Lower triangular entries (row >= col) including the main diagonal.
-        Lower,
-        /// @brief Upper triangular entries (row <= col) including the main diagonal.
-        Upper,
-        /// @brief All matrix entries across both triangles.
-        Full,
-    };
-
     /// @brief Selects which predictive variance a fitted model reports.
     /// @details Distinguishes noise-free latent function uncertainty from noisy observation uncertainty.
     enum class VarianceKind : std::uint8_t
@@ -678,12 +666,4 @@ namespace cxxgpr
     };
 
     /// @brief Kernel specification, evaluation, and distance-matrix utilities.
-    namespace kernel
-    {
-
-        /// @brief Re-exports Triangle into the kernel namespace.
-        using cxxgpr::Triangle;
-
-    }  // namespace kernel
-
 }  // namespace cxxgpr

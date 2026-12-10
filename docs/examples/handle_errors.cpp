@@ -48,7 +48,6 @@ namespace
             case GprErrorCode::UnsupportedKernelOperation: return "UnsupportedKernelOperation";
             case GprErrorCode::CholeskyFailed: return "CholeskyFailed";
             case GprErrorCode::NonPositiveDefiniteMatrix: return "NonPositiveDefiniteMatrix";
-            case GprErrorCode::OptimizationNotConverged: return "OptimizationNotConverged";
             case GprErrorCode::WorkspaceTooSmall: return "WorkspaceTooSmall";
             case GprErrorCode::PersistFailed: return "PersistFailed";
             case GprErrorCode::UnsupportedPersistVersion: return "UnsupportedPersistVersion";
@@ -79,7 +78,6 @@ namespace
             case GprErrorCode::CholeskyFailed:
             case GprErrorCode::NonPositiveDefiniteMatrix:
             case GprErrorCode::NonFiniteKernelValue:
-            case GprErrorCode::OptimizationNotConverged:
                 return Reaction::Retry;
             case GprErrorCode::PersistFailed:
             case GprErrorCode::UnsupportedPersistVersion:
@@ -100,7 +98,7 @@ namespace
             cxxgpr::optimizer::Objective&, std::span<const double>
         ) const
         {
-            return std::unexpected(cxxgpr::GprError::optimization_not_converged(3U));
+            return std::unexpected(cxxgpr::GprError::invalid_config("custom optimizer gave up"));
         }
     };
     // [end]
@@ -269,11 +267,10 @@ int main()
     std::cout << "persist_failed: " << GprError::persist_failed(PersistErrorKind::Config, "bad json").message() << '\n';
     std::cout << "unsupported_persist_version: " << GprError::unsupported_persist_version(2U, 1U).message() << '\n';
     std::cout << "invalid_config: " << GprError::invalid_config("tolerance must be non-negative").message() << '\n';
-    std::cout << "optimization_not_converged: " << GprError::optimization_not_converged(100U).message() << '\n';
     std::cout << "empty_input: " << GprError::empty_input().message() << '\n';
     std::cout << "non_finite_input: " << GprError::non_finite_input().message() << '\n';
     std::cout << "dimension_mismatch: " << GprError::dimension_mismatch(2U, 3U).message() << '\n';
-    std::cout << "cholesky_failed: " << GprError::cholesky_failed(1e-6, 10U, CholeskyStage::Predict).message() << '\n';
+    std::cout << "cholesky_failed: " << GprError::cholesky_failed(10U, CholeskyStage::Predict).message() << '\n';
     std::cout << "invalid_interval_bounds: " << GprError::invalid_interval_bounds(2.0, 1.0).message() << '\n';
     std::cout << "invalid_interval_out_of_range: " << GprError::invalid_interval_out_of_range(5.0, 0.0, 1.0).message() << '\n';
     std::cout << "invalid_noise_variance: " << GprError::invalid_noise_variance("must be positive").message() << '\n';
@@ -282,17 +279,16 @@ int main()
         && *slot_error.slot_error_kind() == SlotErrorKind::Missing && *slot_error.distance_slot() == 1U
         && GprError::empty_input() == GprError::empty_input() && GprError::empty_input() != GprError::non_finite_input()
         && *GprError::insufficient_data(2U, 5U).n_points() == 2U && *GprError::insufficient_data(2U, 5U).min_points() == 5U
-        && *GprError::optimization_not_converged(100U).iterations() == 100U
         && *GprError::unsupported_persist_version(2U, 1U).found_version() == 2U
         && *GprError::unsupported_persist_version(2U, 1U).supported_version() == 1U
         && !GprError::empty_input().distance_reason().has_value();
 
     // [custom-error]
     const auto gave_up = Gpr<GiveUp>(kernel).fit(x, x.size(), 1U, y);
-    std::cout << "custom optimizer error passes through: " << code_name(gave_up.error().code()) << " after "
-              << *gave_up.error().iterations() << " iterations\n";
+    std::cout << "custom optimizer error passes through: " << code_name(gave_up.error().code()) << " ("
+              << gave_up.error().message() << ")\n";
     // [end]
-    ok = ok && gave_up.error().code() == GprErrorCode::OptimizationNotConverged;
+    ok = ok && gave_up.error().code() == GprErrorCode::InvalidConfig;
 
     // [persist]
     const auto missing = persist::LoadedGpr::load("this-directory-does-not-exist");

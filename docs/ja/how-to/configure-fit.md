@@ -6,7 +6,7 @@
 
 ## トレーナーから始める
 
-`Gpr<O, K>` は**未学習**のトレーナーである。テンプレート引数は 2 つ（最適化器 `O`（既定は `optimizer::NelderMead`）とカーネル仕様 `K`（常に `KernelSpec`））であり、精度は混合精度（`float` RFP コレスキー分解＋`double` カーネル再評価反復改良、必要時は `double` RFP へ自動フォールバック）に固定されているため、精度ポリシーの型引数 `P` は存在しない。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
+`Gpr<O>` は**未学習**のトレーナーである。テンプレート引数は最適化器 `O`（既定は `optimizer::NelderMead`）の 1 つであり、精度は混合精度（`float` RFP コレスキー分解＋`double` カーネル再評価反復改良、必要時は `double` RFP へ自動フォールバック）に固定されているため、精度ポリシーの型引数 `P` は存在しない。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -195,7 +195,6 @@ trainer still usable: 1, noise still 0.0500
 | `kernel_spec`、`optimizer`、`likelihood`、`jitter`、`kernel_exp`、`fit_policy` | トレーナーのゲッター（`FittedGpr` にもある）。 |
 | `fit`、`factor` | 最適化あり・なしの学習。`const` で、失敗しても状態は変わらない。 |
 | `FittedGpr`、`Storage`、`Refine` | 学習済みモデルとそのスカラー型。 |
-| `n_train`、`n_features`、`factor_jitter`、`log_marginal_likelihood`、`alpha`、`l_factor`、`l_factor_f64`、`uses_f64_factor`、`x_raw`、`y_raw` | 学習済みモデルの参照メソッド。 |
 | `input_transform`、`target_transform`、`unfitted_input_transform`、`unfitted_target_transform` | 学習済みの変換と未学習の原型。 |
 | `refinement_summary`、`optimizer_result` | 反復改良と最適化の診断。 |
 | `GaussianLikelihood`、`create`、`from_log_noise_variance`、`with_bounds`、`noise_variance`、`bounds` | 観測ノイズ（詳細は {doc}`tune-hyperparameters`）。 |
