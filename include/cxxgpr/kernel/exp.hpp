@@ -66,6 +66,8 @@ namespace cxxgpr
         inline constexpr float k_fast_exp_ln2_lo_f32 = std::bit_cast<float>(0x35bfbe8eU);
 
         /// @brief Evaluates full-accuracy (<= 2 ULP) fast approximate `exp(x)` in binary64.
+        /// @param[in] x Input exponent value.
+        /// @return Approximate exp(x) within <= 2 ULP.
         [[nodiscard]] inline double fast_exp_f64(double x) noexcept
         {
             if (x >= -708.0 && x <= 709.0)
@@ -112,6 +114,8 @@ namespace cxxgpr
         }
 
         /// @brief Evaluates full-accuracy (<= 2 ULP) fast approximate `exp(x)` in binary32.
+        /// @param[in] x Input exponent value.
+        /// @return Approximate exp(x) within <= 2 ULP.
         [[nodiscard]] inline float fast_exp_f32(float x) noexcept
         {
             if (x >= -87.0F && x <= 88.0F)

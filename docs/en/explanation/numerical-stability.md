@@ -1,6 +1,6 @@
 # Numerical stability
 
-Gaussian process regression is a sequence of linear-algebra operations on a matrix that is mathematically positive definite and numerically often barely so. This page explains how cxxgpr keeps the computation trustworthy: why observation noise and numerical jitter are kept apart, how the jitter schedule rescues a failing Cholesky factorization, what the mixed-precision refinement does and does not guarantee, how non-finite values are rejected, and where compensated summation is used. For recipes see {doc}`../how-to/optimize-performance` and {doc}`../how-to/use-low-level-building-blocks`; for the error codes see {doc}`../reference/error-codes`.
+Gaussian process regression is a sequence of linear-algebra operations on a matrix that is mathematically positive definite and numerically often barely so. This page explains how cxxgpr-lite keeps the computation trustworthy: how observation noise and direct RFP Cholesky factorization with automatic `double` fallback work, what mixed-precision refinement (`MixedPrecision<ReevaluateKernel>`) does and does not guarantee, how non-finite values are rejected, and where compensated summation is used. For recipes see {doc}`../how-to/optimize-performance` and {doc}`../how-to/use-low-level-building-blocks`; for the error codes see {doc}`../reference/error-codes`.
 
 ## Why the covariance matrix is hard to factor
 
@@ -16,63 +16,29 @@ $$
 \kappa(A) \le \frac{\lambda_{\max}(K) + \sigma_n^2}{\sigma_n^2}.
 $$
 
-A small noise variance, a large length scale, duplicated inputs, a single-precision factorization or a custom kernel that is not positive semi-definite all push the factorization toward failure.
+A small noise variance, a large length scale, duplicated inputs, or single-precision rounding can push the factorization toward failure.
 
-## Observation noise is not jitter
-
-cxxgpr treats two diagonal additions as different things, in the type system as well as in the maths.
+## Observation noise and direct RFP factorization
 
 **Observation noise** $\sigma_n^2$ is part of the model. It lives in `GaussianLikelihood`, is a hyperparameter that the optimizer learns (as $\theta_{\text{noise}} = \log\sigma_n^2$, the last entry of the parameter vector), is bounded by an interval (by default $(10^{-5}, 10^{5})$), and appears in the marginal likelihood and, for `VarianceKind::Observation`, in predictive variances.
 
-**Jitter** $j$ is a numerical device. It lives in `JitterPolicy`, is not a parameter, is never optimized, and is added only when the plain factorization has failed. The jitter that was finally used is stored in the model (`FittedGpr::factor_jitter()`, and in saved files) so that every later solve refers to the same matrix.
-
-Keeping them apart matters for three reasons:
-
-- Mixing them would change the model. If jitter were folded into $\sigma_n^2$, a purely numerical rescue would change the reported noise level and the predictive variance.
-- The marginal likelihood must be consistent. The value, gradient and Hessian of the objective are those of the matrix that was actually factored, $A + jI$, and the gradient with respect to $\theta_{\text{noise}}$ is $\sigma_n^2 I$ only; jitter has no derivative.
-- Refinement must target one system. The weights $\alpha = (A + jI)^{-1} y$ and the mixed-precision refinement refer to the same jittered matrix; no step tries to "undo" the jitter.
-
-Formally, the factored matrix is $B = K + (\sigma_n^2 + j) I$ with $j \ge 0$, and $j = 0$ unless a retry was needed.
-
-## The jitter schedule
-
-Every factorization starts with $j = 0$. Only if it fails with `CholeskyFailed` does the `JitterPolicy` come into play.
+cxxgpr-lite does not add an adaptive jitter retry loop on top of $\sigma_n^2$. Instead, every factorization directly factors $A = K + \sigma_n^2 I$ in Rectangular Full Packed (RFP) lower-triangular layout via Intel oneMKL (`spftrf` in `float`, with automatic fallback to `dpftrf` in `double` if single-precision factorization or iterative refinement fails).
 
 ```{mermaid}
 flowchart TD
-  A["Factor A with j = 0"] -->|success| Done["Record factor_jitter = 0"]
-  A -->|"CholeskyFailed"| S{"Policy has a next jitter j?"}
-  S -->|no| F["Return CholeskyFailed<br/>(last j tried, matrix size, stage)"]
-  S -->|yes| R["Restore lower triangle of A<br/>from the backup, add j to the diagonal"]
-  R --> T["Factor A + jI"]
-  T -->|success| Done2["Record factor_jitter = j"]
-  T -->|"CholeskyFailed"| S
+  A["Factor A in float RFP (spftrf)"] -->|success| R["Iterative refinement in double<br/>(ReevaluateKernel)"]
+  A -->|"CholeskyFailed"| D["Automatic fallback:<br/>Factor A in double RFP (dpftrf)"]
+  R -->|converged| Done["Keep float RFP factor + double weights"]
+  R -->|"stagnated / max corrections"| D
+  D -->|success| DoneD["Keep double RFP factor + double weights"]
+  D -->|"CholeskyFailed"| F["Return CholeskyFailed<br/>(matrix size, stage)"]
 ```
-
-The two policy kinds generate the sequence of retry values:
-
-- `JitterPolicy::fixed(j)` makes at most one retry at $j$. `fixed(0.0)` never retries and is the default policy of a default-constructed `JitterPolicy` and of `Gpr`.
-- `JitterPolicy::adaptive(initial, multiplier, max_retries, max_jitter)` tries $j_1 = \text{initial}$, then $j_{k+1} = m\, j_k$ with $m = \text{multiplier} > 1$, for at most `max_retries` attempts. The schedule ends early if the next value would exceed `max_jitter` or overflow to infinity.
-
-`JitterSchedule::next()` yields these values one by one; `JitterPolicy::retry_schedule()` creates it, and `AdaptiveJitter` and `FixedJitter` are the validated parameter holders behind the two kinds. The factory functions reject non-finite values, negative jitter, a multiplier not above 1, zero retries and a cap below the initial value with `InvalidConfig`.
-
-:::{warning}
-A `Gpr` that you construct with default settings has the policy `JitterPolicy::fixed(0.0)`: it makes no retries. A near-singular system then fails with `CholeskyFailed` instead of being repaired. Opt in with `Gpr::with_jitter(JitterPolicy::adaptive(...))` when you expect trouble. The doc comment of the `Gpr` constructor says "adaptive jitter", but the code leaves the policy at `fixed(0.0)`.
-:::
-
-Three details are worth knowing:
-
-- Each retry restarts from a saved copy of the original lower triangle. The retries do not accumulate: attempt $k$ factors $A + j_k I$, not $A + (j_1 + \dots + j_k) I$.
-- The jitter is added in the matrix's own scalar type. For a `float` matrix a jitter below roughly $10^{-7}$ times the diagonal changes nothing.
-- When the mixed-precision refinement fails to converge, the jitter is not increased. The fallback solves the same system in double precision.
-
-A good jitter scale is small against the noise variance, so that the model is hardly changed, yet large against $u\,\lVert K\rVert$, so that it cures the failure; a starting value of $10^{-10}$ times the typical diagonal of $K$ and a geometric growth factor of 10 is a reasonable rule of thumb, not a guarantee.
 
 ### What a Cholesky failure tells you
 
-`CholeskyFailed` carries the last jitter that was tried (`GprError::jitter()`), the matrix size (`matrix_size()`) and the stage (`cholesky_stage()`, `CholeskyStage::Fit` or `CholeskyStage::Predict`). `Predict` marks the factorization of the posterior covariance during sampling; sampling uses its own adaptive policy by default (initial $10^{-12}$, growth 10, at most 10 retries, cap $10^{-2}$), because a posterior covariance can be numerically rank-deficient. The triangular solves report a different code: `NonPositiveDefiniteMatrix` means that a *given* factor has a non-positive diagonal entry.
+`CholeskyFailed` carries the matrix size (`matrix_size()`) and the stage (`cholesky_stage()`). If `float` RFP factorization fails, `MixedPrecision<ReevaluateKernel>` automatically retries the exact same system in `double` RFP (`RefinementStatus::FloatFactorFailed`); `CholeskyFailed` is returned to the caller only if even the `double` RFP factorization encounters a non-positive pivot. The triangular solves report a different code: `NonPositiveDefiniteMatrix` means that a *given* factor has a non-positive diagonal entry.
 
-On failure `Gpr::fit` and `Gpr::factor` leave the trainer unchanged. The low-level `cholesky_lower_in_place` leaves its argument partially overwritten, which is why `cholesky_lower_with_jitter` works from a backup.
+On failure `Gpr::fit` and `Gpr::factor` leave the trainer unchanged.
 
 ## Mixed-precision iterative refinement
 
@@ -98,18 +64,13 @@ It gives up and re-solves the system with a full double-precision Cholesky facto
 
 - the residual norm fails to drop below 0.9 times its previous value in two consecutive steps, or becomes non-finite (`Stagnated`),
 - ten corrections have not been enough (`MaxCorrectionsReached`), or
-- a converged iterate is rejected by the acceptance check (`RejectedByAccept`; for `PromoteStorage` this means the residual against the exact kernel exceeds the storage-rounding tolerance below).
+- the initial `float` RFP Cholesky factorization itself failed (`FloatFactorFailed`).
 
-The fallback is an error-free path: no `GprError` is returned for it, and `FittedGpr::refinement_summary()` records which of the four outcomes (`Converged` or one of the three fallback reasons) occurred, together with the number of corrections and the final residual.
+The fallback is an error-free path: no `GprError` is returned for it, and `FittedGpr::refinement_summary()` records the outcome (`Converged` or one of the fallback reasons), together with the number of corrections and the final residual.
 
-### Two ways to evaluate the residual
+### Block-wise kernel re-evaluation (`ReevaluateKernel`)
 
-The two residual formulas differ in which matrix defines "$B$":
-
-- `PromoteStorage` computes $r = b - \operatorname{double}(B_{32})\,w$ from the stored `float` matrix, promoted entry by entry. This is cheap, but it measures the residual of the *rounded* matrix $B_{32}$, which differs from the true matrix by relative errors of order $u_{32}$. The iterate therefore solves $B_{32}$ to double accuracy and carries the effect of the storage rounding into the weights. cxxgpr adds an acceptance check: after convergence it recomputes the residual with the true double-precision kernel, evaluated column block by column block (blocks of 32 columns, so the full double matrix is never stored), and accepts the iterate when the relative residual is within ten times the float epsilon. Entrywise storage errors of a few float epsilons bound that residual independently of $n$, so a correctly stored matrix passes, while a stored matrix that is far from the true kernel still falls back.
-- `ReevaluateKernel` computes the residual from the kernel evaluated in double precision, block by block, in every step. No separate acceptance check is needed.
-
-The tolerance $10\,n\,\varepsilon_{64}$ is a few hundred rounding errors of double precision, which a matrix stored only in `float` does not meet unless all of its entries are exactly representable in `float`: otherwise the data themselves are perturbed by $u_{32} \gg \varepsilon_{64}$. `ReevaluateKernel` is held to it, because its residual uses the exact kernel. `PromoteStorage` is accepted at storage rounding instead, which is the accuracy it can deliver: its weights are the double-accuracy solution of the stored system, closer to the double-precision weights than a plain single-precision solve but not equal to them, with the difference growing with the conditioning (see the measurements in {doc}`../how-to/optimize-performance`). Check `refinement_summary()` for the outcome.
+`MixedPrecision<ReevaluateKernel>` computes each residual $r_k = b - A\,w_k$ by re-evaluating the kernel in `double` precision column block by column block (never materializing a full `double` Gram matrix unless fallback is triggered). Because the residual is measured against the true `double` kernel, converged iterates satisfy the strict double-precision tolerance $10\,n\,\varepsilon_{64}$.
 
 ### Small residual is not small error
 

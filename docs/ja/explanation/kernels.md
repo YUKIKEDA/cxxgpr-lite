@@ -96,10 +96,9 @@ cxxgpr はカーネルの*記述*と*評価*を分けている。
 ```{mermaid}
 flowchart LR
     L["Leaves<br/>RbfKernel, MaternKernel, ..."] --> S["KernelSpec<br/>immutable tree, double"]
-    C["CustomKernel"] --> S
     S -->|"compile for double"| D["CompiledKernel (double)"]
     S -->|"compile for float"| F["CompiledKernel (float)"]
-    D --> G["Gram, cross-covariance,<br/>gradient, Hessian"]
+    D --> G["Gram, cross-covariance,<br/>diagonal"]
     F --> G
     DC["DistanceCache"] -.-> G
     NB["NestedBuffers"] -.-> G
@@ -129,10 +128,7 @@ max relative error of FastApprox on [-100, 0]: double < 1.0e-14, float < 5.0e-07
 
 オーダー 1 の値を持つカーネルでは、グラム行列の要素が $10^{-8}$〜$10^{-7}$ 程度変わる。現実的な観測ノイズよりはるかに小さく、予測値が動くのはたいてい 6〜7 桁目以降になる。実務上は次の 2 点を押さえる。
 
-- **ジェットの整合性。** `eval_kernel_exp_jet` は `v = d1 = d2 = eval_kernel_exp(x, mode)` を持つ `ExpJet` を返し、値と導関数で同じ近似バックエンドを揃える。
-- **結果は `Accurate` と異なる。** 保存した参照値と実行結果を比べるときはバックエンドを混ぜないこと。他の実装と $10^{-7}$ より良く一致させるテストでは、`FastApprox` を使わないこと。
-
-既定は `Accurate` で、指数関数が支配的だとプロファイルで分かるまではこれを選ぶ。速度の向上はコンパイラ、CPU、行列サイズで変わるので、ここでは主張しない。影響を受けるのは、組込みの葉の中の指数関数だけである。パラメータ変換 $e^\vartheta$ と独自カーネルは、常に `std::exp` を使う。
+- **cxxgpr-lite では常に有効。** 組込みカーネルは実行時の `std::exp` 切替を持たず常に `fast_exp_f64` / `fast_exp_f32` で指数関数を評価するため、すべての評価で一貫した速度と精度が得られる。パラメータ変換 $e^\vartheta$ は引き続き `std::exp` を使用する。
 
 ## 距離だけでは足りないとき
 

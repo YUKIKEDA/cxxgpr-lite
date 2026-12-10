@@ -1,6 +1,6 @@
 # How to fit a model on supplied distances
 
-This guide shows how to train a Gaussian process whose kernel reads squared distances that you computed yourself (arc lengths, graph distances, edit distances), then predict, sample and cross-validate with it. The trainer is `DistanceGpr` and the fitted model is `FittedDistanceGpr`; both are declared in `cxxgpr/gpr/distance_gpr.hpp`.
+This guide shows how to train a Gaussian process whose kernel reads squared distances that you computed yourself (arc lengths, graph distances, edit distances), then predict and cross-validate with it. The trainer is `DistanceGpr` and the fitted model is `FittedDistanceGpr`; both are declared in `cxxgpr/gpr/distance_gpr.hpp`.
 
 Read {doc}`use-supplied-distances` first: it explains distance tables, slots and `DistanceSource`, which this guide reuses without repeating. Signatures are in the [gpr API reference](../reference/api/gpr.md).
 
@@ -44,14 +44,14 @@ Bind one table per slot to a `DistanceSource` (or pre-validate with `prepare_squ
 :end-before: // [end]
 ```
 
-`with_noise_variance` validates its argument and returns `std::expected`, exactly as for `Gpr`, while `with_likelihood(GaussianLikelihood)` installs custom open-interval bounds on the observation noise. The other configuration methods are `with_jitter`, `with_kernel_exp`, `with_retain_distances`, `with_target_transform`, `with_optimizer` and, for `WithPoints` kernels only, `with_input_transform`. The getters are `kernel`, `likelihood`, `jitter`, `optimizer` and `retains_distances`.
+`with_noise_variance` validates its argument and returns `std::expected`, exactly as for `Gpr`, while `with_likelihood(GaussianLikelihood)` installs custom open-interval bounds on the observation noise. The other configuration methods are `with_retain_distances`, `with_target_transform`, `with_optimizer` and, for `WithPoints` kernels only, `with_input_transform`. The getters are `kernel`, `likelihood`, `optimizer` and `retains_distances`.
 
-When training models that will **not** be saved to disk, calling `with_retain_distances(false)` lets `fit` and `factor` borrow compatible caller tables without copying or retaining an internal training store (including `MatrixRef<double>` tables for built-in scalar and ARD slots under `SinglePrecision` and `MixedPrecision`, narrowing on the fly with `double -> float` overflow checks and zero `float` copies), and drops retained copies from fitted models. Persistence refuses non-retained models (`retains_distances() == false`) with `PersistFailed(PersistErrorKind::NotPersistable)`.
+Training always uses owned packed lower-triangular distance tables (`CheckedDistanceStore<float>`). When training models that will **not** be saved to disk, calling `with_retain_distances(false)` drops the retained training distance tables from the fitted model to save memory. Persistence refuses non-retained models (`retains_distances() == false`) with `PersistFailed(PersistErrorKind::NotPersistable)`.
 
-`fit` optimizes the kernel hyperparameters and the noise variance by maximizing the marginal likelihood. To factorize at the current hyperparameters without optimizing, call `factor`. For a `WithPoints` kernel both take the coordinates as an extra argument: `fit(train, x, y)` and `factor(train, x, y)`. Both `DistanceSource` and a pre-validated `CheckedDistanceStore<Storage>` (matching the model's `DistanceInputConcept`) are accepted wherever training, cross or query tables are taken (`fit`, `factor`, `refit`, `predict`, `predict_into`, `predict_covariance`, `sample`).
+`fit` optimizes the kernel hyperparameters and the noise variance by maximizing the marginal likelihood. To factorize at the current hyperparameters without optimizing, call `factor`. For a `WithPoints` kernel both take the coordinates as an extra argument: `fit(train, x, y)` and `factor(train, x, y)`. Both `DistanceSource` and a pre-validated `CheckedDistanceStore<Storage>` (matching the model's `DistanceInputConcept`) are accepted wherever training, cross or query tables are taken (`fit`, `factor`, `refit`, `predict`, `predict_into`).
 
 :::{note}
-The default precision policy is double precision. `DistanceGpr<Lbfgs, MixedPrecision<ReevaluateKernel>>` and the other policies of {doc}`optimize-performance` work the same way and report `refinement_summary`.
+The precision policy is `MixedPrecision<ReevaluateKernel>` (`DefaultPrecision`). `DistanceGpr<optimizer::NelderMead>` and the other derivative-free optimizers report `refinement_summary()` after fitting.
 :::
 
 ## Step 3: Predict
@@ -76,8 +76,6 @@ The joint predictive covariance and posterior samples also need the table of dis
 :end-before: // [end]
 ```
 
-- `predict_covariance(cross, query)` returns the full m × m posterior covariance of the queries.
-- `sample(cross, query, n_draws, seed)` draws `n_draws` joint samples. The result is deterministic for a given seed, independent of the number of threads.
 - `loo_predict` returns leave-one-out predictions at the training points without refitting.
 
 ## Step 5: Inspect, update and refit
@@ -114,6 +112,6 @@ Because the tables are checked at the API boundary, a bad table is reported inst
 |---|---|
 | `DistanceInputConcept` | concept accepting `DistanceSource` or `CheckedDistanceStore<Storage>` |
 | `DistanceGpr` | trainer for a `DistanceKernel`; `fit`, `factor`, `with_*` configuration (`with_likelihood`, `with_retain_distances`) |
-| `FittedDistanceGpr` | fitted model; `predict`, `predict_into`, `predict_covariance`, `sample`, `loo_predict`, `retains_distances`, `into_trainer`, `refit` |
+| `FittedDistanceGpr` | fitted model; `predict`, `predict_into`, `loo_predict`, `retains_distances`, `into_trainer`, `refit` |
 
 To save a distance model to disk and load it back, see {doc}`persist-models`.

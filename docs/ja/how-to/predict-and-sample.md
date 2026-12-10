@@ -1,8 +1,8 @@
-# 予測・サンプリング・交差検証を行う
+# 予測と交差検証を行う
 
 このガイドは、学習済みの `FittedGpr` に問い合わせる方法を示す。点ごとの平均と分散、同時共分散、事後サンプル、閉形式の leave-one-out 予測を扱う。サンプリングに使う決定的な乱数生成器も紹介する。結果はすべて**元の目的変数のスケール**で返る。入力と目的変数の変換は、ライブラリが元に戻す。
 
-スニペットは、ページ末尾に全文を載せた 1 つのプログラムから取っている。`using namespace cxxgpr;` を前提とし、`fitted` は、$[0, 6]$ 上の $\sin x$ にノイズを加えた 25 点で学習した `FittedGpr<optimizer::Lbfgs>` とする（学習の方法は {doc}`configure-fit` を参照）。
+スニペットは、ページ末尾に全文を載せた 1 つのプログラムから取っている。`using namespace cxxgpr;` を前提とし、`fitted` は、$[0, 6]$ 上の $\sin x$ にノイズを加えた 25 点で学習した `FittedGpr<optimizer::NelderMead>` とする（学習の方法は {doc}`configure-fit` を参照）。
 
 ## 平均と分散を予測する
 
@@ -145,8 +145,6 @@ u = 0.8143, normal = 1.5043, pick = 7, open = 0.7935, word = 1084850190106813196
 |---|---|
 | `FittedGpr::predict`、`predict_with` | 事後平均と分散。結果を確保して返す。 |
 | `predict_into`、`predict_with_into` | 同じ計算を、呼び出し側が持つ `Prediction` に書く。ウォームアップ後は確保なし。 |
-| `predict_covariance`、`predict_covariance_with` | 平均と完全な共分散を `PredictiveCovariance` で返す。 |
-| `sample`、`sample_with` | 決定的な事後サンプル。$m \times n_\text{draws}$ の列優先。 |
 | `loo_predict`、`loo_predict_with` | 閉形式の leave-one-out の平均と分散。 |
 | `Prediction`（`mean`、`variance`、`variance_kind`） | 点ごとの結果。 |
 | `PredictiveCovariance`（`mean`、`covariance`、`n_points`、`variance_kind`） | 同時分布の結果。 |

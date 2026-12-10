@@ -1,6 +1,6 @@
 # 数値的安定性
 
-ガウス過程回帰は、数学的には正定値だが、数値的にはぎりぎりで正定値な行列に対する一連の線形代数の演算である。このページは、cxxgpr がその計算の信頼性をどう保つかを説明する。観測ノイズと数値ジッターを分けて扱う理由、失敗したコレスキー分解をジッターの段階的な増加で救う仕組み、混合精度の反復改良が保証することと保証しないこと、非有限値の拒否、補償付き総和を使う場所を取り上げる。手順は {doc}`../how-to/optimize-performance` と {doc}`../how-to/use-low-level-building-blocks`、エラーコードは {doc}`../reference/error-codes` を参照。
+ガウス過程回帰は、数学的には正定値でも数値的にはぎりぎり正定値であるような行列に対する線形代数演算の連鎖である。このページでは、cxxgpr-lite が計算の信頼性をどう保つかを説明する。観測ノイズと自動倍精度フォールバック付きの直接 RFP コレスキー分解、混合精度の反復改良（`MixedPrecision<ReevaluateKernel>`）が保証することと保証しないこと、非有限値の拒否、補償付き総和の使いどころを扱う。手順は {doc}`../how-to/optimize-performance` と {doc}`../how-to/use-low-level-building-blocks`、エラーコードは {doc}`../reference/error-codes` を参照。
 
 ## 共分散行列が分解しにくい理由
 
@@ -18,61 +18,27 @@ $$
 
 ノイズ分散が小さい、長さスケールが大きい、入力が重複している、単精度で分解する、半正定値でないカスタムカーネルを使う。いずれも分解を失敗に近づける。
 
-## 観測ノイズはジッターではない
+## 観測ノイズと直接 RFP 分解
 
-cxxgpr は、対角に足す 2 つの量を、数式の上でも型の上でも別物として扱う。
+**観測ノイズ** $\sigma_n^2$ はモデルの一部である。`GaussianLikelihood` に属し、最適化器が学習するハイパーパラメータ（パラメータベクトルの末尾 $\theta_{\text{noise}} = \log\sigma_n^2$）であり、区間（既定は $(10^{-5}, 10^{5})$）で有界化され、周辺尤度および `VarianceKind::Observation` の予測分散に現れる。
 
-**観測ノイズ** $\sigma_n^2$ は、モデルの一部である。`GaussianLikelihood` が持ち、最適化器が学習するハイパーパラメータで（$\theta_{\text{noise}} = \log\sigma_n^2$ として、パラメータベクトルの最後の要素になる）、区間で制限され（既定は $(10^{-5}, 10^{5})$）、周辺尤度に現れる。`VarianceKind::Observation` では予測分散にも現れる。
-
-**ジッター** $j$ は、数値上の手段である。`JitterPolicy` が持ち、パラメータではなく、最適化もされず、通常の分解が失敗したときだけ足される。最終的に使ったジッターは、モデルに保存される（`FittedGpr::factor_jitter()`、保存ファイルにも入る）。後続のすべての求解が、同じ行列を参照するためである。
-
-2 つを分ける理由は 3 つある。
-
-- 混ぜるとモデルが変わってしまう。ジッターを $\sigma_n^2$ に混ぜると、純粋に数値上の救済が、報告されるノイズ水準と予測分散を変えてしまう。
-- 周辺尤度に一貫性が要る。目的関数の値、勾配、ヘッセ行列は、実際に分解した行列 $A + jI$ のものである。$\theta_{\text{noise}}$ に関する勾配は $\sigma_n^2 I$ だけで、ジッターには導関数がない。
-- 反復改良は 1 つの系を対象にする。重み $\alpha = (A + jI)^{-1} y$ と混合精度の反復改良は、同じジッター付きの行列を参照する。ジッターを「取り消す」ステップは存在しない。
-
-式で書けば、分解される行列は $B = K + (\sigma_n^2 + j) I$（$j \ge 0$）であり、再試行が必要でなければ $j = 0$ である。
-
-## ジッターの段階
-
-分解は、いつも $j = 0$ から始まる。`CholeskyFailed` で失敗したときだけ、`JitterPolicy` の出番になる。
+cxxgpr-lite は $\sigma_n^2$ の上に適応的なジッター再試行ループを持たない。代わりに、Intel oneMKL を用いて $A = K + \sigma_n^2 I$ を下三角 RFP（Rectangular Full Packed）形式で直接コレスキー分解する（まず `float` で `spftrf` を実行し、単精度の分解または反復改良が失敗した場合に自動的に `double` の `dpftrf` へフォールバックする）。
 
 ```{mermaid}
 flowchart TD
-  A["j = 0 で A を分解する"] -->|成功| Done["factor_jitter = 0 を記録"]
-  A -->|"CholeskyFailed"| S{"ポリシーに次の j がある?"}
-  S -->|ない| F["CholeskyFailed を返す<br/>(最後に試した j、行列の大きさ、ステージ)"]
-  S -->|ある| R["バックアップから A の下三角を復元し、<br/>対角に j を足す"]
-  R --> T["A + jI を分解する"]
-  T -->|成功| Done2["factor_jitter = j を記録"]
-  T -->|"CholeskyFailed"| S
+  A["float RFP で A を分解 (spftrf)"] -->|成功| R["double で反復改良<br/>(ReevaluateKernel)"]
+  A -->|"CholeskyFailed"| D["自動フォールバック:<br/>double RFP で A を分解 (dpftrf)"]
+  R -->|収束| Done["float RFP 因子 + double 重みを保持"]
+  R -->|"停滞 / 最大回数到達"| D
+  D -->|成功| DoneD["double RFP 因子 + double 重みを保持"]
+  D -->|"CholeskyFailed"| F["CholeskyFailed を返す<br/>(行列サイズ、段階)"]
 ```
-
-2 種類のポリシーは、再試行の値の列を次のように生成する。
-
-- `JitterPolicy::fixed(j)` は、$j$ での再試行を最大 1 回行う。`fixed(0.0)` は再試行しない。これは、既定構築した `JitterPolicy` と `Gpr` の既定のポリシーである。
-- `JitterPolicy::adaptive(initial, multiplier, max_retries, max_jitter)` は、$j_1 = \text{initial}$ から始め、$j_{k+1} = m\, j_k$（$m = \text{multiplier} > 1$）と増やしながら、最大 `max_retries` 回試す。次の値が `max_jitter` を超える場合や、無限大にオーバーフローする場合は、そこで打ち切る。
-
-`JitterSchedule::next()` がこれらの値を 1 つずつ返す。`JitterPolicy::retry_schedule()` が `JitterSchedule` を作り、`AdaptiveJitter` と `FixedJitter` は 2 つの種類の検証済みパラメータを持つ。ファクトリ関数は、非有限の値、負のジッター、1 以下の乗数、0 回の再試行、初期値を下回る上限を、`InvalidConfig` で拒否する。
-
-:::{warning}
-既定の設定で作った `Gpr` のポリシーは `JitterPolicy::fixed(0.0)` で、再試行しない。そのため、特異に近い系は、修復されずに `CholeskyFailed` で失敗する。問題が起きそうなときは、`Gpr::with_jitter(JitterPolicy::adaptive(...))` で明示的に有効にする。`Gpr` のコンストラクタの Doxygen コメントは「adaptive jitter」と書いているが、コードでは `fixed(0.0)` のままである。
-:::
-
-知っておくべき点が 3 つある。
-
-- 再試行のたびに、元の下三角の保存コピーから始める。再試行は累積しない。$k$ 回目の試行が分解するのは $A + j_k I$ であり、$A + (j_1 + \dots + j_k) I$ ではない。
-- ジッターは、行列自身のスカラー型で足される。`float` の行列では、対角のおよそ $10^{-7}$ 倍より小さいジッターは何も変えない。
-- 混合精度の反復改良が収束しないとき、ジッターは増やさない。フォールバックは、同じ系を倍精度で解く。
-
-よいジッターの大きさは、モデルがほとんど変わらないようにノイズ分散より十分小さく、かつ失敗を直せるように $u\,\lVert K\rVert$ より十分大きい値である。目安としては、$K$ の典型的な対角の $10^{-10}$ 倍から始め、増加率を 10 にする。これは経験則であり、保証ではない。
 
 ### コレスキー分解の失敗が教えること
 
-`CholeskyFailed` は、最後に試したジッター（`GprError::jitter()`）、行列の大きさ（`matrix_size()`）、ステージ（`cholesky_stage()`。`CholeskyStage::Fit` または `CholeskyStage::Predict`）を持つ。`Predict` は、サンプリング中の事後共分散の因子分解を示す。サンプリングは、既定で独自の適応的ポリシー（初期値 $10^{-12}$、増加率 10、最大 10 回、上限 $10^{-2}$）を使う。事後共分散は、数値的にランク落ちすることがあるためである。三角求解は別のコードを返す。`NonPositiveDefiniteMatrix` は、*与えられた*因子の対角に非正の要素があることを意味する。
+`CholeskyFailed` は行列サイズ（`matrix_size()`）と段階（`cholesky_stage()`）を伝える。`float` RFP 分解が失敗した場合、`MixedPrecision<ReevaluateKernel>` は同一の系を自動的に `double` RFP で再分解する（`RefinementStatus::FloatFactorFailed`）。呼び出し元に `CholeskyFailed` が返るのは、`double` RFP 分解でも非正のピボットに遭遇したときだけである。三角解きは別のコードを使い、`NonPositiveDefiniteMatrix` は*与えられた*因子に非正の対角要素があることを意味する。
 
-`Gpr::fit` と `Gpr::factor` は、失敗してもトレーナーを変更しない。低レベルの `cholesky_lower_in_place` は、引数を部分的に上書きしたままにする。だから `cholesky_lower_with_jitter` はバックアップから作業する。
+失敗時、`Gpr::fit` と `Gpr::factor` はトレーナーを変更しない。
 
 ## 混合精度の反復改良
 
@@ -88,28 +54,23 @@ $$
 
 ### 停止、停滞、フォールバック
 
-$\varepsilon_{64} = 2^{-52}$、学習点数を $n$ とする。正規化した残差が次の許容値を下回ると、ループは成功して止まる。
+$\varepsilon_{64} = 2^{-52}$、$n$ を学習点数とするとき、スケーリング済み残差が許容値
 
 $$
-\frac{\lVert r_k\rVert_\infty}{\lVert B\rVert_\infty \lVert w_k\rVert_\infty + \lVert b\rVert_\infty} < 10\, n\, \varepsilon_{64}.
+\frac{\lVert r_k\rVert_\infty}{\lVert B\rVert_\infty \lVert w_k\rVert_\infty + \lVert b\rVert_\infty} < 10\, n\, \varepsilon_{64}
 $$
 
-次のいずれかの場合は、ループを諦めて、系を完全な倍精度のコレスキー分解で解き直す。
+を下回ると反復改良は成功停止する。次のいずれかが起きたときは反復改良を打ち切り、倍精度 RFP コレスキー分解で系を解き直す。
 
-- 残差のノルムが、連続する 2 ステップで、直前の値の 0.9 倍を下回らない、または非有限になる（`Stagnated`）。
-- 10 回の補正でも足りない（`MaxCorrectionsReached`）。
-- 収束した反復解が、受理の検査で拒否される（`RejectedByAccept`。`PromoteStorage` では、厳密なカーネルに対する残差が、下記の保存時の丸めの許容値を超えたことを意味する）。
+- 残差ノルムが 2 ステップ連続で直前の 0.9 倍を下回らない、または非有限になった（`Stagnated`）、
+- 10 回の補正で収束しなかった（`MaxCorrectionsReached`）、
+- 最初の `float` RFP コレスキー分解自体が失敗した（`FloatFactorFailed`）。
 
-フォールバックはエラーではない。`GprError` は返らない。`FittedGpr::refinement_summary()` が、4 つの結果（`Converged`、または 3 つのフォールバック理由のどれか）、補正の回数、最終残差を記録する。
+フォールバックはエラーのない経路であり、`GprError` は返されない。`FittedGpr::refinement_summary()` には結果（`Converged` またはフォールバック理由）、補正回数、最終残差が記録される。
 
-### 残差を評価する 2 つの方法
+### ブロック単位のカーネル再評価（`ReevaluateKernel`）
 
-2 つの残差の式は、どの行列を「$B$」とみなすかが違う。
-
-- `PromoteStorage` は、保存された `float` 行列を要素ごとに倍精度へ昇格して、$r = b - \operatorname{double}(B_{32})\,w$ を計算する。安価だが、測っているのは*丸めた*行列 $B_{32}$ の残差である。$B_{32}$ は真の行列と、$u_{32}$ 程度の相対誤差だけ違う。したがって反復解は、$B_{32}$ を倍精度の精度で解いたものであり、保存時の丸めの影響を重みに持ち込む。そこで cxxgpr は、受理の検査を追加している。収束した後で、真の倍精度カーネルで残差を計算し直し（32 列のブロックごとに評価するので、倍精度の全行列は保存しない）、相対残差が float の機械イプシロンの 10 倍以内なら受理する。要素ごとの保存誤差が float のイプシロンの数倍に収まるなら、この残差は $n$ によらず抑えられる。正しく保存された行列は通り、真のカーネルから大きく外れた行列はフォールバックする。
-- `ReevaluateKernel` は、毎ステップ、倍精度で評価したカーネルからブロックごとに残差を計算する。別の受理検査は要らない。
-
-許容値 $10\,n\,\varepsilon_{64}$ は、倍精度の丸め誤差の数百倍である。`float` で保存しただけの行列は、全要素が `float` で厳密に表せる場合を除いて、これを満たさない。そうでなければ、データそのものが、$\varepsilon_{64}$ よりはるかに大きい $u_{32}$ だけ摂動されているからである。`ReevaluateKernel` は、残差に厳密なカーネルを使うので、この許容値に従う。`PromoteStorage` は、代わりに保存時の丸めの水準で受理する。それがこの方式の出せる精度だからである。重みは、保存した系の倍精度の解であり、単純な単精度の解より倍精度の重みに近いが、等しくはない。差は条件数とともに大きくなる（{doc}`../how-to/optimize-performance` の測定を参照）。結果は `refinement_summary()` で確認すること。
+`MixedPrecision<ReevaluateKernel>` は、各ステップの残差 $r_k = b - A\,w_k$ をカーネルの倍精度再評価により列ブロック単位で計算する（フォールバックが起きない限り、完全な `double` グラム行列は確保しない）。真の倍精度カーネルに対する残差で判定するため、収束解は厳格な倍精度許容値 $10\,n\,\varepsilon_{64}$ を満たす。
 
 ### 残差が小さいことと誤差が小さいことは別である
 

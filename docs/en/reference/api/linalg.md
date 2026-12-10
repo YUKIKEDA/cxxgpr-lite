@@ -1,6 +1,6 @@
 # `cxxgpr/linalg`
 
-Cholesky factorisation, triangular solves, jitter, deterministic parallel helpers.
+Deterministic parallel helpers (Intel oneMKL RFP Cholesky and BLAS are internal).
 
 ## `cxxgpr/linalg/parallel.hpp`
 

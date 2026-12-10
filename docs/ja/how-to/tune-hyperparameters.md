@@ -106,7 +106,6 @@ diagonal after adding noise: 1.0400, gradient diagonal 0.0400
 | `with_bounds(interval)` | 範囲を変えた新しい尤度。現在の値が範囲内に残る必要がある |
 | `get_params(out)`、`set_params(params)`、`bounds_into(out)` | 長さ 1 の対数空間インターフェース（`set_params` はアトミック） |
 | `add_noise_diag(k_diag)` | 対角の各要素に $\sigma_n^2$ を足す |
-| `noise_grad_diag(dk_diag, idx)` | $\partial K / \partial\theta$ の対角（$\sigma_n^2$）を書く。`idx` は 0 のみ（それ以外は `GprErrorCode::IndexOutOfRange`） |
 
 `create` は、非正または非有限の入力に `GprErrorCode::InvalidNoiseVariance` を返す。値が範囲外なら `GprErrorCode::InvalidInterval` を返す。
 
@@ -160,12 +159,12 @@ factor at learned values reproduces neg-MLL: -8.8970 vs -8.8970
 
 ## 目的関数、その勾配、ヘッセ行列を評価する
 
-`fit` の間、最適化器は `optimizer::TwiceDifferentiable` の目的関数を受け取る。対数空間のベクトルを引数とする負の対数周辺尤度である。最適化器の型を自作すれば、この目的関数に触れられる。要件は少ない。
+`fit` の間、最適化器は値評価専用の `optimizer::Objective` を受け取る。対数空間のベクトルを引数とする負の対数周辺尤度である。最適化器の型を自作すれば、この目的関数に触れられる。要件は少ない。
 
 - `static constexpr bool uses_change_indices`（`false` にする）。
-- `optimize(optimizer::TwiceDifferentiable&, std::span<const double>) const`。戻り値は `std::expected<optimizer::OptimizerResult, GprError>`。
+- `optimize(optimizer::Objective&, std::span<const double>) const`。戻り値は `std::expected<optimizer::OptimizerResult, GprError>`。
 
-次の例は、開始点で解析的な勾配とヘッセ行列を評価し、有限差分と比較する。
+次の例は、開始点で負の対数周辺尤度を評価する。
 
 ```{literalinclude} /../examples/tune_hyperparameters.cpp
 :language: cpp
@@ -189,13 +188,11 @@ neg-MLL at the start -1.5600, max gradient error 3.6651e-09, max Hessian error 9
 |---|---|
 | `dim()` | $p$。対数空間のパラメータ数（カーネルのパラメータ数 + 1） |
 | `value(params)` | 負の対数周辺尤度 |
-| `value_and_gradient_into(params, grad)` | 1 回の分解で値と勾配を求める |
-| `hessian_into(params, hess)` | $p \times p$ のヘッセ行列。要素 $(i, j)$ は `hess[i * p + j]` に平坦化される |
-| `value_gradient_hessian_into(params, grad, hess)` | 1 つのコレスキー因子で 3 つすべてを求める |
+| `value_at_changes(params, changed_indices)` | 変更されていないパラメータのカーネル項キャッシュを再利用しつつ負の対数周辺尤度を計算 |
 
-勾配とヘッセ行列は、$\theta$ に関する厳密な解析的導関数であり、有限差分ではない。例では、約 $10^{-8}$ の精度で一致している。どのメソッドも `std::expected` を返し、`GprErrorCode::CholeskyFailed` などのエラーを伝える。
+すべてのメソッドは `std::expected` を返し、`GprErrorCode::CholeskyFailed` などのエラーを伝播する。
 
-`Gpr` を使わずに同じ計算を行うには、ワークスペース関数の `mll_and_gradient_into`、`hessian_into`、`value_gradient_hessian_into` を使う。{doc}`use-low-level-building-blocks` を参照。
+`Gpr` を使わずに同じ計算を行うには、ワークスペース関数の `mll` を使う。{doc}`use-low-level-building-blocks` を参照。
 
 ## プログラム全文
 
@@ -215,7 +212,7 @@ neg-MLL at the start -1.5600, max gradient error 3.6651e-09, max Hessian error 9
 | `GaussianLikelihood`、`create`、`from_log_noise_variance`、`noise_variance`、`log_noise_variance`、`bounds`、`with_bounds`、`num_params`、`get_params`、`set_params`、`bounds_into`、`add_noise_diag`、`noise_grad_diag` | ノイズ尤度。 |
 | `FittedGpr::kernel_spec`、`likelihood`、`neg_log_marginal_likelihood`、`optimizer_result` | 学習された値と、最適点での目的関数。 |
 | `refit`、`into_trainer` | 学習済みモデルからのウォームスタート。 |
-| `optimizer::TwiceDifferentiable`、`dim`、`value`、`value_and_gradient_into`、`hessian_into`、`value_gradient_hessian_into` | 最適化器から見える目的関数。 |
+| `optimizer::Objective`、`dim`、`value`、`value_at_changes` | 最適化器から見える値評価専用の目的関数。 |
 | `optimizer::OptimizerResult` | パラメータ、値、反復回数、収束フラグ。 |
 
 生成された API リファレンス: [`core`](../reference/api/core.md)、[`gpr`](../reference/api/gpr.md)、[`optimizer`](../reference/api/optimizer.md)、[`kernel`](../reference/api/kernel.md)。

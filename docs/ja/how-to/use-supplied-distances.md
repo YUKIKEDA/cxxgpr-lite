@@ -46,7 +46,7 @@ flowchart LR
 
 ## 手順 2: スロットとカーネルを作る
 
-**スロット**は、カーネルの中で 1 つの距離表を指す名前である。`ScalarDistance` は等方的な表 1 つのスロットで、そのファクトリ関数が、等方的な葉をスロットに結び付けて `DistanceKernel<DistanceOnly>` を返す。`rbf`、`matern`、`periodic`、`rational_quadratic`、そして `CustomKernel` 用の `custom` がある。`ConstantKernel` と `WhiteKernel` は表が要らず、`DistanceKernel` に暗黙に変換される。
+**スロット**は、カーネルの中で 1 つの距離表を指す名前である。`ScalarDistance` は等方的な表 1 つのスロットで、そのファクトリ関数が、等方的な葉をスロットに結び付けて `DistanceKernel<DistanceOnly>` を返す。`rbf`、`matern`、`periodic`、`rational_quadratic` がある。`ConstantKernel` と `WhiteKernel` は表が要らず、`DistanceKernel` に暗黙に変換される。
 
 ```{literalinclude} /../examples/supplied_distances.cpp
 :language: cpp

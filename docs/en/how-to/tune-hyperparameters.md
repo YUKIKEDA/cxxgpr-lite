@@ -106,7 +106,6 @@ diagonal after adding noise: 1.0400, gradient diagonal 0.0400
 | `with_bounds(interval)` | new likelihood with other bounds; the current value must stay inside |
 | `get_params(out)`, `set_params(params)`, `bounds_into(out)` | length-1 log-space interface (`set_params` is atomic) |
 | `add_noise_diag(k_diag)` | add $\sigma_n^2$ to each entry of a diagonal |
-| `noise_grad_diag(dk_diag, idx)` | write $\partial K / \partial\theta$ diagonal, $\sigma_n^2$; `idx` must be 0 (else `GprErrorCode::IndexOutOfRange`) |
 
 `create` returns `GprErrorCode::InvalidNoiseVariance` for non-positive or non-finite input and `GprErrorCode::InvalidInterval` if the value lies outside the bounds.
 
@@ -160,12 +159,12 @@ factor at learned values reproduces neg-MLL: -8.8970 vs -8.8970
 
 ## Evaluate the objective, its gradient and its Hessian
 
-During `fit`, the optimizer receives an `optimizer::TwiceDifferentiable` objective: the negative log marginal likelihood as a function of the log-space vector. You can reach it by writing an optimizer type. The requirements are small:
+During `fit`, the optimizer receives an `optimizer::Objective` (value-only): the negative log marginal likelihood as a function of the log-space vector. You can reach it by writing an optimizer type. The requirements are small:
 
 - `static constexpr bool uses_change_indices` (use `false`),
-- `optimize(optimizer::TwiceDifferentiable&, std::span<const double>) const` returning `std::expected<optimizer::OptimizerResult, GprError>`.
+- `optimize(optimizer::Objective&, std::span<const double>) const` returning `std::expected<optimizer::OptimizerResult, GprError>`.
 
-The example below evaluates the analytic gradient and Hessian at the starting point and compares them with finite differences.
+The example below evaluates the negative log marginal likelihood at the starting point.
 
 ```{literalinclude} /../examples/tune_hyperparameters.cpp
 :language: cpp
@@ -189,13 +188,11 @@ The objective interface:
 |---|---|
 | `dim()` | $p$, the number of log-space parameters (kernel parameters + 1) |
 | `value(params)` | negative log marginal likelihood |
-| `value_and_gradient_into(params, grad)` | value and gradient in one factorization |
-| `hessian_into(params, hess)` | $p \times p$ Hessian, flattened so that entry $(i, j)$ is `hess[i * p + j]` |
-| `value_gradient_hessian_into(params, grad, hess)` | all three with one Cholesky factor |
+| `value_at_changes(params, changed_indices)` | negative log marginal likelihood, reusing cached kernel terms for unchanged parameters |
 
-Gradient and Hessian are exact analytic derivatives with respect to $\theta$ (not finite differences); the example shows agreement to about $10^{-8}$. All methods return `std::expected` and propagate errors such as `GprErrorCode::CholeskyFailed`.
+All methods return `std::expected` and propagate errors such as `GprErrorCode::CholeskyFailed`.
 
-The same computation is available without a `Gpr` as the workspace functions `mll_and_gradient_into`, `hessian_into` and `value_gradient_hessian_into`; see {doc}`use-low-level-building-blocks`.
+The same computation is available without a `Gpr` as the workspace function `mll`; see {doc}`use-low-level-building-blocks`.
 
 ## Complete program
 
@@ -215,7 +212,7 @@ The same computation is available without a `Gpr` as the workspace functions `ml
 | `GaussianLikelihood`, `create`, `from_log_noise_variance`, `noise_variance`, `log_noise_variance`, `bounds`, `with_bounds`, `num_params`, `get_params`, `set_params`, `bounds_into`, `add_noise_diag`, `noise_grad_diag` | Noise likelihood. |
 | `FittedGpr::kernel_spec`, `likelihood`, `neg_log_marginal_likelihood`, `optimizer_result` | Learned values and objective at the optimum. |
 | `refit`, `into_trainer` | Warm start from a fitted model. |
-| `optimizer::TwiceDifferentiable`, `dim`, `value`, `value_and_gradient_into`, `hessian_into`, `value_gradient_hessian_into` | The objective seen by an optimizer. |
+| `optimizer::Objective`, `dim`, `value`, `value_at_changes` | The value-only objective seen by an optimizer. |
 | `optimizer::OptimizerResult` | Parameters, value, iterations and convergence flag. |
 
 Generated reference: [`core`](../reference/api/core.md), [`gpr`](../reference/api/gpr.md), [`optimizer`](../reference/api/optimizer.md), [`kernel`](../reference/api/kernel.md).

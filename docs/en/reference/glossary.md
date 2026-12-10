@@ -25,9 +25,6 @@ Definitions of the terms and symbols used throughout this documentation. Entries
 
 ## Terms
 
-Accurate (exponential)
-: `KernelExp::Accurate`: the standard-library `std::exp` inside kernel evaluation. The default. See {doc}`../how-to/optimize-performance`.
-
 ARD (automatic relevance determination)
 : A kernel with one length scale per feature (`RbfArdKernel`, `MaternArdKernel`, `RationalQuadraticArdKernel`). A large learned length scale means that the feature barely matters. See {doc}`../how-to/build-kernels`.
 
@@ -59,19 +56,16 @@ Factor
 : Used as a noun for the Cholesky factor $L$. As a verb in the API (`Gpr::factor`): fit the model at the current hyperparameters without optimizing them.
 
 FastApprox
-: `KernelExp::FastApprox`: vectorized 1–2 ULP Estrin minimax exponential approximation replacing `std::exp` in the built-in kernels. Faster per call, accurate to $\le 2\text{ ULP}$ ($< 10^{-14}$ relative in `double`, $< 5 \times 10^{-7}$ in `float`).
+: Vectorized 1–2 ULP Estrin minimax exponential approximation (`fast_exp_f64` / `fast_exp_f32`) used unconditionally in the built-in kernels. Accurate to $\le 2\text{ ULP}$ ($< 10^{-14}$ relative in `double`, $< 5 \times 10^{-7}$ in `float`).
 
 Fallback (refinement)
 : The re-solve of the system in double precision when mixed-precision iterative refinement does not converge or is rejected. See {doc}`../explanation/numerical-stability`.
 
 Fitted model
-: `FittedGpr`: a trained model that can predict, sample, compute leave-one-out predictions and be saved. It is a different type from the unfitted trainer `Gpr`.
+: `FittedGpr`: a trained model that can predict mean and diagonal variance, compute leave-one-out predictions and be saved. It is a different type from the unfitted trainer `Gpr`.
 
 Gram matrix
 : The matrix $K$ of kernel values between all pairs of training points.
-
-Hessian
-: The matrix of second derivatives of the negative log marginal likelihood with respect to $\theta$, computed analytically by `hessian_into`. Used by `TrustRegion`.
 
 Hyperparameter
 : A parameter of the kernel or the noise (length scale, signal variance, period, noise variance). cxxgpr optimizes hyperparameters on a logarithmic scale. See {doc}`../how-to/tune-hyperparameters`.
@@ -89,7 +83,7 @@ Kernel
 : A positive semi-definite function $k(x, x')$ that defines the prior covariance between function values. Also called covariance function. See {doc}`../explanation/kernels`.
 
 Kernel leaf
-: One of the ten built-in kernels (or a `CustomKernel`), the building block of a `KernelSpec` expression tree.
+: One of the ten built-in kernels, the building block of a `KernelSpec` expression tree.
 
 KernelSpec
 : The declarative, immutable description of a kernel as a tree of leaves combined with `+` and `*`. It becomes a `CompiledKernel` before evaluation.
@@ -107,7 +101,7 @@ Log marginal likelihood
 : The log of the probability of the targets given the inputs and hyperparameters. cxxgpr minimizes its negative (the objective of the optimizers). See {doc}`../explanation/gaussian-processes`.
 
 Mixed precision
-: `MixedPrecision<R>`: factor in `float`, store `float` matrices, refine the weights in `double`. The residual formula `R` is `PromoteStorage` or `ReevaluateKernel`.
+: `MixedPrecision<ReevaluateKernel>`: factor in `float` RFP layout, refine the weights in `double` by re-evaluating the kernel block by block, and fall back automatically to `double` RFP if needed.
 
 NestedBuffers
 : A block of preallocated matrices used by the recursive evaluation of a kernel tree so that evaluation does not allocate.
@@ -122,13 +116,13 @@ OpenMP
 : The directive-based threading standard used by the library for parallel loops. Controlled with `OMP_NUM_THREADS`. See {doc}`../how-to/optimize-performance`.
 
 Optimizer
-: The algorithm that minimizes the negative log marginal likelihood: `Lbfgs`, `NelderMead`, `TrustRegion`, `FastSimulatedAnnealing` or `Fixed`. See {doc}`../how-to/choose-optimizer`.
+: The derivative-free algorithm that minimizes the negative log marginal likelihood: `NelderMead`, `FastSimulatedAnnealing` or `Fixed`. See {doc}`../how-to/choose-optimizer`.
 
 Posterior
 : The distribution of the function values at new points after conditioning on the training data; a Gaussian with the predictive mean and covariance.
 
 Precision policy
-: A type that selects the scalar types of storage and refinement: `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` or `MixedPrecision<ReevaluateKernel>`.
+: A type constrained by `PrecisionPolicyConcept` that selects storage and refinement scalar types. In cxxgpr-lite, `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`) is the sole policy.
 
 Prediction weights
 : The vector $\alpha = A^{-1}y$ that turns cross-covariances into predictive means.
@@ -137,7 +131,7 @@ Query point
 : A point at which the model is evaluated (also test point).
 
 Refine type
-: The scalar type of weights and predictions in a precision policy (`P::Refine`): `double` for `DoublePrecision` and `MixedPrecision`, `float` for `SinglePrecision`.
+: The scalar type of weights and predictions in a precision policy (`P::Refine`): `double` for `MixedPrecision<ReevaluateKernel>`.
 
 Residual
 : For a linear system $Bw = b$ and an iterate $w$, the vector $r = b - Bw$.

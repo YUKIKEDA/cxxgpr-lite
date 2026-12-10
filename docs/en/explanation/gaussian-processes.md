@@ -114,9 +114,9 @@ $$
 
 (GPML section 5.4.2). The diagonal of $Q$ comes from the existing Cholesky factor, so all $n$ LOO predictions together cost $O(n^2)$ extra, not $n$ separate fits. `FittedGpr::loo_predict` returns them on the original target scale. Comparing them with the observed targets, as in {doc}`../tutorials/multi-dimensional-regression`, tells you whether the model and its error bars are trustworthy.
 
-## Noise and jitter are different things
+## Noise and numerical stability
 
-The observation noise $\sigma_n^2$ is part of the *model*: it states that measurements are noisy, it is learned from the data, and it appears in the observation variance of predictions. **Jitter** is a numerical device: a tiny non-negative number $j$ added to the diagonal only when a Cholesky factorisation fails because rounding made $K + \sigma_n^2 I$ numerically indefinite. cxxgpr keeps the two strictly separate. The first factorisation attempt always uses $j = 0$, jitter is applied only after a failure according to a `JitterPolicy`, and the value that was actually used is stored with the model as `factor_jitter`. Read {doc}`numerical-stability` for the details.
+The observation noise $\sigma_n^2$ is part of the *model*: it states that measurements are noisy, it is learned from the data, and it appears in the observation variance of predictions. In cxxgpr-lite, factorization attempts direct `float` RFP Cholesky on $K + \sigma_n^2 I$ without an adaptive jitter retry loop; if single-precision factorization or iterative refinement fails, the library automatically falls back to a full `double` RFP Cholesky factorization (and reports `CholeskyFailed` if even `double` factorization cannot succeed). Read {doc}`numerical-stability` for the details.
 
 ## From mathematics to the library
 
@@ -124,10 +124,9 @@ The observation noise $\sigma_n^2$ is part of the *model*: it states that measur
 |---|---|
 | Kernel $k$ and its hyperparameters | `KernelSpec` built from kernel leaves, combined with `+` and `*` |
 | Noise variance $\sigma_n^2$ | `Gpr::with_noise_variance`, learned during `fit` |
-| Maximising the marginal likelihood | `Gpr::fit` with an optimizer such as `optimizer::Lbfgs` |
-| Cholesky factor $L$, weights $\boldsymbol{\alpha}$ | Stored in `FittedGpr`; saved by `persist::save_with_factor` |
+| Maximising the marginal likelihood | `Gpr::fit` with a derivative-free optimizer (`optimizer::NelderMead`, `optimizer::FastSimulatedAnnealing`, or `optimizer::Fixed`) |
+| Cholesky factor $L$, weights $\boldsymbol{\alpha}$ | Stored in `FittedGpr` (RFP layout); saved by `persist::save_with_factor` |
 | $\boldsymbol{\mu}_*$ and $\operatorname{diag}\Sigma_*$ | `FittedGpr::predict` returning `Prediction` |
-| Full $\Sigma_*$ and posterior samples | `predict_covariance`, `sample` |
 | LOO predictions | `FittedGpr::loo_predict` |
 
 For practical recipes see {doc}`../how-to/build-kernels` and {doc}`../how-to/predict-and-sample`.

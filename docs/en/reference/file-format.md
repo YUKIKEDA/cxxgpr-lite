@@ -41,28 +41,24 @@ The file is a single JSON object. The writer emits it with two-space indentation
 | `factor_kind` | string | yes | — | must be `"llt"` (Cholesky $LL^\top$) |
 | `factor_layout` | string | no | `"dense"` | `"rfp"` (`[n(n+1)/2]`) or legacy `"dense"` (`[n, n]`); `save_with_factor` writes `"rfp"` and `save` omits it |
 | `factor_jitter` | number, $\ge 0$ | no | `0.0` | diagonal jitter accepted when the model was factored |
-| `precision` | string | no | `"double"` | `"double"`, `"single"` or `"mixed"` |
-| `residual` | string | no | `"promote_storage"` | for `"mixed"` only: `"promote_storage"` or `"reevaluate_kernel"` |
-| `math` | string | no | `"accurate"` | `"accurate"` or `"fast_approx"` (`KernelExp`) |
+| `precision` | string | no | `"mixed"` | `"mixed"` (`MixedPrecision<ReevaluateKernel>` only in cxxgpr-lite) |
+| `residual` | string | no | `"reevaluate_kernel"` | `"reevaluate_kernel"` (`MixedPrecision<ReevaluateKernel>` only) |
+| `math` | string | no | `"fast_approx"` | `"fast_approx"` (fast SIMD exponential only) |
 | `distance_cache` | string | no | `"always"` | `"always"` or `"never"` (`DistanceCachePolicy`) |
 | `kernel` | object | yes | — | the kernel tree |
 | `likelihood` | object | yes | — | `{"noise_variance": <bounded number>}` |
-| `jitter` | object | yes | — | the Cholesky jitter policy |
 | `x_unfitted` | transform | yes | — | input transform configuration before fitting |
 | `x_transform` | transform | yes | — | fitted input transform |
 | `y_unfitted` | transform | yes | — | target transform configuration before fitting |
 | `y_transform` | transform | yes | — | fitted target transform |
 | `distance` | object | only for a supplied-distance model | — | the mode and the distance slots, see below |
 | `save_id` | string (32 lowercase hex digits) | no | absent (no pairing check) | content-hash pairing identifier matching `cxxgpr.save_id` in `model.safetensors` |
-| `optimizer` | object | no | absent (`has_optimizer() == false`) | Training optimizer configuration (5 built-ins or `custom`) |
+| `optimizer` | object | no | absent (`has_optimizer() == false`) | Training optimizer configuration (3 built-ins or `custom`) |
 
-The writer omits `residual` unless `precision` is `"mixed"`. The `precision` and `residual` pair identifies the model's `PersistPrecisionKind`:
+In cxxgpr-lite, only `MixedPrecision<ReevaluateKernel>` is supported; checkpoints with other precision or residual modes are rejected with `PersistErrorKind::Config`:
 
 | `precision` | `residual` | `PersistPrecisionKind` | Policy |
 |---|---|---|---|
-| `"double"` | — | `Double` | `DoublePrecision` |
-| `"single"` | — | `Single` | `SinglePrecision` |
-| `"mixed"` | `"promote_storage"` | `MixedPromote` | `MixedPrecision<PromoteStorage>` |
 | `"mixed"` | `"reevaluate_kernel"` | `MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
 
 Floating-point numbers are written with enough digits to read back the exact value. A number that is an integer value is still written as a JSON float (`0.0`, `100000.0`).
@@ -94,7 +90,6 @@ A kernel is a JSON object with a single key naming the node type.
 | `"constant"` | `{"value": <bounded number>}` |
 | `"linear"` | `{"variance": <bounded number>}` |
 | `"white"` | `{"variance": <bounded number>}` |
-| `"custom"` | `{"persist_id": <string>, "state": <JSON>}` |
 
 The order of the parameters in the model's log-parameter vector is the depth-first, left-to-right order of the leaves, with each leaf's parameters in the order shown. The nesting depth of any structure (kernel, pipeline, columnwise) must not exceed 128 levels.
 
@@ -104,27 +99,16 @@ The order of the parameters in the model's log-parameter vector is the depth-fir
 
 | Node | Body |
 |---|---|
-| `"lbfgs"` | `{"max_iterations": <int>, "tolerance": <num>, "history_size": <int>, "restarts": {"count": <int>, "seed": <int>}}` |
 | `"nelder_mead"` | `{"max_iterations": <int>, "tolerance": <num>, "restarts": {"count": <int>, "seed": <int>}}` |
-| `"trust_region"` | `{"max_iterations": <int>, "tolerance": <num>, "initial_radius": <num>, "max_radius": <num>, "restarts": {"count": <int>, "seed": <int>}}` |
 | `"fsa"` | `{"max_iterations": <int>, "initial_temperature": <num>, "cooling_rate": <num>, "seed": <int>, "boundary_policy": "clamp" \| "reflect", "restarts": {"count": <int>, "seed": <int>}}` |
 | `"fixed"` | `{}` |
 | `"custom"` | `{"persist_id": <string>, "state": <JSON>}` |
 
 `custom` optimizers are not resolved through a factory during `load`, so inference-only callers can load and predict without registering custom optimizers.
 
-### Likelihood and jitter
+### Likelihood
 
-`likelihood` holds the noise variance as a bounded number: `{"noise_variance": {"value": ..., "lo": ..., "hi": ...}}`.
-
-`jitter` holds one of two policies:
-
-| Policy | Body |
-|---|---|
-| Fixed offset | `{"fixed": {"jitter": <number>}}` |
-| Adaptive | `{"adaptive": {"initial": <number>, "multiplier": <number>, "max_retries": <integer>, "max_jitter": <number>}}` |
-
-The values pass the same validation as the `JitterPolicy` constructors.
+`likelihood` is `{"noise_variance": <bounded>}`.
 
 ### Transforms
 

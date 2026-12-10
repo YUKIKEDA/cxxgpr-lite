@@ -44,14 +44,14 @@
 :end-before: // [end]
 ```
 
-`with_noise_variance` は引数を検査し、`Gpr` と同じく `std::expected` を返す。`with_likelihood(GaussianLikelihood)` は、独自の上下限区間を持つノイズ尤度をそのまま設定する。ほかの設定メソッドは `with_jitter`、`with_kernel_exp`、`with_retain_distances`、`with_target_transform`、`with_optimizer` で、`WithPoints` のカーネルに限り `with_input_transform` もある。getter は `kernel`、`likelihood`、`jitter`、`optimizer`、`retains_distances` である。
+`with_noise_variance` は引数を検査し、`Gpr` と同じく `std::expected` を返す。`with_likelihood(GaussianLikelihood)` は、独自の上下限区間を持つノイズ尤度をそのまま設定する。ほかの設定メソッドは `with_retain_distances`、`with_target_transform`、`with_optimizer` で、`WithPoints` のカーネルに限り `with_input_transform` もある。getter は `kernel`、`likelihood`、`optimizer`、`retains_distances` である。
 
-学習済みモデルを保存する予定がない場合は、`with_retain_distances(false)` を指定すると、条件を満たす呼び出し側の表をコピーせず一時的に借用し、学習済みモデル内に距離表を保持しない（`SinglePrecision` や `MixedPrecision` の組込みスカラ・ARD スロットでは `MatrixRef<double>` の表も `float` へコピーせずオンザフライ狭小化とオーバーフロー検査付きで借用する、`retains_distances() == false`）。なお、距離表を保持しないモデルを `save` / `save_with_factor` で保存しようとすると `PersistFailed(PersistErrorKind::NotPersistable)` で失敗する。
+学習では常に所有パック下三角の距離ストア（`CheckedDistanceStore<float>`）を用いる。学習済みモデルを保存する予定がない場合は、`with_retain_distances(false)` を指定することで学習済みモデルから距離表を破棄してメモリを節約できる（`retains_distances() == false`）。なお、距離表を保持しないモデルを `save` / `save_with_factor` で保存しようとすると `PersistFailed(PersistErrorKind::NotPersistable)` で失敗する。
 
-`fit` は周辺尤度を最大化して、カーネルのハイパーパラメータとノイズ分散を最適化する。最適化せずに現在のハイパーパラメータのまま分解したいときは `factor` を呼ぶ。`WithPoints` のカーネルでは、どちらも座標を追加の引数に取る（`fit(train, x, y)`、`factor(train, x, y)`）。`DistanceSource` だけでなく事前検証済みの `CheckedDistanceStore<Storage>`（`DistanceInputConcept` を満たす入力）も、`fit`・`factor`・`refit`・`predict`・`predict_into`・`predict_covariance`・`sample` へそのまま渡せる。
+`fit` は周辺尤度を最大化して、カーネルのハイパーパラメータとノイズ分散を最適化する。最適化せずに現在のハイパーパラメータのまま分解したいときは `factor` を呼ぶ。`WithPoints` のカーネルでは、どちらも座標を追加の引数に取る（`fit(train, x, y)`、`factor(train, x, y)`）。`DistanceSource` だけでなく事前検証済みの `CheckedDistanceStore<Storage>`（`DistanceInputConcept` を満たす入力）も、`fit`・`factor`・`refit`・`predict`・`predict_into` へそのまま渡せる。
 
 :::{note}
-既定の精度ポリシーは倍精度である。`DistanceGpr<Lbfgs, MixedPrecision<ReevaluateKernel>>` など {doc}`optimize-performance` の各ポリシーも同じように使え、`refinement_summary` を報告する。
+精度ポリシーは `MixedPrecision<ReevaluateKernel>`（`DefaultPrecision`）である。`DistanceGpr<optimizer::NelderMead>` をはじめとする勾配不要オプティマイザで学習でき、学習後に `refinement_summary()` を報告する。
 :::
 
 ## 手順 3: 予測する
@@ -76,8 +76,6 @@
 :end-before: // [end]
 ```
 
-- `predict_covariance(cross, query)` は、予測点の m × m の事後共分散全体を返す。
-- `sample(cross, query, n_draws, seed)` は `n_draws` 個の同時サンプルを引く。結果は同じシードなら決定的で、スレッド数に依存しない。
 - `loo_predict` は、再学習せずに学習点での leave-one-out 予測を返す。
 
 ## 手順 5: 調べる・更新する・再学習する
@@ -114,6 +112,6 @@
 |---|---|
 | `DistanceInputConcept` | `DistanceSource` または `CheckedDistanceStore<Storage>` を受け付けるコンセプト |
 | `DistanceGpr` | `DistanceKernel` の学習器。`fit`、`factor`、`with_*` の設定（`with_likelihood`、`with_retain_distances` を含む） |
-| `FittedDistanceGpr` | 学習済みモデル。`predict`、`predict_into`、`predict_covariance`、`sample`、`loo_predict`、`retains_distances`、`into_trainer`、`refit` |
+| `FittedDistanceGpr` | 学習済みモデル。`predict`、`predict_into`、`loo_predict`、`retains_distances`、`into_trainer`、`refit` |
 
 距離モデルの保存と読み込みは {doc}`persist-models` を参照。

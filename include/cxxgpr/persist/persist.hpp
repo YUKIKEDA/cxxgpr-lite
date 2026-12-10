@@ -117,7 +117,7 @@ namespace cxxgpr::persist
 
     /// @brief Registry mapping user-defined persist_id strings to deserialization factories across 5
     /// extension categories.
-    /// @details Enables saving and loading custom kernels as well as unfitted and fitted input/target
+    /// @details Enables saving and loading custom optimizers as well as unfitted and fitted input/target
     /// transforms without coupling persistence internals to user types.
     class PersistRegistry
     {
@@ -357,7 +357,7 @@ namespace cxxgpr::persist
 
     }  // namespace detail
 
-    /// @brief Type-erased Exact GPR model loaded from disk (Double/Single/MixedPromote/MixedReevaluate),
+    /// @brief Type-erased Exact GPR model loaded from disk (MixedPrecision<ReevaluateKernel>),
     /// supporting zero-copy read-only mmap for F64 Cholesky factors and precision-agnostic prediction.
     /// @details Holds immutable checkpoint state via std::shared_ptr<const Impl> so copies share mapped
     /// factor backing storage while remaining ready for double-promoted inference or typed extraction.

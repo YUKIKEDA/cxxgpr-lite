@@ -1,6 +1,6 @@
 # `cxxgpr/workspace`
 
-事前確保バッファ、葉キャッシュ、周辺尤度と推論の計算核。
+事前確保 RFP バッファ、葉キャッシュ、周辺尤度と推論の計算核。
 
 まとめて取り込むヘッダ: `cxxgpr/workspace/workspace.hpp`.
 

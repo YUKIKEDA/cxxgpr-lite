@@ -8,8 +8,6 @@ If you only want to fit and predict, stay with the high-level API ({doc}`configu
 
 | Header | Namespace | Contents |
 |---|---|---|
-| `cxxgpr/linalg/cholesky.hpp` | `cxxgpr::linalg` | In-place Cholesky, jittered retries, triangular solves, inverse diagonal, log-determinant |
-| `cxxgpr/linalg/dense.hpp` | `cxxgpr::linalg` | Diagonal update, lower-triangle copy and mirror, inner products, matrix-vector product |
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | Area-balanced column partitioning, deterministic parallel loops and reductions |
 | `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`, `FitBuffers`, `WorkspaceCore`, `HessianScratch`, `QueryWorkspace` |
 | `cxxgpr/workspace/mll.hpp` | `cxxgpr` | Negative log marginal likelihood, gradient, Hessian |
@@ -51,7 +49,7 @@ openmp_max_threads() >= 1: 1
 
 `num_threads == 0` means "use `openmp_max_threads()`". The callable is forwarded by pointer through a captureless trampoline, so these templates allocate nothing. `col_partials` must have exactly `n` elements; the `_raw` variant also returns `InvalidConfig` for a null function pointer.
 
-## Marginal likelihood, gradient and Hessian on your own buffers
+## Marginal likelihood on your own buffers
 
 The functions in `cxxgpr/workspace/mll.hpp` evaluate the negative log marginal likelihood
 
@@ -60,7 +58,7 @@ $$
 \qquad A = K + \sigma_n^2 I
 $$
 
-and its derivatives with respect to the log-space parameters $\theta$ (all kernel parameters, then $\log\sigma_n^2$). You provide a `CompiledKernel`, a `GaussianLikelihood`, the training data in storage precision, a `JitterPolicy` and a `FitBuffers<P>`. The complete source is `workspaces.cpp`; its data are 30 noisy samples of $\sin 2x$ and its kernel is `ConstantKernel * RbfKernel`.
+with respect to the log-space parameters $\theta$ (all kernel parameters, then $\log\sigma_n^2$). You provide a `CompiledKernel`, a `GaussianLikelihood`, the training data in storage precision and a `FitBuffers<P>`. The complete source is `workspaces.cpp`; its data are 30 noisy samples of $\sin 2x$ and its kernel is `ConstantKernel * RbfKernel`.
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -71,13 +69,7 @@ and its derivatives with respect to the log-space parameters $\theta$ (all kerne
 
 `FitBuffers<P>::create(n, policy)` allocates everything for $n$ training points once (see the tables below). `factor_and_mll` builds $A$, factors it, solves $A\alpha = y$ and returns $\mathcal{L}$. It leaves $L$ in `buffers.core.k_matrix` (packed RFP view: `core.k_ref()`, which unpacks to dense via `unpack_lower`), $\alpha$ in `buffers.core.rhs` and the adopted jitter in `core.factor_jitter`. The example recomputes $\mathcal{L}$ from those pieces with `linalg::dot` and `linalg::half_log_det_from_l`.
 
-The third parameter of `factor_and_mll`, `keep_products`, is the number of top-level product terms whose factor Gram matrices are kept for the gradient pass (`CompiledKernel::kept_products()` gives the number the kernel supports). The default `0` keeps none; `mll_and_gradient_into` passes the right value itself.
 
-
-`mll_and_gradient_into` computes $\mathcal{L}$ and the gradient in one pass over the kernel tree. `out_grad` must have `kernel.num_params() + 1` elements.
-
-
-`hessian_into` fills the symmetric $p \times p$ Hessian into `out_hess` (length $p^2$, $p$ = `kernel.num_params() + 1`). `value_gradient_hessian_into` returns the value and fills both outputs from one factorization. The `HessianScratch` inside `core.hessian` is empty until the first Hessian call; `is_allocated()` shows it.
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -106,9 +98,6 @@ same value and gradient under both policies: 1
 | Function | Returns | Notes |
 |---|---|---|
 | `factor_and_mll<P>(kernel, likelihood, x, y, jitter, buffers, keep_products = 0)` | $\mathcal{L}$ as `double` | `y` is a `std::span<const P::Storage>`; `CholeskyFailed` after the whole jitter ladder fails |
-| `mll_and_gradient_into<P>(kernel, likelihood, x, y, jitter, buffers, out_grad)` | $\mathcal{L}$ | Restores $L$ under `CholeskyBuffer::Reuse` |
-| `hessian_into<P>(..., buffers, out_hess)` | nothing | Allocates `HessianScratch` on first use |
-| `value_gradient_hessian_into<P>(..., buffers, out_grad, out_hess)` | $\mathcal{L}$ | One factorization for all three |
 
 `P` is deduced from the type of `buffers`.
 
@@ -142,7 +131,7 @@ same value and gradient under both policies: 1
 | `theta` | Parameter backup for rollback after a failed factorization |
 | `col_partials` | Per-column partial sums for deterministic reductions (length $3n$) |
 | `nested`, `weighted`, `ensure_weighted(n_bufs)` | `NestedBuffers` for tree evaluation and for the single-pass gradient |
-| `ard_s2_storage`, `ard_s2_ready`, `ensure_ard_s2(n_ard_leaves)`, `clear_ard_s2_ready()`, `ard_s2_mut(slot)`, `ard_s2_ref(slot)` | Pre-allocated per-ARD-leaf packed $s^2$ storage captured on the forward pass and reused in backward `weighted_grads` |
+| `ard_s2_storage`, `ard_s2_ready`, `ensure_ard_s2(n_ard_leaves)`, `clear_ard_s2_ready()`, `ard_s2_mut(slot)`, `ard_s2_ref(slot)` | Pre-allocated per-ARD-leaf packed $s^2$ storage captured on the forward pass for incremental ARD updates |
 | `hessian` | The lazily allocated `HessianScratch` |
 | `factor_jitter` | The jitter used by the last successful factorization |
 
@@ -213,7 +202,6 @@ query workspace capacity: n = 30, m = 5, d = 1
   x* =  2.75  mean =  -0.681773  sd =  0.109424  sin(2x*) =  -0.70554
 low-level vs FittedGpr::predict, max mean difference = 0
 leave-one-out RMSE against the noisy targets = 0.120851
-covariance is 5 x 5, 20 sample values, same seed gives identical draws: 1
 ```
 
 The standard deviation includes the observation noise (`VarianceKind::Observation`, the default of `PredictOptions`), so it is about $\sqrt{0.01 + \text{latent variance}} \approx 0.11$. These functions work on the data exactly as you pass them: there are no input or target transforms and no inverse scaling. Apply your own transforms before and after.
@@ -223,12 +211,10 @@ The standard deviation includes the observation noise (`VarianceKind::Observatio
 | `predict_into<P>(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, out)` | fills `Prediction<P::Refine>` | `l_factor` is `RfpRef<P::Storage>`; no allocation once `workspace` and `out` have capacity |
 | `predict<P>(...same, without out)` | returns `Prediction<P::Refine>` | Allocates the result |
 | `predict_covariance_into<P>(..., out)` | fills `PredictiveCovariance<P::Refine>` | $\Sigma_* = K_{**} - V^\top V$ with $V = L^{-1}K_*$, an $m \times m$ column-major matrix |
-| `predict_covariance<P>(...)` | returns `PredictiveCovariance<P::Refine>` | Allocates the result |
-| `sample<P>(kernel, likelihood, x_train, l_factor, alpha, x_query, n_draws, seed, options, workspace, jitter = nullopt)` | `std::vector<P::Refine>` of length `n_draws * m` | Draw `d` occupies `[d * m, (d + 1) * m)`; the covariance factorization uses the optional `jitter` policy, by default an adaptive one starting at `1e-12` and capped at `1e-2` |
 | `loo_predict_into<P>(likelihood, l_factor, alpha, y_train, options, scratch_rfp, scratch_diag, out)` | fills `Prediction<P::Refine>` | Closed-form leave-one-out; needs an order-$n$ `RfpMut<P::Storage>` scratch and a length-$n$ `std::span<double>` scratch |
 | `loo_predict<P>(likelihood, l_factor, alpha, y_train, options)` | returns `Prediction<P::Refine>` | Allocates the scratch buffers and result |
 
-`P` is deduced from the `QueryWorkspace<P>` argument, but `loo_predict` and `loo_predict_into` have no such argument and need the explicit form `loo_predict<DoublePrecision>(...)`. Draws are deterministic: the same seed gives the same numbers on every thread count.
+`P` is deduced from the `QueryWorkspace<P>` argument, while `loo_predict`, `loo_predict_into`, and `loo_predict_f64` (for a retained `double` RFP fallback factor) take the RFP factor and weights directly.
 
 `QueryWorkspace<P>` has these members:
 
@@ -299,7 +285,6 @@ weak correction (x0.2)     MaxCorrectionsReached, corrections 10, fallback 1, re
 Read it row by row:
 
 - *Stored float matrix.* The residual is computed from the `float` matrix. The loop converges (to a residual far below the tolerance), but it has solved the rounded system: the error against the exact double-precision solution is still $2 \times 10^{-5}$.
-- *Checked.* The same iteration, but `accept` recomputes the residual with the exact matrix. The check fails, the status is `RejectedByAccept`, and `fallback` replaces `w` with the exact double-precision solve. This is what `MixedPrecision<PromoteStorage>` does for a fitted model.
 - *Exact double residual.* The residual uses the double-precision matrix. Two corrections reach an error of $2.5\times10^{-12}$ and the status is `Converged`. This is the idea behind `MixedPrecision<ReevaluateKernel>`.
 - *Useless and weak corrections.* Corrections that do not reduce the residual end in `Stagnated`; corrections that reduce it too slowly use up all ten steps (`MaxCorrectionsReached`). Both fall back to the exact solve.
 
@@ -345,7 +330,6 @@ Helpers:
 |---|---|
 | `inf_norm(values)` | $\max_i \lvert v_i\rvert$; 0 for an empty span, `NaN` if any entry is `NaN` |
 | `promoted_residual_into(a_f32, alpha, y, residual, row_abs_scratch, sum_scratch)` | $r = y - A_{f32}\alpha$ with `double` accumulation and caller-owned scratch; returns $\lVert A_{f32}\rVert_\infty$ |
-| `promoted_residual(a_f32, alpha, y, residual)` | The same with internal scratch |
 | `meets_relative_residual(...)` | The convergence test above |
 | `refinement_tolerance(dim)` | The tolerance $10\,\text{dim}\,\varepsilon_{64}$ |
 | `symmetrize_lower(matrix)` | Mirror the lower triangle of a view into the upper one (see above) |
@@ -356,11 +340,9 @@ The tables above list every function with its role. As a checklist of the header
 
 | Header | Symbols |
 |---|---|
-| `linalg/cholesky.hpp` | `cholesky_lower_in_place`, `cholesky_lower_with_jitter`, `solve_lower_in_place`, `solve_lower_transpose_in_place`, `solve_llt_in_place`, `inv_diag_from_chol_l`, `log_det_from_l`, `half_log_det_from_l`, `solve_lower_in_place_unchecked`, `solve_lower_transpose_in_place_unchecked`, `solve_llt_in_place_unchecked` |
-| `linalg/dense.hpp` | `add_to_diag`, `copy_lower_triangle`, `symmetrize_lower`, `frobenius_lower`, `dot`, `matvec_columns` |
 | `linalg/parallel.hpp` | `lower_area`, `lower_block_start`, `openmp_max_threads`, `parallel_for_lower_blocks`, `parallel_for_lower_blocks_raw`, `parallel_lower_reduce_cols`, `parallel_lower_reduce_cols_raw` |
 | `workspace/buffers.hpp` | `CholeskyBuffer`, `FitPolicy`, `HessianScratch`, `WorkspaceCore`, `FitBuffers`, `QueryWorkspace` |
-| `workspace/mll.hpp` | `factor_and_mll`, `mll_and_gradient_into`, `hessian_into`, `value_gradient_hessian_into` |
-| `workspace/inference.hpp` | `predict_into`, `predict`, `predict_covariance_into`, `predict_covariance`, `sample`, `loo_predict_into`, `loo_predict` |
+| `workspace/mll.hpp` | `factor_and_mll` |
+| `workspace/inference.hpp` | `predict_into`, `predict`, `loo_predict_into`, `loo_predict`, `loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`, `OptimizerTraits`, `optimizer_uses_change_indices_v`, `require_change_indices`, `LeafCache` |
-| `precision/refine.hpp` | `max_refinement_corrections`, `refinement_stagnation_ratio`, `refinement_stagnation_steps`, `refinement_column_block`, `refinement_tolerance`, `inf_norm`, `symmetrize_lower`, `meets_relative_residual`, `promoted_residual_into`, `promoted_residual`, `RefinementStatus`, `RefinementSummary`, `RefineSystem`, `refine_in_place`, `refine` |
+| `precision/refine.hpp` | `max_refinement_corrections`, `refinement_stagnation_ratio`, `refinement_stagnation_steps`, `refinement_column_block`, `refinement_tolerance`, `inf_norm`, `meets_relative_residual`, `RefinementStatus`, `RefinementSummary`, `RefineSystem`, `refine_in_place`, `refine` |

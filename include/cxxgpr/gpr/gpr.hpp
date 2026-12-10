@@ -301,6 +301,13 @@ namespace cxxgpr
         };
 
         /// @brief Factors and refines a MixedPrecision<ReevaluateKernel> system from pre-transformed data.
+        /// @param[in] spec Immutable kernel specification evaluated in double during refinement.
+        /// @param[in] likelihood Observation Gaussian noise likelihood.
+        /// @param[in] x_f64 Pre-transformed training coordinates in double precision.
+        /// @param[in] x_f32 Pre-transformed training coordinates in float precision.
+        /// @param[in] y_f64 Pre-transformed training targets in double precision.
+        /// @param[in] kernel_f32 Compiled float-precision kernel tree for RFP factorization.
+        /// @return Factorized and refined payload result, or GprError on failure.
         [[nodiscard]] std::expected<MixedReevaluateFactorResult, GprError> factor_mixed_reevaluate_transformed(
             const KernelSpec& spec,
             const GaussianLikelihood& likelihood,
@@ -314,7 +321,7 @@ namespace cxxgpr
         /// @details Keeps all optimizer call sites uniform while preserving static dispatch per optimizer type.
         /// @tparam O Optimizer type providing optimize(Objective&, std::span<const double>).
         /// @param[in] opt Configured optimizer instance.
-        /// @param[in,out] obj Twice-differentiable negative marginal log-likelihood objective.
+        /// @param[in,out] obj Value-only negative marginal log-likelihood objective.
         /// @param[in] initial_params Starting unconstrained log-space hyperparameter vector.
         /// @return OptimizerResult with final parameters and convergence flags, or GprError on failure.
         /// @note Failing to converge is not an error: the result is returned with converged == false. The built-in

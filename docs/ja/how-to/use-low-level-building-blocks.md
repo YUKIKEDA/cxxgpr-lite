@@ -8,8 +8,6 @@
 
 | ヘッダー | 名前空間 | 内容 |
 |---|---|---|
-| `cxxgpr/linalg/cholesky.hpp` | `cxxgpr::linalg` | インプレースのコレスキー分解、ジッター付き再試行、三角求解、逆行列の対角、対数行列式 |
-| `cxxgpr/linalg/dense.hpp` | `cxxgpr::linalg` | 対角の更新、下三角のコピーと鏡映、内積、行列ベクトル積 |
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | 面積で均衡させた列の分割、決定的な並列ループと縮約 |
 | `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`、`FitBuffers`、`WorkspaceCore`、`HessianScratch`、`QueryWorkspace` |
 | `cxxgpr/workspace/mll.hpp` | `cxxgpr` | 負の対数周辺尤度、勾配、ヘッセ行列 |
@@ -25,28 +23,6 @@
 - **スカラーは `float` か `double` である。** これは `KernelScalarConcept` の要求による。精度ポリシー `P` を取る関数は、行列と因子に `P::Storage`、重みと出力に `P::Refine` を使う。
 - **エラーは値である。** すべての関数が `std::expected<T, GprError>` を返し、例外は投げない。よく出るコードは `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`NonFiniteInput`、`NonPositiveDefiniteMatrix`、`CholeskyFailed`、`WorkspaceTooSmall` である。
 - **下三角だけを使う。** 対称行列は下三角（対角を含む）で保持し、読む。厳密な上三角は、関数が明記しない限り、読みも書きもしない。
-
-## 密行列のヘルパー
-
-
-| 関数 | 働き |
-|---|---|
-| `add_to_diag(a, value)` | 正方行列の対角要素すべてに、有限の `value` を足す。ノイズやジッターの付加はこの関数で行う |
-| `copy_lower_triangle(src, dst)` | 対角を含む下三角をコピーする。厳密な上三角には触れない |
-| `symmetrize_lower(a)` | 厳密な下三角を、その場で厳密な上三角へコピーする |
-| `frobenius_lower(a, b)` | 2 つの対称行列の $\langle A, B\rangle_F$。下三角だけを読み（対角は 1 回、非対角は 2 回数える）、`double` で累積する |
-| `dot(a, b)` | 長さの等しい 2 つのスパンの内積。添字の昇順に `double` で累積する |
-| `matvec_columns(a, x, out)` | 列優先の $A$ について $\text{out} = A x$ を、列ごとに計算する |
-
-`dot`、`frobenius_lower`、`matvec_columns` は、固定した順序で素直に `double` へ累積する。決定的だが、補償はしない。Neumaier の補償を使うのは、`log_det_from_l` と、次節の並列縮約だけである。
-
-`precision/refine.hpp` には、もう 1 つ、ヘッダーだけで定義された `cxxgpr::symmetrize_lower(MatrixMut<T>)` がある。働きは同じで、戻り値はなく、空、ヌル、非正方のビューでは黙って何もしない。
-
-出力は次のとおり。
-
-```{code-block} text
-asymmetry after symmetrize_lower = 0, <A,A>_F = 68.8858 (full sum of squares 68.8858)
-```
 
 ## 決定的な並列ヘルパー
 
@@ -73,7 +49,7 @@ openmp_max_threads() >= 1: 1
 
 `num_threads == 0` は「`openmp_max_threads()` を使う」の意味である。呼び出し可能オブジェクトは、キャプチャなしのトランポリン経由でポインタとして渡されるので、これらのテンプレートは確保を行わない。`col_partials` の要素数はちょうど `n` でなければならない。`_raw` 版は、関数ポインタがヌルのとき `InvalidConfig` も返す。
 
-## 自分のバッファで周辺尤度、勾配、ヘッセ行列を計算する
+## 自分のバッファで周辺尤度を計算する
 
 `cxxgpr/workspace/mll.hpp` の関数は、負の対数周辺尤度
 
@@ -82,7 +58,7 @@ $$
 \qquad A = K + \sigma_n^2 I
 $$
 
-と、対数空間のパラメータ $\theta$（すべてのカーネルパラメータに続いて $\log\sigma_n^2$）に関する導関数を計算する。入力は、`CompiledKernel`、`GaussianLikelihood`、記憶精度の学習データ、`JitterPolicy`、`FitBuffers<P>` である。全文は `workspaces.cpp` にある。データは $\sin 2x$ にノイズを加えた 30 点で、カーネルは `ConstantKernel * RbfKernel` である。
+と、対数空間のパラメータ $\theta$（すべてのカーネルパラメータに続いて $\log\sigma_n^2$）に関する導関数を計算する。入力は、`CompiledKernel`、`GaussianLikelihood`、記憶精度の学習データ、`FitBuffers<P>` である。全文は `workspaces.cpp` にある。データは $\sin 2x$ にノイズを加えた 30 点で、カーネルは `ConstantKernel * RbfKernel` である。
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -93,13 +69,7 @@ $$
 
 `FitBuffers<P>::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`。密下三角へは `unpack_lower` で展開できる）、$\alpha$ は `buffers.core.rhs`、採用したジッターは `core.factor_jitter` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
 
-`factor_and_mll` の第 3 引数 `keep_products` は、勾配の計算のために因子ごとのグラム行列を残す、トップレベルの積項の個数である（カーネルが対応する個数は `CompiledKernel::kept_products()` が返す）。既定値の `0` は何も残さない。`mll_and_gradient_into` は、適切な値を自分で渡す。
 
-
-`mll_and_gradient_into` は、カーネル木を 1 回たどって $\mathcal{L}$ と勾配を計算する。`out_grad` の要素数は `kernel.num_params() + 1` でなければならない。
-
-
-`hessian_into` は、対称な $p \times p$ のヘッセ行列を `out_hess`（長さ $p^2$、$p$ は `kernel.num_params() + 1`）に書く。`value_gradient_hessian_into` は、1 回の因子分解から、値を返し、勾配とヘッセ行列の両方を埋める。`core.hessian` の `HessianScratch` は、最初にヘッセ行列を計算するまで空である。`is_allocated()` で確かめられる。
 
 ```{literalinclude} /../examples/workspaces.cpp
 :language: cpp
@@ -128,9 +98,6 @@ same value and gradient under both policies: 1
 | 関数 | 戻り値 | 備考 |
 |---|---|---|
 | `factor_and_mll<P>(kernel, likelihood, x, y, jitter, buffers, keep_products = 0)` | `double` の $\mathcal{L}$ | `y` は `std::span<const P::Storage>`。ジッターの段階をすべて試して失敗すると `CholeskyFailed` |
-| `mll_and_gradient_into<P>(kernel, likelihood, x, y, jitter, buffers, out_grad)` | $\mathcal{L}$ | `CholeskyBuffer::Reuse` では $L$ を復元する |
-| `hessian_into<P>(..., buffers, out_hess)` | なし | 最初の呼び出しで `HessianScratch` を確保する |
-| `value_gradient_hessian_into<P>(..., buffers, out_grad, out_hess)` | $\mathcal{L}$ | 1 回の因子分解で 3 つとも求める |
 
 `P` は `buffers` の型から推論される。
 
@@ -164,7 +131,7 @@ same value and gradient under both policies: 1
 | `theta` | 因子分解の失敗後にパラメータを戻すためのバックアップ |
 | `col_partials` | 決定的な縮約のための、列ごとの部分和（長さ $3n$） |
 | `nested`、`weighted`、`ensure_weighted(n_bufs)` | 木の評価用と、1 パス勾配用の `NestedBuffers` |
-| `ard_s2_storage`、`ard_s2_ready`、`ensure_ard_s2(n_ard_leaves)`、`clear_ard_s2_ready()`、`ard_s2_mut(slot)`、`ard_s2_ref(slot)` | 順方向の評価で保存し、逆方向の `weighted_grads` で再利用する ARD 葉ごとのパック済み $s^2$ 記憶域 |
+| `ard_s2_storage`、`ard_s2_ready`、`ensure_ard_s2(n_ard_leaves)`、`clear_ard_s2_ready()`、`ard_s2_mut(slot)`、`ard_s2_ref(slot)` | 順方向パスで捕捉し ARD の差分更新で再利用する、ARD 葉ごとのパック済み $s^2$ の事前確保領域 |
 | `hessian` | 遅延確保される `HessianScratch` |
 | `factor_jitter` | 直近に成功した因子分解で使ったジッター |
 
@@ -235,7 +202,6 @@ query workspace capacity: n = 30, m = 5, d = 1
   x* =  2.75  mean =  -0.681773  sd =  0.109424  sin(2x*) =  -0.70554
 low-level vs FittedGpr::predict, max mean difference = 0
 leave-one-out RMSE against the noisy targets = 0.120851
-covariance is 5 x 5, 20 sample values, same seed gives identical draws: 1
 ```
 
 標準偏差には観測ノイズが含まれる（`PredictOptions` の既定は `VarianceKind::Observation`）ので、$\sqrt{0.01 + \text{潜在分散}} \approx 0.11$ になる。これらの関数は、渡されたデータをそのまま扱う。入力変換も目的変数変換も、逆スケーリングもない。変換が必要なら、呼び出しの前後で自分で行う。
@@ -245,12 +211,10 @@ covariance is 5 x 5, 20 sample values, same seed gives identical draws: 1
 | `predict_into<P>(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, out)` | `Prediction<P::Refine>` を埋める | `l_factor` は `RfpRef<P::Storage>`。`workspace` と `out` に容量があれば確保しない |
 | `predict<P>(...同じ引数、out なし)` | `Prediction<P::Refine>` を返す | 結果を確保する |
 | `predict_covariance_into<P>(..., out)` | `PredictiveCovariance<P::Refine>` を埋める | $\Sigma_* = K_{**} - V^\top V$（$V = L^{-1}K_*$）。$m \times m$ の列優先行列 |
-| `predict_covariance<P>(...)` | `PredictiveCovariance<P::Refine>` を返す | 結果を確保する |
-| `sample<P>(kernel, likelihood, x_train, l_factor, alpha, x_query, n_draws, seed, options, workspace, jitter = nullopt)` | 長さ `n_draws * m` の `std::vector<P::Refine>` | 第 `d` 回のサンプルは `[d * m, (d + 1) * m)` に入る。共分散の因子分解には、任意の `jitter` を使う。既定は `1e-12` から始まり `1e-2` で打ち切る適応的ポリシーである |
 | `loo_predict_into<P>(likelihood, l_factor, alpha, y_train, options, scratch_rfp, scratch_diag, out)` | `Prediction<P::Refine>` を埋める | 閉形式の 1 個抜き予測。次数 $n$ の `RfpMut<P::Storage>` スクラッチと長さ $n$ の `std::span<double>` スクラッチが必要 |
 | `loo_predict<P>(likelihood, l_factor, alpha, y_train, options)` | `Prediction<P::Refine>` を返す | スクラッチと結果を確保する |
 
-`P` は `QueryWorkspace<P>` の引数から推論される。ただし `loo_predict` と `loo_predict_into` にはそのような引数がないので、`loo_predict<DoublePrecision>(...)` のように明示する。サンプルは決定的で、同じシードならスレッド数によらず同じ値になる。
+`P` は `QueryWorkspace<P>` の引数から推論される。一方、`loo_predict`、`loo_predict_into`、および倍精度フォールバック済み RFP 因子向けの `loo_predict_f64` は RFP 因子と重みを直接受け取る。
 
 `QueryWorkspace<P>` のメンバは次のとおり。
 
@@ -321,7 +285,6 @@ weak correction (x0.2)     MaxCorrectionsReached, corrections 10, fallback 1, re
 行ごとに読むと次のようになる。
 
 - *stored float matrix*（保存された float 行列）。残差を `float` の行列から計算する。ループは許容値をはるかに下回る残差まで収束する。ただし、解いたのは丸めた系である。倍精度の厳密な解との誤差は、まだ $2 \times 10^{-5}$ ある。
-- *checked*（検査つき）。反復は同じだが、`accept` が厳密な行列で残差を計算し直す。検査は失敗し、状態は `RejectedByAccept` になり、`fallback` が `w` を厳密な倍精度の解で置き換える。学習済みモデルの `MixedPrecision<PromoteStorage>` が行うのは、これである。
 - *exact double residual*（厳密な倍精度の残差）。残差を倍精度の行列から計算する。2 回の補正で誤差は $2.5\times10^{-12}$ になり、状態は `Converged` である。`MixedPrecision<ReevaluateKernel>` の考え方はこれにあたる。
 - *useless / weak corrections*（役に立たない補正、弱い補正）。残差を減らさない補正は `Stagnated` で終わる。減り方が遅すぎる補正は 10 回の補正を使い切って `MaxCorrectionsReached` になる。どちらも厳密な求解に切り替わる。
 
@@ -367,7 +330,6 @@ refine(): ||r||_inf = 1.521e-14, ||A||_inf = 2.459e+01, tolerance met: 1, error 
 |---|---|
 | `inf_norm(values)` | $\max_i \lvert v_i\rvert$。空のスパンなら 0、要素に `NaN` があれば `NaN` |
 | `promoted_residual_into(a_f32, alpha, y, residual, row_abs_scratch, sum_scratch)` | `double` で累積し、利用者が持つスクラッチを使って $r = y - A_{f32}\alpha$ を求める。$\lVert A_{f32}\rVert_\infty$ を返す |
-| `promoted_residual(a_f32, alpha, y, residual)` | 同じ計算を、内部でスクラッチを確保して行う |
 | `meets_relative_residual(...)` | 上の収束判定 |
 | `refinement_tolerance(dim)` | 許容値 $10\,\text{dim}\,\varepsilon_{64}$ |
 | `symmetrize_lower(matrix)` | ビューの下三角を上三角へ鏡映する（前述） |
@@ -378,11 +340,9 @@ refine(): ||r||_inf = 1.521e-14, ||A||_inf = 2.459e+01, tolerance met: 1, error 
 
 | ヘッダー | シンボル |
 |---|---|
-| `linalg/cholesky.hpp` | `cholesky_lower_in_place`、`cholesky_lower_with_jitter`、`solve_lower_in_place`、`solve_lower_transpose_in_place`、`solve_llt_in_place`、`inv_diag_from_chol_l`、`log_det_from_l`、`half_log_det_from_l`、`solve_lower_in_place_unchecked`、`solve_lower_transpose_in_place_unchecked`、`solve_llt_in_place_unchecked` |
-| `linalg/dense.hpp` | `add_to_diag`、`copy_lower_triangle`、`symmetrize_lower`、`frobenius_lower`、`dot`、`matvec_columns` |
 | `linalg/parallel.hpp` | `lower_area`、`lower_block_start`、`openmp_max_threads`、`parallel_for_lower_blocks`、`parallel_for_lower_blocks_raw`、`parallel_lower_reduce_cols`、`parallel_lower_reduce_cols_raw` |
 | `workspace/buffers.hpp` | `CholeskyBuffer`、`FitPolicy`、`HessianScratch`、`WorkspaceCore`、`FitBuffers`、`QueryWorkspace` |
-| `workspace/mll.hpp` | `factor_and_mll`、`mll_and_gradient_into`、`hessian_into`、`value_gradient_hessian_into` |
-| `workspace/inference.hpp` | `predict_into`、`predict`、`predict_covariance_into`、`predict_covariance`、`sample`、`loo_predict_into`、`loo_predict` |
+| `workspace/mll.hpp` | `factor_and_mll` |
+| `workspace/inference.hpp` | `predict_into`、`predict`、`loo_predict_into`、`loo_predict`、`loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`、`OptimizerTraits`、`optimizer_uses_change_indices_v`、`require_change_indices`、`LeafCache` |
-| `precision/refine.hpp` | `max_refinement_corrections`、`refinement_stagnation_ratio`、`refinement_stagnation_steps`、`refinement_column_block`、`refinement_tolerance`、`inf_norm`、`symmetrize_lower`、`meets_relative_residual`、`promoted_residual_into`、`promoted_residual`、`RefinementStatus`、`RefinementSummary`、`RefineSystem`、`refine_in_place`、`refine` |
+| `precision/refine.hpp` | `max_refinement_corrections`、`refinement_stagnation_ratio`、`refinement_stagnation_steps`、`refinement_column_block`、`refinement_tolerance`、`inf_norm`、`meets_relative_residual`、`RefinementStatus`、`RefinementSummary`、`RefineSystem`、`refine_in_place`、`refine` |

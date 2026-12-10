@@ -25,9 +25,6 @@
 
 ## 用語
 
-Accurate（正確な指数関数）
-: `KernelExp::Accurate`。カーネル評価の中で、標準ライブラリの `std::exp` を使う設定で、既定値である。{doc}`../how-to/optimize-performance` を参照。
-
 ARD（automatic relevance determination、自動関連度決定）
 : 特徴量ごとに 1 つの長さスケールを持つカーネル（`RbfArdKernel`、`MaternArdKernel`、`RationalQuadraticArdKernel`）。学習された長さスケールが大きいほど、その特徴量はほとんど効かない。{doc}`../how-to/build-kernels` を参照。
 
@@ -59,19 +56,16 @@ Exact GPR（厳密なガウス過程回帰）
 : 名詞では、コレスキー因子 $L$ のこと。API の動詞（`Gpr::factor`）では、ハイパーパラメータを最適化せず、現在の値のままモデルを学習することを指す。
 
 FastApprox
-: `KernelExp::FastApprox`。組込みカーネルの `std::exp` を、内蔵の `1–2 ULP` Estrin minimax インライン SIMD 近似指数関数に置き換える設定。1 回あたりは速く、精度は `double` で相対 $< 10^{-14}$、`float` で相対 $< 5 \times 10^{-7}$ である。
+: 組込みカーネルで常時使用される内蔵の `1–2 ULP` Estrin minimax インライン SIMD 近似指数関数（`fast_exp_f64` / `fast_exp_f32`）。精度は `double` で相対 $< 10^{-14}$、`float` で相対 $< 5 \times 10^{-7}$ である。
 
 フォールバック（反復改良の）
 : 混合精度の反復改良が収束しないとき、または結果が拒否されたときに、系を倍精度で解き直すこと。{doc}`../explanation/numerical-stability` を参照。
 
 学習済みモデル（fitted model）
-: `FittedGpr`。予測、サンプリング、1 個抜き予測、保存ができる、学習済みのモデル。未学習のトレーナー `Gpr` とは別の型である。
+: `FittedGpr`。予測平均・対角分散の計算、1 個抜き予測、保存ができる、学習済みのモデル。未学習のトレーナー `Gpr` とは別の型である。
 
 グラム行列
 : すべての学習点の組のカーネル値からなる行列 $K$。
-
-ヘッセ行列
-: $\theta$ に関する負の対数周辺尤度の 2 階微分の行列。`hessian_into` が解析的に計算する。`TrustRegion` が使う。
 
 ハイパーパラメータ
 : カーネルやノイズのパラメータ（長さスケール、信号分散、周期、ノイズ分散）。cxxgpr は、ハイパーパラメータを対数スケールで最適化する。{doc}`../how-to/tune-hyperparameters` を参照。
@@ -89,7 +83,7 @@ FastApprox
 : 関数値の間の事前共分散を定める、半正定値の関数 $k(x, x')$。共分散関数とも呼ぶ。{doc}`../explanation/kernels` を参照。
 
 カーネル葉（kernel leaf）
-: 10 種類の組込みカーネル（または `CustomKernel`）の 1 つで、`KernelSpec` の式の木の構成要素。
+: 10 種類の組込みカーネルの 1 つで、`KernelSpec` の式の木の構成要素。
 
 KernelSpec
 : 葉を `+` と `*` で組み合わせた木として、カーネルを宣言的に記述する不変のオブジェクト。評価の前に `CompiledKernel` になる。
@@ -107,7 +101,7 @@ KernelSpec
 : 入力とハイパーパラメータが与えられたときの、目的変数の確率の対数。cxxgpr は、その符号を反転したものを最小化する（最適化器の目的関数）。{doc}`../explanation/gaussian-processes` を参照。
 
 混合精度
-: `MixedPrecision<R>`。`float` で因子分解し、`float` の行列を保持し、重みを `double` で反復改良する。残差の式 `R` は、`PromoteStorage` か `ReevaluateKernel` である。
+: `MixedPrecision<ReevaluateKernel>`。`float` の RFP 形式で因子分解し、カーネルをブロック単位で倍精度再評価して重みを `double` で反復改良する。必要時は自動的に `double` RFP にフォールバックする。
 
 NestedBuffers
 : カーネル木の再帰的な評価が確保なしで済むように、事前確保しておく行列のまとまり。
@@ -122,13 +116,13 @@ OpenMP
 : ライブラリがループの並列化に使う、ディレクティブベースのスレッドの標準。`OMP_NUM_THREADS` で制御する。{doc}`../how-to/optimize-performance` を参照。
 
 最適化器（optimizer）
-: 負の対数周辺尤度を最小化するアルゴリズム。`Lbfgs`、`NelderMead`、`TrustRegion`、`FastSimulatedAnnealing`、`Fixed`。{doc}`../how-to/choose-optimizer` を参照。
+: 負の対数周辺尤度を最小化する勾配不要アルゴリズム。`NelderMead`、`FastSimulatedAnnealing`、`Fixed`。{doc}`../how-to/choose-optimizer` を参照。
 
 事後分布（posterior）
 : 学習データで条件づけた後の、新しい点での関数値の分布。予測平均と予測共分散を持つガウス分布。
 
 精度ポリシー（precision policy）
-: 記憶精度と改良精度のスカラー型を選ぶ型。`DoublePrecision`、`SinglePrecision`、`MixedPrecision<PromoteStorage>`、`MixedPrecision<ReevaluateKernel>`。
+: `PrecisionPolicyConcept` により記憶精度と改良精度のスカラー型を選ぶ型。cxxgpr-lite では `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）のみが提供される。
 
 予測重み
 : 交差共分散を予測平均へ変えるベクトル $\alpha = A^{-1}y$。
@@ -137,7 +131,7 @@ OpenMP
 : モデルを評価する点（テスト点ともいう）。
 
 Refine 型
-: 精度ポリシーでの、重みと予測のスカラー型（`P::Refine`）。`DoublePrecision` と `MixedPrecision` では `double`、`SinglePrecision` では `float`。
+: 精度ポリシーでの、重みと予測のスカラー型（`P::Refine`）。`MixedPrecision<ReevaluateKernel>` では `double`。
 
 残差（residual）
 : 線形系 $Bw = b$ と反復解 $w$ に対する、ベクトル $r = b - Bw$。

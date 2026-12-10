@@ -55,7 +55,7 @@ larger batch (256 points): first call 8 allocations, second call 0
 4. **スレッドごとに `FittedGpr` を 1 つ持つ。** 下の警告を参照。
 
 :::{warning}
-`predict_into` は `const` メンバ関数だが、モデル内部の `QueryWorkspace` を書き換える。同じ `FittedGpr` に対して、複数のスレッドが同時に `predict`、`predict_into`、`predict_covariance`、`sample` を呼んではならない。代わりにモデルをコピーする。コピーコンストラクタは、コピー側に空の `QueryWorkspace` を持たせる。ワーカースレッドごとに独立したオブジェクトを渡せる。
+`predict_into` は `const` メンバ関数だが、モデル内部の `QueryWorkspace` を書き換える。同じ `FittedGpr` に対して、複数のスレッドが同時に `predict` や `predict_into` を呼んではならない。代わりにモデルをコピーする。コピーコンストラクタは、コピー側に空の `QueryWorkspace` を持たせる。ワーカースレッドごとに独立したオブジェクトを渡せる。
 :::
 
 :::{note}
@@ -108,7 +108,7 @@ $env:OMP_NUM_THREADS = 4
 
 同じマシンで、負の対数周辺尤度の勾配計算 1 回（`n = 1000`、特徴量 4 個）と、`factor` 1 回（`n = 2000`）を測った。
 
-| スレッド数 | `mll_and_gradient_into` | `Gpr::factor` |
+| スレッド数 | `factor_and_mll` | `Gpr::factor` |
 |---|---|---|
 | 1 | 約 33 ms | 約 200 ms |
 | 16 | 約 7.6 ms | 約 32 ms |
@@ -128,49 +128,9 @@ checksum of the 64-point prediction: edb08ca7add4082b
 
 ハイブリッド構成の CPU（P コアと E コアの混在環境）や MSVC OpenMP との併用環境で Intel oneMKL（`-DCXXGPR_BLAS_BACKEND=MKL`）を使う場合、Windows 版 Intel oneMKL（`libiomp5md.dll`）の既定値は `KMP_BLOCKTIME=0`（passive wait）である。短いカーネル評価や小〜中規模の最適化反復を連続実行する専用ワークロードでは、`KMP_BLOCKTIME=200` および `KMP_AFFINITY=disabled` を設定し、`OMP_NUM_THREADS` / `MKL_NUM_THREADS` を物理 P コア数に合わせて P コアへ固定すると、スレッド起床オーバーヘッドと E コアへのスピルを抑えられる。他プロセスや別スレッド群と CPU を共有する場合は、既定の `KMP_BLOCKTIME=0` のまま運用する。
 
-## 精度ポリシーを選ぶ
+## 混合精度と RFP レイアウト
 
-`Gpr` と `FittedGpr` は、精度を第 2 テンプレート引数で受け取る（`Gpr<optimizer::Lbfgs, SinglePrecision>`）。ポリシーは 4 つある。`DoublePrecision`、`SinglePrecision`、`MixedPrecision<PromoteStorage>`、`MixedPrecision<ReevaluateKernel>` である。
-
-次のプログラムは、同じ悪条件の系（滑らかな信号、ノイズ分散 `2e-5`、200 点）を、固定のハイパーパラメータですべてのポリシーで因子分解する。違いは演算の精度だけである。
-
-
-```{code-block} text
-policy                    factor bytes   alpha error  mean error   var error  refinement
-DoublePrecision                 320000      0.00e+00    0.00e+00    0.00e+00  none
-SinglePrecision                 160000      5.17e-02    1.11e-03    1.01e-07  none
-Mixed<PromoteStorage>           160000      1.32e-02    3.83e-04    1.13e-07  Converged, 4 corrections
-Mixed<ReevaluateKernel>         160000      1.72e-06    4.93e-04    1.13e-07  Converged, 4 corrections
-Double + FastApprox             320000      4.03e-04    1.37e-05    2.25e-10  none
-```
-
-「alpha error」は、予測重みが倍精度の重みからずれた最大値を、重みの最大要素で割った相対値である。「mean error」と「var error」は、50 個のテスト点での予測の差の最大絶対値である。
-
-数値から読み取れることは次のとおり。
-
-- `SinglePrecision` は因子のメモリを半分にし、下の表では最も速いポリシーである。ただし、この悪条件の問題では重みが 5 % ずれる。
-- `MixedPrecision` は単精度で因子分解し、倍精度の残差で重みを反復改良する。この問題では、改良後の重みは約 $10^{-6}$（`ReevaluateKernel`）になる。`PromoteStorage` は、`float` で保存した系を解くので、単精度より約 4 倍近いだけである（下記）。ただし**予測**の改善は 2 倍程度にとどまる。交差共分散 $K_*$ が単精度で評価されるためである。
-- `PromoteStorage` は、保存された単精度行列に対して反復改良する。重みは、*その*系を倍精度の精度で解くが、行列を `float` に丸めた影響（1 要素あたり約 $10^{-7}$ を、条件数が増幅する）は残る。ライブラリは、厳密な倍精度カーネルに対する残差が `std::numeric_limits<float>::epsilon()` の 10 倍以内であれば受理する。許容値 $10\,n\,\varepsilon_{64}$ は要求しない。`float` に丸めたカーネル行列は、全要素が `float` で厳密に表せる場合を除いて、この許容値を満たさないからである。結果は `FittedGpr::refinement_summary()` で確認できる。
-- `ReevaluateKernel` は、残差を倍精度の厳密なカーネルで列ブロックごとに検査し、倍精度の解に収束する。
-
-`Gpr<optimizer::Fixed, P>::factor` の所要時間（3 回の中央値、特徴量 4 つ、Release ビルド、16 スレッドの x86-64 デスクトップ、実行ごとのばらつきは最大で約 10 %）を、16 スレッドでミリ秒で示す。
-
-| `n` | `DoublePrecision` | `SinglePrecision` | `MixedPrecision<PromoteStorage>` | `MixedPrecision<ReevaluateKernel>` |
-|---|---|---|---|---|
-| 500 | 1.7 | 1.1 | 4.4 | 6.2 |
-| 1000 | 6.4 | 4.3 | 13 | 18 |
-| 2000 | 28 | 17 | 53 | 70 |
-| 4000 | 163 | 83 | 156 | 135 |
-| 6000 | 473 | 235 | 472 | 408 |
-
-1 スレッドでは、`n = 2000` が 91 ms（倍精度）、53 ms（単精度）、87 ms（`PromoteStorage`）、99 ms（`ReevaluateKernel`）。`n = 4000` は 656、323、524、521 ms である。
-
-混合精度のポリシーがこう振る舞う理由は次のとおり。
-
-- 反復改良の各ステップは、倍精度で残差を評価する。収束までに、この残差が 2 回（出発点の残差と、収束を確かめる残差）要る。`ReevaluateKernel` では、各残差が厳密なカーネルを、列ブロックごとに、三角ではなく行列全体について評価し直すので、倍精度の経路のカーネル評価の数倍のコストになり、そこに単精度の分解が加わる。`PromoteStorage` では、残差は保存した `float` 行列を読むだけで、最後の受理の検査だけが厳密なカーネルを 1 回評価する。分解は $O(n^3)$ の計算を節約し、反復改良は $O(n^2)$ を要するので、`n` が大きくなるほど、どちらのポリシーも `DoublePrecision` を追い越す。この環境では、おおよそ `n = 3000` 未満では遅く、それ以上では `PromoteStorage` が同程度、`ReevaluateKernel` が約 1.2 倍速い。
-- どちらの混合精度も `SinglePrecision` より速くはない。単精度に対する利点は重みの精度、倍精度に対する利点は半分の大きさの因子である。
-
-メモリが制約でなければ `DoublePrecision`、誤差を許せるなら `SinglePrecision`、単精度の因子の保存と、厳密な系に対して検証した重みが要る場合や、`n` が大きく倍精度より速くしたい場合は `MixedPrecision<ReevaluateKernel>` を選ぶ。`MixedPrecision<PromoteStorage>` は単精度と `ReevaluateKernel` の中間にあたる。カーネルの繰り返しの評価は避けられるが、重みには保存時の丸めが残る。反復改良のアルゴリズムは {doc}`../explanation/numerical-stability`、自分で動かす方法は {doc}`use-low-level-building-blocks` を参照。
+cxxgpr-lite は `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）に統一している。下三角のグラム行列とコレスキー因子を `float` の RFP（Rectangular Full Packed、`n(n+1)/2` 要素、通常の倍精度 $n \times n$ 行列の約 4 分の 1）で保持し、Intel oneMKL の `spftrf` で分解した後、カーネルをブロック単位で倍精度再評価して重み $\alpha$ を `double` で反復改良する。単精度の分解や反復改良が失敗した場合はエラーを返さず自動的に `double` RFP（`dpftrf`）へフォールバックする。学習後の状態・補正回数・最終残差は `FittedGpr::refinement_summary()` で確認できる。詳細は {doc}`../explanation/numerical-stability` を参照。
 
 ## 学習時にメモリと速度を取引する
 
@@ -185,7 +145,7 @@ Double + FastApprox             320000      4.03e-04    1.37e-05    2.25e-10  no
 
 `FitPolicy::prefer_speed()` は `Cached` と `Retain` で、既定値である。`FitPolicy::prefer_memory()` は `Uncached` と `Reuse` である。
 
-`mll_and_gradient_into` 1 回の時間を測った（`n = 1000`、特徴量 4 個、ARD カーネル、16 スレッド）。
+`factor_and_mll` 1 回の時間を測った（`n = 1000`、特徴量 4 個、ARD カーネル、16 スレッド）。
 
 | ポリシー | 時間 | 大きなバッファ |
 |---|---|---|
@@ -198,11 +158,9 @@ Double + FastApprox             320000      4.03e-04    1.37e-05    2.25e-10  no
 
 低レベルのバッファにも同じ切り替えがある。`FitBuffers<P>::create(n, cache, buffer)` または `FitBuffers<P>::create(n, policy)` を使う。`overwrites_cholesky()` は、勾配計算が $L$ を壊して再分解するかどうかを返す。{doc}`use-low-level-building-blocks` を参照。
 
-## 高速な指数関数を使う
+## 高速な指数関数評価
 
-`Gpr::with_kernel_exp(KernelExp::FastApprox)` は、組込みのカーネル葉の `std::exp` を内蔵の `1–2 ULP` Estrin minimax 高速近似指数計算に置き換える。`exp(log theta)` のパラメータ変換と `CustomKernel` の葉には影響しない。
-
-上の表の `Double + FastApprox` の行が、その代償を示す。予測は正確な値から $1.4 \times 10^{-5}$、重みは $4 \times 10^{-4}$ ずれる（この悪条件の問題での値）。`n = 1000` の勾配計算は速くならなかった（約 7.5〜8.4 ms に対し、正確版は約 7.6 ms）。コレスキー分解が支配的だからである。`FastApprox` が効くのは、カーネル評価が仕事の大きな割合を占める場合だけである。学習点に対して予測点が多い場合や、分解の安い低次元の問題がこれに当たる。切り替える前に測り、そうでなければ `KernelExp::Accurate` のままにする。
+cxxgpr-lite の組込みカーネルは、常にインライン SIMD の 1–2 ULP Estrin minimax 近似指数関数（`fast_exp_f64` / `fast_exp_f32`）を使用し、`std::exp` の分岐コストを省いて高スループットを得る。なお、パラメータ変換 `exp(log theta)` には引き続き `std::exp` を用いる。
 
 ## 学習前にメモリ使用量を推定する
 
@@ -221,7 +179,7 @@ if (est)
 | フィールド | 意味 |
 |---|---|
 | `peak_bytes` | 通常経路における推定ピークメモリ使用量 |
-| `fallback_peak_bytes` | `MixedPrecision` で倍精度 RFP コレスキー分解へフォールバックした場合の推定ピークメモリ使用量（`DoublePrecision` と `SinglePrecision` では `peak_bytes` と同値） |
+| `fallback_peak_bytes` | `MixedPrecision<ReevaluateKernel>` で倍精度 RFP コレスキー分解へフォールバックした場合の推定ピークヒープ使用量 |
 | `fitted_bytes` | 返される学習済みモデルが保持する推定メモリ使用量 |
 | `training_data_bytes` | 保持する学習入力・目的変数および変換後コピー |
 | `distance_cache_bytes` | 事前計算した距離キャッシュまたは距離入力ストア |
@@ -243,9 +201,8 @@ if (est)
 | `Cached`、`Uncached` | `DistanceCachePolicy` の列挙子 |
 | `NestedBuffers<S>` | 木の評価用に、段ごとの行列を連続して持つ領域 |
 | `LeafCache<S>`、`OptimizerTraits` | 1 座標ずつ動かす最適化器のための、葉ごとの増分グラム行列 |
-| `KernelExp` | `Accurate` か `FastApprox` の指数関数 |
-| `DoublePrecision`、`SinglePrecision`、`MixedPrecision`、`PromoteStorage`、`ReevaluateKernel` | 精度ポリシーと残差の式 |
-| `MixedPrecision::Residual` | 混合ポリシーの残差の式（`PromoteStorage` か `ReevaluateKernel`）を指す別名 |
+| `MixedPrecision<ReevaluateKernel>`、`ReevaluateKernel`、`DefaultPrecision` | 混合精度ポリシーと残差タグ |
+| `MixedPrecision::Residual` | 残差の式（`ReevaluateKernel`）を指す型別名 |
 | `RefinementSummary`、`RefinementStatus` | 学習済みモデルの混合精度反復改良の結果 |
 | `linalg::openmp_max_threads` | 現在の OpenMP スレッド数 |
 | `Gpr::estimate_fit_memory`、`Gpr::estimate_factor_memory`、`DistanceGpr::estimate_fit_memory`、`DistanceGpr::estimate_factor_memory` | 学習・因子分解前のメモリ使用量推定 |

@@ -59,7 +59,7 @@ int main()
 - `RbfKernel::create(1.0)` は二乗指数カーネル $\exp\!\bigl(-(x - x')^2 / (2\ell^2)\bigr)$ で、長さスケールは $\ell = 1$ である。近い入力には近い出力が対応する。「近い」の尺度が長さスケールである。
 - `create` は失敗しうる（たとえば長さスケールが負のとき）。そのため `std::expected` を返す。cxxgpr は API の境界で例外を投げない。失敗しうる呼び出しはすべて値を返し、`if (!result)` で確かめる。ここでは 2 つのカーネルを一度に確かめて先へ進む。
 - `KernelSpec(*signal) * KernelSpec(*shape)` は、各カーネルを `KernelSpec` に包んで掛け合わせる。和は `+` で同様に書ける。
-- `Gpr<optimizer::Lbfgs>(spec)` は、L-BFGS でハイパーパラメータを調整する、未学習のモデル記述を作る。`with_noise_variance(0.01)` は観測ノイズの*初期値* $\sigma_n^2 = 0.01$ を設定する。この値も最適化で調整される。ノイズ分散が 0 以下だと拒否されるため、戻り値は `std::expected` である。
+- `Gpr<optimizer::NelderMead>(spec)` は、勾配不要の Nelder–Mead 単体法でハイパーパラメータを調整する、未学習のモデル記述を作る。`with_noise_variance(0.01)` は観測ノイズの*初期値* $\sigma_n^2 = 0.01$ を設定する。この値も最適化で調整される。ノイズ分散が 0 以下だと拒否されるため、戻り値は `std::expected` である。
 - `with_target_transform(StandardizeTarget{})` は、学習の前に目的変数を平均 0・標準偏差 1 へ変換し、予測を返すときに元へ戻すよう指示する。標準化しておくと、どんな大きさのデータでも初期値が妥当になる。
 
 `with_...` は、どれも元の記述を変えずに**新しい**記述を返す。基本の設定から複数の変種を枝分かれさせて作れる。

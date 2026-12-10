@@ -1,6 +1,6 @@
 # `cxxgpr/optimizer`
 
-目的関数インターフェース、境界、5 種の最適化器。
+勾配不要の `Objective` インターフェース、対数空間境界、3 種の最適化器（`NelderMead`・`FastSimulatedAnnealing`・`Fixed`）。
 
 まとめて取り込むヘッダ: `cxxgpr/optimizer/optimizer.hpp`.
 

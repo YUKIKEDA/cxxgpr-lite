@@ -59,7 +59,7 @@ Walk through it line by line:
 - `RbfKernel::create(1.0)` is the squared-exponential kernel $\exp\!\bigl(-(x - x')^2 / (2\ell^2)\bigr)$ with lengthscale $\ell = 1$. Nearby inputs get similar outputs; the lengthscale says what "nearby" means.
 - `create` can fail (for example for a negative lengthscale), so it returns a `std::expected`. cxxgpr never throws exceptions across its API: every fallible call returns a value that you test with `if (!result)`. We check both kernels once and move on.
 - `KernelSpec(*signal) * KernelSpec(*shape)` wraps each kernel in a `KernelSpec` and multiplies them. Sums work the same way with `+`.
-- `Gpr<optimizer::Lbfgs>(spec)` creates an untrained model description that will tune hyperparameters with the L-BFGS optimizer. `with_noise_variance(0.01)` sets the *starting* observation noise, $\sigma_n^2 = 0.01$. The optimizer adjusts it, too. The call returns a `std::expected`, because a non-positive noise variance is rejected.
+- `Gpr<optimizer::NelderMead>(spec)` creates an untrained model description that will tune hyperparameters with the derivative-free Nelder–Mead simplex optimizer. `with_noise_variance(0.01)` sets the *starting* observation noise, $\sigma_n^2 = 0.01$. The optimizer adjusts it, too. The call returns a `std::expected`, because a non-positive noise variance is rejected.
 - `with_target_transform(StandardizeTarget{})` tells the model to shift and scale the targets to mean 0 and standard deviation 1 before training, and to undo this when it reports predictions. Standardising keeps the starting hyperparameters sensible for data of any size.
 
 Each `with_...` call returns a **new** description and leaves the old one untouched, so you can branch one base configuration into several variants.

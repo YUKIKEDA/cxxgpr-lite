@@ -30,16 +30,23 @@ namespace cxxgpr
         static constexpr bool reads_storage = false;
 
         /// @brief Returns the canonical persistence identifier for this residual formula.
+        /// @return Canonical string identifier "reevaluate_kernel".
         [[nodiscard]] static constexpr std::string_view name() noexcept { return "reevaluate_kernel"; }
 
+        /// @brief Compares two ReevaluateKernel tag instances for equality.
+        /// @param[in] lhs Left-hand operand.
+        /// @param[in] rhs Right-hand operand.
+        /// @return Always true for two ReevaluateKernel tags.
         [[nodiscard]] friend constexpr bool operator==(ReevaluateKernel lhs, ReevaluateKernel rhs) noexcept = default;
     };
 
     /// @brief Constrains types to the supported mixed-precision residual formula tag (ReevaluateKernel).
+    /// @tparam R Candidate residual formula tag type.
     template <typename R>
     concept ResidualFormulaConcept = std::same_as<R, ReevaluateKernel>;
 
     /// @brief Constrains floating-point scalar types supported for kernel storage and evaluation.
+    /// @tparam T Candidate scalar type.
     template <typename T>
     concept KernelScalarConcept = std::same_as<T, float> || std::same_as<T, double>;
 
@@ -51,12 +58,14 @@ namespace cxxgpr
     };
 
     /// @brief Returns the canonical precision string ("mixed") for persistence.
+    /// @return Canonical precision string "mixed".
     [[nodiscard]] constexpr std::string_view to_precision_string(PersistPrecisionKind /*kind*/) noexcept
     {
         return "mixed";
     }
 
     /// @brief Returns the canonical residual formula string ("reevaluate_kernel") for persistence.
+    /// @return Canonical residual string "reevaluate_kernel".
     [[nodiscard]] constexpr std::string_view to_residual_string(PersistPrecisionKind /*kind*/) noexcept
     {
         return "reevaluate_kernel";
@@ -64,6 +73,7 @@ namespace cxxgpr
 
     /// @brief Precision policy factoring in float and refining prediction weights in double precision
     /// by re-evaluating kernel blocks in double precision.
+    /// @tparam ResidualFormula Residual evaluation tag (ReevaluateKernel).
     template <ResidualFormulaConcept ResidualFormula = ReevaluateKernel> struct MixedPrecision
     {
         /// @brief Scalar type used for kernel matrices and Cholesky factors during training.
@@ -77,23 +87,34 @@ namespace cxxgpr
         static constexpr bool refines_in_f64 = true;
 
         /// @brief Returns the persistence tag corresponding to this mixed-precision configuration.
+        /// @return PersistPrecisionKind::MixedReevaluate.
         [[nodiscard]] static constexpr PersistPrecisionKind persist_kind() noexcept
         {
             return PersistPrecisionKind::MixedReevaluate;
         }
 
+        /// @brief Compares two MixedPrecision policy tags for equality.
+        /// @param[in] lhs Left-hand operand.
+        /// @param[in] rhs Right-hand operand.
+        /// @return Always true for matching policy types.
         [[nodiscard]] friend constexpr bool operator==(MixedPrecision lhs, MixedPrecision rhs) noexcept = default;
     };
 
     /// @brief Constrains types to the supported precision policy (MixedPrecision<ReevaluateKernel>).
+    /// @tparam P Candidate precision policy type.
     template <typename P>
     concept PrecisionPolicyConcept = std::same_as<P, MixedPrecision<ReevaluateKernel>>;
 
     /// @brief Alias concept matching model scalar policy template parameters.
+    /// @tparam P Candidate precision policy type.
     template <typename P>
     concept GpScalarConcept = PrecisionPolicyConcept<P>;
 
     /// @brief Copies storage-scalar weights into refine-scalar output storage without dynamic allocation.
+    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
+    /// @param[in] src Source weight vector in storage precision.
+    /// @param[out] dst Destination weight vector in refine precision.
+    /// @return Empty expected on success, or GprError on empty/mismatched spans.
     template <PrecisionPolicyConcept P>
     [[nodiscard]] inline std::expected<void, GprError> copy_storage_to_refine(
         std::span<const typename P::Storage> src, std::span<typename P::Refine> dst
@@ -117,6 +138,11 @@ namespace cxxgpr
     }
 
     /// @brief Computes k_storage^T * alpha in double accumulation into preallocated refine-scalar storage.
+    /// @tparam P Precision policy type satisfying PrecisionPolicyConcept.
+    /// @param[in] k_storage Cross-covariance matrix in storage precision (n_train x n_query).
+    /// @param[in] alpha Refined solution weight vector of length n_train.
+    /// @param[out] out Output predictive mean vector of length n_query.
+    /// @return Empty expected on success, or GprError on invalid dimensions.
     template <PrecisionPolicyConcept P>
     [[nodiscard]] inline std::expected<void, GprError> compute_storage_means(
         MatrixRef<typename P::Storage> k_storage,

@@ -1,6 +1,6 @@
 # `cxxgpr/gpr`
 
-`Gpr`（学習器）と `FittedGpr`（学習済みモデル）。
+`Gpr` / `FittedGpr` および供給距離版の `DistanceGpr` / `FittedDistanceGpr`。
 
 ## `cxxgpr/gpr/distance_gpr.hpp`
 

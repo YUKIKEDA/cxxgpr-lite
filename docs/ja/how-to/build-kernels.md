@@ -102,7 +102,7 @@ after set_params: lengthscale = 2.500000, second update refused, lengthscale sti
 
 ## カーネルを合成する
 
-葉を `KernelSpec` で包み、`+` と `*` で組み合わせる。`KernelLeaf` は 10 種の葉と `CustomKernel` を束ねた `std::variant` で、`KernelSpec` はこれから暗黙に変換できる。ただし C++ はユーザー定義変換を 1 回しか許さないため、演算子が両方のオペランドの変換を要求する場面では `KernelSpec(leaf)` と明示する。
+葉を `KernelSpec` で包み、`+` と `*` で組み合わせる。`KernelLeaf` は 10 種の組込み葉を束ねた `std::variant` で、`KernelSpec` はこれから暗黙に変換できる。ただし C++ はユーザー定義変換を 1 回しか許さないため、演算子が両方のオペランドの変換を要求する場面では `KernelSpec(leaf)` と明示する。
 
 ```{literalinclude} /../examples/kernel_composition.cpp
 :language: cpp
@@ -143,7 +143,7 @@ coord_mode = Dist
 
 | `CoordMode` | 意味 | 該当する葉 |
 |---|---|---|
-| `Dist` | 二乗距離行列だけで足りる | `RbfKernel`、`MaternKernel`、`PeriodicKernel`、`RationalQuadraticKernel`、`CustomKernel` |
+| `Dist` | 二乗距離行列だけで足りる | `RbfKernel`、`MaternKernel`、`PeriodicKernel`、`RationalQuadraticKernel` |
 | `Points` | 座標が必要 | ARD の葉、`LinearKernel` |
 | `Either` | どちらの入力でもよい | `ConstantKernel`、`WhiteKernel` のみ |
 | `Mixed` | 距離だけの葉と座標が必要な葉が混在する | そのような和や積 |
@@ -187,8 +187,6 @@ K(0,0) = 2.1  K(1,0) = 1.60147  K(2,0) = 0.822225
 | 学習用グラム $K(X, X)$ | `apply` | `apply_points` |
 | 交差共分散 $K(X_1, X_2)$ | `apply_cross` | `apply_cross_points` |
 | 事前分散 $k(x_i, x_i)$ | | `fill_diag` |
-| 1 階微分 $\partial K / \partial \log\theta_p$ | `grad` | `grad_points` |
-| 2 階微分 $\partial^2 K / \partial \log\theta_i \partial \log\theta_j$ | `hess` | `hess_points` |
 
 `apply_cross_points` は `x1` と `x2` の列数が等しくなければならない。`WhiteKernel` の寄与は 0 である。`fill_diag` は長さ $n$ のスパンに書き、白色ノイズの分散を含む。
 
@@ -265,14 +263,12 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 |---|---|
 | `MaternNu` | `OneHalf`、`ThreeHalves`、`FiveHalves` |
 | `RbfKernel`、`RbfArdKernel`、`MaternKernel`、`MaternArdKernel`、`PeriodicKernel`、`RationalQuadraticKernel`、`RationalQuadraticArdKernel`、`ConstantKernel`、`LinearKernel`、`WhiteKernel` | 組込みの葉。`create`、`num_params`、`get_params`、`set_params`、`bounds_into`、`operator==` を持つ |
-| `KernelLeaf` | 10 種の葉と `CustomKernel` を束ねる `std::variant` |
+| `KernelLeaf` | 10 種の組込み葉を束ねる `std::variant` |
 | `KernelSpec` | 不変な式の木: `custom`、`sum`、`product`、`operator+`、`operator*`、`num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`coord_mode`、`compile` |
 | `ParameterBinding` | `index`、`leaf_id`、`local_index` |
 | `CoordMode` | `Dist`、`Points`、`Either`、`Mixed` |
 | `CompiledKernel<T>` | 実行用の木: `from_spec`、`num_params`、`num_leaves`、`ard_leaf_count`、`ard_dims_per_leaf`、`coord_mode`、`nested_depth`、`reads_distances`、`needs_ard_sq_diff`、`kernel_exp`、`set_kernel_exp`、`make_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` |
-| `CompiledKernel<T>` の評価 | `apply`、`apply_points`、`apply_cross`、`apply_cross_points`、`fill_diag`、`grad`、`grad_points`、`hess`、`hess_points` |
-| `CompiledKernel<T>` のキャッシュ・葉単位 | `apply_cached`、`grad_cached`、`hess_cached`、`leaf_index_for_param`、`apply_leaf_points`、`apply_leaf_cached`、`apply_leaf_cached_incremental`、`apply_leaf_incremental`、`commit_leaf_ard_s2`、`combine_from_leaf_grams`、`kept_products`、`kept_buffers`、`weighted_buffers`、`apply_keeping`、`apply_cached_keeping`、`weighted_grads` |
+| `CompiledKernel<T>` のキャッシュと葉レベル | `apply_cached`、`leaf_index_for_param`、`apply_leaf_points`、`apply_leaf_cached`、`apply_leaf_cached_incremental`、`apply_leaf_incremental`、`commit_leaf_ard_s2`、`combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`、`rows`、`cols`、`resize`、`level` |
-| `KernelExp` | `Accurate`、`FastApprox` |
 | `ExpJet<T>` | `v`、`d1`、`d2` |
-| `eval_kernel_exp`、`eval_kernel_exp_jet` | `KernelExp` のバックエンドによるスカラーの指数関数 |
+| `eval_kernel_exp`、`fast_exp_f64`、`fast_exp_f32` | 組込みカーネルが使用する高速 1–2 ULP Estrin minimax 指数関数 |

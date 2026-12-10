@@ -119,7 +119,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 ### コード別の説明
 
-**`EmptyInput`**: 入力の行列、ベクトル、スパンが、大きさ 0 かヌルポインタである。`fit`、`factor`、`predict*`、`sample*` と、ほとんどの低レベルルーチンで生じる。データが読み込まれたかを確認する。
+**`EmptyInput`**: 入力の行列、ベクトル、スパンが、大きさ 0 かヌルポインタである。`fit`、`factor`、`predict*` と、ほとんどの低レベルルーチンで生じる。データが読み込まれたかを確認する。
 
 **`SizeOverflow`**: $n^2$ や $p\,n^2$ のような大きさが `std::size_t` を超える。問題の規模が極端に大きいか、次元が壊れている。
 
@@ -127,7 +127,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 **`DimensionMismatch`**: 特徴の列数が、モデルまたは ARD カーネルの期待と違う。`x_dim()` が渡した列数で、`expected_dim()` が必要な列数である。
 
-**`IndexOutOfRange`**: パラメータ、距離スロット、葉の添字が範囲外である。たとえば、`GaussianLikelihood::noise_grad_diag` に 0 以外の添字を渡した場合。
+**`IndexOutOfRange`**: パラメータ、距離スロット、葉の添字が範囲外である。
 
 **`InsufficientData`**: 検証ヘルパーが要求するより点が少ない。`n_points()` と `min_points()` が数を返す。`Gpr::fit` は空でないデータをすべて受け付け、このコードを返さない。`cxxgpr/core/checked.hpp` の検証関数は返す。
 
@@ -163,7 +163,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 ## `CholeskyFailed` から回復する
 
-グラム行列 $K + \sigma_n^2 I$ は正定値のはずだが、浮動小数点の丸めで崩れることがある。`SinglePrecision`、非常に大きなカーネルの振幅、ほぼ重複した点で起きやすい。エラーは、何が起きたかを記録している。
+グラム行列 $K + \sigma_n^2 I$ は正定値のはずだが、極めて小さい観測ノイズ、非常に大きなカーネル振幅、ほぼ重複した点などがあると浮動小数点の丸めで崩れることがある。`MixedPrecision<ReevaluateKernel>` は `float` RFP が失敗すると自動的に `double` RFP にフォールバックするため、`CholeskyFailed` が返るのは `double` RFP でも分解できないときだけである。エラーは、何が起きたかを記録している。
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp
@@ -178,9 +178,9 @@ adaptive jitter recovered, accepted jitter 0.01
 
 次の対策を順に試す。
 
-1. 適応ジッタ（`JitterPolicy::adaptive`）を使う。必要だったオフセットは `FittedGpr::factor_jitter()` で分かる。
+1. 観測ノイズ分散の下限を引き上げる（`GaussianLikelihood` / `with_noise_variance`）。
 2. データが許すなら、ノイズ分散か、その下限を上げる。
-3. 精度を上げる（`MixedPrecision` か `DoublePrecision`）。
+3. 重複・近接した学習点がないか確認し、`StandardizeInput` で入力を標準化する。
 4. 重複した点を取り除く。長すぎる長さスケールを短くする。巨大な振幅を下げる。
 
 既定のトレーナーのジッタは `0` なので、頑健さが必要なトレーナーでは、ポリシーを明示的に設定すること。{doc}`configure-fit` を参照。

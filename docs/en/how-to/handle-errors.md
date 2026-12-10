@@ -119,7 +119,7 @@ A full table with the circumstances of each code follows. The one-line version i
 
 ### Code by code
 
-**`EmptyInput`**: an input matrix, vector or span has zero extent or a null pointer. It comes from `fit`, `factor`, `predict*`, `sample*` and most low-level routines. Check that the data were loaded.
+**`EmptyInput`**: an input matrix, vector or span has zero extent or a null pointer. It comes from `fit`, `factor`, `predict*` and most low-level routines. Check that the data were loaded.
 
 **`SizeOverflow`**: a size such as $n^2$ or $p\,n^2$ overflows `std::size_t`. It signals an absurdly large problem or corrupt dimensions.
 
@@ -127,7 +127,7 @@ A full table with the circumstances of each code follows. The one-line version i
 
 **`DimensionMismatch`**: the number of feature columns differs from what the model or an ARD kernel expects. `x_dim()` is what you supplied, `expected_dim()` what is needed.
 
-**`IndexOutOfRange`**: a parameter index, distance slot or leaf index is out of range, for example `GaussianLikelihood::noise_grad_diag` with an index other than 0.
+**`IndexOutOfRange`**: a parameter index, distance slot or leaf index is out of range.
 
 **`InsufficientData`**: fewer points than a validation helper requires; `n_points()` and `min_points()` give the numbers. `Gpr::fit` accepts any non-empty data set and does not return this code, but the validation functions in `cxxgpr/core/checked.hpp` do.
 
@@ -163,7 +163,7 @@ A full table with the circumstances of each code follows. The one-line version i
 
 ## Recover from `CholeskyFailed`
 
-The Gram matrix $K + \sigma_n^2 I$ should be positive definite, but floating-point rounding can break that, in particular with `SinglePrecision`, very large kernel amplitudes or near-duplicate points. The error records what happened:
+The Gram matrix $K + \sigma_n^2 I$ should be positive definite, but floating-point rounding can break that—especially with very small observation noise, very large kernel amplitudes, or near-duplicate points. `MixedPrecision<ReevaluateKernel>` automatically falls back to `double` RFP if `float` RFP fails; `CholeskyFailed` is returned only when even `double` RFP cannot factor the matrix. The error records what happened:
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp
@@ -178,9 +178,9 @@ adaptive jitter recovered, accepted jitter 0.01
 
 Try these remedies in order:
 
-1. Use an adaptive jitter policy (`JitterPolicy::adaptive`); `FittedGpr::factor_jitter()` reports the offset that was needed.
+1. Increase the lower bound of the observation noise variance (`GaussianLikelihood` / `with_noise_variance`).
 2. Increase the noise variance or its lower bound, if the data justify it.
-3. Switch to a higher precision (`MixedPrecision` or `DoublePrecision`).
+3. Check for duplicate or nearly collinear training points, or standardize inputs with `StandardizeInput`.
 4. Remove duplicate points, shorten very long lengthscales or reduce a huge amplitude.
 
 The default trainer has jitter `0`, so a trainer that must be robust should set a policy explicitly. See {doc}`configure-fit`.

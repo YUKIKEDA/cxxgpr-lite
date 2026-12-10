@@ -27,10 +27,10 @@ auto prediction = fitted->predict(xs, m, n_cols);
 
 不正な状態で作れる型は、それを受け取るすべての関数に、再検査を強いる。cxxgpr は代わりに、検査を構築時に移し、検証済みのオブジェクトだけが値を保持する唯一の手段になるようにする。
 
-- **失敗しうる構築は、名前のあるファクトリである。** `RbfKernel::create(length_scale)`、`GaussianLikelihood::create(noise_variance)`、`Interval::create(lo, hi)`、`JitterPolicy::fixed(j)`、`JitterPolicy::adaptive(...)` は `std::expected` を返す。コンストラクタは private である。存在する `RbfKernel` の長さスケールは、必ず正で有限である。存在する `JitterPolicy` は、必ず筋の通った段階を持つ。
-- **失敗しない構築は、普通のコンストラクタである。** `Gpr`、`Lbfgs`、`IdentityInput`、`StandardizeTarget` のように、既定値が常に有効な型は、コンストラクタを使う。
+- **失敗しうる構築は、名前のあるファクトリである。** `RbfKernel::create(length_scale)`、`GaussianLikelihood::create(noise_variance)`、`Interval::create(lo, hi)` は `std::expected` を返す。コンストラクタは private である。存在する `RbfKernel` の長さスケールは、必ず正で有限である。
+- **失敗しない構築は、普通のコンストラクタである。** `Gpr`、`NelderMead`、`IdentityInput`、`StandardizeTarget` のように、既定値が常に有効な型は、コンストラクタを使う。
 - **有界のパラメータは区間を持ち歩く。** ハイパーパラメータと許容範囲は一緒に運ばれる（`BoundedParam`、`Interval`）。最適化器が範囲外に出ることはなく、保存された値は常に範囲内にある。
-- **閉じた集合は、列挙型とコンセプトである。** `MaternNu` は 3 値、`VarianceKind` は 2 値、`CholeskyBuffer` は 2 値である。精度はテンプレート引数で、`PrecisionPolicyConcept` が、対応する 4 つのポリシー（`DoublePrecision`、`SinglePrecision`、`MixedPrecision<PromoteStorage>`、`MixedPrecision<ReevaluateKernel>`）だけに制約する。`KernelScalarConcept` は `float` と `double` だけを受け付ける。打ち間違いや未対応の組み合わせは、実行時の驚きではなくコンパイルエラーになる。
+- **閉じた集合は、列挙型とコンセプトである。** `MaternNu` は 3 値、`VarianceKind` は 2 値である。精度は `PrecisionPolicyConcept` により `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）に制約される。`KernelScalarConcept` は `float` と `double` だけを受け付ける。打ち間違いや未対応の組み合わせは、実行時の驚きではなくコンパイルエラーになる。
 - **ビルダーはコピーを返す。** `Gpr` の `with_...` 関数は、元のオブジェクトに触れず、変更を加えたコピーを返す。設定途中の状態のトレーナーが存在することはない。
 
 ## 学習と推論は別の型である
@@ -42,7 +42,7 @@ stateDiagram-v2
   [*] --> Gpr : 構築 (カーネル、最適化器)
   Gpr --> Gpr : with_... (変更したコピーを返す)
   Gpr --> FittedGpr : fit / factor
-  FittedGpr --> FittedGpr : predict, predict_into, sample, loo_predict
+  FittedGpr --> FittedGpr : predict, predict_into, loo_predict
   FittedGpr --> FittedGpr : refit
   FittedGpr --> Gpr : into_trainer
   FittedGpr --> Files : save, save_with_factor
@@ -58,7 +58,7 @@ stateDiagram-v2
 
 オブジェクトは 3 種類あり、それぞれの規則は単純である。
 
-- **結果は、所有された値である。** `Prediction`、`PredictiveCovariance`、サンプルのベクトル、`FittedGpr` は、自分のメモリ（`std::vector`、`std::unique_ptr`）を所有する。渡したバッファより長く生きる。
+- **結果は、所有された値である。** `Prediction` と `FittedGpr` は、自分のメモリ（`std::vector`、`std::unique_ptr`）を所有する。渡したバッファより長く生きる。
 - **入力は、所有しないビューである。** `MatrixRef<T>`、`MatrixMut<T>`、`std::span` は、利用者が所有するメモリを指す。ライブラリは呼び出しの間だけ読み、ポインタを保持しない。`Gpr::fit` は、必要なもの（生の学習データを含む）を `FittedGpr` にコピーする。学習の直後に、自分の配列を解放してかまわない。
 - **ワークスペースは、作った側が所有する。** 利用者が作った `QueryWorkspace` は利用者のものである。`FittedGpr` の中のものは、そのオブジェクトに属する。共有したモデルで `predict_into` がスレッドセーフでないのも、モデルのコピーが自分用のワークスペースを持って始まるのも、これが理由である。
 
@@ -74,7 +74,7 @@ stateDiagram-v2
 
 ## 公開ヘッダーにサードパーティの型を含めない
 
-`include/cxxgpr/` のヘッダーは、C++ 標準ライブラリと互いのヘッダーしかインクルードしない。Eigen、外部 BLAS/LAPACK（OpenBLAS または Intel oneMKL）、nlohmann/json（永続化）、OpenMP（並列化）は静的ライブラリの実装の詳細であり、シグネチャにも型にもマクロにも現れない。
+`include/cxxgpr/` のヘッダーは、C++ 標準ライブラリと互いのヘッダーしかインクルードしない。Eigen、Intel oneMKL、nlohmann/json（永続化）、OpenMP（並列化）は静的ライブラリの実装の詳細であり、シグネチャにも型にもマクロにも現れない。
 
 ```{mermaid}
 flowchart LR
@@ -83,7 +83,7 @@ flowchart LR
   end
   subgraph lib ["libcxxgpr (静的)"]
     API["公開 API"] --> IMPL["実装"]
-    IMPL --> E["Eigen + OpenBLAS/MKL"]
+    IMPL --> E["Eigen + Intel oneMKL"]
     IMPL --> J["nlohmann/json"]
     IMPL --> O["OpenMP"]
   end
@@ -106,7 +106,7 @@ flowchart LR
   kernel["kernel<br/>葉、KernelSpec、<br/>CompiledKernel、距離"]
   transform["transform<br/>入力と目的変数の変換"]
   workspace["workspace<br/>バッファ、MLL、推論、<br/>LeafCache"]
-  optimizer["optimizer<br/>Lbfgs、NelderMead など"]
+  optimizer["optimizer<br/>NelderMead、FSA、Fixed"]
   gpr["gpr<br/>Gpr、FittedGpr"]
   persist["persist<br/>保存と読み込み"]
 
@@ -118,11 +118,11 @@ flowchart LR
 | モジュール | 名前空間 | 使う目的 | ガイド |
 |---|---|---|---|
 | `core` | `cxxgpr` | エラーの処理、行列の受け渡し、区間の設定、乱数のシード | {doc}`../how-to/handle-errors`、{doc}`../how-to/prepare-data` |
-| `precision` | `cxxgpr` | `DoublePrecision`、`SinglePrecision`、`MixedPrecision` の選択、解の反復改良 | {doc}`../how-to/optimize-performance` |
-| `linalg` | `cxxgpr::linalg` | 因子分解、求解、ジッター、決定的な並列ループ | {doc}`../how-to/use-low-level-building-blocks` |
-| `kernel` | `cxxgpr` | カーネルの構築、コンパイル、評価、距離の供給、カスタム葉の作成 | {doc}`../how-to/build-kernels` |
+| `precision` | `cxxgpr` | `MixedPrecision<ReevaluateKernel>` ポリシーと反復改良 | {doc}`../how-to/optimize-performance` |
+| `linalg` | `cxxgpr::linalg` | RFP コレスキー分解、求解、決定的な並列ループ | {doc}`../how-to/use-low-level-building-blocks` |
+| `kernel` | `cxxgpr` | 組込みカーネルと距離カーネルの構築、コンパイル、評価 | {doc}`../how-to/build-kernels` |
 | `transform` | `cxxgpr::transform` | 入力と目的変数の標準化、スケーリングなどの変換 | {doc}`../how-to/transform-data` |
-| `workspace` | `cxxgpr` | 自分のバッファで周辺尤度、勾配、ヘッセ行列、推論を動かす | {doc}`../how-to/use-low-level-building-blocks` |
+| `workspace` | `cxxgpr` | 自分のバッファで周辺尤度と推論を動かす | {doc}`../how-to/use-low-level-building-blocks` |
 | `optimizer` | `cxxgpr::optimizer` | ハイパーパラメータ最適化器の選択と設定 | {doc}`../how-to/choose-optimizer` |
 | `gpr` | `cxxgpr` | `Gpr` と `FittedGpr` による学習と予測 | {doc}`../how-to/configure-fit` |
 | `persist` | `cxxgpr::persist` | モデルの保存と読み込み | {doc}`../how-to/persist-models` |

@@ -62,7 +62,7 @@ save_with_factor round trip is bit-identical: true
 save() (refactorized on load): has_factor = false, max |mean difference| = 0
 ```
 
-For a model saved with `save_with_factor` in `DoublePrecision`, the loaded model predicts **bit-for-bit** the same mean and variance as the original: the factor and the weights are read back unchanged, and the hyperparameters and transform statistics are stored with all digits needed to reproduce them exactly. In this example the model saved with `save` also reproduced the means exactly, because refactoring the same matrix with the same code is deterministic. Treat that as likely, not guaranteed: the format guarantees bit-identical results only when the factor is stored, so compare with a tolerance when you use `save`.
+For a model saved with `save_with_factor`, the loaded model predicts **bit-for-bit** the same mean and variance as the original: the factor and the weights are read back unchanged, and the hyperparameters and transform statistics are stored with all digits needed to reproduce them exactly. In this example the model saved with `save` also reproduced the means exactly, because refactoring the same matrix with the same code is deterministic. Treat that as likely, not guaranteed: the format guarantees bit-identical results only when the factor is stored, so compare with a tolerance when you use `save`.
 
 `load` takes the registry as its second argument, `load(dir, registry)`; omit it for models that use only built-in components.
 
@@ -79,15 +79,13 @@ A `LoadedGpr` reports what the file contained:
 | `factor_jitter` | the diagonal jitter that was accepted when the factorization succeeded |
 | `kernel_spec` | the restored `KernelSpec`, with the fitted hyperparameters |
 | `likelihood` | the restored `GaussianLikelihood` (noise variance and its interval) |
-| `jitter` | the restored `JitterPolicy` |
-| `kernel_exp` | the `KernelExp` mode |
 | `distance_cache_policy` | the `DistanceCachePolicy` |
 | `has_optimizer`, `optimizer_kind`, `optimizer_config_json` | Presence, kind, and compact JSON of the saved optimizer configuration |
 | `custom_optimizer_persist_id`, `custom_optimizer_state_json` | Identifier and state string of a saved custom optimizer |
 | `restore_optimizer<O>`, `into_fitted_saved<O, P>` | Restore the saved built-in optimizer or extract a typed model using it |
 | `refit`, `save` / `save_with_factor(LoadedGpr)` | Type-erased refit using the persisted precision and optimizer, then re-save directly |
 
-`optimizer_kind()` returns a `PersistOptimizerKind` value (`Lbfgs`, `NelderMead`, `TrustRegion`, `FastSimulatedAnnealing`, `Fixed`, or `PersistOptimizerKind::Custom`). Custom optimizers opt into persistence by satisfying `PersistableOptimizerConcept` (providing `persist_id()` and `persist_state_json()`); saving a model fitted with a custom optimizer that does not satisfy `PersistableOptimizerConcept` fails with `PersistErrorKind::NotPersistable` before writing to disk. To refit a checkpoint saved with a custom optimizer via `refit()`, register a `CustomOptimizerFactory` with `PersistRegistry::register_optimizer` (which `PersistRegistry::create_optimizer` invokes to produce a `CustomOptimizerHandle` specifying `optimize`, `uses_change_indices`, and `value_only`).
+`optimizer_kind()` returns a `PersistOptimizerKind` value (`NelderMead`, `FastSimulatedAnnealing`, `Fixed`, or `PersistOptimizerKind::Custom`). Custom optimizers opt into persistence by satisfying `PersistableOptimizerConcept` (providing `persist_id()` and `persist_state_json()`); saving a model fitted with a custom optimizer that does not satisfy `PersistableOptimizerConcept` fails with `PersistErrorKind::NotPersistable` before writing to disk. To refit a checkpoint saved with a custom optimizer via `refit()`, register a `CustomOptimizerFactory` with `PersistRegistry::register_optimizer` (which `PersistRegistry::create_optimizer` invokes to produce a `CustomOptimizerHandle` specifying `optimize`, `uses_change_indices`, and `value_only`).
 
 ### Predict from a loaded model
 
@@ -97,8 +95,6 @@ A `LoadedGpr` reports what the file contained:
 |---|---|
 | `predict(xs, options)` and `predict(span, n_rows, n_cols, options)` | `Prediction<double>` with the mean and variance |
 | `predict_into(xs, out, options)` | the same into a caller-supplied `Prediction<double>` |
-| `predict_covariance(xs, options)` | `PredictiveCovariance<double>`, the full $m \times m$ covariance |
-| `sample(xs, n_draws, seed, options, jitter)` | `std::vector<double>`, an $m \times n_\text{draws}$ column-major matrix of posterior samples, deterministic in `seed` |
 | `loo_predict(options)` | closed-form leave-one-out predictions for the training points |
 
 The `options` argument is a `PredictOptions` that selects latent or observation variance, as it does for `FittedGpr`.
@@ -114,7 +110,7 @@ The `options` argument is a `PredictOptions` that selects latent or observation 
 covariance entries = 16, samples = 12, loo points = 24
 ```
 
-All of these return `GprErrorCode::EmptyInput` for an empty query, `GprErrorCode::DimensionMismatch` if the query has a different number of columns than `d()`, and `GprErrorCode::NonFiniteInput` for `NaN` or infinity; `sample` can also return `GprErrorCode::CholeskyFailed`.
+All of these return `GprErrorCode::EmptyInput` for an empty query, `GprErrorCode::DimensionMismatch` if the query has a different number of columns than `d()`, and `GprErrorCode::NonFiniteInput` for `NaN` or infinity.
 
 ## Turn a loaded model back into a `FittedGpr`
 
@@ -129,21 +125,17 @@ All of these return `GprErrorCode::EmptyInput` for an empty query, `GprErrorCode
 
 ```{code-block} text
 into_fitted prediction is bit-identical: true
-into_fitted<SinglePrecision> on a double model: persist failed (wrong_model): requested precision policy does not match persisted model precision
 ```
 
 `into_fitted<O, P>(optimizer)` returns `PersistErrorKind::WrongModel` if `P` is not the stored policy: you cannot reinterpret a double model as single precision. The optimizer is not stored in the file, so you choose it here; it only matters if you later call `refit` or `into_trainer` on the result. The extracted model keeps its Cholesky factor, so it behaves like a freshly fitted one.
 
 | Stored `precision_kind()` | Policy to ask for |
 |---|---|
-| `PersistPrecisionKind::Double` | `DoublePrecision` |
-| `PersistPrecisionKind::Single` | `SinglePrecision` |
-| `PersistPrecisionKind::MixedPromote` | `MixedPrecision<PromoteStorage>` |
 | `PersistPrecisionKind::MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
 
 ## Know when the factor is memory-mapped
 
-When a `DoublePrecision` model—or a `MixedPrecision` model whose fit fell back to a retained `F64` factor (`uses_f64_factor() == true`)—with `has_factor == true` and `factor_layout: "rfp"` is loaded, the `F64` factor $L$ is not copied: `has_mmap_factor()` is `true` and the operating system pages the data in on demand. That makes loading a large model almost instant and lets several processes share one copy. Legacy checkpoints with `factor_layout: "dense"` (or an omitted `factor_layout` key and a 2D `[n, n]` tensor) still load cleanly by packing the lower triangle into owned RFP memory, so `has_mmap_factor()` is `false` for them. `F32` factors (stored by `SinglePrecision` and non-fallback `MixedPrecision` models) are copied into memory, so `has_mmap_factor()` is `false` for them, and so it is for models saved with `save`.
+When a `MixedPrecision<ReevaluateKernel>` model whose fit fell back to a retained `F64` factor (`uses_f64_factor() == true`) with `has_factor == true` and `factor_layout: "rfp"` is loaded, the `F64` factor $L$ is not copied: `has_mmap_factor()` is `true` and the operating system pages the data in on demand. That makes loading a large model almost instant and lets several processes share one copy. Legacy checkpoints with `factor_layout: "dense"` (or an omitted `factor_layout` key and a 2D `[n, n]` tensor) still load cleanly by packing the lower triangle into owned RFP memory, so `has_mmap_factor()` is `false` for them. `F32` factors (stored by non-fallback `MixedPrecision<ReevaluateKernel>` models) are copied into memory, so `has_mmap_factor()` is `false` for them, and so it is for models saved with `save`.
 
 The mapping lives as long as any copy of the `LoadedGpr` does: copies share the underlying data, and the file stays mapped until the last one is destroyed.
 
@@ -152,12 +144,12 @@ Never modify `model.safetensors` in place while a `LoadedGpr` that maps it exist
 :::
 
 (persist-models-custom)=
-## Persist custom kernels and transforms
+## Persist custom transforms and optimizers
 
-A saved model describes its kernel and transforms by name. Built-in ones are recognised by the loader. A kernel built from `KernelTerm` through `CustomKernel` and a transform you derived from the transform interfaces are not, so you must give each a stable identifier and tell the loader how to rebuild it:
+A saved model describes its kernel, transforms, and optimizer by name. Built-in ones are recognised by the loader. Custom transforms derived from the transform interfaces and custom optimizers are not, so you must give each a stable identifier and tell the loader how to rebuild it:
 
 1. In the class, override `persist_id()` to return a unique identifier and `persist_state_json()` to return the state needed to rebuild the object. For a transform this is the same pair of virtual functions described in {doc}`transform-data`; for a kernel leaf they are on `KernelTerm`.
-2. Register one factory per identifier in a `PersistRegistry`, with `register_kernel`, `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target` or `register_fitted_target`.
+2. Register one factory per identifier in a `PersistRegistry`, with `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target`, or `register_optimizer`.
 3. Pass the same registry to `save`/`save_with_factor` and to `LoadedGpr::load`.
 
 The example persists a model with a custom kernel and a custom input transform (a logarithm followed by standardization). The classes `GaussTerm`, `FittedLog` and `UnfittedLog` implement the interfaces and the persistence pair, for instance:
@@ -211,7 +203,7 @@ predictions after load are bit-identical: true
 reserved prefix rejected: true, duplicate rejected: true
 ```
 
-The factory aliases `CustomKernelFactory`, `UnfittedInputFactory`, `FittedInputFactory`, `UnfittedTargetFactory` and `FittedTargetFactory` name the function types that `PersistRegistry` accepts. The registry also exposes the lookups it uses internally: `create_kernel`, `create_unfitted_input`, `create_fitted_input`, `create_unfitted_target` and `create_fitted_target`. They return the rebuilt object, or `PersistErrorKind::UnregisteredId` for an unknown identifier. You do not normally call them yourself, but they are handy for testing a factory in isolation.
+The factory aliases `UnfittedInputFactory`, `FittedInputFactory`, `UnfittedTargetFactory`, `FittedTargetFactory`, and `CustomOptimizerFactory` name the function types that `PersistRegistry` accepts. The registry also exposes the lookups it uses internally: `create_unfitted_input`, `create_fitted_input`, `create_unfitted_target`, `create_fitted_target`, and `create_optimizer`. They return the rebuilt object, or `PersistErrorKind::UnregisteredId` for an unknown identifier. You do not normally call them yourself, but they are handy for testing a factory in isolation.
 
 ## Handle errors
 
@@ -279,9 +271,9 @@ Loading issues **fresh slots**. A `ScalarDistance` or `ArdDistance` that you use
 :end-before: // [end]
 ```
 
-`LoadedDistanceGpr` offers `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `jitter`, `kernel_exp`, `predict`, `predict_covariance`, `sample`, `loo_predict` and `into_fitted`. The query methods take the same tables as `FittedDistanceGpr` (and the query coordinates for `WithPoints`) and return `double` results. `into_fitted` gives back a typed `FittedDistanceGpr` for the precision policy that was saved.
+`LoadedDistanceGpr` offers `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `predict`, `loo_predict` and `into_fitted`. The query methods take the same tables as `FittedDistanceGpr` (and the query coordinates for `WithPoints`) and return `double` results. `into_fitted` gives back a typed `FittedDistanceGpr` for the precision policy that was saved.
 
-- With `save_with_factor`, the factor and weights are restored as stored, and every prediction is bit-identical to the model before saving. An `F64` RFP factor (`DoublePrecision` or `MixedPrecision` fallback) is read through a read-only memory map, as for `LoadedGpr` (`has_mmap_factor()` is `true`), so the same rule holds: do not rewrite the file in place while the model or a copy of it is alive. `into_fitted` copies the factor, so the model it returns does not depend on the file. With `save`, the factor is computed again at load, and predictions agree to rounding.
+- With `save_with_factor`, the factor and weights are restored as stored, and every prediction is bit-identical to the model before saving. An `F64` RFP factor (from a `MixedPrecision<ReevaluateKernel>` fallback) is read through a read-only memory map, as for `LoadedGpr` (`has_mmap_factor()` is `true`), so the same rule holds: do not rewrite the file in place while the model or a copy of it is alive. `into_fitted` copies the factor, so the model it returns does not depend on the file. With `save`, the factor is computed again at load, and predictions agree to rounding.
 - A loaded `MixedPrecision` model has no `refinement_summary`, and its `neg_log_marginal_likelihood` is recomputed from the stored factor and the refined weights, so it can differ slightly from the value reported at training, which comes from the single-precision solve.
 - The tables are validated again on load. A negative entry or a nonzero diagonal gives `InvalidDistance`; a non-finite value is rejected as a corrupt tensor (`PersistErrorKind::Tensor`).
 - A checkpoint of the other mode, or of a coordinate model, is refused with `PersistErrorKind::WrongModel`:
@@ -302,10 +294,10 @@ A `MixedPrecision` model stores its tables in single precision, which is the pre
 | `RESERVED_PREFIX` | the `cxxgpr.` prefix that custom identifiers must not use |
 | `save` | write a model without the factor; atomic per file |
 | `save_with_factor` | write a model with $L$ and $\alpha$ |
-| `LoadedGpr` | the loaded, type-erased model: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel_spec`, `likelihood`, `jitter`, `kernel_exp`, `distance_cache_policy`, `predict`, `predict_into`, `predict_covariance`, `sample`, `loo_predict`, `into_fitted` |
-| `LoadedDistanceGpr` | the loaded supplied-distance model of mode `DistanceOnly` or `WithPoints`: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `jitter`, `kernel_exp`, `predict`, `predict_covariance`, `sample`, `loo_predict`, `into_fitted` |
-| `PersistRegistry` | factories for custom components: `register_kernel`, `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target`, and `create_kernel`, `create_unfitted_input`, `create_fitted_input`, `create_unfitted_target`, `create_fitted_target` |
+| `LoadedGpr` | the loaded, type-erased model: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel_spec`, `likelihood`, `distance_cache_policy`, `predict`, `predict_into`, `loo_predict`, `into_fitted` |
+| `LoadedDistanceGpr` | the loaded supplied-distance model of mode `DistanceOnly` or `WithPoints`: `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `predict`, `loo_predict`, `into_fitted` |
+| `PersistRegistry` | factories for custom components: `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target`, `register_optimizer`, and `create_unfitted_input`, `create_fitted_input`, `create_unfitted_target`, `create_fitted_target`, `create_optimizer` |
 | `validate_persist_id` | checks an identifier against the empty-string, reserved-prefix and UTF-8 rules |
-| `CustomKernelFactory`, `UnfittedInputFactory`, `FittedInputFactory`, `UnfittedTargetFactory`, `FittedTargetFactory` | factory function types |
+| `UnfittedInputFactory`, `FittedInputFactory`, `UnfittedTargetFactory`, `FittedTargetFactory`, `CustomOptimizerFactory` | factory function types |
 
 The generated reference is in [the persist API reference](../reference/api/persist.md).

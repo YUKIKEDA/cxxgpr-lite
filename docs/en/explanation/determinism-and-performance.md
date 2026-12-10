@@ -59,7 +59,7 @@ Anything that you control and that varies between runs breaks reproducibility: u
 
 ## Random numbers
 
-All randomness in cxxgpr is explicit and seeded: posterior samples (`FittedGpr::sample`, `sample` in the workspace API), optimizer restarts and `FastSimulatedAnnealing`. They draw from `Xoshiro256PlusPlus`, also available as `SeededRng`, a 256-bit generator with a very small state and good statistical quality. A 64-bit seed is expanded into the four state words with SplitMix64, so that even seeds such as 0 and 1 give well-separated streams.
+All randomness in cxxgpr is explicit and seeded: optimizer restarts and `FastSimulatedAnnealing`. They draw from `Xoshiro256PlusPlus`, also available as `SeededRng`, a 256-bit generator with a very small state and good statistical quality. A 64-bit seed is expanded into the four state words with SplitMix64, so that even seeds such as 0 and 1 give well-separated streams.
 
 - `next_u64()` is pure integer arithmetic and returns the same sequence on every platform; the generator is Xoshiro256++.
 - `unit()` takes the upper 53 bits and scales them into $[0, 1)$, which is exact and portable; `open_unit()` clamps that value at least $2^{-53}$ away from 0 and 1 so that logarithms stay finite.
@@ -90,15 +90,15 @@ The rules behind the diagram:
 - **Training memory is released at the end.** A `FittedGpr` keeps only what prediction needs.
 - **Prediction memory grows monotonically.** The first call sizes the `QueryWorkspace`. Later calls with a batch of equal or smaller size reuse it without allocating; a larger batch grows it once.
 
-The guarantee covers the hot paths: a negative log marginal likelihood evaluation with gradient, and `predict_into` after warm-up. Calls that return a new object (`predict`, `predict_covariance`, `sample`, `loo_predict`) must allocate their result. The test suite enforces the guarantee mechanically: Eigen is built with `EIGEN_RUNTIME_NO_MALLOC` so that any internal allocation inside an audited scope aborts, and a counter on the global `operator new` catches everything else.
+The guarantee covers the hot paths: negative log marginal likelihood evaluation, and `predict_into` after warm-up. Calls that return a new object (`predict`, `loo_predict`) must allocate their result. The test suite enforces the guarantee mechanically: Eigen is built with `EIGEN_RUNTIME_NO_MALLOC` so that any internal allocation inside an audited scope aborts, and a counter on the global `operator new` catches everything else.
 
 ### The trade-off
 
-Preallocation means memory is committed for the largest problem even if an iteration needs less, and the dense matrices dominate: a double-precision $n \times n$ matrix needs $8n^2$ bytes, 8 MB at $n = 1000$ and 800 MB at $n = 10\,000$. `FitPolicy` lets you choose the lean variant at some cost in time (see {doc}`../how-to/optimize-performance`), and `SinglePrecision` and `MixedPrecision` halve the matrix storage. The $O(n^3)$ time and $O(n^2)$ memory of exact inference are inherent; the allocation policy decides only how predictable they are.
+Preallocation means memory is committed for the largest problem even if an iteration needs less, and the symmetric Gram and factor matrices dominate. Storing the lower triangle in Rectangular Full Packed (RFP) layout (`n(n+1)/2` entries) in `float` under `MixedPrecision<ReevaluateKernel>` cuts matrix storage to roughly a quarter of a full double-precision $n \times n$ matrix (about 2 MB at $n = 1000$ and 200 MB at $n = 10\,000$). `FitPolicy` lets you choose the lean variant at some cost in time (see {doc}`../how-to/optimize-performance`). The $O(n^3)$ time and $O(n^2)$ memory of exact inference are inherent; the allocation policy decides only how predictable they are.
 
 ## Vectorized kernels, BLAS backends, and instruction sets
 
-Dense matrix operations (`GEMM`, `SYRK`, `TRSM`, `GEMV`, `DOT`) use either cxxgpr's built-in cache-packed SIMD+OpenMP kernels (`BuiltIn`, default on Windows MSVC) or vendor BLAS/LAPACK libraries such as OpenBLAS or Intel oneMKL (`CXXGPR_BLAS_BACKEND`), while cxxgpr provides vectorized kernels for kernel transforms, non-finite checks, and distance evaluation across three x86-64 tiers:
+Dense and RFP matrix operations (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `GEMM`, `SYRK`, `TRSM`, `GEMV`, `DOT`) are delegated to Intel oneMKL, while cxxgpr provides vectorized kernels for kernel transforms, non-finite checks, and distance evaluation across three x86-64 tiers:
 
 | Tier | Selected by | Typical hardware |
 |---|---|---|
@@ -106,9 +106,9 @@ Dense matrix operations (`GEMM`, `SYRK`, `TRSM`, `GEMV`, `DOT`) use either cxxgp
 | AVX2 with FMA | `-DCXXGPR_X86_ISA=AVX2` (the default on x86-64) | Almost all x86-64 CPUs since about 2013 |
 | SSE2 | `-DCXXGPR_X86_ISA=SSE2` | Every x86-64 CPU |
 
-On 64-bit Arm the cxxgpr kernels use their portable fallbacks and the option does not exist. There is no run-time ISA tier switch for cxxgpr's own loops: two ISA tiers give results that agree to rounding error but not bit for bit, which is the fourth row of the table at the top. See {doc}`../reference/build-options` to choose. Note also that multi-threaded external BLAS libraries (OpenBLAS/oneMKL) only preserve bitwise invariance within fixed BLAS thread settings, whereas cxxgpr's OpenMP coordinate/Frobenius reductions remain bit-identical across thread counts.
+On 64-bit Arm the cxxgpr kernels use their portable fallbacks and the option does not exist. There is no run-time ISA tier switch for cxxgpr's own loops: two ISA tiers give results that agree to rounding error but not bit for bit, which is the fourth row of the table at the top. See {doc}`../reference/build-options` to choose. Note also that multi-threaded Intel oneMKL only preserves bitwise invariance within fixed MKL thread settings, whereas cxxgpr's OpenMP coordinate/Frobenius reductions remain bit-identical across thread counts.
 
-The fast exponential `KernelExp::FastApprox` replaces `std::exp` inside built-in kernels with vectorized, 2x-unrolled AVX-512 / AVX2+FMA / SSE2 Estrin minimax polynomial evaluation (`1–2 ULP`, $< 10^{-14}$ relative error in `double` and $< 5 \times 10^{-7}$ in `float`). It avoids `std::exp` special-case tails and rounding overhead for throughput and is therefore opt-in.
+Built-in kernels always use the fast exponential (`fast_exp_f64` / `fast_exp_f32`), a vectorized, 2x-unrolled AVX-512 / AVX2+FMA / SSE2 Estrin minimax polynomial evaluation (`1–2 ULP`, $< 10^{-14}$ relative error in `double` and $< 5 \times 10^{-7}$ in `float`), avoiding `std::exp` special-case tails and rounding overhead for high throughput.
 
 ## Why exactness costs time
 

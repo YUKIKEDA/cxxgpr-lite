@@ -1,6 +1,6 @@
 # `cxxgpr/precision`
 
-Precision policies (`DoublePrecision`, `SinglePrecision`, `MixedPrecision`), refinement.
+Mixed precision policy (`MixedPrecision<ReevaluateKernel>`) and iterative refinement.
 
 ## `cxxgpr/precision/policy.hpp`
 

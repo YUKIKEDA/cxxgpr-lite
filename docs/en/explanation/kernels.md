@@ -96,10 +96,9 @@ cxxgpr separates *describing* a kernel from *evaluating* it.
 ```{mermaid}
 flowchart LR
     L["Leaves<br/>RbfKernel, MaternKernel, ..."] --> S["KernelSpec<br/>immutable tree, double"]
-    C["CustomKernel"] --> S
     S -->|"compile for double"| D["CompiledKernel (double)"]
     S -->|"compile for float"| F["CompiledKernel (float)"]
-    D --> G["Gram, cross-covariance,<br/>gradient, Hessian"]
+    D --> G["Gram, cross-covariance,<br/>diagonal"]
     F --> G
     DC["DistanceCache"] -.-> G
     NB["NestedBuffers"] -.-> G
@@ -129,10 +128,7 @@ In `float` the approximation error is typically around $10^{-6}$; in `double` it
 
 The Gram matrix entries change at the $10^{-8}$–$10^{-7}$ level for kernels with values of order one. That is larger than `std::exp` rounding but far below typical observation noise, so predictions usually move in the sixth or seventh digit. Two points matter in practice:
 
-- **Consistent jet structure.** `eval_kernel_exp_jet` returns an `ExpJet` with `v = d1 = d2 = eval_kernel_exp(x, mode)` so both kernel evaluation and derivatives share the same exponential backend cleanly.
-- **Results differ from `Accurate`.** Do not mix backends when comparing a run against stored reference values, and do not use `FastApprox` when a test requires full double-precision agreement better than $10^{-7}$.
-
-`Accurate` is the default and the right choice unless profiling shows the exponential dominates; the speedup depends on the compiler, the CPU and the matrix size and is not claimed here. Only the exponentials inside the built-in kernel leaves are affected. Parameter transforms $e^\vartheta$ and custom kernels always use `std::exp`.
+- **Always enabled in cxxgpr-lite.** Built-in kernels evaluate exponentials via `fast_exp_f64` / `fast_exp_f32` unconditionally (there is no runtime `std::exp` toggle), giving consistent speed and precision across all evaluations. Parameter transforms $e^\vartheta$ still use `std::exp`.
 
 ## When distance is not enough
 

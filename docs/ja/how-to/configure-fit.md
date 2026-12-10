@@ -6,7 +6,7 @@
 
 ## トレーナーから始める
 
-`Gpr<O, P, K>` は**未学習**のトレーナーである。テンプレート引数は 3 つある。最適化器 `O`（既定は `optimizer::Lbfgs`）、精度ポリシー `P`（既定は `DoublePrecision`）、カーネル仕様 `K`（常に `KernelSpec`）である。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
+`Gpr<O, P, K>` は**未学習**のトレーナーである。テンプレート引数は 3 つある。最適化器 `O`（既定は `optimizer::NelderMead`）、精度ポリシー `P`（`MixedPrecision<ReevaluateKernel>`、別名 `DefaultPrecision`）、カーネル仕様 `K`（常に `KernelSpec`）である。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -28,8 +28,6 @@
 |---|---|---|
 | 観測ノイズ分散 | `1e-2`、範囲 $(10^{-5}, 10^{5})$ | `with_noise_variance`、`with_likelihood` |
 | 入力・目的変数の変換 | 恒等変換 | `with_input_transform`、`with_target_transform` |
-| ジッタポリシー | 固定、オフセット `0`（再試行なし） | `with_jitter` |
-| 指数関数のバックエンド | `KernelExp::Accurate` | `with_kernel_exp` |
 | ワークスペースのポリシー | `FitPolicy::prefer_speed()` | `with_prefer_speed`、`with_prefer_memory`、`with_distance_cache_policy`、`with_cholesky_buffer` |
 | 最適化器 | `O{}` | `with_optimizer` |
 
@@ -114,53 +112,19 @@ fit:    neg-MLL 0.7080, noise 0.0227, iterations 15, converged 1
 最適化が収束しなくても、**エラーにはならない**。学習済みモデルの `optimizer_result().converged` と `iterations` を確認すること。{doc}`choose-optimizer` を参照。
 :::
 
-## 精度ポリシーを選ぶ
+## 精度ポリシー
 
-精度ポリシー `P` は、カーネル行列とコレスキー因子の保存に使うスカラー型（`P::Storage`）と、重みと出力の型（`P::Refine`）を決める。
+cxxgpr-lite は `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）に統一している。
 
-| ポリシー | `Storage` | `Refine` | `refines_in_f64` | 備考 |
+| ポリシー | 記憶精度 | 改良精度 | 混合精度 | 挙動 |
 |---|---|---|---|---|
-| `DoublePrecision` | `double` | `double` | `false` | 既定。 |
-| `SinglePrecision` | `float` | `float` | `false` | メモリは半分。結果は `float`。 |
-| `MixedPrecision<PromoteStorage>` | `float` | `double` | `true` | `float` の因子と、反復改良で求めた `double` の重み。残差は保存済みの `float` 行列を昇格して計算する。 |
-| `MixedPrecision<ReevaluateKernel>` | `float` | `double` | `true` | 上と同じだが、`float` の RFP 因子に対する定常反復改良を用い、因子分解の失敗時や収縮の停滞時は倍精度の RFP コレスキー分解へ直接フォールバックする。残差と予測平均は列ブロックの `double` カーネル再評価で計算する。 |
+| `MixedPrecision<ReevaluateKernel>` | `float`（RFP） | `double` | `true` | `float` RFP コレスキー分解＋ブロック単位のカーネル倍精度再評価による反復改良。単精度の分解や反復改良が失敗すると自動的に `double` RFP にフォールバックする。 |
 
-`MixedPrecision` は `ResidualFormulaConcept` を満たす型を取る。タグ `PromoteStorage` か `ReevaluateKernel` で、既定は `PromoteStorage` である。`KernelScalarConcept` は `float` と `double` を受け付ける。`PrecisionPolicyConcept`（別名 `GpScalarConcept`）は上の 4 つのポリシーだけを受け付け、それ以外の型はコンパイル時に拒否される。
-
-```{literalinclude} /../examples/configure_fit.cpp
-:language: cpp
-:start-after: // [precision]
-:end-before: // [end]
-```
-
-```{code-block} text
-single neg-MLL 0.7079, mixed neg-MLL 0.7079, refinement iterations 2
-```
-
-混合精度では、`FittedGpr::refinement_summary()` が `RefinementSummary`（`status`、`iterations`、`final_relative_residual`、`used_fallback()`）を保持する。ほかの 2 つでは `std::nullopt` になる。`FittedGpr::Storage` と `FittedGpr::Refine` は、ポリシーの型をそのまま公開する。
-
-各ポリシーは、ディスク上の保存形式も持つ。`persist_kind()` は `PersistPrecisionKind`（`Double`、`Single`、`MixedPromote`、`MixedReevaluate`）を返す。`to_precision_string` と `to_residual_string` は、それを保存設定の文字列に変換する。タグ `PromoteStorage` と `ReevaluateKernel` には、`name()` と `reads_storage` がある。
-
-生のバッファに精度ポリシーを適用する `inline` ヘルパーが 2 つある。`copy_storage_to_refine<P>` は `P::Storage` のスパンを `P::Refine` のスパンへ広げてコピーする。`compute_storage_means<P>` は $K_*^\top\alpha$ を `double` で累積して計算する。スパンが不正なら、どちらも `GprErrorCode::EmptyInput` か `GprErrorCode::LengthMismatch` を返す。
-
-```{literalinclude} /../examples/configure_fit.cpp
-:language: cpp
-:start-after: // [precision-helpers]
-:end-before: // [end]
-```
-
-```{code-block} text
-mixed / promote_storage, reevaluate variant: reevaluate_kernel, tag name reevaluate_kernel
-k^T alpha = -1.0000, -1.0000
-```
-
-:::{tip}
-メモリや速度の要求がなければ `DoublePrecision` を使う。`MixedPrecision` は `float` の分解で倍精度に近い精度を得る。`SinglePrecision` は `DoublePrecision` なら分解できる行列で失敗することがあるため、適応ジッタと組み合わせる。精度ごとのモデルの保存は {doc}`persist-models` を参照。
-:::
+`PrecisionPolicyConcept`（別名 `GpScalarConcept`）はテンプレート引数 `P` を `MixedPrecision<ReevaluateKernel>` に制約する。永続化では `PersistPrecisionKind::MixedReevaluate` と `to_precision_string` / `to_residual_string` がこのモードを表す。詳細は {doc}`optimize-performance` と {doc}`persist-models` を参照。
 
 ## 最適化器、再スタート、反復の上限を設定する
 
-最適化器は `with_optimizer` で差し替える。組込みの最適化器は、それぞれ独自の `with_*` メソッドで設定する。たとえば `optimizer::Lbfgs::with_restarts(count, seed)` は、決定的なランダム再スタートを `count` 回加える。開始点は対数一様分布から引き、乱数は `seed` で初期化した `Xoshiro256PlusPlus` が生成する。最良の結果を採用する。
+最適化器は `with_optimizer` で差し替える。組込みの最適化器は、それぞれ独自の `with_*` メソッドで設定する。たとえば `optimizer::NelderMead::with_restarts(count, seed)` は、決定的なランダム再スタートを `count` 回加える。開始点は対数一様分布から引き、乱数は `seed` で初期化した `Xoshiro256PlusPlus` が生成する。最良の結果を採用する。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -232,8 +196,6 @@ trainer still usable: 1, noise still 0.0500
 | シンボル | 用途 |
 |---|---|
 | `Gpr`、`Gpr::Gpr` | 未学習のトレーナー。コンストラクタは `KernelSpec` と最適化器を取る。 |
-| `with_optimizer`、`with_likelihood`、`with_noise_variance`、`with_jitter` | 最適化器、ノイズ、ジッタを変えたコピー。 |
-| `with_input_transform`、`with_target_transform`、`with_kernel_exp` | 変換、指数関数のバックエンドを変えたコピー。 |
 | `with_distance_cache_policy`、`with_cholesky_buffer`、`with_prefer_memory`、`with_prefer_speed` | ワークスペースのポリシーを変えたコピー。 |
 | `kernel_spec`、`optimizer`、`likelihood`、`jitter`、`kernel_exp`、`fit_policy` | トレーナーのゲッター（`FittedGpr` にもある）。 |
 | `fit`、`factor` | 最適化あり・なしの学習。`const` で、失敗しても状態は変わらない。 |
@@ -242,14 +204,11 @@ trainer still usable: 1, noise still 0.0500
 | `input_transform`、`target_transform`、`unfitted_input_transform`、`unfitted_target_transform` | 学習済みの変換と未学習の原型。 |
 | `refinement_summary`、`optimizer_result` | 反復改良と最適化の診断。 |
 | `GaussianLikelihood`、`create`、`from_log_noise_variance`、`with_bounds`、`noise_variance`、`bounds` | 観測ノイズ（詳細は {doc}`tune-hyperparameters`）。 |
-| `JitterPolicy`、`fixed`、`adaptive`、`Kind`、`kind`、`is_fixed`、`is_adaptive`、`as_fixed`、`as_adaptive`、`retry_schedule` | コレスキー分解の安定化方針。 |
-| `FixedJitter`、`AdaptiveJitter`、`JitterSchedule`、`next`、`initial`、`multiplier`、`max_retries`、`max_jitter`、`jitter` | ジッタのパラメータ型とスケジュール型。 |
-| `DoublePrecision`、`SinglePrecision`、`MixedPrecision`、`PromoteStorage`、`ReevaluateKernel` | 精度ポリシーと残差タグ。 |
+| `MixedPrecision<ReevaluateKernel>`、`ReevaluateKernel`、`DefaultPrecision` | 混合精度ポリシーと残差タグ。 |
 | `PrecisionPolicyConcept`、`GpScalarConcept`、`KernelScalarConcept`、`ResidualFormulaConcept` | コンパイル時の制約。 |
 | `refines_in_f64`、`reads_storage`、`name`、`persist_kind`、`PersistPrecisionKind`、`to_precision_string`、`to_residual_string` | ポリシーの性質と保存名。 |
 | `copy_storage_to_refine`、`compute_storage_means` | 精度の変換と平均計算のヘルパー。 |
 | `FitPolicy`、`prefer_speed`、`prefer_memory`、`DistanceCachePolicy`、`CholeskyBuffer` | ワークスペースのトレードオフ。 |
-| `KernelExp` | `Accurate` か `FastApprox` の指数関数。 |
 | `RefinementSummary` | 混合精度の反復改良の結果。 |
 
 生成された API リファレンス: [`gpr`](../reference/api/gpr.md)、[`core`](../reference/api/core.md)、[`precision`](../reference/api/precision.md)、[`linalg`](../reference/api/linalg.md)。

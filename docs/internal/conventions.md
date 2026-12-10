@@ -45,12 +45,12 @@ Dependency directions follow [docs/internal/architecture.md](architecture.md).
 | Module | Responsibility | Introduced in |
 |---|---|---|
 | `core` | `BuildInfo`, `GprError`, `Interval`, `BoundedParam`, `GaussianLikelihood`, checked dimensions, `Xoshiro256++`, `MatrixRef`/`MatrixMut`, `std::expected` helpers | M0-2 (`BuildInfo`), M1-1 |
-| `precision` | `DoublePrecision`, `SinglePrecision`, `MixedPrecision`, iterative-refinement control constants and engine | M1-2 |
-| `linalg` | Eigen LLT (`uplo=Lower`), triangular solves, the `JitterPolicy` retry loop, deterministic OpenMP helpers | M1-3 |
+| `precision` | `MixedPrecision<ReevaluateKernel>`, iterative-refinement control constants and engine | `cxxgpr` |
+| `linalg` | Intel oneMKL RFP Cholesky (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`), deterministic OpenMP helpers | `cxxgpr::linalg` |
 | `transform` | `Identity`/`Standardize`/`MinMax`/`Pipeline`/`ColumnwiseInput`, target inverse transforms, custom interface | M1-4 |
-| `kernel` | The 10 built-in kernel leaves, `KernelSpec` to `CompiledKernel`, `KernelTerm<T>`, `DistanceKernel`, `KernelExp` | M2-A to M2-E |
+| `kernel` | The 10 built-in kernel leaves, `KernelSpec` to `CompiledKernel`, `DistanceKernel`, fast SIMD exponential (`fast_exp_f64`/`fast_exp_f32`) | `cxxgpr` |
 | `workspace` | `WorkspaceCore`, `FitBuffers`, `QueryWorkspace`, `HessianScratch`, `LeafCache`, `CholeskyBuffer` | M2-E to M3-B |
-| `optimizer` | The `Objective` hierarchy, `Lbfgs`, `NelderMead`, `TrustRegion`, `FastSimulatedAnnealing`, `Fixed`, logit transform, restarts | M4-A |
+| `optimizer` | Value-only `Objective`, `NelderMead`, `FastSimulatedAnnealing`, `Fixed`, logit-bounded transforms | `cxxgpr::optimizer` |
 | `gpr` | `Gpr`, `FittedGpr`, `GprObjective`, LOO, covariance, sampling, `predict_into` | M3-C, M4-B |
 | `persist` | `save`/`save_with_factor`, `LoadedGpr`/`LoadedDistanceGpr`, `config.json`/`model.safetensors`, `mmap`, `PersistRegistry` | M4-C |
 

@@ -27,10 +27,10 @@ Validation is deterministic. When several things are wrong at once, the first er
 
 A type that can be created in an invalid state forces every function that takes it to re-check it. cxxgpr instead moves the check to construction and makes the validated object the only way to hold a value.
 
-- **Fallible construction is a named factory.** `RbfKernel::create(length_scale)`, `GaussianLikelihood::create(noise_variance)`, `Interval::create(lo, hi)`, `JitterPolicy::fixed(j)` and `JitterPolicy::adaptive(...)` return `std::expected`; their constructors are private. A `RbfKernel` that exists therefore has a positive finite length scale, and a `JitterPolicy` that exists has a sensible schedule.
-- **Infallible construction is an ordinary constructor.** Types with defaults that are always valid, such as `Gpr`, `Lbfgs`, `IdentityInput` or `StandardizeTarget`, use constructors.
+- **Fallible construction is a named factory.** `RbfKernel::create(length_scale)`, `GaussianLikelihood::create(noise_variance)` and `Interval::create(lo, hi)` return `std::expected`; their constructors are private. A `RbfKernel` that exists therefore has a positive finite length scale.
+- **Infallible construction is an ordinary constructor.** Types with defaults that are always valid, such as `Gpr`, `NelderMead`, `IdentityInput` or `StandardizeTarget`, use constructors.
 - **Bounded parameters carry their interval.** A hyperparameter and its allowed range travel together (`BoundedParam`, `Interval`), so the optimizer cannot step outside the range and a stored value is always inside it.
-- **Closed sets are enumerations and concepts.** `MaternNu` has three values, `VarianceKind` two, `CholeskyBuffer` two, and precision is a template parameter constrained by `PrecisionPolicyConcept` to exactly the four supported policies (`DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>`, `MixedPrecision<ReevaluateKernel>`). `KernelScalarConcept` admits only `float` and `double`. A typo or an unsupported combination is a compile error, not a run-time surprise.
+- **Closed sets are enumerations and concepts.** `MaternNu` has three values, `VarianceKind` two, and precision is constrained by `PrecisionPolicyConcept` to `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`). `KernelScalarConcept` admits only `float` and `double`. A typo or an unsupported combination is a compile error, not a run-time surprise.
 - **Builders return copies.** The `with_...` functions of `Gpr` leave the original untouched and return a modified copy, so a configured trainer is never in an intermediate state.
 
 ## Training and inference are different types
@@ -42,7 +42,7 @@ stateDiagram-v2
   [*] --> Gpr : construct (kernel, optimizer)
   Gpr --> Gpr : with_... (returns a modified copy)
   Gpr --> FittedGpr : fit / factor
-  FittedGpr --> FittedGpr : predict, predict_into, sample, loo_predict
+  FittedGpr --> FittedGpr : predict, predict_into, loo_predict
   FittedGpr --> FittedGpr : refit
   FittedGpr --> Gpr : into_trainer
   FittedGpr --> Files : save, save_with_factor
@@ -58,7 +58,7 @@ The benefit is that a whole class of run-time checks disappears, and the state o
 
 Three kinds of objects exist, and the rule for each is simple.
 
-- **Results are owned values.** `Prediction`, `PredictiveCovariance`, sample vectors and `FittedGpr` own their memory (`std::vector`, `std::unique_ptr`). They outlive the buffers you passed in.
+- **Results are owned values.** `Prediction` and `FittedGpr` own their memory (`std::vector`, `std::unique_ptr`). They outlive the buffers you passed in.
 - **Inputs are non-owning views.** `MatrixRef<T>`, `MatrixMut<T>` and `std::span` describe memory that you own. The library reads it during the call and does not keep a pointer. `Gpr::fit` copies what it needs, including the raw training data, into the `FittedGpr`; you may free your arrays right after fitting.
 - **Workspaces are owned by whoever created them.** A `QueryWorkspace` that you construct is yours; the one inside a `FittedGpr` belongs to that object, which is why `predict_into` is not thread-safe on a shared model but a copy of the model starts with its own workspace.
 
@@ -74,7 +74,7 @@ The cost falls on code that stores samples as rows (a `std::vector<std::array<do
 
 ## No third-party types in public headers
 
-The headers under `include/cxxgpr/` include only the C++ standard library and each other. Eigen, external BLAS/LAPACK (OpenBLAS or Intel oneMKL), nlohmann/json (persistence), and OpenMP (parallelism) are implementation details of the static library and appear in no signature, type or macro.
+The headers under `include/cxxgpr/` include only the C++ standard library and each other. Eigen, Intel oneMKL, nlohmann/json (persistence), and OpenMP (parallelism) are implementation details of the static library and appear in no signature, type or macro.
 
 ```{mermaid}
 flowchart LR
@@ -83,7 +83,7 @@ flowchart LR
   end
   subgraph lib ["libcxxgpr (static)"]
     API["Public API"] --> IMPL["Implementation"]
-    IMPL --> E["Eigen + OpenBLAS/MKL"]
+    IMPL --> E["Eigen + Intel oneMKL"]
     IMPL --> J["nlohmann/json"]
     IMPL --> O["OpenMP"]
   end
@@ -106,7 +106,7 @@ flowchart LR
   kernel["kernel<br/>leaves, KernelSpec,<br/>CompiledKernel, distances"]
   transform["transform<br/>input and target maps"]
   workspace["workspace<br/>buffers, MLL, inference,<br/>LeafCache"]
-  optimizer["optimizer<br/>Lbfgs, NelderMead, ..."]
+  optimizer["optimizer<br/>NelderMead, FSA, Fixed"]
   gpr["gpr<br/>Gpr, FittedGpr"]
   persist["persist<br/>save and load"]
 
@@ -118,11 +118,11 @@ flowchart LR
 | Module | Namespace | You use it to | Guide |
 |---|---|---|---|
 | `core` | `cxxgpr` | Handle errors, pass matrices, set intervals, seed random numbers | {doc}`../how-to/handle-errors`, {doc}`../how-to/prepare-data` |
-| `precision` | `cxxgpr` | Choose `DoublePrecision`, `SinglePrecision`, `MixedPrecision`; refine solutions | {doc}`../how-to/optimize-performance` |
-| `linalg` | `cxxgpr::linalg` | Factor, solve, jitter, deterministic parallel loops | {doc}`../how-to/use-low-level-building-blocks` |
-| `kernel` | `cxxgpr` | Build, compile and evaluate kernels; supply distances; write custom leaves | {doc}`../how-to/build-kernels` |
+| `precision` | `cxxgpr` | `MixedPrecision<ReevaluateKernel>` policy and iterative refinement | {doc}`../how-to/optimize-performance` |
+| `linalg` | `cxxgpr::linalg` | RFP Cholesky factorization, solves, deterministic parallel loops | {doc}`../how-to/use-low-level-building-blocks` |
+| `kernel` | `cxxgpr` | Build, compile and evaluate built-in and distance kernels | {doc}`../how-to/build-kernels` |
 | `transform` | `cxxgpr::transform` | Standardize, scale or otherwise map inputs and targets | {doc}`../how-to/transform-data` |
-| `workspace` | `cxxgpr` | Drive marginal likelihood, gradient, Hessian and inference on your own buffers | {doc}`../how-to/use-low-level-building-blocks` |
+| `workspace` | `cxxgpr` | Drive marginal likelihood and inference on your own buffers | {doc}`../how-to/use-low-level-building-blocks` |
 | `optimizer` | `cxxgpr::optimizer` | Choose and configure the hyperparameter optimizer | {doc}`../how-to/choose-optimizer` |
 | `gpr` | `cxxgpr` | Fit and predict with `Gpr` and `FittedGpr` | {doc}`../how-to/configure-fit` |
 | `persist` | `cxxgpr::persist` | Save and load models | {doc}`../how-to/persist-models` |

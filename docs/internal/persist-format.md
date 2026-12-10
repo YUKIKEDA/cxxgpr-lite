@@ -43,11 +43,10 @@ The constant `cxxgpr::persist::FORMAT_VERSION = 1` (`std::uint32_t`) is defined.
 | `factor_jitter` | number ($\ge 0$) | `0.0` | The numerical-stabilization jitter adopted when the factorization succeeded |
 | `precision` | `"double"` / `"single"` / `"mixed"` | `"double"` | Precision policy kind |
 | `residual` | `"promote_storage"` / `"reevaluate_kernel"` | `"promote_storage"` | Residual scheme for `mixed` |
-| `math` | `"accurate"` / `"fast_approx"` | `"accurate"` | `KernelExp` mode |
+| `math` | `"fast_approx"` | `"fast_approx"` | Fast SIMD exponential mode (only supported value in cxxgpr-lite) |
 | `distance_cache` | `"always"` / `"never"` | `"always"` | `DistanceCachePolicy` (`Cached` / `Uncached`) |
 | `kernel` | JSON object | (required) | Kernel tree (see below) |
 | `likelihood` | `{"noise_variance": <with interval>}` | (required) | The actual value of $\sigma_n^2$ (not its logarithm) and its interval |
-| `jitter` | `{"fixed": {"jitter": j}}` or `{"adaptive": {"initial", "multiplier", "max_retries", "max_jitter"}}` | (required) | `JitterPolicy` (passed through the constructor checks at decode time) |
 | `x_unfitted`, `x_transform` | transform representation | (required) | Input transform (pre-fit configuration and fitted statistics) |
 | `y_unfitted`, `y_transform` | transform representation | (required) | Target transform (pre-fit configuration and fitted statistics) |
 | `distance` | object | optional (coordinate model) | Supplied squared-distance metadata (`FMT-07`) |
@@ -95,7 +94,7 @@ When verifying or using the file directly from NumPy, 2D column-major tensors su
 `PersistRegistry` is provided to save and restore non-built-in `KernelTerm`s and custom input and target transforms.
 
 - **`persist_id` constraints**: the empty string, IDs starting with the reserved prefix `"cxxgpr."` (`RESERVED_PREFIX`), and IDs that are not valid UTF-8 (they could not be written into `config.json`) are forbidden. On violation, `PersistFailed(InvalidPersistId)` is returned at `save` time and at registration time. Duplicate registration in the same category is also `InvalidPersistId`.
-- **Registration functions** (4 categories): `register_kernel`, `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target` (5 registration functions in total: 2 each for input and target before and after fitting, plus 1 for kernels).
+- **Registration functions** (5 categories: unfitted/fitted input/target transforms and custom optimizers): `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target` (5 registration functions in total: 2 each for input and target before and after fitting, plus 1 for kernels).
 - **Custom state encoding**: the text returned by `persist_state_json()` is stored under `state` in one of two ways.
   - Text that parses as a JSON value other than a string is stored as that value, and the factory receives its compact re-serialization, which in general differs from the original text: numbers take the serializer's shortest round-trip form (`2.500000` → `2.5`, `1e2` → `100.0`, `-0` → `0`), an integer outside the 64-bit range becomes the nearest `double` (`12345678901234567890123` → `1.2345678901234568e+22`), whitespace outside strings is dropped, object keys are sorted, and of duplicate keys only the last is kept. If the value is nested so deeply that `config.json` would exceed 128 levels, `save` returns `PersistFailed(Config)` (`FMT-02`).
   - Every other text is stored as a JSON string holding the original text, and the factory receives it byte for byte. This covers text that does not parse and text that is itself a JSON string literal (for example `"abc"`, which is handed back with its quotes). Such text must be valid UTF-8, because `config.json` is UTF-8 JSON; otherwise `save` returns `PersistFailed(NotPersistable)`.

@@ -12,7 +12,7 @@ flowchart TB
   XFM["transform (input/target maps, pipelines)"]
   KERN["kernel (10 leaves, Spec/Compiled, Custom, Distance slots)"]
   WS["workspace (WorkspaceCore, FitBuffers, QueryWorkspace, HessianScratch, LeafCache)"]
-  OPT["optimizer (Objective hierarchy, Lbfgs, NelderMead, TrustRegion, FSA, Fixed)"]
+  OPT["optimizer (Objective, NelderMead, FSA, Fixed)"]
   GPR["gpr (Gpr, FittedGpr, MLL/grad/Hessian, predict, LOO)"]
   PER["persist (config.json, model.safetensors, mmap, PersistRegistry)"]
 

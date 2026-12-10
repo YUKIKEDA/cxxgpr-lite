@@ -1,8 +1,8 @@
-# How to predict, sample and cross-validate
+# How to predict and cross-validate
 
 This guide shows how to query a trained `FittedGpr`: pointwise means and variances, joint covariances, posterior samples and closed-form leave-one-out predictions. It also introduces the deterministic random number generator used for sampling. All results are on the **original target scale**: input and target transforms are undone for you.
 
-The snippets come from one complete program, listed at the end of the page. They assume `using namespace cxxgpr;` and `fitted` is a `FittedGpr<optimizer::Lbfgs>` fitted to 25 noisy samples of $\sin x$ on $[0, 6]$ (see {doc}`configure-fit` for how to train one).
+The snippets come from one complete program, listed at the end of the page. They assume `using namespace cxxgpr;` and `fitted` is a `FittedGpr<optimizer::NelderMead>` fitted to 25 noisy samples of $\sin x$ on $[0, 6]$ (see {doc}`configure-fit` for how to train one).
 
 ## Predict means and variances
 
@@ -145,8 +145,6 @@ The generator is not thread-safe. Use one instance per thread, with different se
 |---|---|
 | `FittedGpr::predict`, `predict_with` | Posterior mean and variance; allocate the result. |
 | `predict_into`, `predict_with_into` | Same, into a caller-owned `Prediction`; no allocation after warm-up. |
-| `predict_covariance`, `predict_covariance_with` | Mean and full covariance as `PredictiveCovariance`. |
-| `sample`, `sample_with` | Deterministic posterior draws; $m \times n_\text{draws}$ column-major. |
 | `loo_predict`, `loo_predict_with` | Closed-form leave-one-out mean and variance. |
 | `Prediction` (`mean`, `variance`, `variance_kind`) | Pointwise result. |
 | `PredictiveCovariance` (`mean`, `covariance`, `n_points`, `variance_kind`) | Joint result. |

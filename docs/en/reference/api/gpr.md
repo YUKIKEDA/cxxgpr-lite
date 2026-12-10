@@ -1,6 +1,6 @@
 # `cxxgpr/gpr`
 
-`Gpr` (trainer) and `FittedGpr` (trained model).
+`Gpr` / `FittedGpr` and supplied-distance `DistanceGpr` / `FittedDistanceGpr`.
 
 ## `cxxgpr/gpr/distance_gpr.hpp`
 

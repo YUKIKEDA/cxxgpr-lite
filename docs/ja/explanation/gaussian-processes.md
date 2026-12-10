@@ -114,9 +114,9 @@ $$
 
 である（GPML 5.4.2 節）。$Q$ の対角は既存のコレスキー因子から得られる。そのため、$n$ 個の LOO 予測をすべてそろえても、追加の計算量は $O(n^2)$ で済み、$n$ 回の当てはめ直しは要らない。`FittedGpr::loo_predict` は、それらを目的変数の元のスケールで返す。{doc}`../tutorials/multi-dimensional-regression` のように観測値と比べれば、モデルとその誤差の幅が信頼できるかどうかが分かる。
 
-## ノイズとジッターは別のもの
+## ノイズと数値安定性
 
-観測ノイズ $\sigma_n^2$ は*モデル*の一部である。測定にノイズがあることを表し、データから学習され、予測の観測分散に現れる。**ジッター**は数値上の道具である。丸め誤差で $K + \sigma_n^2 I$ が数値的に不定になり、コレスキー分解が失敗したときに限って、対角に足す、ごく小さな非負の数 $j$ のことである。cxxgpr は両者を厳密に分ける。最初の分解は常に $j = 0$ で試し、ジッターは失敗した後にだけ `JitterPolicy` に従って適用し、実際に使った値は `factor_jitter` としてモデルとともに保存する。詳細は {doc}`numerical-stability` にある。
+観測ノイズ $\sigma_n^2$ は*モデル*の一部である。測定にノイズがあることを表し、データから学習され、予測の観測分散に現れる。cxxgpr-lite では、適応的なジッター再試行ループを設けず、$K + \sigma_n^2 I$ に対して直接 `float` RFP コレスキー分解を試行する。単精度の分解や反復改良が失敗した場合は自動的に倍精度（`double`）の RFP コレスキー分解へフォールバックし、倍精度でも分解できない場合に `CholeskyFailed` を返す。詳細は {doc}`numerical-stability` にある。
 
 ## 数学からライブラリへ
 
@@ -124,10 +124,9 @@ $$
 |---|---|
 | カーネル $k$ とそのハイパーパラメータ | カーネルの葉から作り、`+` と `*` で組み合わせる `KernelSpec` |
 | ノイズ分散 $\sigma_n^2$ | `Gpr::with_noise_variance`、`fit` で学習される |
-| 周辺尤度の最大化 | `optimizer::Lbfgs` などの最適化器を使った `Gpr::fit` |
-| コレスキー因子 $L$、重み $\boldsymbol{\alpha}$ | `FittedGpr` が保持し、`persist::save_with_factor` が保存する |
+| 周辺尤度の最大化 | 勾配不要オプティマイザ（`optimizer::NelderMead`、`optimizer::FastSimulatedAnnealing`、`optimizer::Fixed`）を使った `Gpr::fit` |
+| コレスキー因子 $L$、重み $\boldsymbol{\alpha}$ | `FittedGpr` が RFP 形式で保持し、`persist::save_with_factor` が保存する |
 | $\boldsymbol{\mu}_*$ と $\operatorname{diag}\Sigma_*$ | `Prediction` を返す `FittedGpr::predict` |
-| 完全な $\Sigma_*$ と事後標本 | `predict_covariance`、`sample` |
 | LOO 予測 | `FittedGpr::loo_predict` |
 
 実践的な手順は {doc}`../how-to/build-kernels` と {doc}`../how-to/predict-and-sample` を参照してほしい。

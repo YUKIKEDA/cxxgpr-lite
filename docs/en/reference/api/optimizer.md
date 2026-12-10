@@ -1,6 +1,6 @@
 # `cxxgpr/optimizer`
 
-Objective interfaces, bounds and the five optimizers.
+Derivative-free `Objective` interface, log-space bounds, and the three optimizers (`NelderMead`, `FastSimulatedAnnealing`, `Fixed`).
 
 Umbrella header: `cxxgpr/optimizer/optimizer.hpp`.
 

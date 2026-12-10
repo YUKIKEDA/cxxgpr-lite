@@ -53,7 +53,7 @@ cxxgpr は、C++ のインターフェースを持つ C++ の静的ライブラ�
 
 - **更新のたびに再ビルドする。** ライブラリの新しい版、新しいコンパイラの版、変更したコンパイラオプションは、型のレイアウトと装飾名を変えうる。対応するヘッダーとライブラリに対して、プログラムを再ビルドする。
 - **ビルド構成を揃える。** ライブラリとプログラムは、同じ C++ 標準ライブラリの実装を使わなければならない。Windows では、同じ C ランタイム、同じデバッグ／リリースの設定（イテレーターデバッグと `_ITERATOR_DEBUG_LEVEL`、`/MD` か `/MT` かの選択）も揃える。Release のライブラリを Debug のプログラムと混ぜると、MSVC では失敗する可能性が高い。
-- **重いテンプレートは、4 つの精度ポリシーについてライブラリ内にインスタンス化されている。** `FitBuffers`、`WorkspaceCore`、`QueryWorkspace`、`LeafCache`、`predict_into` などの workspace 関数は、`DoublePrecision`、`SinglePrecision`、`MixedPrecision<PromoteStorage>`、`MixedPrecision<ReevaluateKernel>` について `extern template` で宣言されている。ほかのポリシーは、`PrecisionPolicyConcept` がコンパイル時に拒否する。
+- **重いテンプレートは、`MixedPrecision<ReevaluateKernel>` についてライブラリ内にインスタンス化されている。** `FitBuffers`、`WorkspaceCore`、`QueryWorkspace`、`LeafCache`、`predict_into` などの workspace 関数は、`MixedPrecision<ReevaluateKernel>` について `extern template` で宣言されている。ほかのポリシーは、`PrecisionPolicyConcept` がコンパイル時に拒否する。
 - **OpenMP ランタイム。** ライブラリが OpenMP つきでビルドされていれば、最終的なリンクには、同じコンパイラの OpenMP ランタイムも必要である。
 - **共有ライブラリはない。** ビルドされるのは静的ライブラリだけなので、プロセス間で安定に保つべきバイナリインターフェースはない。
 
@@ -69,4 +69,4 @@ cxxgpr が実装するのは厳密なガウス過程回帰だけである。疎�
 
 ## ライセンスとサードパーティのコード
 
-cxxgpr は Apache-2.0 でライセンスされる。依存ライブラリはそれぞれのライセンスを保つ（Eigen は `EIGEN_MPL2_ONLY` 下の MPL-2.0、OpenBLAS は BSD-3-Clause、Intel oneMKL 選択時は ISSL、nlohmann/json は MIT、OpenMP はコンパイラ付属）。ライセンス文と告知は `share/cxxgpr` にインストールされ、`THIRD_PARTY_NOTICES.md` に列挙されている。
+cxxgpr は Apache-2.0 でライセンスされる。依存ライブラリはそれぞれのライセンスを保つ（Eigen は `EIGEN_MPL2_ONLY` 下の MPL-2.0、Intel oneMKL は ISSL、nlohmann/json は MIT、OpenMP はコンパイラ付属）。ライセンス文と告知は `share/cxxgpr` にインストールされ、`THIRD_PARTY_NOTICES.md` に列挙されている。

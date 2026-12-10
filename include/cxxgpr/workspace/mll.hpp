@@ -16,6 +16,7 @@
 #include <expected>
 #include <span>
 
+/// @brief Top-level namespace for the cxxgpr Gaussian process regression library.
 namespace cxxgpr
 {
 

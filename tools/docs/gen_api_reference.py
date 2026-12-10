@@ -19,32 +19,32 @@ MODULES: dict[str, tuple[str, str]] = {
         "エラー型、行列ビュー、区間型、尤度、検査付き算術、乱数、ビルド情報。",
     ),
     "precision": (
-        "Precision policies (`DoublePrecision`, `SinglePrecision`, `MixedPrecision`), refinement.",
-        "精度ポリシー（`DoublePrecision`・`SinglePrecision`・`MixedPrecision`）と反復改良エンジン。",
+        "Mixed precision policy (`MixedPrecision<ReevaluateKernel>`) and iterative refinement.",
+        "混合精度ポリシー（`MixedPrecision<ReevaluateKernel>`）と反復改良エンジン。",
     ),
     "linalg": (
-        "Cholesky factorisation, triangular solves, jitter, deterministic parallel helpers.",
-        "Cholesky 分解、三角求解、Jitter ポリシー、決定的な並列補助。",
+        "Deterministic parallel helpers (Intel oneMKL RFP Cholesky and BLAS are internal).",
+        "決定的な並列補助（Intel oneMKL による RFP Cholesky・BLAS 計算は内部実装）。",
     ),
     "transform": (
         "Input and target transforms, pipelines and column-wise composition.",
         "入力・目的変数の変換、パイプライン、列ごとの合成。",
     ),
     "kernel": (
-        "Built-in kernels, composition, custom kernels, supplied distances, exponent backends.",
-        "組込みカーネル、合成、独自カーネル、供給二乗距離、指数評価バックエンド。",
+        "Built-in kernels, composition, supplied distances, and fast exponential evaluation.",
+        "組込みカーネル、合成、供給二乗距離、高速指数関数評価。",
     ),
     "workspace": (
-        "Pre-allocated buffers, leaf caches, marginal-likelihood and inference kernels.",
-        "事前確保バッファ、葉キャッシュ、周辺尤度と推論の計算核。",
+        "Pre-allocated RFP buffers, leaf caches, marginal-likelihood and inference kernels.",
+        "事前確保 RFP バッファ、葉キャッシュ、周辺尤度と推論の計算核。",
     ),
     "optimizer": (
-        "Objective interfaces, bounds and the five optimizers.",
-        "目的関数インターフェース、境界、5 種の最適化器。",
+        "Derivative-free `Objective` interface, log-space bounds, and the three optimizers (`NelderMead`, `FastSimulatedAnnealing`, `Fixed`).",
+        "勾配不要の `Objective` インターフェース、対数空間境界、3 種の最適化器（`NelderMead`・`FastSimulatedAnnealing`・`Fixed`）。",
     ),
     "gpr": (
-        "`Gpr` (trainer) and `FittedGpr` (trained model).",
-        "`Gpr`（学習器）と `FittedGpr`（学習済みモデル）。",
+        "`Gpr` / `FittedGpr` and supplied-distance `DistanceGpr` / `FittedDistanceGpr`.",
+        "`Gpr` / `FittedGpr` および供給距離版の `DistanceGpr` / `FittedDistanceGpr`。",
     ),
     "persist": (
         "Saving and loading models (`config.json` + `model.safetensors`).",

@@ -150,6 +150,12 @@ namespace cxxgpr
     );
 
     /// @brief Computes closed-form Leave-One-Out predictive mean and variance using a double-precision RFP factor.
+    /// @param[in] likelihood Observation Gaussian noise likelihood.
+    /// @param[in] l_factor Lower-triangular double-precision RFP Cholesky factor.
+    /// @param[in] alpha Solution weight vector alpha = A^-1 * y in double precision.
+    /// @param[in] y_train Training target vector in double precision.
+    /// @param[in] options Prediction options selecting Latent or Observation variance.
+    /// @return Leave-one-out Prediction<double>, or GprError on invalid input.
     [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict_f64(
         const GaussianLikelihood& likelihood,
         RfpRef<double> l_factor,

@@ -102,7 +102,7 @@ after set_params: lengthscale = 2.500000, second update refused, lengthscale sti
 
 ## Compose kernels
 
-Wrap each leaf in a `KernelSpec` and combine with `+` and `*`. `KernelLeaf` is the `std::variant` over all ten leaves and `CustomKernel`; `KernelSpec` converts from it implicitly, but because C++ allows only one user-defined conversion, write `KernelSpec(leaf)` when an operator needs both operands converted.
+Wrap each leaf in a `KernelSpec` and combine with `+` and `*`. `KernelLeaf` is the `std::variant` over all ten built-in leaves; `KernelSpec` converts from it implicitly, but because C++ allows only one user-defined conversion, write `KernelSpec(leaf)` when an operator needs both operands converted.
 
 ```{literalinclude} /../examples/kernel_composition.cpp
 :language: cpp
@@ -143,7 +143,7 @@ coord_mode = Dist
 
 | `CoordMode` | Meaning | Leaves |
 |---|---|---|
-| `Dist` | Squared-distance matrices suffice | `RbfKernel`, `MaternKernel`, `PeriodicKernel`, `RationalQuadraticKernel`, `CustomKernel` |
+| `Dist` | Squared-distance matrices suffice | `RbfKernel`, `MaternKernel`, `PeriodicKernel`, `RationalQuadraticKernel` |
 | `Points` | Needs coordinates | ARD leaves, `LinearKernel` |
 | `Either` | Either input works | `ConstantKernel`, `WhiteKernel` only |
 | `Mixed` | Distance leaves and coordinate leaves together | any such sum or product |
@@ -187,8 +187,6 @@ By hand: $K_{00} = 2 + 0.1 = 2.1$ and $K_{10} = 2\exp(-1/4.5) = 1.60147$. The ex
 | Training Gram $K(X, X)$ | `apply` | `apply_points` |
 | Cross-covariance $K(X_1, X_2)$ | `apply_cross` | `apply_cross_points` |
 | Prior variance $k(x_i, x_i)$ | | `fill_diag` |
-| First derivative $\partial K / \partial \log\theta_p$ | `grad` | `grad_points` |
-| Second derivative $\partial^2 K / \partial \log\theta_i \partial \log\theta_j$ | `hess` | `hess_points` |
 
 `apply_cross_points` needs `x1` and `x2` to have the same number of columns; `WhiteKernel` contributes 0 there. `fill_diag` writes into a span of length $n$ and includes white-noise variance.
 
@@ -265,14 +263,13 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 |---|---|
 | `MaternNu` | `OneHalf`, `ThreeHalves`, `FiveHalves` |
 | `RbfKernel`, `RbfArdKernel`, `MaternKernel`, `MaternArdKernel`, `PeriodicKernel`, `RationalQuadraticKernel`, `RationalQuadraticArdKernel`, `ConstantKernel`, `LinearKernel`, `WhiteKernel` | Built-in leaves with `create`, `num_params`, `get_params`, `set_params`, `bounds_into` and `operator==` |
-| `KernelLeaf` | `std::variant` over the ten leaves and `CustomKernel` |
+| `KernelLeaf` | `std::variant` over the ten built-in leaves |
 | `KernelSpec` | Immutable expression tree: `custom`, `sum`, `product`, `operator+`, `operator*`, `num_params`, `get_params`, `set_params`, `bounds_into`, `parameter_bindings`, `coord_mode`, `compile` |
 | `ParameterBinding` | `index`, `leaf_id`, `local_index` |
 | `CoordMode` | `Dist`, `Points`, `Either`, `Mixed` |
 | `CompiledKernel<T>` | Execution tree: `from_spec`, `num_params`, `num_leaves`, `ard_leaf_count`, `ard_dims_per_leaf`, `coord_mode`, `nested_depth`, `reads_distances`, `needs_ard_sq_diff`, `kernel_exp`, `set_kernel_exp`, `make_nested_buffers`, `get_params`, `set_params`, `bounds_into`, `parameter_bindings` |
-| `CompiledKernel<T>` evaluation | `apply`, `apply_points`, `apply_cross`, `apply_cross_points`, `fill_diag`, `grad`, `grad_points`, `hess`, `hess_points` |
-| `CompiledKernel<T>` cached and leaf-level | `apply_cached`, `grad_cached`, `hess_cached`, `leaf_index_for_param`, `apply_leaf_points`, `apply_leaf_cached`, `apply_leaf_cached_incremental`, `apply_leaf_incremental`, `commit_leaf_ard_s2`, `combine_from_leaf_grams`, `kept_products`, `kept_buffers`, `weighted_buffers`, `apply_keeping`, `apply_cached_keeping`, `weighted_grads` |
+| `CompiledKernel<T>` evaluation | `apply`, `apply_points`, `apply_cross`, `apply_cross_points`, `fill_diag` |
+| `CompiledKernel<T>` cached and leaf-level | `apply_cached`, `leaf_index_for_param`, `apply_leaf_points`, `apply_leaf_cached`, `apply_leaf_cached_incremental`, `apply_leaf_incremental`, `commit_leaf_ard_s2`, `combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`, `rows`, `cols`, `resize`, `level` |
-| `KernelExp` | `Accurate`, `FastApprox` |
 | `ExpJet<T>` | `v`, `d1`, `d2` |
-| `eval_kernel_exp`, `eval_kernel_exp_jet` | Scalar exponential under a `KernelExp` backend |
+| `eval_kernel_exp`, `fast_exp_f64`, `fast_exp_f32` | Fast 1–2 ULP Estrin minimax scalar/SIMD exponential used by built-in kernels |

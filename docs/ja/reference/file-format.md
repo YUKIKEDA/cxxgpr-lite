@@ -41,28 +41,24 @@
 | `factor_kind` | 文字列 | はい | — | `"llt"`（コレスキー $LL^\top$）でなければならない |
 | `factor_layout` | 文字列 | いいえ | `"dense"` | `"rfp"`（`[n(n+1)/2]`）または旧 `"dense"`（`[n, n]`）。`save_with_factor` は `"rfp"` を出力し、`save` は省略する |
 | `factor_jitter` | 数値、$\ge 0$ | いいえ | `0.0` | モデルを分解したときに採用された対角ジッタ |
-| `precision` | 文字列 | いいえ | `"double"` | `"double"`、`"single"`、`"mixed"` |
-| `residual` | 文字列 | いいえ | `"promote_storage"` | `"mixed"` のときだけ。`"promote_storage"` か `"reevaluate_kernel"` |
-| `math` | 文字列 | いいえ | `"accurate"` | `"accurate"` か `"fast_approx"`（`KernelExp`） |
+| `precision` | 文字列 | いいえ | `"mixed"` | `"mixed"`（cxxgpr-lite は `MixedPrecision<ReevaluateKernel>` のみ） |
+| `residual` | 文字列 | いいえ | `"reevaluate_kernel"` | `"reevaluate_kernel"`（`MixedPrecision<ReevaluateKernel>` のみ） |
+| `math` | 文字列 | いいえ | `"fast_approx"` | `"fast_approx"`（高速 SIMD 指数関数のみ） |
 | `distance_cache` | 文字列 | いいえ | `"always"` | `"always"` か `"never"`（`DistanceCachePolicy`） |
 | `kernel` | オブジェクト | はい | — | カーネルの木 |
 | `likelihood` | オブジェクト | はい | — | `{"noise_variance": <区間付きの数値>}` |
-| `jitter` | オブジェクト | はい | — | コレスキー分解のジッタポリシー |
 | `x_unfitted` | 変換 | はい | — | 学習前の入力変換の設定 |
 | `x_transform` | 変換 | はい | — | 学習済みの入力変換 |
 | `y_unfitted` | 変換 | はい | — | 学習前の目的変数変換の設定 |
 | `y_transform` | 変換 | はい | — | 学習済みの目的変数変換 |
 | `distance` | オブジェクト | 供給距離のモデルのみ | — | モードと距離スロット。下記を参照 |
 | `save_id` | 文字列（小文字 16 進 32 桁） | いいえ | なし（ペアリング検査なし） | `model.safetensors` の `cxxgpr.save_id` と対になる内容ハッシュ識別子 |
-| `optimizer` | オブジェクト | いいえ | なし（`has_optimizer() == false`） | 学習時の最適化器設定（組込み 5 種または `custom`） |
+| `optimizer` | オブジェクト | いいえ | なし（`has_optimizer() == false`） | 学習時の最適化器設定（組込み 3 種または `custom`） |
 
-書き込み側は、`precision` が `"mixed"` でない限り `residual` を出力しない。`precision` と `residual` の組が、モデルの `PersistPrecisionKind` を決める。
+cxxgpr-lite では `MixedPrecision<ReevaluateKernel>` のみをサポートし、他の精度・残差モードを持つチェックポイントは `PersistErrorKind::Config` で拒否される。
 
 | `precision` | `residual` | `PersistPrecisionKind` | ポリシー |
 |---|---|---|---|
-| `"double"` | — | `Double` | `DoublePrecision` |
-| `"single"` | — | `Single` | `SinglePrecision` |
-| `"mixed"` | `"promote_storage"` | `MixedPromote` | `MixedPrecision<PromoteStorage>` |
 | `"mixed"` | `"reevaluate_kernel"` | `MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
 
 浮動小数点数は、正確な値を読み戻せるだけの桁数で書く。整数値の数も、JSON の浮動小数点数として書く（`0.0`、`100000.0`）。
@@ -104,27 +100,16 @@
 
 | ノード | 本体 |
 |---|---|
-| `"lbfgs"` | `{"max_iterations": <整数>, "tolerance": <数値>, "history_size": <整数>, "restarts": {"count": <整数>, "seed": <整数>}}` |
 | `"nelder_mead"` | `{"max_iterations": <整数>, "tolerance": <数値>, "restarts": {"count": <整数>, "seed": <整数>}}` |
-| `"trust_region"` | `{"max_iterations": <整数>, "tolerance": <数値>, "initial_radius": <数値>, "max_radius": <数値>, "restarts": {"count": <整数>, "seed": <整数>}}` |
 | `"fsa"` | `{"max_iterations": <整数>, "initial_temperature": <数値>, "cooling_rate": <数値>, "seed": <整数>, "boundary_policy": "clamp" \| "reflect", "restarts": {"count": <整数>, "seed": <整数>}}` |
 | `"fixed"` | `{}` |
 | `"custom"` | `{"persist_id": <文字列>, "state": <JSON>}` |
 
 `custom` 最適化器は `load` 時にファクトリ解決を行わないため、推論専用のプロセスはカスタム最適化器を登録せずに読み込める。
 
-### 尤度とジッタ
+### 尤度
 
-`likelihood` は、ノイズ分散を区間付きの数値で持つ。`{"noise_variance": {"value": ..., "lo": ..., "hi": ...}}` である。
-
-`jitter` は、次の 2 つのポリシーのどちらかを持つ。
-
-| ポリシー | 本体 |
-|---|---|
-| 固定オフセット | `{"fixed": {"jitter": <数値>}}` |
-| 適応的 | `{"adaptive": {"initial": <数値>, "multiplier": <数値>, "max_retries": <整数>, "max_jitter": <数値>}}` |
-
-値は、`JitterPolicy` のコンストラクターと同じ検査を通る。
+`likelihood` は `{"noise_variance": <区間付きの数値>}` である。
 
 ### 変換
 

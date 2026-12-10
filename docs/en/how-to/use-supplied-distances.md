@@ -46,7 +46,7 @@ The table holds **squared** distances. The leaves take the square root where the
 
 ## Step 2: create a slot and a kernel
 
-A **slot** names one distance table inside a kernel. `ScalarDistance` is a slot for one isotropic table. Its factories bind an isotropic leaf to the slot and return a `DistanceKernel<DistanceOnly>`: `rbf`, `matern`, `periodic`, `rational_quadratic`, and `custom` for a `CustomKernel`. `ConstantKernel` and `WhiteKernel` need no table; `DistanceKernel` converts from them implicitly.
+A **slot** names one distance table inside a kernel. `ScalarDistance` is a slot for one isotropic table. Its factories bind an isotropic leaf to the slot and return a `DistanceKernel<DistanceOnly>`: `rbf`, `matern`, `periodic`, and `rational_quadratic`. `ConstantKernel` and `WhiteKernel` need no table; `DistanceKernel` converts from them implicitly.
 
 ```{literalinclude} /../examples/supplied_distances.cpp
 :language: cpp

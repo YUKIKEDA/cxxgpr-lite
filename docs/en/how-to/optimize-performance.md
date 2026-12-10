@@ -55,7 +55,7 @@ larger batch (256 points): first call 8 allocations, second call 0
 4. **Use one `FittedGpr` per thread.** See the warning below.
 
 :::{warning}
-`predict_into` is a `const` member function, but it modifies the model's internal `QueryWorkspace`. Two threads must never call `predict`, `predict_into`, `predict_covariance` or `sample` on the same `FittedGpr` object at the same time. Copy the model instead: the copy constructor gives the copy its own, empty `QueryWorkspace`, so each worker thread can have an independent object.
+`predict_into` is a `const` member function, but it modifies the model's internal `QueryWorkspace`. Two threads must never call `predict` or `predict_into` on the same `FittedGpr` object at the same time. Copy the model instead: the copy constructor gives the copy its own, empty `QueryWorkspace`, so each worker thread can have an independent object.
 :::
 
 :::{note}
@@ -108,7 +108,7 @@ The library stays serial for small problems: it only opens a parallel region whe
 
 Measured on the same machine, one gradient evaluation of the negative log marginal likelihood (`n = 1000`, four features) and one `factor` call (`n = 2000`):
 
-| Threads | `mll_and_gradient_into` | `Gpr::factor` |
+| Threads | `factor_and_mll` | `Gpr::factor` |
 |---|---|---|
 | 1 | about 33 ms | about 200 ms |
 | 16 | about 7.6 ms | about 32 ms |
@@ -128,49 +128,9 @@ How this is achieved is explained in {doc}`../explanation/determinism-and-perfor
 
 When using Intel oneMKL (`-DCXXGPR_BLAS_BACKEND=MKL`) on hybrid P-core / E-core processors or alongside MSVC OpenMP loops, note that Windows oneMKL (`libiomp5md.dll`) defaults to `KMP_BLOCKTIME=0` (passive wait). For dedicated workloads executing rapid kernel evaluations or small-to-medium optimization iterations, setting `KMP_BLOCKTIME=200` with `KMP_AFFINITY=disabled` and pinning threads to physical performance cores (`OMP_NUM_THREADS` / `MKL_NUM_THREADS` matching P-core count) avoids repeated thread wake-up latency and E-core spill; leave `KMP_BLOCKTIME=0` when sharing the machine with other processes or independent worker pools.
 
-## Choose a precision policy
+## Mixed precision and RFP layout
 
-`Gpr` and `FittedGpr` take the precision as their second template argument: `Gpr<optimizer::Lbfgs, SinglePrecision>`. The four policies are `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` and `MixedPrecision<ReevaluateKernel>`.
-
-The program below factors the same badly conditioned system (a smooth signal, noise variance `2e-5`, 200 points) under every policy at fixed hyperparameters, so the arithmetic is the only difference:
-
-
-```{code-block} text
-policy                    factor bytes   alpha error  mean error   var error  refinement
-DoublePrecision                 320000      0.00e+00    0.00e+00    0.00e+00  none
-SinglePrecision                 160000      5.17e-02    1.11e-03    1.01e-07  none
-Mixed<PromoteStorage>           160000      1.32e-02    3.83e-04    1.13e-07  Converged, 4 corrections
-Mixed<ReevaluateKernel>         160000      1.72e-06    4.93e-04    1.13e-07  Converged, 4 corrections
-Double + FastApprox             320000      4.03e-04    1.37e-05    2.25e-10  none
-```
-
-"Alpha error" is the largest difference of the prediction weights from the double-precision weights, relative to their largest entry. "Mean error" and "var error" are the largest absolute differences in the predictions at 50 test points.
-
-What the numbers show:
-
-- `SinglePrecision` halves the memory of the factor and is the fastest policy in the table below, but its weights are off by 5 percent on this badly conditioned problem.
-- `MixedPrecision` factors in single precision and then refines the weights with double-precision residuals. On this problem the refined weights are correct to about $10^{-6}$ (`ReevaluateKernel`); `PromoteStorage` is only about four times closer than single precision, because it solves the `float`-stored system (see below). The *predictions* still improve only by a factor of about 2, because the cross-covariance $K_*$ is evaluated in single precision.
-- `PromoteStorage` refines against the stored single-precision matrix. Its weights solve *that* system to double accuracy but keep the effect of rounding the matrix to `float` (about $10^{-7}$ per entry, amplified by the conditioning). The library accepts the result when the residual against the exact double-precision kernel is within ten times `std::numeric_limits<float>::epsilon()`. It does not require the $10\,n\,\varepsilon_{64}$ tolerance, which a kernel matrix rounded to `float` does not meet unless all of its entries happen to be exactly representable in `float`. Read `FittedGpr::refinement_summary()` to see the outcome.
-- `ReevaluateKernel` checks the residual against the exact kernel in double precision, column block by column block, and converges to the double-precision solution.
-
-Timing for `Gpr<optimizer::Fixed, P>::factor` (median of three runs, four features, Release build, 16-thread x86-64 desktop, run-to-run variation up to about 10 percent), in milliseconds with 16 threads:
-
-| `n` | `DoublePrecision` | `SinglePrecision` | `MixedPrecision<PromoteStorage>` | `MixedPrecision<ReevaluateKernel>` |
-|---|---|---|---|---|
-| 500 | 1.7 | 1.1 | 4.4 | 6.2 |
-| 1000 | 6.4 | 4.3 | 13 | 18 |
-| 2000 | 28 | 17 | 53 | 70 |
-| 4000 | 163 | 83 | 156 | 135 |
-| 6000 | 473 | 235 | 472 | 408 |
-
-With one thread, `n = 2000` takes 91 ms (double), 53 ms (single), 87 ms (`PromoteStorage`) and 99 ms (`ReevaluateKernel`); `n = 4000` takes 656, 323, 524 and 521 ms.
-
-Why the mixed policies behave like this:
-
-- Every refinement step evaluates a residual in double precision, and a converged refinement needs two of them (the starting one and the one that confirms convergence). For `ReevaluateKernel` each residual evaluates the exact kernel again, column block by column block and for the full matrix rather than one triangle, so it costs a few times the kernel evaluation of the double-precision path on top of the single-precision factorization. For `PromoteStorage` the residual reads the stored `float` matrix, and only the final acceptance check evaluates the exact kernel once. The factorization saves $O(n^3)$ work and the refinement costs $O(n^2)$, so both policies overtake `DoublePrecision` as `n` grows. On this machine they are slower below roughly `n = 3000`, and from there on about as fast (`PromoteStorage`) or about 1.2 times faster (`ReevaluateKernel`).
-- Neither mixed policy is faster than `SinglePrecision`; their benefit over it is accuracy of the weights, and over `DoublePrecision` the half-size factor.
-
-Prefer `DoublePrecision` unless memory is the limit, `SinglePrecision` when you can tolerate its error, and `MixedPrecision<ReevaluateKernel>` when you need single-precision factor storage with weights checked against the exact system, or for large `n` where it is also faster than double precision. `MixedPrecision<PromoteStorage>` sits between single precision and `ReevaluateKernel`: it avoids the repeated kernel evaluation, but the weights keep the storage rounding. See {doc}`../explanation/numerical-stability` for the refinement algorithm and {doc}`use-low-level-building-blocks` to drive it yourself.
+cxxgpr-lite uses `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`) exclusively. It stores the lower-triangular Gram matrix and Cholesky factor in `float` Rectangular Full Packed (RFP) layout (`n(n+1)/2` entries, roughly a quarter of a full `double` $n \times n$ matrix), factors with Intel oneMKL `spftrf`, and refines the weights $\alpha$ in `double` by re-evaluating the kernel block by block. If `float` RFP factorization fails or refinement stagnates, it automatically falls back to `double` RFP (`dpftrf`) without returning an error. Inspect `FittedGpr::refinement_summary()` after fitting to see the refinement status, correction count, and final residual. See {doc}`../explanation/numerical-stability` for details.
 
 ## Trade memory for speed while fitting
 
@@ -185,7 +145,7 @@ Two enumerations decide how much memory training uses. `FitPolicy` bundles them,
 
 `FitPolicy::prefer_speed()` is `Cached` plus `Retain` and is the default. `FitPolicy::prefer_memory()` is `Uncached` plus `Reuse`.
 
-Measured for one `mll_and_gradient_into` call (`n = 1000`, four features, ARD kernel, 16 threads):
+Measured for one `factor_and_mll` call (`n = 1000`, four features, ARD kernel, 16 threads):
 
 | Policy | Time | Large buffers |
 |---|---|---|
@@ -198,11 +158,9 @@ Measured for one `mll_and_gradient_into` call (`n = 1000`, four features, ARD ke
 
 The same switches exist for the low-level buffers: `FitBuffers<P>::create(n, cache, buffer)` or `FitBuffers<P>::create(n, policy)`. `overwrites_cholesky()` tells you whether the gradient pass clobbers $L$ and refactors it afterwards. See {doc}`use-low-level-building-blocks`.
 
-## Use the fast exponential
+## Fast exponential evaluation
 
-`Gpr::with_kernel_exp(KernelExp::FastApprox)` replaces `std::exp` inside the built-in kernel leaves with vectorized 1–2 ULP Estrin minimax exponential evaluation. It does not affect `exp(log theta)` parameter transforms or `CustomKernel` leaves.
-
-In the table above, the `Double + FastApprox` row shows the price: predictions differ by $1.4 \times 10^{-5}$ from the accurate ones, and the weights by $4 \times 10^{-4}$ on this ill-conditioned problem. At `n = 1000` the gradient evaluation was no faster (about 7.5 to 8.4 ms against 7.6 ms), because the Cholesky factorization dominates. `FastApprox` can only help when kernel evaluation is a large share of the work: many prediction points relative to the training size, or low-dimensional problems where the factorization is cheap. Measure before you switch it on, and keep `KernelExp::Accurate` otherwise.
+Built-in kernels in cxxgpr-lite always evaluate exponentials using the vectorized 1–2 ULP Estrin minimax approximation (`fast_exp_f64` / `fast_exp_f32`), avoiding `std::exp` branch overhead for high throughput. Parameter transforms `exp(log theta)` still use `std::exp`.
 
 ## Estimate memory before fitting
 
@@ -221,7 +179,7 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | Field | Meaning |
 |---|---|
 | `peak_bytes` | Estimated peak heap usage on the normal path |
-| `fallback_peak_bytes` | Estimated peak heap usage if `MixedPrecision` falls back to a double-precision RFP Cholesky factorization (equal to `peak_bytes` for `DoublePrecision` and `SinglePrecision`) |
+| `fallback_peak_bytes` | Estimated peak heap usage if `MixedPrecision<ReevaluateKernel>` falls back to a double-precision RFP Cholesky factorization |
 | `fitted_bytes` | Estimated memory retained by the returned fitted model |
 | `training_data_bytes` | Retained training inputs/targets and transformed copies |
 | `distance_cache_bytes` | Precomputed pairwise distance cache or supplied-distance store |
@@ -243,9 +201,8 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | `Cached`, `Uncached` | `DistanceCachePolicy` enumerators |
 | `NestedBuffers<S>` | Contiguous per-level matrices for tree evaluation |
 | `LeafCache<S>`, `OptimizerTraits` | Incremental per-leaf Gram matrices for optimizers that change one coordinate at a time |
-| `KernelExp` | `Accurate` or `FastApprox` exponential |
-| `DoublePrecision`, `SinglePrecision`, `MixedPrecision`, `PromoteStorage`, `ReevaluateKernel` | Precision policies and residual formulas |
-| `MixedPrecision::Residual` | Alias naming the residual formula (`PromoteStorage` or `ReevaluateKernel`) of a mixed policy |
+| `MixedPrecision<ReevaluateKernel>`, `ReevaluateKernel`, `DefaultPrecision` | Mixed precision policy and residual tag |
+| `MixedPrecision::Residual` | Alias naming the residual formula (`ReevaluateKernel`) |
 | `RefinementSummary`, `RefinementStatus` | Outcome of the mixed-precision refinement of a fitted model |
 | `linalg::openmp_max_threads` | Current OpenMP thread budget |
 | `Gpr::estimate_fit_memory`, `Gpr::estimate_factor_memory`, `DistanceGpr::estimate_fit_memory`, `DistanceGpr::estimate_factor_memory` | Pre-flight training and factoring memory estimation |

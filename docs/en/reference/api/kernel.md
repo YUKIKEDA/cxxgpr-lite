@@ -1,6 +1,6 @@
 # `cxxgpr/kernel`
 
-Built-in kernels, composition, custom kernels, supplied distances, exponent backends.
+Built-in kernels, composition, supplied distances, and fast exponential evaluation.
 
 Umbrella header: `cxxgpr/kernel/kernel.hpp`.
 

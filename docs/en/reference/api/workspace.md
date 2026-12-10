@@ -1,6 +1,6 @@
 # `cxxgpr/workspace`
 
-Pre-allocated buffers, leaf caches, marginal-likelihood and inference kernels.
+Pre-allocated RFP buffers, leaf caches, marginal-likelihood and inference kernels.
 
 Umbrella header: `cxxgpr/workspace/workspace.hpp`.
 

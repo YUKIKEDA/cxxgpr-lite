@@ -62,7 +62,7 @@ save_with_factor round trip is bit-identical: true
 save() (refactorized on load): has_factor = false, max |mean difference| = 0
 ```
 
-`DoublePrecision` のモデルを `save_with_factor` で保存した場合、読み込んだモデルは、元のモデルと**ビット単位で同じ**平均と分散を予測する。因子と重みは変更されずに読み戻され、ハイパーパラメータと変換の統計量は、正確に再現できるだけの桁数で保存されるからである。この例では、`save` で保存したモデルでも平均が完全に一致した。同じ行列を同じコードで再分解すれば、結果は決定的になるためである。ただし、それは「そうなる可能性が高い」にとどまる。形式が保証するのは、因子を保存した場合のビット単位の一致だけである。`save` を使う場合は、許容誤差を付けて比べること。
+`save_with_factor` で保存したモデルでは、読み込んだモデルは、元のモデルと**ビット単位で同じ**平均と分散を予測する。因子と重みは変更されずに読み戻され、ハイパーパラメータと変換の統計量は、正確に再現できるだけの桁数で保存されるからである。この例では、`save` で保存したモデルでも平均が完全に一致した。同じ行列を同じコードで再分解すれば、結果は決定的になるためである。ただし、それは「そうなる可能性が高い」にとどまる。形式が保証するのは、因子を保存した場合のビット単位の一致だけである。`save` を使う場合は、許容誤差を付けて比べること。
 
 `load` は第 2 引数でレジストリを受け取る（`load(dir, registry)`）。組込みの構成要素だけを使うモデルでは省略できる。
 
@@ -79,15 +79,13 @@ save() (refactorized on load): has_factor = false, max |mean difference| = 0
 | `factor_jitter` | 分解が成功したときに採用された対角ジッタ |
 | `kernel_spec` | 復元された `KernelSpec`（学習済みのハイパーパラメータを持つ） |
 | `likelihood` | 復元された `GaussianLikelihood`（ノイズ分散とその区間） |
-| `jitter` | 復元された `JitterPolicy` |
-| `kernel_exp` | `KernelExp` のモード |
 | `distance_cache_policy` | `DistanceCachePolicy` |
 | `has_optimizer`、`optimizer_kind`、`optimizer_config_json` | 保存された最適化器の有無、種類、ログ・監査用の JSON 表現 |
 | `custom_optimizer_persist_id`、`custom_optimizer_state_json` | 自作最適化器の識別子と状態文字列 |
 | `restore_optimizer<O>`、`into_fitted_saved<O, P>` | 保存された組込み最適化器の復元、およびその最適化器での型付き復元 |
 | `refit`、`save` / `save_with_factor(LoadedGpr)` | 保存された精度・最適化器のまま型消去で再学習し、そのまま再保存する |
 
-`optimizer_kind()` は `PersistOptimizerKind`（`Lbfgs`、`NelderMead`、`TrustRegion`、`FastSimulatedAnnealing`、`Fixed`、または `PersistOptimizerKind::Custom`）を返します。自作の最適化器を永続化したい場合は `PersistableOptimizerConcept`（`persist_id()` と `persist_state_json()`）を満たすように実装してください。`PersistableOptimizerConcept` を満たさない自作最適化器で学習したモデルの保存は、ディスクに書き込む前に `PersistErrorKind::NotPersistable` で失敗します。自作最適化器で保存されたチェックポイントを `refit()` で再学習する場合は、`PersistRegistry::register_optimizer` に `CustomOptimizerFactory` を登録します（内部で `PersistRegistry::create_optimizer` が呼ばれ、`optimize`、`uses_change_indices`、`value_only` を持つ `CustomOptimizerHandle` を返します）。
+`optimizer_kind()` は `PersistOptimizerKind`（`NelderMead`、`FastSimulatedAnnealing`、`Fixed`、または `PersistOptimizerKind::Custom`）を返します。自作の最適化器を永続化したい場合は `PersistableOptimizerConcept`（`persist_id()` と `persist_state_json()`）を満たすように実装してください。`PersistableOptimizerConcept` を満たさない自作最適化器で学習したモデルの保存は、ディスクに書き込む前に `PersistErrorKind::NotPersistable` で失敗します。自作最適化器で保存されたチェックポイントを `refit()` で再学習する場合は、`PersistRegistry::register_optimizer` に `CustomOptimizerFactory` を登録します（内部で `PersistRegistry::create_optimizer` が呼ばれ、`optimize`、`uses_change_indices`、`value_only` を持つ `CustomOptimizerHandle` を返します）。
 
 ### 読み込んだモデルで予測する
 
@@ -97,8 +95,6 @@ save() (refactorized on load): has_factor = false, max |mean difference| = 0
 |---|---|
 | `predict(xs, options)`、`predict(span, n_rows, n_cols, options)` | 平均と分散を持つ `Prediction<double>` |
 | `predict_into(xs, out, options)` | 呼び出し側が用意した `Prediction<double>` へ同じ結果を書く |
-| `predict_covariance(xs, options)` | `PredictiveCovariance<double>`。$m \times m$ の完全な共分散 |
-| `sample(xs, n_draws, seed, options, jitter)` | `std::vector<double>`。事後サンプルの $m \times n_\text{draws}$ 列優先行列。`seed` に対して決定的 |
 | `loo_predict(options)` | 学習点に対する閉形式の leave-one-out 予測 |
 
 `options` 引数は `PredictOptions` で、`FittedGpr` と同様に、潜在分散か観測分散かを選ぶ。
@@ -114,7 +110,7 @@ save() (refactorized on load): has_factor = false, max |mean difference| = 0
 covariance entries = 16, samples = 12, loo points = 24
 ```
 
-これらはすべて、問い合わせが空なら `GprErrorCode::EmptyInput`、列数が `d()` と違えば `GprErrorCode::DimensionMismatch`、`NaN` や無限大を含めば `GprErrorCode::NonFiniteInput` を返す。`sample` は `GprErrorCode::CholeskyFailed` を返すこともある。
+これらはすべて、問い合わせが空なら `GprErrorCode::EmptyInput`、列数が `d()` と違えば `GprErrorCode::DimensionMismatch`、`NaN` や無限大を含めば `GprErrorCode::NonFiniteInput` を返す。
 
 ## 読み込んだモデルを `FittedGpr` に戻す
 
@@ -129,21 +125,17 @@ covariance entries = 16, samples = 12, loo points = 24
 
 ```{code-block} text
 into_fitted prediction is bit-identical: true
-into_fitted<SinglePrecision> on a double model: persist failed (wrong_model): requested precision policy does not match persisted model precision
 ```
 
 `P` が保存されたポリシーと違うと、`into_fitted<O, P>(optimizer)` は `PersistErrorKind::WrongModel` を返す。倍精度のモデルを単精度として読み替えることはできない。最適化器はファイルに保存されないので、ここで選ぶ。結果に対して `refit` や `into_trainer` を呼ぶときだけ意味を持つ。取り出したモデルはコレスキー因子を保持しているので、学習したばかりのモデルと同じように振る舞う。
 
 | 保存された `precision_kind()` | 指定するポリシー |
 |---|---|
-| `PersistPrecisionKind::Double` | `DoublePrecision` |
-| `PersistPrecisionKind::Single` | `SinglePrecision` |
-| `PersistPrecisionKind::MixedPromote` | `MixedPrecision<PromoteStorage>` |
 | `PersistPrecisionKind::MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
 
 ## 因子がメモリマップされる条件を知る
 
-`has_factor == true` かつ `factor_layout: "rfp"` のモデルを読み込むと、因子 `l` が `F64`（`DoublePrecision` モデル、または `uses_f64_factor() == true` の `MixedPrecision` フォールバックモデル）であれば因子 $L$ はコピーされない。`has_mmap_factor()` は `true` になり、オペレーティングシステムが必要に応じてデータをページインする。そのため大きなモデルの読み込みはほぼ瞬時に終わり、複数のプロセスが 1 つのコピーを共有できる。従来のチェックポイント（`factor_layout: "dense"`、または `factor_layout` が省略され 2 次元 `[n, n]` テンソルを持つ形式）も、下三角を所有 RFP メモリへ詰め替えてそのまま読み込める（この場合 `has_mmap_factor()` は `false` になる）。`SinglePrecision` およびフォールバックなしの `MixedPrecision` の `F32` 因子はメモリへコピーされるので、`has_mmap_factor()` は `false` になる。`save` で保存したモデルでも `false` である。
+`has_factor == true` かつ `factor_layout: "rfp"` のチェックポイントを読み込むとき、倍精度フォールバック後の `F64` 因子（`uses_f64_factor() == true`）であれば因子 `l` はコピーされず読み取り専用メモリマップとしてバインドされる（`has_mmap_factor() == true`）。レガシーな `factor_layout: "dense"`（または `factor_layout` 省略の 2D `[n, n]` テンソル）は下三角を所有 RFP メモリへパックして読み込むため `has_mmap_factor()` は `false` である。通常の `F32` 因子や `save` で保存したモデルも同様に `has_mmap_factor()` は `false` になる。
 
 マップは、`LoadedGpr` のコピーが 1 つでも生きている間は保たれる。コピーは内部のデータを共有し、最後の 1 つが破棄されるまでファイルはマップされたままである。
 
@@ -152,12 +144,12 @@ into_fitted<SinglePrecision> on a double model: persist failed (wrong_model): re
 :::
 
 (persist-models-custom)=
-## 自作のカーネルと変換を保存する
+## 自作の変換と最適化器を保存する
 
-保存されたモデルは、カーネルと変換を名前で記述する。組込みのものはローダーが認識できる。`CustomKernel` 経由で `KernelTerm` から作ったカーネルや、変換のインターフェースから派生した自作の変換は認識できない。そこで、それぞれに安定した識別子を与え、再構築の方法をローダーに教える。
+保存されたモデルは、カーネル・変換・最適化器を名前で記述する。組込みのものはローダーが認識できる。変換インターフェースから派生した自作の変換や自作の最適化器はそうではないため、それぞれに安定した識別子を与え、再構築方法をローダーへ伝える必要がある。
 
 1. クラスで、一意な識別子を返す `persist_id()` と、オブジェクトを再構築するための状態を返す `persist_state_json()` を上書きする。変換については {doc}`transform-data` で説明した 2 つの仮想関数と同じである。カーネルの葉では `KernelTerm` にある。
-2. 識別子ごとに 1 つのファクトリを `PersistRegistry` へ登録する。`register_kernel`、`register_unfitted_input`、`register_fitted_input`、`register_unfitted_target`、`register_fitted_target` を使う。
+2. 識別子ごとに 1 つのファクトリを `PersistRegistry` へ登録する。`register_unfitted_input`、`register_fitted_input`、`register_unfitted_target`、`register_fitted_target` を使う。
 3. 同じレジストリを `save` や `save_with_factor` と `LoadedGpr::load` の両方に渡す。
 
 例では、自作のカーネルと自作の入力変換（対数のあとに標準化）を持つモデルを保存する。クラス `GaussTerm`、`FittedLog`、`UnfittedLog` が、インターフェースと保存用のペアを実装している。たとえば次のようになる。
@@ -211,7 +203,7 @@ predictions after load are bit-identical: true
 reserved prefix rejected: true, duplicate rejected: true
 ```
 
-ファクトリのエイリアス `CustomKernelFactory`、`UnfittedInputFactory`、`FittedInputFactory`、`UnfittedTargetFactory`、`FittedTargetFactory` は、`PersistRegistry` が受け付ける関数の型である。レジストリは、内部で使う検索も公開している。`create_kernel`、`create_unfitted_input`、`create_fitted_input`、`create_unfitted_target`、`create_fitted_target` である。これらは、再構築したオブジェクトを返す。識別子が未登録なら `PersistErrorKind::UnregisteredId` になる。通常は自分で呼ぶ必要はないが、ファクトリを単独でテストするときに便利である。
+ファクトリのエイリアス `UnfittedInputFactory`、`FittedInputFactory`、`UnfittedTargetFactory`、`FittedTargetFactory` は、`PersistRegistry` が受け付ける関数の型である。レジストリは、内部で使う検索も公開している。`create_unfitted_input`、`create_fitted_input`、`create_unfitted_target`、`create_fitted_target` である。これらは、再構築したオブジェクトを返す。識別子が未登録なら `PersistErrorKind::UnregisteredId` になる。通常は自分で呼ぶ必要はないが、ファクトリを単独でテストするときに便利である。
 
 ## エラーを扱う
 
@@ -279,9 +271,9 @@ if (!loaded && loaded.error().code() == cxxgpr::GprErrorCode::UnsupportedPersist
 :end-before: // [end]
 ```
 
-`LoadedDistanceGpr` が持つのは、`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel`、`likelihood`、`jitter`、`kernel_exp`、`predict`、`predict_covariance`、`sample`、`loo_predict`、`into_fitted` である。予測系のメソッドは `FittedDistanceGpr` と同じ表（`WithPoints` では予測点の座標も）を受け取り、`double` の結果を返す。`into_fitted` は、保存した精度ポリシーの型付き `FittedDistanceGpr` を返す。
+`LoadedDistanceGpr` が持つのは、`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel`、`likelihood`、`predict`、`loo_predict`、`into_fitted` である。予測系のメソッドは `FittedDistanceGpr` と同じ表（`WithPoints` では予測点の座標も）を受け取り、`double` の結果を返す。`into_fitted` は、保存した精度ポリシーの型付き `FittedDistanceGpr` を返す。
 
-- `save_with_factor` で保存すると、因子と重みは保存した値のまま復元され、予測は保存前のモデルとビット単位で一致する。`F64` RFP 形式の因子（`DoublePrecision` または `MixedPrecision` フォールバック）は `LoadedGpr` と同じく読み取り専用のメモリマップで読む（`has_mmap_factor()` が `true`）。そのため同じ決まりに従い、モデルやそのコピーが生きている間はファイルをその場で書き換えないこと。`into_fitted` は因子をコピーするので、返すモデルはファイルに依存しない。`save` で保存した場合は、読み込み時に因子を計算し直し、予測は丸めの範囲で一致する。
+- `save_with_factor` で保存すると、因子と重みは保存した値のまま復元され、予測は保存前のモデルとビット単位で一致する。`F64` RFP 形式の因子（`MixedPrecision<ReevaluateKernel>` のフォールバック）は `LoadedGpr` と同じく読み取り専用のメモリマップで読む（`has_mmap_factor()` が `true`）。そのため同じ決まりに従い、モデルやそのコピーが生きている間はファイルをその場で書き換えないこと。`into_fitted` は因子をコピーするので、返すモデルはファイルに依存しない。`save` で保存した場合は、読み込み時に因子を計算し直し、予測は丸めの範囲で一致する。
 - 読み込んだ `MixedPrecision` のモデルは `refinement_summary` を持たない。`neg_log_marginal_likelihood` は保存した因子と改良後の重みから計算し直すので、学習時に報告した値（単精度の解から得た値）とわずかに違うことがある。
 - 表は、読み込み時にもう一度検査される。負の要素や 0 でない対角は `InvalidDistance`、非有限の値は壊れたテンソル（`PersistErrorKind::Tensor`）として拒否する。
 - 別のモードのチェックポイントや座標モデルのチェックポイントは、`PersistErrorKind::WrongModel` で拒否する。
@@ -302,10 +294,10 @@ if (!loaded && loaded.error().code() == cxxgpr::GprErrorCode::UnsupportedPersist
 | `RESERVED_PREFIX` | 自作の識別子に使えない接頭辞 `cxxgpr.` |
 | `save` | 因子なしでモデルを書き出す。ファイルごとに原子的 |
 | `save_with_factor` | $L$ と $\alpha$ を付けてモデルを書き出す |
-| `LoadedGpr` | 読み込んだ、型を消去したモデル。`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel_spec`、`likelihood`、`jitter`、`kernel_exp`、`distance_cache_policy`、`predict`、`predict_into`、`predict_covariance`、`sample`、`loo_predict`、`into_fitted` |
-| `LoadedDistanceGpr` | 読み込んだ供給距離のモデル（モードは `DistanceOnly` か `WithPoints`）。`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel`、`likelihood`、`jitter`、`kernel_exp`、`predict`、`predict_covariance`、`sample`、`loo_predict`、`into_fitted` |
-| `PersistRegistry` | 自作の構成要素のファクトリ。`register_kernel`、`register_unfitted_input`、`register_fitted_input`、`register_unfitted_target`、`register_fitted_target`、および `create_kernel`、`create_unfitted_input`、`create_fitted_input`、`create_unfitted_target`、`create_fitted_target` |
+| `LoadedGpr` | 読み込んだ、型を消去したモデル。`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel_spec`、`likelihood`、`distance_cache_policy`、`predict`、`predict_into`、`loo_predict`、`into_fitted` |
+| `LoadedDistanceGpr` | 読み込んだ供給距離のモデル（モードは `DistanceOnly` か `WithPoints`）。`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`factor_jitter`、`kernel`、`likelihood`、`predict`、`loo_predict`、`into_fitted` |
+| `PersistRegistry` | 自作の構成要素のファクトリ。`register_unfitted_input`、`register_fitted_input`、`register_unfitted_target`、`register_fitted_target`、および `create_unfitted_input`、`create_fitted_input`、`create_unfitted_target`、`create_fitted_target` |
 | `validate_persist_id` | 識別子を、空文字列、予約接頭辞、UTF-8 の規則に照らして検査する |
-| `CustomKernelFactory`、`UnfittedInputFactory`、`FittedInputFactory`、`UnfittedTargetFactory`、`FittedTargetFactory` | ファクトリ関数の型 |
+| `UnfittedInputFactory`、`FittedInputFactory`、`UnfittedTargetFactory`、`FittedTargetFactory` | ファクトリ関数の型 |
 
 生成リファレンスは [persist API リファレンス](../reference/api/persist.md) にある。
