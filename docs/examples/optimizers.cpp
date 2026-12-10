@@ -20,6 +20,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
     constexpr std::size_t n_train = 30;
 
     double truth(double x)
@@ -64,7 +74,7 @@ namespace
             {
                 for (std::size_t k = 0; k < candidate.size(); ++k)
                 {
-                    candidate[k] = best.params[k] + step_size * rng.unit_normal();
+                    candidate[k] = best.params[k] + step_size * sample_normal(rng);
                 }
                 if (!bounds->validate_log_params(candidate))
                 {
@@ -166,7 +176,7 @@ int main()
     for (std::size_t i = 0; i < n_train; ++i)
     {
         x[i] = static_cast<double>(i) / static_cast<double>(n_train - 1);
-        y[i] = truth(x[i]) + 0.05 * rng.unit_normal();
+        y[i] = truth(x[i]) + 0.05 * sample_normal(rng);
     }
     std::cout << "truth at 0.35 = " << truth(0.35) << '\n';
     std::cout << std::left << std::setw(26) << "optimizer" << std::right << std::setw(7) << "iters"

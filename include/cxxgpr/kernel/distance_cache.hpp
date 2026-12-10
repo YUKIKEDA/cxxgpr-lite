@@ -88,11 +88,6 @@ namespace cxxgpr
         /// @return キャッシュ済みユークリッド二乗距離に対する不変な n x n 列優先ビュー。
         [[nodiscard]] MatrixRef<T> dist_view() const noexcept;
 
-        /// @brief n x n 二乗距離行列への可変な列優先ビューを返す。
-        /// @details has_dist() が false の場合は空のビューを返す。
-        /// @return キャッシュ済みユークリッド二乗距離に対する可変な n x n 列優先ビュー。
-        [[nodiscard]] MatrixMut<T> dist_mut() noexcept;
-
         /// @brief パック済み下三角 ARD 二乗差分に対する不変なスパンを返す。
         /// @details レイアウトは長さ n * (n + 1) / 2 の連続した d 個の次元ブロックで構成され、各ブロックは
         /// 列優先の下三角要素（row >= col）を col * (2n - col + 1) / 2 + (row - col) に格納する。

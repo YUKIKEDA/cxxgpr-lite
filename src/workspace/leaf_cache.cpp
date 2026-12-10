@@ -257,20 +257,6 @@ namespace cxxgpr
         );
     }
 
-    /// @brief leaf_idx がダーティとマークされ再計算が必要な場合に true を返す。
-    /// @details leaf_idx を dirty_.size() に対して範囲チェックし、範囲外なら false を返す。
-    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
-    /// @param[in] leaf_idx 0 始まりのリーフインデックス。
-    /// @return leaf_idx がダーティなら true、そうでなければ false。
-    template <KernelScalarConcept T> bool LeafCache<T>::is_leaf_dirty(std::size_t leaf_idx) const noexcept
-    {
-        if (leaf_idx >= dirty_.size())
-        {
-            return false;
-        }
-        return dirty_[leaf_idx] != 0U;
-    }
-
     /// @brief RFP 格納でダーティリーフを差分評価し、合成グラム行列を結合する。
     /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
     /// @param[in] kernel コンパイル済みカーネル式木。

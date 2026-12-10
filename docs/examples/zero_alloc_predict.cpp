@@ -15,6 +15,16 @@
 #include <span>
 #include <vector>
 
+namespace
+{
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
 // [counter]
 // グローバルなメモリ確保関数をカウント版に置き換える。ライブラリは静的リンクされるため、
 // 内部での std::vector の拡張もすべてカウントされる。
@@ -71,7 +81,7 @@ int main()
     {
         x[i] = 6.0 * rng.unit();
         x[n_train + i] = 6.0 * rng.unit();
-        y[i] = std::sin(x[i]) + 0.5 * std::cos(2.0 * x[n_train + i]) + 0.05 * rng.unit_normal();
+        y[i] = std::sin(x[i]) + 0.5 * std::cos(2.0 * x[n_train + i]) + 0.05 * sample_normal(rng);
     }
 
     const auto spec = KernelSpec(ConstantKernel::create(1.0).value())

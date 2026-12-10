@@ -100,7 +100,6 @@ namespace
                 for (std::size_t row = col; row < n; ++row)
                 {
                     EXPECT_DOUBLE_EQ(rv(row, col), dense[(col * n) + row]);
-                    EXPECT_DOUBLE_EQ(rv.at_symmetric(col, row), dense[(col * n) + row]);
                 }
             }
         }

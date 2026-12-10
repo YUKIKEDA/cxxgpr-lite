@@ -13,7 +13,6 @@
 | `LengthMismatch` | ベクトルやスパンの長さが、必要な長さと違う。 | なし | `length_mismatch(reason)` |
 | `DimensionMismatch` | 特徴の列数が、モデルまたは ARD カーネルの期待と違う。 | `x_dim()`、`expected_dim()` | `dimension_mismatch(x_dim, expected_dim)` |
 | `IndexOutOfRange` | パラメータ、距離スロット、葉、要素の添字が範囲外。 | なし | `index_out_of_range(reason)` |
-| `InsufficientData` | 操作や検証ヘルパーが要求する点数より少ない。 | `n_points()`、`min_points()` | `insufficient_data(n_points, min_points)` |
 | `NonFiniteInput` | 入力座標、目的変数、スカラーが NaN か無限大。 | なし | `non_finite_input()` |
 | `NonFiniteKernelValue` | カーネル行列の要素、周辺尤度、潜在予測分散、逆変換後の値が NaN か無限大。 | なし | `non_finite_kernel_value()` |
 | `InvalidHyperparameter` | 構成要素のパラメータが検証に失敗した（たとえば変換のスケールが正でない）。 | なし | `invalid_hyperparameter(reason)` |
@@ -50,7 +49,6 @@
 | `code()` | `GprErrorCode` | `noexcept`。 |
 | `message()` | `std::string_view` | エラーオブジェクト内のビュー。エラーが生きている間だけ有効。`noexcept`。 |
 | `x_dim()`、`expected_dim()` | `std::optional<std::size_t>` | `dimension_mismatch` が設定する。 |
-| `n_points()`、`min_points()` | `std::optional<std::size_t>` | `insufficient_data` が設定する。 |
 | `matrix_size()` | `std::optional<std::size_t>` | 分解に失敗した行列の次数。 |
 | `cholesky_stage()` | `std::optional<CholeskyStage>` | |
 | `iterations()` | `std::optional<std::size_t>` | `optimization_not_converged` が設定する。 |
@@ -64,8 +62,6 @@
 | `slot_error_kind()` | `std::optional<SlotErrorKind>` | |
 | `persist_error_kind()` | `std::optional<PersistErrorKind>` | |
 | `found_version()`、`supported_version()` | `std::optional<std::uint32_t>` | |
-| `with_slot_if_unset(slot)` | `GprError` | スロットが未設定なら設定したコピー。メッセージを作り直す。 |
-| `with_dim_if_unset(dim)` | `GprError` | ARD の次元について同様。 |
 | `operator==` | `bool` | コード、メッセージ、全ペイロードを比較する。 |
 
 対応するファクトリで作られていないエラーでは、アクセサは `std::nullopt` を返す。
@@ -81,7 +77,6 @@
 | `length_mismatch("expected 3 values")` | `length mismatch: expected 3 values` |
 | `dimension_mismatch(2, 3)` | `input dimension mismatch: X.ncols()=2, expected 3` |
 | `index_out_of_range("leaf 4 of 3")` | `index out of range: leaf 4 of 3` |
-| `insufficient_data(2, 5)` | `insufficient data: n=2, at least 5 points required` |
 | `non_finite_input()` | `input contains a non-finite value (NaN/Inf)` |
 | `non_finite_kernel_value()` | `kernel evaluation produced a non-finite value` |
 | `invalid_hyperparameter("...")` | `invalid hyperparameter: ...` |

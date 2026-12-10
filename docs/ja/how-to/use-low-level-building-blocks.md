@@ -18,7 +18,7 @@
 すべての関数に共通する規約は次のとおり。
 
 - **行列は列優先のビューである。** `MatrixRef<T>`（読み取り専用）と `MatrixMut<T>`（書き込み可）は、ポインタ、行数、列数、`col_stride()`（隣り合う列の先頭の間隔、要素数）を持つ。`MatrixMut<T>` は `MatrixRef<T>` に暗黙に変換できる。
-- **パック済み対称ビューには normal lower RFP を使う。** `RfpRef<T>`（密下三角へ展開する `unpack_lower` を持つ）と `RfpMut<T>`（要素更新に加えて `value_type` と `at_symmetric` を持つ）は、対称な $n \times n$ 行列を $n(n+1)/2$ 個の要素で表現する。RFP 格納で合成カーネル式を評価するため、`NestedBuffers` は `rfp_depth`、`rfp_level`、`rfp_stride` を公開している。
+- **パック済み対称ビューには normal lower RFP を使う。** `RfpRef<T>` と `RfpMut<T>`（要素アクセスと `value_type` を持つ）は、対称な $n \times n$ 行列を $n(n+1)/2$ 個の要素で表現する。RFP 格納で合成カーネル式を評価するため、`NestedBuffers` は `rfp_depth`、`rfp_level`、`rfp_stride` を公開している。
 - **スカラーは `float` か `double` である。** これは `KernelScalarConcept` の要求による。精度ポリシー `P` を取る関数は、行列と因子に `P::Storage`、重みと出力に `P::Refine` を使う。
 - **エラーは値である。** すべての関数が `std::expected<T, GprError>` を返し、例外は投げない。よく出るコードは `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`NonFiniteInput`、`NonPositiveDefiniteMatrix`、`CholeskyFailed`、`WorkspaceTooSmall` である。
 - **下三角だけを使う。** 対称行列は下三角（対角を含む）で保持し、読む。厳密な上三角は、関数が明記しない限り、読みも書きもしない。
@@ -29,7 +29,6 @@
 
 
 ```{code-block} text
-lower_area(1000, 1000) = 500500 (= 1000 * 1001 / 2)
 4 area-balanced column blocks start at: 0 134 293 500 1000
 every column visited exactly once: 1
 sum of 1/k^2 for k = 1..1000 = 1.64393456668, bit-identical for 1, 4 and automatic threads: 1
@@ -38,8 +37,6 @@ openmp_max_threads() >= 1: 1
 
 | 関数 | 用途 |
 |---|---|
-| `lower_area(n, col)` | 列 $[0, \min(\text{col}, n))$ に含まれる下三角の要素数 |
-| `lower_block_start(n, block_idx, n_blocks)` | 下三角を面積がほぼ等しい `n_blocks` 個のブロックに分けたときの、ブロック `block_idx` の先頭列。`block_idx == n_blocks` なら `n` を返す |
 | `openmp_max_threads()` | OpenMP のスレッド数の上限（OpenMP なしなら 1） |
 | `parallel_for_lower_blocks(n, num_threads, fn)` | 空でない各ブロックについて `fn(col_begin, col_end)` を 1 回ずつ呼ぶ。どの列もちょうど 1 つのブロックに属するので、列ごとのスロットへの書き込みにロックは要らない |
 | `parallel_for_lower_blocks_raw(n, num_threads, fn, ctx)` | 同じ働きを、関数ポインタ `void(*)(size_t, size_t, void*)` とコンテキストポインタで行う |
@@ -64,7 +61,7 @@ $$
 :dedent: 4
 ```
 
-`FitBuffers::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`。密下三角へは `unpack_lower` で展開できる）、$\alpha$ は `buffers.core.rhs` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
+`FitBuffers::create(n, policy)` は、$n$ 個の学習点に必要な領域を 1 回で確保する（下の表を参照）。`factor_and_mll` は $A$ を組み、因子分解し、$A\alpha = y$ を解き、$\mathcal{L}$ を返す。$L$ は `buffers.core.k_matrix`（RFP ビューは `core.k_ref()`）、$\alpha$ は `buffers.core.rhs` に残る。例では、これらの値から `linalg::dot` と `linalg::half_log_det_from_l` で $\mathcal{L}$ を計算し直している。
 
 
 
@@ -143,7 +140,7 @@ undeclared change rejected: 1
 | `commit_candidate(accepted, kernel, x, dist_cache)` | `accepted == true` のとき試行した ARD $s^2$ 基準を確定し、`false` なら受理済みの基準を壊さず $O(1)$ で破棄する |
 | `record(params)` | `params` を新しい基準として保存し、キャッシュを初期化済みにする |
 | `mark_all_dirty()`、`invalidate()` | 全再計算を強制する（後者は初期化済みの状態も解除する） |
-| `is_primed()`、`is_leaf_dirty(leaf)`、`num_leaves()`、`order()`、`last_params()` | 状態の問い合わせ |
+| `num_leaves()`、`order()`、`last_params()` | 状態の問い合わせ |
 | `leaf_gram_rfp_mut(leaf)` | 1 つの葉のキャッシュされた変更可能 RFP グラムビュー（`RfpMut<T>`） |
 
 関連する自由シンボルがある。`require_change_indices(indices, n_params)` は、空、範囲外、重複のあるインデックス列を拒否する。`OptimizerTraits<O>::uses_change_indices` と変数テンプレート `optimizer_uses_change_indices_v<O>` は、最適化器の型が変更インデックスを供給するかどうかを、コンパイル時に示す。コンセプト `OptimizerHasChangeIndicesConcept` は、`bool` に変換できる静的メンバ `uses_change_indices` を持つ型に合致する。自分の最適化器の型は、`static constexpr bool uses_change_indices = true;` と宣言すれば、この仕組みに参加できる。

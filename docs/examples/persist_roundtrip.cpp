@@ -21,6 +21,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
     namespace fs = std::filesystem;
 
     // どの終了経路でもこのサンプルの一時ディレクトリを削除する。
@@ -66,7 +76,7 @@ int main()
     for (std::size_t i = 0; i < n; ++i)
     {
         x[i] = static_cast<double>(i) / static_cast<double>(n - 1);
-        y[i] = 10.0 + 3.0 * std::sin(5.0 * x[i]) + 0.1 * rng.unit_normal();
+        y[i] = 10.0 + 3.0 * std::sin(5.0 * x[i]) + 0.1 * sample_normal(rng);
     }
     const std::array<double, 1> length_scale{0.3};
     const auto kernel = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())

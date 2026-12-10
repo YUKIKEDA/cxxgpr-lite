@@ -41,8 +41,6 @@ namespace cxxgpr
         DimensionMismatch,
         /// @brief パラメータ、距離スロット、または要素インデックスが有効範囲外である。
         IndexOutOfRange,
-        /// @brief 指定された学習点数が操作の最小必要点数未満である。
-        InsufficientData,
         /// @brief 入力座標、目的変数、またはスカラー値に NaN または +/-Inf が含まれている。
         NonFiniteInput,
         /// @brief カーネル評価で NaN または +/-Inf の行列要素が生成された。
@@ -159,13 +157,6 @@ namespace cxxgpr
         /// @param[in] reason 無効なインデックスに関する人間可読な説明。
         /// @return コード GprErrorCode::IndexOutOfRange を持つ GprError。
         [[nodiscard]] static GprError index_out_of_range(std::string reason);
-
-        /// @brief 提供された点数と最小必要点数を記録した InsufficientData エラーを構築する。
-        /// @details 整形された診断メッセージとともに n_points() と min_points() を設定する。
-        /// @param[in] n_points 提供された学習サンプル数。
-        /// @param[in] min_points 必要最小限の学習サンプル数。
-        /// @return コード GprErrorCode::InsufficientData を持つ GprError。
-        [[nodiscard]] static GprError insufficient_data(std::size_t n_points, std::size_t min_points);
 
         /// @brief NonFiniteInput エラーを構築する。
         /// @details NaN または Inf の入力値を示す静的診断メッセージを使用する。
@@ -292,16 +283,6 @@ namespace cxxgpr
         /// @return 期待される特徴量次元、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> expected_dim() const noexcept { return expected_dim_; }
 
-        /// @brief 該当する場合、InsufficientData の提供された点数を返す。
-        /// @details insufficient_data() で構築された場合にのみ設定される。
-        /// @return 提供された学習サンプル数、または std::nullopt。
-        [[nodiscard]] std::optional<std::size_t> n_points() const noexcept { return n_points_; }
-
-        /// @brief 該当する場合、InsufficientData の最小必要点数を返す。
-        /// @details insufficient_data() で構築された場合にのみ設定される。
-        /// @return 最小必要学習サンプル数、または std::nullopt。
-        [[nodiscard]] std::optional<std::size_t> min_points() const noexcept { return min_points_; }
-
         /// @brief 該当する場合、CholeskyFailed の正方行列次数を返す。
         /// @details cholesky_failed() で構築された場合にのみ設定される。
         /// @return 正方行列次数 n、または std::nullopt。
@@ -389,18 +370,6 @@ namespace cxxgpr
         /// @return このビルドでサポートされるフォーマットバージョン、または std::nullopt。
         [[nodiscard]] std::optional<std::uint32_t> supported_version() const noexcept { return supported_version_; }
 
-        /// @brief InvalidDistance エラーに距離スロットが未設定であれば設定し、そうでなければ *this を返す。
-        /// @details dim、pair、reason を保持したまま slot_place を含むよう整形済みメッセージを再構築する。
-        /// @param[in] slot_place distance_slot() が空の場合に付与する距離スロットインデックス。
-        /// @return スロットが設定された更新済み GprError、または変更なしの *this のコピー。
-        [[nodiscard]] GprError with_slot_if_unset(std::size_t slot_place) const;
-
-        /// @brief InvalidDistance エラーに ARD 次元が未設定であれば設定し、そうでなければ *this を返す。
-        /// @details slot、pair、reason を保持したまま dim_place を含むよう整形済みメッセージを再構築する。
-        /// @param[in] dim_place distance_dim() が空の場合に付与する ARD 次元インデックス。
-        /// @return 次元が設定された更新済み GprError、または変更なしの *this のコピー。
-        [[nodiscard]] GprError with_dim_if_unset(std::size_t dim_place) const;
-
         /// @brief 2 つの GprError インスタンスの構造的等価性を比較する。
         /// @details エラーコード、メッセージフィールド、およびすべての任意メタデータフィールドを比較する。
         /// @param[in] other 比較対象の GprError インスタンス。
@@ -439,10 +408,6 @@ namespace cxxgpr
         std::optional<std::size_t> x_dim_;
         /// @brief DimensionMismatch 用の期待される特徴量次元。
         std::optional<std::size_t> expected_dim_;
-        /// @brief InsufficientData 用の提供された学習サンプル数。
-        std::optional<std::size_t> n_points_;
-        /// @brief InsufficientData 用の最小必要サンプル数。
-        std::optional<std::size_t> min_points_;
         /// @brief CholeskyFailed 用の行列次数 n。
         std::optional<std::size_t> matrix_size_;
         /// @brief CholeskyFailed 用の分解ライフサイクル段階。

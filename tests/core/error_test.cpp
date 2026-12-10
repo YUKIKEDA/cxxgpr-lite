@@ -31,7 +31,6 @@ namespace
             {cxxgpr::GprError::length_mismatch("expected 3 values, got 2"), cxxgpr::GprErrorCode::LengthMismatch},
             {cxxgpr::GprError::dimension_mismatch(3, 2), cxxgpr::GprErrorCode::DimensionMismatch},
             {cxxgpr::GprError::index_out_of_range("index 4 out of range 0..3"), cxxgpr::GprErrorCode::IndexOutOfRange},
-            {cxxgpr::GprError::insufficient_data(1, 2), cxxgpr::GprErrorCode::InsufficientData},
             {cxxgpr::GprError::non_finite_input(), cxxgpr::GprErrorCode::NonFiniteInput},
             {cxxgpr::GprError::non_finite_kernel_value(), cxxgpr::GprErrorCode::NonFiniteKernelValue},
             {cxxgpr::GprError::invalid_hyperparameter("lengthscale must be positive"),
@@ -73,12 +72,7 @@ namespace
         EXPECT_EQ(dim_err.x_dim(), 3U);
         EXPECT_EQ(dim_err.expected_dim(), 1U);
         EXPECT_EQ(dim_err.message(), "input dimension mismatch: X.ncols()=3, expected 1");
-        EXPECT_FALSE(dim_err.n_points().has_value());
-
-        const auto data_err = cxxgpr::GprError::insufficient_data(2, 5);
-        EXPECT_EQ(data_err.n_points(), 2U);
-        EXPECT_EQ(data_err.min_points(), 5U);
-        EXPECT_EQ(data_err.message(), "insufficient data: n=2, at least 5 points required");
+        EXPECT_FALSE(dim_err.matrix_size().has_value());
 
         // CholeskyFailed は最終ジッタ、行列次元、および Fit / Predict の呼び出し段階を記録する。
         const auto chol_err = cxxgpr::GprError::cholesky_failed(4, cxxgpr::CholeskyStage::Predict);
@@ -126,19 +120,9 @@ namespace
         EXPECT_EQ(bare.distance_pair(), (std::pair<std::size_t, std::size_t>{3, 0}));
         EXPECT_EQ(bare.distance_reason(), std::optional<std::string_view>{"-1 is negative"});
 
-        // 後続の with_*_if_unset 呼び出しは最初に設定されたスロットと次元を保持する必要がある。
-        const auto slotted = bare.with_dim_if_unset(2).with_slot_if_unset(1).with_slot_if_unset(4).with_dim_if_unset(5);
-        EXPECT_EQ(slotted.distance_slot(), 1U);
-        EXPECT_EQ(slotted.distance_dim(), 2U);
-        EXPECT_EQ(slotted.distance_pair(), (std::pair<std::size_t, std::size_t>{3, 0}));
-        EXPECT_EQ(slotted.distance_reason(), std::optional<std::string_view>{"-1 is negative"});
-        EXPECT_EQ(slotted.message(), "invalid squared distance in slot 1, dimension 2 at (3, 0): -1 is negative");
-
-        // InvalidDistance 以外のエラーは distance_reason を持たず with_*_if_unset を無視する。
+        // InvalidDistance 以外のエラーは distance_reason を持たない。
         const auto empty = cxxgpr::GprError::empty_input();
         EXPECT_FALSE(empty.distance_reason().has_value());
-        EXPECT_EQ(empty.with_slot_if_unset(0), empty);
-        EXPECT_EQ(empty.with_dim_if_unset(0), empty);
 
         // DistanceSlot は Duplicate（スロット番号付き）と NotRead（任意スロット）を記録する。
         const auto dup_slot = cxxgpr::GprError::distance_slot(cxxgpr::SlotErrorKind::Duplicate, 0);

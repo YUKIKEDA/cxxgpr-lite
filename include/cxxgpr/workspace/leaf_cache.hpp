@@ -183,17 +183,6 @@ namespace cxxgpr
             bool accepted, const CompiledKernel<T>& kernel, MatrixRef<T> x, const DistanceCache<T>* dist_cache
         );
 
-        /// @brief キャッシュされたリーフグラム群が記録済みパラメータベクトルと一致している場合に true を返す。
-        /// @details 最初の record() 呼び出し前、または invalidate()／resize() の後は false。
-        /// @return 記録済みベースラインパラメータに対してプライム済みであれば true。
-        [[nodiscard]] bool is_primed() const noexcept { return primed_; }
-
-        /// @brief leaf_idx がダーティとしてマークされ再計算が必要な場合に true を返す。
-        /// @details leaf_idx >= num_leaves() の場合は false を返す。
-        /// @param[in] leaf_idx 0 始まりのリーフインデックス。
-        /// @return dirty_[leaf_idx] が非ゼロであれば true。
-        [[nodiscard]] bool is_leaf_dirty(std::size_t leaf_idx) const noexcept;
-
         /// @brief キャッシュされているリーフ数を返す。
         /// @details resize() または evaluate_incremental() 後は CompiledKernel::num_leaves() と一致する。
         /// @return キャッシュ済みリーフ数。

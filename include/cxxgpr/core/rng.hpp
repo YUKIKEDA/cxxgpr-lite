@@ -17,8 +17,7 @@ namespace cxxgpr
 
     /// @brief クロスプラットフォーム再現性のため SplitMix64 でシード初期化する決定論的 Xoshiro256++ PRNG。
     /// @details 64 ビットシードから固定の SplitMix64 展開により 256 ビット状態配列を初期化し、
-    /// 64 ビット出力、[0, 1) の double、有界整数、(0, 1) の double、および
-    /// Box-Muller 法による標準正規乱数を生成する。
+    /// 64 ビット出力、[0, 1) の double、および (0, 1) の double を生成する。
     class Xoshiro256PlusPlus
     {
     public:
@@ -65,21 +64,10 @@ namespace cxxgpr
         /// @return 半開区間 [0, 1) 上の一様 double 値。
         [[nodiscard]] double unit() noexcept;
 
-        /// @brief 閉区間 [0, max] 上で一様分布する整数を返す。
-        /// @details 除算バイアスのない不偏な 128 ビット棄却サンプリングを用いる。
-        /// @param[in] max サンプリングされる整数範囲の包括的上限。
-        /// @return [0, max] から一様にサンプリングされたインデックス。
-        [[nodiscard]] std::size_t up_to(std::size_t max) noexcept;
-
         /// @brief 厳密な 0 および 1 の端点から離した (0, 1) 内部にクランプされた double を返す。
         /// @details 後続の log(u) 評価が有限に保たれるよう、unit() を [2^-53, 1 - 2^-53] にクランプする。
         /// @return 開区間 (0, 1) の厳密な内部の double 値。
         [[nodiscard]] double open_unit() noexcept;
-
-        /// @brief Box-Muller 変換により標準正規乱数を返す。
-        /// @details open_unit() を 2 回呼び出し、sqrt(-2 * ln(u1)) * cos(2 * pi * u2) を計算する。
-        /// @return N(0, 1) からの擬似乱数サンプル。
-        [[nodiscard]] double unit_normal() noexcept;
 
         /// @brief 2 つの生成器インスタンスの内部状態が等しいか比較する。
         /// @details s_ 内の 4 つの 64 ビット状態ワードをすべて比較する。

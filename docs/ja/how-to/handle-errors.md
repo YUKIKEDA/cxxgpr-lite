@@ -110,7 +110,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 | 対処 | コード | すること |
 |---|---|---|
-| 呼び出しを直す | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`IndexOutOfRange`、`InsufficientData`、`NonFiniteInput`、`InvalidHyperparameter`、`InvalidNoiseVariance`、`InvalidInterval`、`InvalidConfig`、`InvalidDistance`、`DistanceSlot`、`UnsupportedKernelOperation`、`WorkspaceTooSmall` | 前提条件が破られている。同じ呼び出しを繰り返しても再び失敗する。データか設定を直す。 |
+| 呼び出しを直す | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`IndexOutOfRange`、`NonFiniteInput`、`InvalidHyperparameter`、`InvalidNoiseVariance`、`InvalidInterval`、`InvalidConfig`、`InvalidDistance`、`DistanceSlot`、`UnsupportedKernelOperation`、`WorkspaceTooSmall` | 前提条件が破られている。同じ呼び出しを繰り返しても再び失敗する。データか設定を直す。 |
 | 数値設定を変えて再試行する | `CholeskyFailed`、`NonPositiveDefiniteMatrix`、`NonFiniteKernelValue`、`OptimizationNotConverged` | 入力は正しいが、演算が破綻した。ジッタ、ノイズ、カーネルのハイパーパラメータ、精度、最適化器を変える。 |
 | 利用者に知らせる | `PersistFailed`、`UnsupportedPersistVersion` | ファイルシステムか、保存されたモデルに原因がある。 |
 
@@ -128,7 +128,6 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 **`IndexOutOfRange`**: パラメータ、距離スロット、葉の添字が範囲外である。
 
-**`InsufficientData`**: 検証ヘルパーが要求するより点が少ない。`n_points()` と `min_points()` が数を返す。`Gpr::fit` は空でないデータをすべて受け付け、このコードを返さない。`cxxgpr/core/checked.hpp` の検証関数は返す。
 
 **`NonFiniteInput`**: 学習入力、目的変数、クエリ点、パラメータに NaN か無限大がある。先にデータを整える。
 
@@ -231,7 +230,7 @@ chained mean at 0.5: 0.141139, failing chain stops at: InvalidNoiseVariance
 custom optimizer error passes through: OptimizationNotConverged after 3 iterations
 ```
 
-`GprError` は値型である。コピーでき、`operator==` はコード、メッセージ、すべてのペイロードを比較する。`with_slot_if_unset` と `with_dim_if_unset` は、`InvalidDistance` エラーのコピーを返し、スロットまたは次元が未設定なら埋める。内側の層が知らなかった文脈を、外側の層が足せる。
+`GprError` は値型である。コピーでき、`operator==` はコード、メッセージ、すべてのペイロードを比較する。
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp
@@ -280,7 +279,7 @@ load -> PersistFailed, kind Io
 | `interval_error_kind`、`interval_value`、`interval_lo`、`interval_hi` | `InvalidInterval` のペイロード。 |
 | `distance_slot`、`distance_dim`、`distance_pair`、`distance_reason`、`slot_error_kind` | 距離エラーのペイロード。 |
 | `persist_error_kind`、`found_version`、`supported_version` | 永続化エラーのペイロード。 |
-| `with_slot_if_unset`、`with_dim_if_unset`、`operator==` | 文脈の追加と比較。 |
-| `empty_input`、`size_overflow`、`length_mismatch`、`dimension_mismatch`、`index_out_of_range`、`insufficient_data`、`non_finite_input`、`non_finite_kernel_value`、`invalid_hyperparameter`、`invalid_noise_variance`、`invalid_interval_bounds`、`invalid_interval_out_of_range`、`invalid_config`、`invalid_distance`、`distance_slot`、`unsupported_kernel_operation`、`cholesky_failed`、`non_positive_definite_matrix`、`optimization_not_converged`、`workspace_too_small`、`persist_failed`、`unsupported_persist_version` | 静的ファクトリ。コードごとに 1 つ（`InvalidInterval` は 2 つ）。 |
+| `operator==` | 構造的等価性の比較。 |
+| `empty_input`、`size_overflow`、`length_mismatch`、`dimension_mismatch`、`index_out_of_range`、`non_finite_input`、`non_finite_kernel_value`、`invalid_hyperparameter`、`invalid_noise_variance`、`invalid_interval_bounds`、`invalid_interval_out_of_range`、`invalid_config`、`invalid_distance`、`distance_slot`、`unsupported_kernel_operation`、`cholesky_failed`、`non_positive_definite_matrix`、`optimization_not_converged`、`workspace_too_small`、`persist_failed`、`unsupported_persist_version` | 静的ファクトリ。コードごとに 1 つ（`InvalidInterval` は 2 つ）。 |
 
 生成された API リファレンス: [`core`](../reference/api/core.md)。

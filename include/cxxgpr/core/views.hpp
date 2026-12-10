@@ -509,58 +509,6 @@ namespace cxxgpr
             return data_[detail::rfp_index(order_, row, col)];
         }
 
-        /// @brief どちらの三角領域からも対称要素 `(row, col)`（`row, col < order()`）を読み取る。
-        /// @param[in] row 0 始まりの行インデックス。
-        /// @param[in] col 0 始まりの列インデックス。
-        /// @return `(*this)(max(row, col), min(row, col))` に等しい対称要素。
-        [[nodiscard]] constexpr T at_symmetric(std::size_t row, std::size_t col) const noexcept
-        {
-            return (row >= col) ? (*this)(row, col) : (*this)(col, row);
-        }
-
-        /// @brief この RFP ビューを密な正方 MatrixMut<T> の下三角へ展開し、狭義上三角要素を
-        /// 0 で埋める。
-        /// @param[out] dst 次数 `order()` の書き込み先列優先正方行列ビュー。
-        /// @return 成功時は空の expected、ビューが空または形状不一致時は GprError。
-        /// @retval GprErrorCode::EmptyInput `*this` または `dst` が空あるいは null の場合。
-        /// @retval GprErrorCode::LengthMismatch `dst` が非正方または `dst.rows() != order()` の場合。
-        [[nodiscard]] std::expected<void, GprError> unpack_lower(MatrixMut<T> dst) const
-        {
-            if (is_empty() || dst.is_empty() || dst.data() == nullptr)
-            {
-                return std::unexpected(GprError::empty_input());
-            }
-            if (!dst.is_square() || dst.rows() != order_)
-            {
-                return std::unexpected(
-                    GprError::length_mismatch("rfp_unpack_lower: destination matrix must be square of matching order")
-                );
-            }
-            const std::size_t n = order_;
-            const bool is_odd = (n & 1U) != 0U;
-            const std::size_t n1 = (n + 1U) / 2U;
-            const std::size_t lda = is_odd ? n : (n + 1U);
-            const T* const a11 = is_odd ? data_ : (data_ + 1U);
-            const T* const t22 = is_odd ? (data_ + n) : data_;
-            for (std::size_t col = 0U; col < n1; ++col)
-            {
-                T* const dst_col = dst.data() + (col * dst.col_stride());
-                std::fill_n(dst_col, col, T{0});
-                std::copy_n(a11 + (col * lda) + col, n - col, dst_col + col);
-            }
-            for (std::size_t col = n1; col < n; ++col)
-            {
-                const std::size_t tc = col - n1;
-                T* const dst_col = dst.data() + (col * dst.col_stride());
-                std::fill_n(dst_col, col, T{0});
-                for (std::size_t row = col; row < n; ++row)
-                {
-                    dst_col[row] = t22[((row - n1) * lda) + tc];
-                }
-            }
-            return {};
-        }
-
     private:
         /// @brief RFP スカラーストレージへの非所有ポインタ。
         const T* data_{nullptr};
@@ -647,15 +595,6 @@ namespace cxxgpr
         [[nodiscard]] constexpr T& operator()(std::size_t row, std::size_t col) const noexcept
         {
             return data_[detail::rfp_index(order_, row, col)];
-        }
-
-        /// @brief どちらの三角領域からも対称要素 `(row, col)`（`row, col < order()`）を読み取る。
-        /// @param[in] row 0 始まりの行インデックス。
-        /// @param[in] col 0 始まりの列インデックス。
-        /// @return `as_ref().at_symmetric(row, col)` に等しい対称要素。
-        [[nodiscard]] constexpr T at_symmetric(std::size_t row, std::size_t col) const noexcept
-        {
-            return as_ref().at_symmetric(row, col);
         }
 
     private:

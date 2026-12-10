@@ -17,6 +17,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
     // [0, 6] 上の y = 5 + sin(x) のノイズ付きサンプル 30 点。オフセット 5 のため StandardizeTarget を使用する。
     struct Data
     {
@@ -32,7 +42,7 @@ namespace
         {
             const double x = 6.0 * static_cast<double>(i) / 29.0;
             d.x.push_back(x);
-            d.y.push_back(5.0 + std::sin(x) + 0.1 * rng.unit_normal());
+            d.y.push_back(5.0 + std::sin(x) + 0.1 * sample_normal(rng));
         }
         return d;
     }

@@ -182,23 +182,6 @@ namespace cxxgpr
         return {GprErrorCode::IndexOutOfRange, std::format("index out of range: {}", reason)};
     }
 
-    /// @brief 提供点数と最小必要点数を記録した InsufficientData エラーを構築する。
-    /// @details サンプル数メッセージを整形し、n_points_ と min_points_ を設定する。
-    /// @param[in] n_points 提供された学習点数。
-    /// @param[in] min_points 最小限必要な学習点数。
-    /// @return エラーコード GprErrorCode::InsufficientData を持つ GprError。
-    GprError GprError::insufficient_data(std::size_t n_points, std::size_t min_points)
-    {
-        // 呼び出し側がしきい値を参照できるよう、メッセージと併せて点数を格納する。
-        GprError err(
-            GprErrorCode::InsufficientData,
-            std::format("insufficient data: n={}, at least {} points required", n_points, min_points)
-        );
-        err.n_points_ = n_points;
-        err.min_points_ = min_points;
-        return err;
-    }
-
     /// @brief NonFiniteInput エラーを構築する。
     /// @details 動的メモリ確保を行わずに静的文字列リテラルを格納する。
     /// @return エラーコード GprErrorCode::NonFiniteInput を持つ GprError。
@@ -393,34 +376,6 @@ namespace cxxgpr
         err.found_version_ = found;
         err.supported_version_ = supported;
         return err;
-    }
-
-    /// @brief InvalidDistance エラーに距離スロットが未設定であれば設定し、そうでなければ *this を返す。
-    /// @details 整形済みメッセージにスロットインデックスが含まれるよう invalid_distance() で再構築する。
-    /// @param[in] slot_place distance_slot_ が未設定の場合に付与する距離スロットインデックス。
-    /// @return スロットを設定した更新済み GprError、または未変更の *this のコピー。
-    GprError GprError::with_slot_if_unset(std::size_t slot_place) const
-    {
-        // 内部バリデータによってスロットがまだ注釈されていない InvalidDistance エラーのみを補強する。
-        if (code_ != GprErrorCode::InvalidDistance || distance_slot_.has_value())
-        {
-            return *this;
-        }
-        return invalid_distance(slot_place, distance_dim_, distance_pair_, distance_reason_);
-    }
-
-    /// @brief InvalidDistance エラーに ARD 次元が未設定であれば設定し、そうでなければ *this を返す。
-    /// @details 整形済みメッセージに ARD 次元が含まれるよう invalid_distance() で再構築する。
-    /// @param[in] dim_place distance_dim_ が未設定の場合に付与する ARD 次元インデックス。
-    /// @return 次元を設定した更新済み GprError、または未変更の *this のコピー。
-    GprError GprError::with_dim_if_unset(std::size_t dim_place) const
-    {
-        // ARD 次元インデックスが未設定の InvalidDistance エラーのみを補強する。
-        if (code_ != GprErrorCode::InvalidDistance || distance_dim_.has_value())
-        {
-            return *this;
-        }
-        return invalid_distance(distance_slot_, dim_place, distance_pair_, distance_reason_);
     }
 
 }  // namespace cxxgpr

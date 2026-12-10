@@ -175,12 +175,6 @@ checked_mul(max, 2): size overflows std::size_t
 require_nonempty(0): input is empty
 require_count(3, 4): length mismatch: expected 4 y, got 3
 require_finite(bad): input contains a non-finite value (NaN/Inf)
-validate_matrix(2 x 3 over 4 values): length mismatch: expected 6 X values, got 4
-validate_training(y too short): length mismatch: expected 4 targets, got 3
-validate_training(wrong d): input dimension mismatch: X.ncols()=1, expected 2
-validate_training(min_points = 5): insufficient data: n=4, at least 5 points required
-validate_distance_targets(n = 3): length mismatch: expected 3 targets, got 4
-validate_query(d = 2 expected): input dimension mismatch: X.ncols()=1, expected 2
 ```
 
 | 関数 | 検査の内容 | エラーコード（優先順） |
@@ -188,10 +182,6 @@ validate_query(d = 2 expected): input dimension mismatch: X.ncols()=1, expected 
 | `require_nonempty(n)` | `n > 0` | `EmptyInput` |
 | `require_count(actual, expected, what)` | `actual == expected`。`what` がメッセージ中の量の名前になる | `LengthMismatch` |
 | `require_finite(values)` | `std::span<const double>` または `std::span<const float>` に NaN や無限大がない（非正規化数は許す。空のスパンは通る） | `NonFiniteInput` |
-| `validate_matrix(x, n_rows, n_cols, name)` | 空でなく有限で、`x.size() == n_rows * n_cols`。`name` の既定は `"X"` | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`NonFiniteInput` |
-| `validate_training(x, n_rows, n_cols, y, expected_d, min_points)` | 訓練セット。行列と `y` の大きさ、必要なら次元 `expected_d`（`std::optional<std::size_t>`、既定は指定なし）、`min_points` 行以上（既定は 1）。$n \times n$ のグラム行列の大きさがあふれないことも検査する | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`NonFiniteInput`、`InsufficientData` |
-| `validate_distance_targets(n, y, min_points)` | 与えた距離から学習するときの目的変数。特徴量行列は存在しない | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`NonFiniteInput`、`InsufficientData` |
-| `validate_query(xs, n_rows, n_cols, expected_d)` | クエリ行列を、学習済みモデルの特徴量数と照合する | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`NonFiniteInput` |
 
 複数の条件が同時に成り立たないときは、表で先に書かれたエラーが返る。同じ入力なら、常に同じエラーになる。各コードへの対処は {doc}`handle-errors` を参照してほしい。
 
@@ -235,7 +225,7 @@ validate_query(d = 2 expected): input dimension mismatch: X.ncols()=1, expected 
 | `MatrixRef`、`MatrixMut`、`RfpRef`、`RfpMut`、`rfp_size` | `core/views.hpp` | `MatrixRef` と `MatrixMut` を使う |
 | `Triangle`、`VarianceKind`、`PredictOptions`、`Prediction`、`PredictiveCovariance` | `core/views.hpp` | 結果とオプションの型を選ぶ |
 | `checked_add`、`checked_mul`、`column_major_len`、`packed_len`、`checked_rfp_size` | `core/checked.hpp` | 検査付き演算でオーバーフローを防ぐ |
-| `require_nonempty`、`require_count`、`require_finite`、`validate_matrix`、`validate_training`、`validate_distance_targets`、`validate_query` | `core/checked.hpp` | 入力を自分で検査する |
+| `require_nonempty`、`require_count`、`require_finite` | `core/checked.hpp` | 入力を自分で検査する |
 | `DependencyVersion`、`BuildInfo`、`build_info`、`build_info_json` | `core/build_info.hpp` | 実行時にビルド情報を読む |
 
 これらのヘッダから生成したリファレンスは [core の API リファレンス](../reference/api/core.md) にある。

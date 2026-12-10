@@ -17,23 +17,6 @@
 namespace cxxgpr::linalg
 {
 
-    /// @brief n x n 行列の列 [0, col) に含まれる下三角要素数（対角成分を含む）を
-    /// 返す。
-    /// @details col を n でクランプしたうえで col * n - col * (col - 1) / 2 を計算する。
-    /// @param[in] n 行列の次数（行数および列数）。
-    /// @param[in] col 排他的な終了列インデックス。
-    /// @return 列 [0, min(col, n)) が覆う下三角要素数。
-    [[nodiscard]] std::size_t lower_area(std::size_t n, std::size_t col) noexcept;
-
-    /// @brief n x n 下三角領域における面積均衡分割ブロックの開始列インデックスを返す。
-    /// @details 累積下三角面積が全三角面積の block_idx / n_blocks に最も近くなる列境界を
-    /// 探索する。
-    /// @param[in] n 行列の次数（行数および列数）。
-    /// @param[in] block_idx [0, n_blocks] の範囲にある 0 始まりのブロックインデックス。
-    /// @param[in] n_blocks 総分割ブロック数（最小 1 にクランプされる）。
-    /// @return [0, n] の範囲にある開始列インデックス。
-    [[nodiscard]] std::size_t lower_block_start(std::size_t n, std::size_t block_idx, std::size_t n_blocks) noexcept;
-
     /// @brief 実行に利用可能な OpenMP 最大スレッド数を返す。
     /// @details OpenMP が有効な場合は omp_get_max_threads() を問い合わせ、無効な場合は 1 を返す。
     /// @return 正のスレッド数（常に 1 以上）。

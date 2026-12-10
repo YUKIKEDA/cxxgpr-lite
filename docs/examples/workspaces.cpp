@@ -17,6 +17,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
 
     constexpr std::size_t n = 30;  // 学習点
     constexpr std::size_t m = 5;   // クエリ点
@@ -44,7 +54,7 @@ int main()
     for (std::size_t i = 0; i < n; ++i)
     {
         x[i] = 3.0 * static_cast<double>(i) / static_cast<double>(n - 1);
-        y[i] = std::sin(2.0 * x[i]) + 0.1 * rng.unit_normal();
+        y[i] = std::sin(2.0 * x[i]) + 0.1 * sample_normal(rng);
         xf[i] = static_cast<float>(x[i]);
         yf[i] = static_cast<float>(y[i]);
     }
@@ -130,7 +140,7 @@ int main()
     {
         return fail("evaluate_incremental", r.error());
     }
-    std::cout << "leaves cached: " << cache.num_leaves() << ", primed: " << cache.is_primed() << '\n';
+    std::cout << "leaves cached: " << cache.num_leaves() << ", order: " << cache.order() << '\n';
 
     // 長さスケール（パラメータ番号 1）のみを動かす。それを所有する葉だけが再計算される。
     theta[1] = std::log(1.2);

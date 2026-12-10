@@ -459,31 +459,11 @@ namespace
             EXPECT_EQ(delta, 0U);
 
             const cxxgpr::RfpRef<double> rfp_ref = rfp_mut;
-            for (std::size_t row = 0U; row < n; ++row)
-            {
-                for (std::size_t col = 0U; col < n; ++col)
-                {
-                    const std::size_t hi = std::max(row, col);
-                    const std::size_t lo = std::min(row, col);
-                    EXPECT_DOUBLE_EQ(rfp_ref.at_symmetric(row, col), static_cast<double>((hi * 100U) + lo + 1U));
-                }
-            }
-
-            std::vector<double> dense(n * n, -99.0);
-            const auto dense_mut = cxxgpr::MatrixMut<double>::from_span(dense, n, n).value();
-            ASSERT_TRUE(rfp_ref.unpack_lower(dense_mut).has_value());
             for (std::size_t col = 0U; col < n; ++col)
             {
-                for (std::size_t row = 0U; row < n; ++row)
+                for (std::size_t row = col; row < n; ++row)
                 {
-                    if (row < col)
-                    {
-                        EXPECT_DOUBLE_EQ(dense_mut(row, col), 0.0);
-                    }
-                    else
-                    {
-                        EXPECT_DOUBLE_EQ(dense_mut(row, col), static_cast<double>((row * 100U) + col + 1U));
-                    }
+                    EXPECT_DOUBLE_EQ(rfp_ref(row, col), static_cast<double>((row * 100U) + col + 1U));
                 }
             }
         }

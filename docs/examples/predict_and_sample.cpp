@@ -13,6 +13,16 @@
 #include <iostream>
 #include <vector>
 
+namespace
+{
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
 int main()
 {
     using namespace cxxgpr;
@@ -27,7 +37,7 @@ int main()
     {
         const double x = 6.0 * static_cast<double>(i) / 24.0;
         x_train.push_back(x);
-        y_train.push_back(std::sin(x) + 0.1 * noise_rng.unit_normal());
+        y_train.push_back(std::sin(x) + 0.1 * sample_normal(noise_rng));
     }
     const std::size_t n = x_train.size();
 
@@ -125,15 +135,13 @@ int main()
     // [rng]
     Xoshiro256PlusPlus rng(42U);
     const double u = rng.unit();                  // [0, 1) 上の一様乱数
-    const double g = rng.unit_normal();           // 標準正規分布
-    const std::size_t pick = rng.up_to(9U);       // [0, 9] の一様整数
     const double o = rng.open_unit();             // (0, 1) の厳密に内部の一様乱数
     const std::uint64_t w = rng.next_u64();       // 生の 64 ビットワード
     SeededRng copy(42U);                          // SeededRng は Xoshiro256PlusPlus のエイリアス
-    std::cout << "u = " << u << ", normal = " << g << ", pick = " << pick << ", open = " << o << ", word = " << w
+    std::cout << "u = " << u << ", open = " << o << ", word = " << w
               << ", fresh generator equals advanced one: " << (copy == rng) << '\n';
     // [end]
-    ok = ok && u >= 0.0 && u < 1.0 && pick <= 9U && o > 0.0 && o < 1.0 && !(copy == rng);
+    ok = ok && u >= 0.0 && u < 1.0 && o > 0.0 && o < 1.0 && !(copy == rng);
 
     std::cout << (ok ? "OK" : "FAILED") << '\n';
     return ok ? 0 : 1;

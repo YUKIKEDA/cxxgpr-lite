@@ -61,7 +61,6 @@ namespace
         const std::array<double, 3> p0{0.0, -2.0, 0.5};
         ASSERT_TRUE(cache.prepare_step(p0, init_idx, compiled, 3U).has_value());
         ASSERT_TRUE(cache.record(p0).has_value());
-        EXPECT_TRUE(cache.is_primed());
 
         const std::array<std::size_t, 1> only_0{0U};
         const std::array<double, 3> p_bad{0.2, -2.0 + 1e-12, 0.5};
@@ -78,13 +77,9 @@ namespace
         const std::array<std::size_t, 1> only_2{2U};
         const std::array<double, 3> p_lik{0.0, -2.0, 0.9};
         ASSERT_TRUE(cache.prepare_step(p_lik, only_2, compiled, 3U).has_value());
-        EXPECT_FALSE(cache.is_leaf_dirty(0U));
-        EXPECT_FALSE(cache.is_leaf_dirty(1U));
 
         const std::array<double, 3> p_neg_zero_only0{-0.0, -2.0, 0.5};
         ASSERT_TRUE(cache.prepare_step(p_neg_zero_only0, only_0, compiled, 3U).has_value());
-        EXPECT_TRUE(cache.is_leaf_dirty(0U));
-        EXPECT_FALSE(cache.is_leaf_dirty(1U));
     }
 
     TEST(LeafCacheRfpTest, PrimeIncrementalAcceptRejectAndPoisonReuseZeroAlloc)

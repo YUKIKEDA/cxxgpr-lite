@@ -125,8 +125,6 @@ u = 0.8143, normal = 1.5043, pick = 7, open = 0.7935, word = 1084850190106813196
 | `next_u64()` | 次の生の 64 ビット語 |
 | `unit()` | $[0, 1)$ の一様乱数（`double`） |
 | `open_unit()` | $(0, 1)$ の内部の一様乱数（`std::log` に安全に渡せる） |
-| `up_to(max)` | $[0, \text{max}]$ の一様な整数（上端を含む。偏りなし） |
-| `unit_normal()` | Box-Muller 法による標準正規乱数 |
 
 :::{note}
 この生成器はスレッドセーフではない。スレッドごとに別々のシードで 1 つずつ使うこと。
@@ -150,7 +148,7 @@ u = 0.8143, normal = 1.5043, pick = 7, open = 0.7935, word = 1084850190106813196
 | `PredictiveCovariance`（`mean`、`covariance`、`n_points`、`variance_kind`） | 同時分布の結果。 |
 | `PredictOptions`（`variance_kind`） | 呼び出しごとのオプション。 |
 | `VarianceKind`（`Latent`、`Observation`） | 報告する分散の種類。 |
-| `Xoshiro256PlusPlus`、`SeededRng` | 決定的な生成器。`next_u64`、`unit`、`open_unit`、`up_to`、`unit_normal`。 |
+| `Xoshiro256PlusPlus`、`SeededRng` | 決定的な生成器。`next_u64`、`unit`、`open_unit`。 |
 | `MatrixRef` | 所有しない列優先のクエリビュー。 |
 
 生成された API リファレンス: [`gpr`](../reference/api/gpr.md)、[`core`](../reference/api/core.md)。

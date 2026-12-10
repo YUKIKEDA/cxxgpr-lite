@@ -113,28 +113,15 @@ namespace cxxgpr::linalg
             return num_threads;
         }
 
-    }  // namespace
-
-    /// @brief n x n 行列の列 [0, col) における下三角要素数 (対角を含む) を
-    /// 返す。
-    /// @details col を n にクランプして lower_area_u64 に委譲する。
-    /// @param[in] n 行列次数 (行数および列数)。
-    /// @param[in] col 排他的終了列インデックス。
-    /// @return 列 [0, min(col, n)) が覆う下三角要素数。
-    std::size_t lower_area(std::size_t n, std::size_t col) noexcept
-    {
-        return static_cast<std::size_t>(lower_area_u64(static_cast<std::uint64_t>(n), static_cast<std::uint64_t>(col)));
-    }
-
-    /// @brief n x n 下三角における面積均衡分割ブロックの開始列インデックスを返す。
-    /// @details 厳密な 128 ビット交差乗算を用いた二分探索により、累積面積が下三角全体の
-    /// block_idx / n_blocks に最も近い列を特定する。
-    /// @param[in] n 行列次数 (行数および列数)。
-    /// @param[in] block_idx [0, n_blocks] 内の 0 始まりブロックインデックス。
-    /// @param[in] n_blocks 総分割ブロック数 (最小 1 にクランプ)。
-    /// @return [0, n] 内の開始列インデックス。
-    std::size_t lower_block_start(std::size_t n, std::size_t block_idx, std::size_t n_blocks) noexcept
-    {
+        /// @brief n x n 下三角における面積均衡分割ブロックの開始列インデックスを返す。
+        /// @details 厳密な 128 ビット交差乗算を用いた二分探索により、累積面積が下三角全体の
+        /// block_idx / n_blocks に最も近い列を特定する。
+        /// @param[in] n 行列次数 (行数および列数)。
+        /// @param[in] block_idx [0, n_blocks] 内の 0 始まりブロックインデックス。
+        /// @param[in] n_blocks 総分割ブロック数 (最小 1 にクランプ)。
+        /// @return [0, n] 内の開始列インデックス。
+        [[nodiscard]] std::size_t lower_block_start(std::size_t n, std::size_t block_idx, std::size_t n_blocks) noexcept
+        {
         const std::size_t blocks = std::max<std::size_t>(n_blocks, 1);
         if (block_idx >= blocks || n == 0)
         {
@@ -175,7 +162,9 @@ namespace cxxgpr::linalg
             }
         }
         return lo;
-    }
+        }
+
+    }  // namespace
 
     /// @brief 実行に利用可能な最大 OpenMP スレッド数を返す。
     /// @details _OPENMP 有効でコンパイルされている場合は omp_get_max_threads() を照会し、最小 1 にクランプする。

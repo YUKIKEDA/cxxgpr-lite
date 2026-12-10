@@ -269,7 +269,7 @@ int main()
     check(cache.ensure(x, false, false));
     expect(!cache.has_dist() && !cache.has_ard(), "cleared");
     cache.reset();
-    expect(cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_mut().is_empty(), "reset");
+    expect(cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_view().is_empty(), "reset");
 
     return all_ok ? 0 : 1;
 }

@@ -271,4 +271,4 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 | `CompiledKernel<T>` のキャッシュと葉レベル | `apply_cached`、`leaf_index_for_param`、`apply_leaf_points`、`apply_leaf_cached`、`apply_leaf_cached_incremental`、`apply_leaf_incremental`、`commit_leaf_ard_s2`、`combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`、`rows`、`cols`、`resize`、`level` |
 | `ExpJet<T>` | `v`、`d1`、`d2` |
-| `eval_kernel_exp`、`fast_exp_f64`、`fast_exp_f32` | 組込みカーネルが使用する高速 1–2 ULP Estrin minimax 指数関数 |
+| `fast_exp_f64`、`fast_exp_f32` | 組込みカーネルが使用する高速 1–2 ULP Estrin minimax 指数関数 |

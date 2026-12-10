@@ -163,25 +163,9 @@ namespace
         EXPECT_EQ(rejected_default.error().code(), cxxgpr::GprErrorCode::InvalidInterval);
     }
 
-    /// @brief 対角ノイズ加算および有限差分に対する解析的対数分散微分を検証する。
-    /// @details add_noise_diag()、d(sigma_n^2)/d(log(sigma_n^2)) == sigma_n^2（および非ゼロ添字の拒否）を
-    /// 確認し、中心有限差分オラクルに対して検証する。
-    TEST(GaussianLikelihoodTest, AddNoiseDiagAndGradientMatchExactDerivativeAndFiniteDiff)
-    {
-        const double variance = 0.25;
-        const auto lik = cxxgpr::GaussianLikelihood::create(variance);
-        ASSERT_TRUE(lik.has_value());
-
-        std::array<double, 3> diag{1.0, 2.0, 3.0};
-        lik->add_noise_diag(diag);
-        EXPECT_NEAR(diag[0], 1.25, 1e-12);
-        EXPECT_NEAR(diag[1], 2.25, 1e-12);
-        EXPECT_NEAR(diag[2], 3.25, 1e-12);
-    }
-
     /// @brief GaussianLikelihood のすべてのホットパス操作がヒープメモリを一切確保しないことを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内で get_params、set_params、bounds_into、
-    /// add_noise_diag を実行し、確保増分ゼロを表明する。
+    /// @details AuditMode::CppOnly の NoAllocationScope 内で get_params、set_params、bounds_into
+    /// を実行し、確保増分ゼロを表明する。
     TEST(GaussianLikelihoodTest, HotPathOperationsAllocateZero)
     {
         auto lik = cxxgpr::GaussianLikelihood::create(0.2);
@@ -190,24 +174,22 @@ namespace
         std::array<double, 1> params{0.0};
         const std::array<double, 1> updated{std::log(0.3)};
         std::array<cxxgpr::Interval, 1> ivs{cxxgpr::Interval::default_positive()};
-        std::array<double, 4> diag{1.0, 2.0, 3.0, 4.0};
 
         std::size_t delta = 1;
         bool all_ok = false;
-        // GTest のメモリ確保を起こさずに 1 つのスコープ内で全パラメータ・対角操作を監査する。
+        // GTest のメモリ確保を起こさずに 1 つのスコープ内で全パラメータ操作を監査する。
         {
             cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             const bool ok1 = lik->get_params(params).has_value();
             const bool ok2 = lik->set_params(updated).has_value();
             const bool ok3 = lik->bounds_into(ivs).has_value();
-            lik->add_noise_diag(diag);
-            cxxgpr::test_support::touch_for_test(diag.data());
+            cxxgpr::test_support::touch_for_test(params.data());
             all_ok = ok1 && ok2 && ok3;
             delta = scope.delta_allocations();
         }
         EXPECT_TRUE(all_ok);
         EXPECT_EQ(delta, 0U);
-        EXPECT_NEAR(diag[0], 1.3, 1e-12);
+        EXPECT_NEAR(lik->noise_variance(), 0.3, 1e-12);
     }
 
     /// @brief 2 引数 GaussianLikelihood::create が既定と互いに素な境界内で構築できることを検証する。

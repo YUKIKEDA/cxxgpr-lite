@@ -105,11 +105,6 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch out.size() != 1 の場合。
         [[nodiscard]] std::expected<void, GprError> bounds_into(std::span<Interval> out) const;
 
-        /// @brief カーネル行列の各対角成分に sigma_n^2 を加算する。
-        /// @details ゼロアロケーションで要素ごとのインプレース加算 entry += noise_variance() を行う。
-        /// @param[in,out] k_diag グラム行列の n 個の対角成分を指す変更可能スパン。
-        void add_noise_diag(std::span<double> k_diag) const noexcept;
-
         /// @brief 2 つの GaussianLikelihood インスタンスの値等価性を比較する。
         /// @details 内部の BoundedParam の値と区間を比較する。
         /// @param[in] other 比較対象の GaussianLikelihood インスタンス。

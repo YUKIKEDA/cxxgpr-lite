@@ -105,7 +105,6 @@ diagonal after adding noise: 1.0400, gradient diagonal 0.0400
 | `noise_variance()`、`log_noise_variance()`、`bounds()` | 読み出し |
 | `with_bounds(interval)` | 範囲を変えた新しい尤度。現在の値が範囲内に残る必要がある |
 | `get_params(out)`、`set_params(params)`、`bounds_into(out)` | 長さ 1 の対数空間インターフェース（`set_params` はアトミック） |
-| `add_noise_diag(k_diag)` | 対角の各要素に $\sigma_n^2$ を足す |
 
 `create` は、非正または非有限の入力に `GprErrorCode::InvalidNoiseVariance` を返す。値が範囲外なら `GprErrorCode::InvalidInterval` を返す。
 
@@ -209,7 +208,7 @@ neg-MLL at the start -1.5600
 | `BoundedParam`、`create`、`default_positive`、`value`、`interval`、`ln`、`with_value`、`with_interval` | 区間内にあることが保証されたパラメータ。 |
 | `KernelSpec::num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` | カーネルのハイパーパラメータ（対数空間）。 |
 | `ParameterBinding` | 通し番号、葉 ID、葉内のスロット。 |
-| `GaussianLikelihood`、`create`、`from_log_noise_variance`、`noise_variance`、`log_noise_variance`、`bounds`、`with_bounds`、`num_params`、`get_params`、`set_params`、`bounds_into`、`add_noise_diag` | ノイズ尤度。 |
+| `GaussianLikelihood`、`create`、`from_log_noise_variance`、`noise_variance`、`log_noise_variance`、`bounds`、`with_bounds`、`num_params`、`get_params`、`set_params`、`bounds_into` | ノイズ尤度。 |
 | `FittedGpr::kernel_spec`、`likelihood`、`neg_log_marginal_likelihood`、`optimizer_result` | 学習された値と、最適点での目的関数。 |
 | `refit`、`into_trainer` | 学習済みモデルからのウォームスタート。 |
 | `optimizer::Objective`、`dim`、`value`、`value_at_changes` | 最適化器から見える値評価専用の目的関数。 |

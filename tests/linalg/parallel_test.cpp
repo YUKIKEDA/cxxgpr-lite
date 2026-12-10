@@ -29,32 +29,6 @@ namespace
     /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
 
-    /// @brief lower_block_start() と lower_area() が隙間なく単調に列を分割することを検証する。
-    /// @details 行列サイズ n とワーカー数 k を掃引し、ブロック境界が 0 から n まで単調であること、
-    /// および lower_area(10, 10) == 10 * 11 / 2 = 55 であることを確認する。
-    TEST(ParallelLinalgTest, LowerBlockStartPartitionsColumnsWithoutGapsOrOverlaps)
-    {
-        // 退化次元および素数次元を単一・複数スレッド数にわたって掃引する。
-        for (const std::size_t n : {0U, 1U, 2U, 7U, 64U, 127U, 256U})
-        {
-            for (const std::size_t k : {1U, 2U, 3U, 4U, 8U, 16U})
-            {
-                EXPECT_EQ(cxxgpr::linalg::lower_block_start(n, 0, k), 0U);
-                EXPECT_EQ(cxxgpr::linalg::lower_block_start(n, k, k), n);
-                std::size_t prev = 0;
-                for (std::size_t b = 0; b <= k; ++b)
-                {
-                    const std::size_t cur = cxxgpr::linalg::lower_block_start(n, b, k);
-                    EXPECT_GE(cur, prev);
-                    EXPECT_LE(cur, n);
-                    prev = cur;
-                }
-            }
-        }
-        EXPECT_EQ(cxxgpr::linalg::lower_area(10, 0), 0U);
-        EXPECT_EQ(cxxgpr::linalg::lower_area(10, 10), 55U);
-    }
-
     /// @brief parallel_for_lower_blocks() が各列をゼロアロケーションでちょうど 1 回訪問することを検証する。
     /// @details AuditMode::CppOnly の NoAllocationScope 内でスレッド数 {1, 2, 4, 8} にわたり実行し、
     /// [0, 129) の各列がちょうど 1 回訪問されることを表明する。

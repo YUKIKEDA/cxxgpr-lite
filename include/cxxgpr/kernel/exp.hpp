@@ -157,20 +157,4 @@ namespace cxxgpr
 
     }  // namespace detail
 
-    /// @brief スカラ型 T において高速近似 exp(x)（1〜2 ULP）を評価する。
-    /// @tparam T 格納用の浮動小数点スカラ型（`double` または `float`）。
-    /// @param[in] x スカラの指数引数。
-    /// @return 評価されたカーネル指数値 exp(x)。
-    template <KernelScalarConcept T> [[nodiscard]] inline T eval_kernel_exp(T x) noexcept
-    {
-        if constexpr (std::same_as<T, double>)
-        {
-            return detail::fast_exp_f64(x);
-        }
-        else
-        {
-            return detail::fast_exp_f32(x);
-        }
-    }
-
 }  // namespace cxxgpr

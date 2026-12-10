@@ -25,6 +25,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
     using cxxgpr::GprError;
 
     // "1.25" や "3" のような単一の JSON 数値からなる状態文字列を解析する。
@@ -189,7 +199,7 @@ int main()
     for (std::size_t i = 0; i < n; ++i)
     {
         x[i] = std::pow(10.0, 3.0 * static_cast<double>(i) / static_cast<double>(n - 1));
-        y[i] = 2.0 + std::sin(1.2 * std::log(x[i])) + 0.02 * rng.unit_normal();
+        y[i] = 2.0 + std::sin(1.2 * std::log(x[i])) + 0.02 * sample_normal(rng);
     }
 
     // [fit]

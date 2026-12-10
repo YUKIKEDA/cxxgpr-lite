@@ -119,29 +119,12 @@ int main()
     // [validate]
     const std::array<double, 4> good{0.0, 1.0, 2.0, 3.0};
     const std::array<double, 4> bad{0.0, 1.0, std::numeric_limits<double>::quiet_NaN(), 3.0};
-    const std::array<double, 3> short_y{0.0, 1.0, 2.0};
-
     ok = ok && cxxgpr::require_nonempty(4U).has_value();
     ok = ok && expect_code("require_nonempty(0)", cxxgpr::require_nonempty(0U), cxxgpr::GprErrorCode::EmptyInput);
     ok = ok && expect_code("require_count(3, 4)", cxxgpr::require_count(3U, 4U, "y"), cxxgpr::GprErrorCode::LengthMismatch);
     ok = ok && expect_code("require_finite(bad)", cxxgpr::require_finite(std::span<const double>(bad)),
                            cxxgpr::GprErrorCode::NonFiniteInput);
     ok = ok && cxxgpr::require_finite(std::span<const double>(good)).has_value();
-    ok = ok && expect_code("validate_matrix(2 x 3 over 4 values)", cxxgpr::validate_matrix(good, 2U, 3U, "X"),
-                           cxxgpr::GprErrorCode::LengthMismatch);
-    ok = ok && expect_code("validate_training(y too short)", cxxgpr::validate_training(good, 4U, 1U, short_y),
-                           cxxgpr::GprErrorCode::LengthMismatch);
-    ok = ok && expect_code("validate_training(wrong d)", cxxgpr::validate_training(good, 4U, 1U, good, 2U),
-                           cxxgpr::GprErrorCode::DimensionMismatch);
-    ok = ok && expect_code("validate_training(min_points = 5)",
-                           cxxgpr::validate_training(good, 4U, 1U, good, std::nullopt, 5U),
-                           cxxgpr::GprErrorCode::InsufficientData);
-    ok = ok && expect_code("validate_distance_targets(n = 3)", cxxgpr::validate_distance_targets(3U, good),
-                           cxxgpr::GprErrorCode::LengthMismatch);
-    ok = ok && expect_code("validate_query(d = 2 expected)", cxxgpr::validate_query(good, 4U, 1U, 2U),
-                           cxxgpr::GprErrorCode::DimensionMismatch);
-    ok = ok && cxxgpr::validate_training(good, 4U, 1U, good).has_value() &&
-         cxxgpr::validate_query(good, 4U, 1U, 1U).has_value();
     // [end]
 
     // [results]

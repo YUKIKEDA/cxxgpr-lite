@@ -18,6 +18,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
     using namespace cxxgpr;
 
     // [probe]
@@ -80,7 +90,7 @@ int main()
     {
         const double xi = 6.0 * static_cast<double>(i) / 29.0;
         x.push_back(xi);
-        y.push_back(std::sin(xi) + 0.1 * rng.unit_normal());
+        y.push_back(std::sin(xi) + 0.1 * sample_normal(rng));
     }
 
     // [bounds]
@@ -131,11 +141,8 @@ int main()
     std::cout << "noise variance " << noise.noise_variance() << " = exp(" << noise.log_noise_variance()
               << "), num_params " << noise.num_params() << ", default bounds (" << std::scientific << noise.bounds().lo() << ", "
               << noise.bounds().hi() << std::fixed << ")\n";
-    std::array<double, 3> diag{1.0, 1.0, 1.0};
-    noise.add_noise_diag(diag);  // 各対角成分に sigma_n^2 を加算する
-    std::cout << "diagonal after adding noise: " << diag[0] << '\n';
     // [end]
-    ok = ok && std::abs(diag[0] - 1.04) < 1e-12;
+    ok = ok && std::abs(noise.noise_variance() - 0.04) < 1e-12;
 
     // [bounded-param]
     const auto param = BoundedParam::create(2.0, Interval::create(0.5, 8.0).value()).value();
@@ -173,7 +180,7 @@ int main()
     {
         const double xi = 6.0 + 0.2 * static_cast<double>(i + 1U);
         x2.push_back(xi);
-        y2.push_back(std::sin(xi) + 0.1 * rng.unit_normal());
+        y2.push_back(std::sin(xi) + 0.1 * sample_normal(rng));
     }
     const auto refitted = fitted->refit(x2, x2.size(), 1U, y2);
     const auto cold = trainer.fit(x2, x2.size(), 1U, y2);

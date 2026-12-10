@@ -181,17 +181,4 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief カーネル行列対角の各要素に sigma_n^2 を加算する。
-    /// @details k_diag[i] += sigma_n^2 をインプレースで更新する。
-    /// @param[in,out] k_diag カーネル対角要素への可変スパン。
-    void GaussianLikelihood::add_noise_diag(std::span<double> k_diag) const noexcept
-    {
-        // ループ外でスカラー noise_variance() をキャッシュし、全対角要素に一様に sigma_n^2 を加算する。
-        const double noise = noise_variance();
-        for (double& entry : k_diag)
-        {
-            entry += noise;
-        }
-    }
-
 }  // namespace cxxgpr

@@ -28,7 +28,7 @@ namespace
         {
             const double x = -0.1 * static_cast<double>(i);
             const double exact = std::exp(x);
-            const double approx = cxxgpr::eval_kernel_exp(x);
+            const double approx = cxxgpr::detail::fast_exp_f64(x);
             ASSERT_GT(exact, 0.0);
             const double rel = std::abs(approx - exact) / exact;
             EXPECT_LT(rel, 1.0e-14) << "x=" << x;
@@ -37,16 +37,16 @@ namespace
         {
             const double x = -0.1 * static_cast<double>(i);
             const double exact = std::exp(x);
-            const double approx = cxxgpr::eval_kernel_exp(x);
+            const double approx = cxxgpr::detail::fast_exp_f64(x);
             ASSERT_GT(exact, 0.0);
             const double rel = std::abs(approx - exact) / exact;
             EXPECT_LT(rel, 1.0e-14) << "x=" << x;
         }
 
-        EXPECT_DOUBLE_EQ(cxxgpr::eval_kernel_exp(0.0), 1.0);
-        EXPECT_DOUBLE_EQ(cxxgpr::eval_kernel_exp(-800.0), 0.0);
-        EXPECT_TRUE(std::isinf(cxxgpr::eval_kernel_exp(800.0)));
-        EXPECT_TRUE(std::isnan(cxxgpr::eval_kernel_exp(std::numeric_limits<double>::quiet_NaN())));
+        EXPECT_DOUBLE_EQ(cxxgpr::detail::fast_exp_f64(0.0), 1.0);
+        EXPECT_DOUBLE_EQ(cxxgpr::detail::fast_exp_f64(-800.0), 0.0);
+        EXPECT_TRUE(std::isinf(cxxgpr::detail::fast_exp_f64(800.0)));
+        EXPECT_TRUE(std::isnan(cxxgpr::detail::fast_exp_f64(std::numeric_limits<double>::quiet_NaN())));
     }
 
     TEST(KernelExpTest, FastApproxFloatAccuracyAndExtremes)
@@ -55,7 +55,7 @@ namespace
         {
             const float x = -0.1F * static_cast<float>(i);
             const float exact = std::exp(x);
-            const float approx = cxxgpr::eval_kernel_exp(x);
+            const float approx = cxxgpr::detail::fast_exp_f32(x);
             if (exact > 1e-35F)
             {
                 const float rel = std::abs(approx - exact) / exact;
@@ -63,10 +63,10 @@ namespace
             }
         }
 
-        EXPECT_FLOAT_EQ(cxxgpr::eval_kernel_exp(0.0F), 1.0F);
-        EXPECT_FLOAT_EQ(cxxgpr::eval_kernel_exp(-120.0F), 0.0F);
-        EXPECT_TRUE(std::isinf(cxxgpr::eval_kernel_exp(120.0F)));
-        EXPECT_TRUE(std::isnan(cxxgpr::eval_kernel_exp(std::numeric_limits<float>::quiet_NaN())));
+        EXPECT_FLOAT_EQ(cxxgpr::detail::fast_exp_f32(0.0F), 1.0F);
+        EXPECT_FLOAT_EQ(cxxgpr::detail::fast_exp_f32(-120.0F), 0.0F);
+        EXPECT_TRUE(std::isinf(cxxgpr::detail::fast_exp_f32(120.0F)));
+        EXPECT_TRUE(std::isnan(cxxgpr::detail::fast_exp_f32(std::numeric_limits<float>::quiet_NaN())));
     }
 
     TEST(KernelExpTest, MaternOverflowReturnsZeroNotNaN)

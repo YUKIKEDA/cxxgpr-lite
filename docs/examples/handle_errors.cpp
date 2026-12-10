@@ -36,7 +36,6 @@ namespace
             case GprErrorCode::LengthMismatch: return "LengthMismatch";
             case GprErrorCode::DimensionMismatch: return "DimensionMismatch";
             case GprErrorCode::IndexOutOfRange: return "IndexOutOfRange";
-            case GprErrorCode::InsufficientData: return "InsufficientData";
             case GprErrorCode::NonFiniteInput: return "NonFiniteInput";
             case GprErrorCode::NonFiniteKernelValue: return "NonFiniteKernelValue";
             case GprErrorCode::InvalidHyperparameter: return "InvalidHyperparameter";
@@ -247,16 +246,13 @@ int main()
     ok = ok && threw;
 
     // [factories]
-    const auto distance_error = GprError::invalid_distance(std::nullopt, std::nullopt, std::pair<std::size_t, std::size_t>{1U, 2U}, "negative entry")
-                                    .with_slot_if_unset(2U)
-                                    .with_dim_if_unset(0U);
+    const auto distance_error = GprError::invalid_distance(2U, 0U, std::pair<std::size_t, std::size_t>{1U, 2U}, "negative entry");
     std::cout << "invalid_distance: " << distance_error.message() << " | slot " << *distance_error.distance_slot()
               << ", dim " << *distance_error.distance_dim() << ", pair (" << distance_error.distance_pair()->first << ", "
               << distance_error.distance_pair()->second << "), reason \"" << *distance_error.distance_reason() << "\"\n";
     const GprError slot_error = GprError::distance_slot(SlotErrorKind::Missing, 1U);
     std::cout << "distance_slot: " << slot_error.message() << '\n';
     std::cout << "size_overflow: " << GprError::size_overflow().message() << '\n';
-    std::cout << "insufficient_data: " << GprError::insufficient_data(2U, 5U).message() << '\n';
     std::cout << "non_finite_kernel_value: " << GprError::non_finite_kernel_value().message() << '\n';
     std::cout << "non_positive_definite_matrix: " << GprError::non_positive_definite_matrix().message() << '\n';
     std::cout << "unsupported_kernel_operation: " << GprError::unsupported_kernel_operation("no coordinates").message() << '\n';
@@ -278,7 +274,6 @@ int main()
     ok = ok && *distance_error.distance_slot() == 2U && *distance_error.distance_dim() == 0U
         && *slot_error.slot_error_kind() == SlotErrorKind::Missing && *slot_error.distance_slot() == 1U
         && GprError::empty_input() == GprError::empty_input() && GprError::empty_input() != GprError::non_finite_input()
-        && *GprError::insufficient_data(2U, 5U).n_points() == 2U && *GprError::insufficient_data(2U, 5U).min_points() == 5U
         && *GprError::unsupported_persist_version(2U, 1U).found_version() == 2U
         && *GprError::unsupported_persist_version(2U, 1U).supported_version() == 1U
         && !GprError::empty_input().distance_reason().has_value();

@@ -14,6 +14,16 @@
 
 namespace
 {
+    double sample_normal(cxxgpr::SeededRng& rng) noexcept
+    {
+        const double u1 = rng.open_unit();
+        const double u2 = rng.open_unit();
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * 3.14159265358979323846 * u2);
+    }
+}  // namespace
+
+namespace
+{
     // 単位円上の 2 つの角度間の二乗測地（弧長）距離。
     double squared_arc(double a, double b)
     {
@@ -54,7 +64,7 @@ int main()
     for (std::size_t i = 0; i < n; ++i)
     {
         angle[i] = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
-        y[i] = truth(angle[i]) + (0.05 * rng.unit_normal());
+        y[i] = truth(angle[i]) + (0.05 * sample_normal(rng));
     }
     const std::vector<double> query_angle{0.3, 1.7, 3.1, 4.4, 6.0};
     const std::size_t m = query_angle.size();

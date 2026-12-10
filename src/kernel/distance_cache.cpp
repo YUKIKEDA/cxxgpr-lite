@@ -312,19 +312,6 @@ namespace cxxgpr
         return {dist_.data(), num_points_, num_points_, num_points_};
     }
 
-    /// @brief n x n 二乗距離行列の列優先ミュータブルビューを返す。
-    /// @details 距離行列が未構築の場合は空ビューを返す。
-    /// @tparam T カーネル評価のスカラー型（double または float）。
-    /// @return 列優先の n x n ミュータブルビュー、または空の MatrixMut<T>。
-    template <KernelScalarConcept T> MatrixMut<T> DistanceCache<T>::dist_mut() noexcept
-    {
-        if (dist_.empty())
-        {
-            return {};
-        }
-        return {dist_.data(), num_points_, num_points_, num_points_};
-    }
-
     template class DistanceCache<double>;
     template class DistanceCache<float>;
 
