@@ -53,14 +53,14 @@ namespace cxxgpr
         /// @return Immutable normal lower RFP view of k_matrix.
         [[nodiscard]] RfpRef<Storage> k_ref() const noexcept;
         /// @brief Returns a mutable normal lower RFP view of exp_buf.
-        /// @details Used as kernel evaluation scratch, Cholesky jitter backup, and derivative/inverse scratch.
+        /// @details Used as kernel evaluation and inverse scratch.
         /// @return Mutable normal lower RFP view of exp_buf.
         [[nodiscard]] RfpMut<Storage> exp_mut() noexcept;
         /// @brief Training order n.
         std::size_t order_ = 0;
         /// @brief System matrix A = K + sigma_n^2 I, then lower Cholesky factor L (packed in normal lower RFP).
         std::vector<Storage> k_matrix;
-        /// @brief Reusable RFP scratch for kernel evaluation, Cholesky jitter backup, and solves.
+        /// @brief Reusable RFP scratch for kernel evaluation and solves.
         std::vector<Storage> exp_buf;
         /// @brief Right-hand side y then Cholesky solution alpha (length n).
         std::vector<Storage> rhs;

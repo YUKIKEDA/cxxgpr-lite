@@ -68,13 +68,13 @@ Output parameters ("`_into`" functions) let you control allocation: you provide 
 
 Matrices are column-major, with element $(i, j)$ of an $n \times d$ matrix at index $j\,n + i$ (more generally $j \cdot \text{col\_stride} + i$). A feature column is therefore a contiguous run of memory.
 
-This matches Eigen, BLAS, LAPACK, Fortran, MATLAB and R, so data from those worlds can be passed without copying, and it matches how kernels are evaluated: distances and Gram matrices are built column by column, and a lower-triangular factorization traverses columns. The view types carry `col_stride`, so a sub-block of a bigger matrix is a view with no copy.
+This matches BLAS, LAPACK, Fortran, MATLAB and R, so data from those worlds can be passed without copying, and it matches how kernels are evaluated: distances and Gram matrices are built column by column, and a lower-triangular factorization traverses columns. The view types carry `col_stride`, so a sub-block of a bigger matrix is a view with no copy.
 
 The cost falls on code that stores samples as rows (a `std::vector<std::array<double, d>>`, a C array of structs, NumPy default order). Such data must be transposed once. The raw-span overloads `fit(x, n_rows, n_cols, y)` take a flat column-major buffer; a row-major $n \times d$ buffer read this way would silently be a different, $d \times n$ matrix. {doc}`../how-to/prepare-data` shows how to lay data out.
 
 ## No third-party types in public headers
 
-The headers under `include/cxxgpr/` include only the C++ standard library and each other. Eigen, Intel oneMKL, nlohmann/json (persistence), and OpenMP (parallelism) are implementation details of the static library and appear in no signature, type or macro.
+The headers under `include/cxxgpr/` include only the C++ standard library and each other. Intel oneMKL, nlohmann/json (persistence), and OpenMP (parallelism) are implementation details of the static library and appear in no signature, type or macro.
 
 ```{mermaid}
 flowchart LR
@@ -83,14 +83,14 @@ flowchart LR
   end
   subgraph lib ["libcxxgpr (static)"]
     API["Public API"] --> IMPL["Implementation"]
-    IMPL --> E["Eigen + Intel oneMKL"]
+    IMPL --> E["Intel oneMKL"]
     IMPL --> J["nlohmann/json"]
     IMPL --> O["OpenMP"]
   end
   U --> API
 ```
 
-This keeps your compile times short, your include path free of Eigen and JSON headers, and the library's internal choices replaceable without changing the API. Kernel trees hide behind `CompiledKernel<T>` (a pointer-to-implementation), and persistence takes and returns plain strings and paths.
+This keeps your compile times short, your include path free of oneMKL and JSON headers, and the library's internal choices replaceable without changing the API. Kernel trees hide behind `CompiledKernel<T>` (a pointer-to-implementation), and persistence takes and returns plain strings and paths.
 
 The boundary is a compile-time boundary only. Linking still needs the OpenMP runtime if the library was built with OpenMP, which the installed CMake package takes care of through `find_dependency`, and the third-party licenses still apply to the binary you ship (see `THIRD_PARTY_NOTICES.md`). The bundled build recipe is in {doc}`../reference/build-options`.
 
@@ -102,7 +102,7 @@ The library is organized in nine modules. Dependencies run in one direction: a m
 flowchart LR
   core["core<br/>errors, views, intervals,<br/>likelihood, rng, build info"]
   precision["precision<br/>policies, refinement"]
-  linalg["linalg<br/>Cholesky, jitter,<br/>parallel helpers"]
+  linalg["linalg<br/>RFP Cholesky,<br/>parallel helpers"]
   kernel["kernel<br/>leaves, KernelSpec,<br/>CompiledKernel, distances"]
   transform["transform<br/>input and target maps"]
   workspace["workspace<br/>buffers, MLL, inference,<br/>LeafCache"]
@@ -141,6 +141,6 @@ Reproducible numerics and allocation-free hot paths were requirements from the s
 | Validating factories | `create(...)` plus `.value()` or a test for every kernel and likelihood |
 | Separate fitted type | Persisted models must be converted with `into_fitted`; `refit` for new data |
 | Column-major views | Row-major data must be transposed once |
-| Private third-party types | No access to the underlying Eigen matrices; the supported way to reach the numerics is the low-level API |
+| Private third-party types | No access to internal BLAS/oneMKL structures; the supported way to reach the numerics is the low-level API |
 | Static library only | The library is linked into each program; a shared library is not offered |
 | Pre-1.0 versions | Defaults and auxiliary fields may still change; see {doc}`../reference/compatibility` |

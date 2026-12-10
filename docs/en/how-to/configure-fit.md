@@ -1,6 +1,6 @@
 # How to configure a fit
 
-This guide shows how to set up a `Gpr` trainer before training: observation noise, jitter, precision, optimizer, exponential backend and workspace memory. It ends with a table of every public symbol involved. The snippets come from one complete program, listed at the end of the page.
+This guide shows how to set up a `Gpr` trainer before training: observation noise, optimizer, transforms and workspace memory. It ends with a table of every public symbol involved. The snippets come from one complete program, listed at the end of the page.
 
 Every snippet assumes `using namespace cxxgpr;` and the headers `cxxgpr/gpr/gpr.hpp`, `cxxgpr/kernel/kernel.hpp`, `cxxgpr/optimizer/optimizer.hpp` and `cxxgpr/transform/transform.hpp`.
 
@@ -41,7 +41,7 @@ default policy is prefer_speed
 ```
 
 :::{note}
-The matching getters are `kernel_spec()`, `optimizer()`, `likelihood()`, `jitter()`, `kernel_exp()` and `fit_policy()`. A `FittedGpr` offers the same getters (it retains the configuration for `refit` and `into_trainer`).
+The matching getters are `kernel_spec()`, `optimizer()` and `likelihood()`. A `FittedGpr` offers the same getters (it retains the configuration for `refit` and `into_trainer`).
 :::
 
 Copying a `Gpr` deep-copies its transforms; moving it is `noexcept`. Copy assignment and move assignment are available, so a trainer can be stored in a container or reassigned.
@@ -76,10 +76,6 @@ negative noise rejected: 1
 
 :::{warning}
 Bounds are **open** intervals. The default interval is $(10^{-5}, 10^{5})$, so a noise variance of exactly `1e-5` is rejected with `GprErrorCode::InvalidInterval`; use `2e-5` or widen the bounds. A zero or negative variance gives `GprErrorCode::InvalidNoiseVariance`.
-:::
-
-:::{tip}
-Noise is separate from jitter. Noise is statistical (the sensors are imprecise); jitter is numerical (a rescue when the Cholesky factorization fails). Never raise the noise to fix a numerical failure unless the data really are that noisy.
 :::
 
 ## Choose between `fit` and `factor`
@@ -176,7 +172,7 @@ bad targets: input contains a non-finite value (NaN/Inf)
 trainer still usable: 1, noise still 0.0500
 ```
 
-On success, the returned `FittedGpr` is an independent object that owns copies of the training data (`x_raw()`, `y_raw()`), the normal lower RFP Cholesky factor (`l_factor()`, returning an `RfpRef<Storage>`, or `l_factor_f64()` when mixed-precision retained a double fallback factor as reported by `uses_f64_factor()`), the weights (`alpha()`) and its own configuration. Other inspectors are `n_train()`, `n_features()`, `kernel_spec()` and `likelihood()` (both with the *fitted* hyperparameters), `optimizer_result()`, `jitter()`, `kernel_exp()` and `fit_policy()`. Copying a `FittedGpr` gives the copy independent scratch space; moving is `noexcept`.
+On success, the returned `FittedGpr` is an independent object that owns copies of the training data (`x_raw()`, `y_raw()`), the normal lower RFP Cholesky factor (`l_factor()`, returning an `RfpRef<Storage>`, or `l_factor_f64()` when mixed-precision retained a double fallback factor as reported by `uses_f64_factor()`), the weights (`alpha()`) and its own configuration. Other inspectors are `n_train()`, `n_features()`, `kernel_spec()` and `likelihood()` (both with the *fitted* hyperparameters) and `optimizer_result()`. Copying a `FittedGpr` gives the copy independent scratch space; moving is `noexcept`.
 
 Errors and their meaning are in {doc}`handle-errors`.
 
@@ -194,7 +190,7 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `Gpr`, `Gpr::Gpr` | Unfitted trainer; constructor takes `KernelSpec` and optimizer. |
 | `with_optimizer`, `with_likelihood`, `with_noise_variance` | Copy with changed optimizer or noise likelihood. |
 | `with_input_transform`, `with_target_transform` | Copy with changed input or target transforms. |
-| `kernel_spec`, `optimizer`, `likelihood`, `jitter`, `kernel_exp`, `fit_policy` | Trainer getters (also on `FittedGpr`). |
+| `kernel_spec`, `optimizer`, `likelihood` | Trainer getters (also on `FittedGpr`). |
 | `fit`, `factor` | Train with / without optimization; `const`, strong guarantee. |
 | `FittedGpr`, `Storage`, `Refine` | Trained model and its scalar types. |
 | `input_transform`, `target_transform`, `unfitted_input_transform`, `unfitted_target_transform` | Fitted and prototype transforms. |

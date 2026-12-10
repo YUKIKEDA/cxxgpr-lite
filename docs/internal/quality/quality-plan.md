@@ -26,7 +26,7 @@ Summaries of important numerical qualification and independent comparisons are r
 For capabilities that return numbers, baseline results are stored with fixed inputs in unrounded hexadecimal floating-point notation (hexfloat, `std::hexfloat`).
 
 - They are placed in `qa/baselines/<case>/<platform>.json`.
-- The first baseline case is `numeric-canary`. It evaluates IEEE-754 arithmetic, compensated summation, Eigen LLT factorization, elementary math functions, and deterministic random numbers, to detect even slight changes in the compiler, flags, Eigen, or the standard math library.
+- The first baseline case is `numeric-canary`. It evaluates IEEE-754 arithmetic, compensated summation, RFP Cholesky factorization, elementary math functions, and deterministic random numbers, to detect even slight changes in the compiler, flags, Eigen, or the standard math library.
 - Only `tools/qa/results.py accept` writes baseline results.
 
 ## QA-04 Result change management

@@ -117,12 +117,12 @@ namespace cxxgpr
             std::vector<double> x_train_f64;
             /// @brief Transformed training targets in the refinement scalar.
             std::vector<Refine> y_transformed;
-            /// @brief Lower Cholesky factor of K + (noise + jitter) I in normal lower RFP storage (owned or mapped).
+            /// @brief Lower Cholesky factor of K + noise I in normal lower RFP storage (owned or mapped).
             DistanceFactorStorage<Storage> l_factor;
             /// @brief Double-precision lower RFP Cholesky factor retained after double-precision fallback (owned or
             /// mapped).
             DistanceFactorStorage<double> l_factor_f64;
-            /// @brief Weights alpha = (K + (noise + jitter) I)^-1 y.
+            /// @brief Weights alpha = (K + noise I)^-1 y.
             std::vector<Refine> alpha;
             /// @brief Number of training points.
             std::size_t n_train{0};
@@ -225,7 +225,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::NonFiniteInput When y or x contains NaN or Inf.
         /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
         /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or mismatched.
-        /// @retval GprErrorCode::CholeskyFailed When factorization fails after the jitter policy is exhausted.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky factorization fails.
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<DistanceFittedPayload<C>, GprError> train_distance_payload(
             const DistanceTrainConfig<C>& cfg,
@@ -672,7 +672,7 @@ namespace cxxgpr
             return payload_->neg_log_marginal_likelihood;
         }
 
-        /// @brief Returns the weights alpha = (K + (noise + jitter) I)^-1 y on the transformed target scale.
+        /// @brief Returns the weights alpha = (K + noise I)^-1 y on the transformed target scale.
         /// @return Weight vector of length n.
         [[nodiscard]] std::span<const Refine> alpha() const noexcept { return payload_->alpha; }
 
@@ -775,7 +775,7 @@ namespace cxxgpr
         using Refine = double;
 
         /// @brief Constructs a trainer from a distance kernel and an optimizer.
-        /// @details Initializes the noise variance to 1e-2, identity transforms, a fixed zero jitter offset,
+        /// @details Initializes the noise variance to 1e-2, identity transforms,
         /// accurate exponential math, and training distance retention enabled.
         /// @param[in] kernel Kernel whose parameters are the initial hyperparameters and whose slots define the
         /// distance tables.
@@ -909,7 +909,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::NonFiniteInput When y contains NaN or Inf.
         /// @retval GprErrorCode::InvalidDistance When a table is non-finite, negative, asymmetric or nonzero on the
         /// diagonal (unless repaired with DistanceSource::tidy()).
-        /// @retval GprErrorCode::CholeskyFailed When factorization fails after the jitter policy is exhausted.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky factorization fails.
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, std::span<const double> y

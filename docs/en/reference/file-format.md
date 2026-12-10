@@ -148,21 +148,14 @@ On load, the stored tables go through the same validation as tables you supply: 
 
 ### Example
 
-A model with kernel `Constant * RbfArd` (24 training points, one feature), `StandardizeInput` and `StandardizeTarget`, saved with `save_with_factor` in double precision:
+A model with kernel `Constant * RbfArd` (24 training points, one feature), `StandardizeInput` and `StandardizeTarget`, saved with `save_with_factor`:
 
 ```json
 {
   "d": 1,
-  "distance_cache": "always",
-  "factor_jitter": 0.0,
   "factor_kind": "llt",
   "format_version": 1,
   "has_factor": true,
-  "jitter": {
-    "fixed": {
-      "jitter": 0.0
-    }
-  },
   "kernel": {
     "product": {
       "left": {
@@ -194,9 +187,7 @@ A model with kernel `Constant * RbfArd` (24 training points, one feature), `Stan
       "value": 0.0017863553180453662
     }
   },
-  "math": "accurate",
   "n": 24,
-  "precision": "double",
   "x_transform": {
     "standardize": {
       "mean": [
@@ -301,11 +292,11 @@ def read_safetensors(path):
 5. If `model.safetensors` contains `__metadata__`, it must be a JSON object whose values are strings, and `cxxgpr.save_id` (when present) must be a 32-character lowercase hexadecimal string. The pairing identifier must either be absent from both files (legacy checkpoints) or present in both and identical. Failure: `PersistErrorKind::Tensor`.
 6. Each tensor header entry has a known `dtype` (`F64` or `F32`), the expected shape, an aligned start, and a byte length equal to the product of the shape and the element size. Failure: `PersistErrorKind::Tensor`.
 7. Every tensor element is finite. Failure: `PersistErrorKind::Tensor`.
-8. Hyperparameters, intervals, jitter and transform statistics pass the checks of their constructors. Failure: the error of that constructor, for example `GprErrorCode::InvalidHyperparameter` or `GprErrorCode::InvalidInterval`.
+8. Hyperparameters, intervals and transform statistics pass the checks of their constructors. Failure: the error of that constructor, for example `GprErrorCode::InvalidHyperparameter` or `GprErrorCode::InvalidInterval`.
 9. Custom nodes are looked up in the registry. An unknown `persist_id`: `PersistErrorKind::UnregisteredId`.
 10. If `has_factor` is `false`, the factorization is recomputed from the stored data and hyperparameters. Failure: `GprErrorCode::CholeskyFailed`.
 
-With `has_factor == true`, the loader uses `l` and `alpha` as stored and does not refactor. Whenever `l` is `F64` with `factor_layout: "rfp"` (`double` precision, or a `mixed` model saved from an `F64` fallback), the loader binds `l` directly to a read-only memory map; legacy `"dense"` checkpoints pack `l` into owned RFP memory, and `F32` factors are copied into memory.
+With `has_factor == true`, the loader uses `l` and `alpha` as stored and does not refactor. Whenever `l` is `F64` with `factor_layout: "rfp"` (a model saved from an `F64` fallback), the loader binds `l` directly to a read-only memory map; legacy `"dense"` checkpoints pack `l` into owned RFP memory, and `F32` factors are copied into memory.
 
 ## Errors
 

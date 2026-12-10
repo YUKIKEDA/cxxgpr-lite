@@ -1,6 +1,6 @@
 # How to tune hyperparameters
 
-This guide shows how to read and write the hyperparameters of a kernel and of the noise likelihood, bound them, warm-start a new fit from a trained model, and evaluate the marginal-likelihood objective (value, gradient and Hessian) yourself. For choosing an optimizer, see {doc}`choose-optimizer`.
+This guide shows how to read and write the hyperparameters of a kernel and of the noise likelihood, bound them, warm-start a new fit from a trained model, and evaluate the marginal-likelihood objective value yourself. For choosing an optimizer, see {doc}`choose-optimizer`.
 
 The snippets come from one complete program, listed at the end of the page. They assume `using namespace cxxgpr;`.
 

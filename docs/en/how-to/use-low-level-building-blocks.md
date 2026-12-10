@@ -79,7 +79,6 @@ With uncached single-shot buffers the buffers omit the distance cache and recomp
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
-adopted jitter                   = 0
 recomputed from L and alpha      = -10.1376
 prefer_speed : distance cache 1
 prefer_memory: distance cache 0
@@ -88,9 +87,7 @@ same neg-MLL under both policies: 1
 
 | Function | Returns | Notes |
 |---|---|---|
-| `factor_and_mll<P>(kernel, likelihood, x, y, jitter, buffers, keep_products = 0)` | $\mathcal{L}$ as `double` | `y` is a `std::span<const P::Storage>`; `CholeskyFailed` after the whole jitter ladder fails |
-
-`P` is deduced from the type of `buffers`.
+| `factor_and_mll(kernel, likelihood, x, y, buffers)` | $\mathcal{L}$ as `double` | `y` is a `std::span<const float>`; `CholeskyFailed` when RFP Cholesky fails |
 
 ### The buffer types
 
@@ -111,7 +108,7 @@ same neg-MLL under both policies: 1
 | `create(n)` | Allocate the core buffers for $n$ points |
 | `order()` and `order_` | The training order $n$ |
 | `k_matrix`, `k_mut()`, `k_ref()` | $A = K + \sigma_n^2 I$ in normal lower RFP storage ($n(n+1)/2$ scalars), then $L$ after `factor_and_mll` |
-| `exp_buf`, `exp_mut()`, `exp_ref()` | Packed RFP scratch ($n(n+1)/2$ scalars) for kernel evaluation, jitter backup, and derivatives |
+| `exp_buf`, `exp_mut()`, `exp_ref()` | Packed RFP scratch ($n(n+1)/2$ scalars) for kernel evaluation and solves |
 | `ensure_kernel_scratch()` | Allocates `kernel_scratch` once |
 | `rhs` | $y$ before the solve, $\alpha$ after |
 | `theta` | Parameter backup for rollback after a failed factorization |

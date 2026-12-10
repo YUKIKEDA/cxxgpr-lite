@@ -59,12 +59,12 @@ larger batch (256 points): first call 8 allocations, second call 0
 :::
 
 :::{note}
-上のカウンタは、グローバル `operator new` の呼び出しをすべて数える。`std::vector` の増加はこれで捉えられる。ライブラリ内部で Eigen 自身のアラインドアロケータが行う確保は数えない。プロジェクトのテストは両方を監査している。予測の実行中に Eigen の実行時確保を禁止し、`operator new` も数える。したがって、このカウンタは利用者側コードの回帰検査としては有効だが、Eigen 内部についての証明にはならない。
+上のカウンタは、グローバル `operator new` の呼び出しをすべて数える。`std::vector` の増加やライブラリ内部の C++ 動的確保はこれで捉えられる。プロジェクトのテストでも、予測や MLL 評価の実行中に `operator new` が 0 回であることを監査している。
 :::
 
 ### 低レベルでの同等の呼び出し
 
-因子と重みを自分で管理するなら、自由関数 `predict_into<P>` が、自分で作った `QueryWorkspace` を受け取る。`predict_covariance_into<P>` と `loo_predict_into<P>`（こちらは `QueryWorkspace` ではなく 2 つのスクラッチを取る）も同様である。{doc}`use-low-level-building-blocks` にすべての例がある。
+因子と重みを自分で管理するなら、自由関数 `predict_into` が、自分で作った `QueryWorkspace` を受け取る。`loo_predict_into`（こちらは `QueryWorkspace` ではなく 2 つのスクラッチを取る）も同様である。{doc}`use-low-level-building-blocks` にすべての例がある。
 
 ## どのバッファがあるかを知る
 

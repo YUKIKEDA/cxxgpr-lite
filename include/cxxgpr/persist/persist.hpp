@@ -740,7 +740,7 @@ namespace cxxgpr::persist
         /// @param[in] registry Custom extension registry (currently unused during save; reserved for symmetry).
         /// @return Empty expected on success, or GprError on validation, serialization, or I/O failure.
         /// @retval GprErrorCode::EmptyInput When n_train or n_features is zero.
-        /// @retval GprErrorCode::NonFiniteInput When jitter or any persisted tensor entry is non-finite.
+        /// @retval GprErrorCode::NonFiniteInput When any persisted tensor entry is non-finite.
         /// @retval GprErrorCode::PersistFailed When serialization, directory creation, writing, or rename fails.
         [[nodiscard]] std::expected<void, GprError> save_model_impl(
             const SaveInput& input, const std::filesystem::path& dir, const PersistRegistry& registry
@@ -913,10 +913,8 @@ namespace cxxgpr::persist
             /// @tparam C Distance mode.
             /// @param[in] payload Restored fitted state.
             /// @param[in] optimizer Optimizer kept for refit and into_trainer.
-            /// @param[in] jitter Jitter policy.
             /// @param[in] input_transform Unfitted coordinate transform.
             /// @param[in] target_transform Unfitted target transform.
-            /// @param[in] kernel_exp Exponential mode.
             /// @return The fitted model.
             template <typename O, DistanceModeConcept C>
             [[nodiscard]] static FittedDistanceGpr<O, C> make(

@@ -110,8 +110,8 @@ namespace cxxgpr::persist::detail
     }  // namespace
 
     /// @brief Serializes a SaveInput bundle into pretty-printed config.json text.
-    /// @details Encodes kernel AST, likelihood with bounds, jitter policy, unfitted/fitted transforms,
-    /// precision/residual flags, exponential math mode, and distance cache policy.
+    /// @details Encodes kernel AST, likelihood with bounds, unfitted/fitted transforms,
+    /// refinement summary, and distance cache policy.
     /// @param[in] input Borrowed model configuration and transform references to serialize.
     /// @return Formatted JSON text on success, or GprError if any subtree or custom component fails encoding.
     /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or depth exceeds 128.

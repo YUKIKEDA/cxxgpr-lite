@@ -33,13 +33,13 @@ English README: [README.md](README.md)
 - **コンパイラ**: C++23 対応（Windows: MSVC 2022 以降、Linux: Clang 18+ / `libc++`）
 - **ビルドツール**: CMake 3.25+、Ninja
 - **線形代数**: Intel oneMKL（必須: `find_package(MKL CONFIG REQUIRED)`）
-- **依存ライブラリ**: Eigen3（ヘッダのみ）、`nlohmann_json`（>= 3.12）、OpenMP、GoogleTest（テストビルド時）
+- **依存ライブラリ**: `nlohmann_json`（>= 3.12）、OpenMP、GoogleTest（テストビルド時）
 
 ## ビルドとテスト
 
 ### Windows（MSVC + vcpkg + Intel oneMKL）
 
-Visual Studio の **x64 Native Tools Command Prompt** で `VCPKG_ROOT` を設定した状態で実行します（`vcpkg.json` により `intel-mkl`・`eigen3`・`nlohmann-json` が自動取得されます。別途インストールした Intel oneAPI / `MKLROOT` もフォールバックとして利用可能です）。
+Visual Studio の **x64 Native Tools Command Prompt** で `VCPKG_ROOT` を設定した状態で実行します（`vcpkg.json` により `intel-mkl`・`nlohmann-json` が自動取得されます。別途インストールした Intel oneAPI / `MKLROOT` もフォールバックとして利用可能です）。
 
 ```powershell
 cmake --preset windows-msvc

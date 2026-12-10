@@ -31,13 +31,13 @@
 - **Compiler**: C++23 compiler (MSVC 2022+ on Windows, or Clang 18+ with `libc++` on Linux)
 - **CMake**: 3.25+ and Ninja
 - **Intel oneMKL**: Required (`find_package(MKL CONFIG REQUIRED)`)
-- **Dependencies**: Eigen3 (headers), `nlohmann_json` (>= 3.12), OpenMP, GoogleTest (for tests)
+- **Dependencies**: `nlohmann_json` (>= 3.12), OpenMP, GoogleTest (for tests)
 
 ## Build & Test
 
 ### Windows (MSVC + vcpkg + Intel oneMKL)
 
-Run from a **x64 Native Tools Command Prompt for VS** with `VCPKG_ROOT` set (vcpkg installs `intel-mkl`, `eigen3`, and `nlohmann-json` automatically from `vcpkg.json`; a standalone Intel oneAPI installation via `MKLROOT` is also supported as a fallback):
+Run from a **x64 Native Tools Command Prompt for VS** with `VCPKG_ROOT` set (vcpkg installs `intel-mkl` and `nlohmann-json` automatically from `vcpkg.json`; a standalone Intel oneAPI installation via `MKLROOT` is also supported as a fallback):
 
 ```powershell
 cmake --preset windows-msvc

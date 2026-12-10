@@ -19,12 +19,12 @@
 | `InvalidHyperparameter` | 構成要素のパラメータが検証に失敗した（たとえば変換のスケールが正でない）。 | なし | `invalid_hyperparameter(reason)` |
 | `InvalidNoiseVariance` | ノイズ分散または対数ノイズ分散が不正（非有限、非正、オーバーフロー）。 | なし | `invalid_noise_variance(reason)` |
 | `InvalidInterval` | 区間の端点が不正、または値が開区間の外にある。 | `interval_error_kind()`、`interval_value()`、`interval_lo()`、`interval_hi()` | `invalid_interval_bounds(lo, hi)`、`invalid_interval_out_of_range(value, lo, hi)` |
-| `InvalidConfig` | モデル、最適化器、ジッタ、変換、カーネルの設定が不正。 | なし | `invalid_config(reason)` |
+| `InvalidConfig` | モデル、最適化器、変換、カーネルの設定が不正。 | なし | `invalid_config(reason)` |
 | `InvalidDistance` | 与えた二乗距離行列が、対称性、対角、非負性、形のいずれかに違反する。 | `distance_slot()`、`distance_dim()`、`distance_pair()`、`distance_reason()` | `invalid_distance(slot, dim, pair, reason)` |
 | `DistanceSlot` | 与えた距離ソースが、カーネルの距離スロットと合わない。 | `slot_error_kind()`、`distance_slot()` | `distance_slot(kind, slot)` |
 | `UnsupportedKernelOperation` | カーネルが、要求された操作に対応しない。 | なし | `unsupported_kernel_operation(reason)` |
-| `CholeskyFailed` | ジッタのスケジュールをすべて試しても、コレスキー分解に失敗した。 | `jitter()`、`matrix_size()`、`cholesky_stage()` | `cholesky_failed(jitter, matrix_size, stage)` |
-| `NonPositiveDefiniteMatrix` | ジッタによる回復なしの、厳密な正定値性の検査に失敗した。 | なし | `non_positive_definite_matrix()` |
+| `CholeskyFailed` | コレスキー分解に失敗した（`double` RFP への自動フォールバック後も含む）。 | `matrix_size()`、`cholesky_stage()` | `cholesky_failed(matrix_size, stage)` |
+| `NonPositiveDefiniteMatrix` | 厳密な正定値性の検査に失敗した。 | なし | `non_positive_definite_matrix()` |
 | `OptimizationNotConverged` | 最適化器が収束しなかったと報告した。組込みの最適化器は返さず、`OptimizerResult::converged` で報告する。 | `iterations()` | `optimization_not_converged(iterations)` |
 | `WorkspaceTooSmall` | 呼び出し側が渡したワークスペースまたは作業バッファが小さすぎる。 | なし | `workspace_too_small()` |
 | `PersistFailed` | モデルの保存または読み込みに失敗した（I/O、JSON、テンソル、レジストリ）。 | `persist_error_kind()` | `persist_failed(kind, reason)` |
@@ -51,7 +51,6 @@
 | `message()` | `std::string_view` | エラーオブジェクト内のビュー。エラーが生きている間だけ有効。`noexcept`。 |
 | `x_dim()`、`expected_dim()` | `std::optional<std::size_t>` | `dimension_mismatch` が設定する。 |
 | `n_points()`、`min_points()` | `std::optional<std::size_t>` | `insufficient_data` が設定する。 |
-| `jitter()` | `std::optional<double>` | 最後に試したジッタ。`cholesky_failed` が設定する。 |
 | `matrix_size()` | `std::optional<std::size_t>` | 分解に失敗した行列の次数。 |
 | `cholesky_stage()` | `std::optional<CholeskyStage>` | |
 | `iterations()` | `std::optional<std::size_t>` | `optimization_not_converged` が設定する。 |
@@ -93,7 +92,7 @@
 | `invalid_distance(2, 0, (1, 2), "negative entry")` | `invalid squared distance in slot 2, dimension 0 at (1, 2): negative entry` |
 | `distance_slot(Missing, 1)` | `distance slot mismatch in slot 1: a kernel slot has no supplied distance source` |
 | `unsupported_kernel_operation("...")` | `unsupported kernel operation: ...` |
-| `cholesky_failed(1e-6, 10, Predict)` | `Cholesky factorization failed (stage=Predict, size=10, jitter=1e-06 already applied)` |
+| `cholesky_failed(10, Predict)` | `Cholesky factorization failed (stage=Predict, size=10)` |
 | `non_positive_definite_matrix()` | `matrix is not positive semidefinite` |
 | `optimization_not_converged(100)` | `optimizer did not converge after 100 iterations` |
 | `workspace_too_small()` | `workspace capacity is insufficient` |

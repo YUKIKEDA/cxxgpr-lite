@@ -91,7 +91,6 @@ got 2 columns, expected 1
 
 ```{code-block} text
 noise 0 -> InvalidNoiseVariance: invalid observation noise variance: noise variance must be positive
-negative jitter -> InvalidConfig: invalid configuration: jitter must be finite and non-negative, got -1
 negative lengthscale -> InvalidInterval: value -1 is not strictly inside (1e-05, 1e+05)
 reversed interval -> InvalidInterval: interval bounds must be finite and satisfy lo < hi (got lo=2, hi=1)
 value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
@@ -141,7 +140,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 **`InvalidInterval`**: 端点が有限でないか順序が正しくない。または、値が開区間の外にある（上の説明を参照）。
 
-**`InvalidConfig`**: 設定オブジェクトが不正である。負のジッタ、0 回の再試行、負の最適化許容誤差、整合しない変換パイプラインなど。メッセージが該当する項目を示す。
+**`InvalidConfig`**: 設定オブジェクトが不正である。負の最適化許容誤差、整合しない変換パイプラインなど。メッセージが該当する項目を示す。
 
 **`InvalidDistance`**: 与えた二乗距離行列が、対称でない、対角が 0 でない、負の要素がある、形が違う、のいずれかである。`distance_slot()`、`distance_dim()`、`distance_pair()`、`distance_reason()` で場所を特定する。{doc}`use-supplied-distances` を参照。
 
@@ -149,9 +148,9 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 **`UnsupportedKernelOperation`**: カーネルが要求された操作を行えない。距離専用カーネルに座標評価を求めた場合や、項のない合成カーネルなど。
 
-**`CholeskyFailed`**: ジッタのスケジュールをすべて試しても、分解に失敗した。回復の方法は次の節で説明する。`jitter()` は最後に試したオフセット、`matrix_size()` は行列の次数、`cholesky_stage()` は `CholeskyStage::Fit`（学習）か `CholeskyStage::Predict`（予測とサンプリング）である。
+**`CholeskyFailed`**: コレスキー分解に失敗した（`double` RFP への自動フォールバック後も含む）。回復の方法は次の節で説明する。`matrix_size()` は行列の次数、`cholesky_stage()` は `CholeskyStage::Fit`（学習）か `CholeskyStage::Predict`（予測）である。
 
-**`NonPositiveDefiniteMatrix`**: ジッタによる再試行なしの厳密な正定値性の検査に失敗した（低レベルの分解と、退化した因子に対する leave-one-out の評価）。
+**`NonPositiveDefiniteMatrix`**: 厳密な正定値性の検査に失敗した（低レベルの分解と、退化した因子に対する leave-one-out の評価）。
 
 **`OptimizationNotConverged`**: 最適化器が諦めた。組込みの最適化器はこのコードを返さない。`optimizer_result().converged` で収束の有無を報告し、それまでに見つけた最良のパラメータを返す。自作の最適化器は、`iterations()` を設定してこのコードを返してよい（後述）。
 
@@ -172,8 +171,8 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 ```
 
 ```{code-block} text
-CholeskyFailed: last jitter 0, matrix order 300, stage Fit
-adaptive jitter recovered, accepted jitter 0.01
+CholeskyFailed: matrix order 64, stage Fit
+recovered with well-conditioned noise variance
 ```
 
 次の対策を順に試す。
@@ -182,8 +181,6 @@ adaptive jitter recovered, accepted jitter 0.01
 2. データが許すなら、ノイズ分散か、その下限を上げる。
 3. 重複・近接した学習点がないか確認し、`StandardizeInput` で入力を標準化する。
 4. 重複した点を取り除く。長すぎる長さスケールを短くする。巨大な振幅を下げる。
-
-既定のトレーナーのジッタは `0` なので、頑健さが必要なトレーナーでは、ポリシーを明示的に設定すること。{doc}`configure-fit` を参照。
 
 ## 分岐を書かずに処理を連鎖させる
 
@@ -216,7 +213,7 @@ chained mean at 0.5: 0.141139, failing chain stops at: InvalidNoiseVariance
 
 ## 自分のエラーを返す
 
-自作のカーネル、最適化器、変換は、ライブラリと同じ静的ファクトリで `GprError` を返す。コードごとに 1 つずつある。たとえば、`GprError::invalid_config(reason)`、`GprError::optimization_not_converged(iterations)`、`GprError::cholesky_failed(jitter, matrix_size, stage)` である。ライブラリは、そのエラーを変えずに伝え、トレーナーは元のまま残る。
+自作の最適化器や変換は、ライブラリと同じ静的ファクトリで `GprError` を返す。コードごとに 1 つずつある。たとえば、`GprError::invalid_config(reason)`、`GprError::optimization_not_converged(iterations)`、`GprError::cholesky_failed(matrix_size, stage)` である。ライブラリは、そのエラーを変えずに伝え、トレーナーは元のまま残る。
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp
@@ -246,7 +243,7 @@ custom optimizer error passes through: OptimizationNotConverged after 3 iteratio
 invalid_distance: invalid squared distance in slot 2, dimension 0 at (1, 2): negative entry | slot 2, dim 0, pair (1, 2), reason "negative entry"
 distance_slot: distance slot mismatch in slot 1: a kernel slot has no supplied distance source
 persist_failed: persist failed (config): bad json
-cholesky_failed: Cholesky factorization failed (stage=Predict, size=10, jitter=1e-06 already applied)
+cholesky_failed: Cholesky factorization failed (stage=Predict, size=10)
 ```
 
 プログラムは、各ファクトリが作るメッセージを出力する。全文は[エラーコード](../reference/error-codes.md)にある。
@@ -279,7 +276,7 @@ load -> PersistFailed, kind Io
 | `GprError`、`code`、`message` | エラー値。分類と文面。 |
 | `GprErrorCode` | 21 種類のエラー分類。 |
 | `CholeskyStage`（`Fit`、`Predict`）、`SlotErrorKind`（`NotRead`、`Duplicate`、`Missing`）、`PersistErrorKind`、`IntervalErrorKind`（`InvalidBounds`、`OutOfRange`） | 一部のコードの下位分類。 |
-| `x_dim`、`expected_dim`、`n_points`、`min_points`、`jitter`、`matrix_size`、`cholesky_stage`、`iterations` | 次元、データ、コレスキー、最適化器のエラーのペイロード用アクセサ。 |
+| `x_dim`、`expected_dim`、`n_points`、`min_points`、`matrix_size`、`cholesky_stage`、`iterations` | 次元、データ、コレスキー、最適化器のエラーのペイロード用アクセサ。 |
 | `interval_error_kind`、`interval_value`、`interval_lo`、`interval_hi` | `InvalidInterval` のペイロード。 |
 | `distance_slot`、`distance_dim`、`distance_pair`、`distance_reason`、`slot_error_kind` | 距離エラーのペイロード。 |
 | `persist_error_kind`、`found_version`、`supported_version` | 永続化エラーのペイロード。 |

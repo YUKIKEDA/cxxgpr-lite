@@ -46,7 +46,7 @@ The span form checks the span against the shape before it reads any element. An 
 
 ## Use `MatrixRef` and `MatrixMut`
 
-`MatrixRef<T>` is a non-owning, read-only view of a column-major matrix. `MatrixMut<T>` is its mutable counterpart. Both are cheap to copy (a pointer and three sizes) and never own memory, so the buffer must outlive the view. They keep Eigen and the library's internal storage out of the public headers.
+`MatrixRef<T>` is a non-owning, read-only view of a column-major matrix. `MatrixMut<T>` is its mutable counterpart. Both are cheap to copy (a pointer and three sizes) and never own memory, so the buffer must outlive the view. They keep the library's internal storage and BLAS details out of the public headers.
 
 ```{literalinclude} /../examples/views_and_checked.cpp
 :language: cpp

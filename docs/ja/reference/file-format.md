@@ -149,21 +149,14 @@ cxxgpr-lite では 固定の混合精度 のみをサポートし、他の精度
 
 ### 例
 
-カーネルが `Constant * RbfArd`（学習点 24 個、特徴量 1 個）で、`StandardizeInput` と `StandardizeTarget` を使い、倍精度で `save_with_factor` により保存したモデルである。
+カーネルが `Constant * RbfArd`（学習点 24 個、特徴量 1 個）で、`StandardizeInput` と `StandardizeTarget` を使い、`save_with_factor` により保存したモデルである。
 
 ```json
 {
   "d": 1,
-  "distance_cache": "always",
-  "factor_jitter": 0.0,
   "factor_kind": "llt",
   "format_version": 1,
   "has_factor": true,
-  "jitter": {
-    "fixed": {
-      "jitter": 0.0
-    }
-  },
   "kernel": {
     "product": {
       "left": {
@@ -195,9 +188,7 @@ cxxgpr-lite では 固定の混合精度 のみをサポートし、他の精度
       "value": 0.0017863553180453662
     }
   },
-  "math": "accurate",
   "n": 24,
-  "precision": "double",
   "x_transform": {
     "standardize": {
       "mean": [
@@ -302,11 +293,11 @@ def read_safetensors(path):
 5. `model.safetensors` に `__metadata__` がある場合、値がすべて文字列の JSON オブジェクトであり、`cxxgpr.save_id`（存在時）が 32 桁の小文字 16 進文字列であること。ペア識別子は両ファイルにともに無い（旧チェックポイント）か、両方に存在して一致しなければならない。失敗は `PersistErrorKind::Tensor`。
 6. 各テンソルのヘッダーのエントリが、既知の `dtype`（`F64` か `F32`）、想定した形状、アラインメントの合った開始位置を持ち、バイト長が形状と要素サイズの積に等しい。失敗は `PersistErrorKind::Tensor`。
 7. すべてのテンソル要素が有限である。失敗は `PersistErrorKind::Tensor`。
-8. ハイパーパラメータ、区間、ジッタ、変換の統計量が、それぞれのコンストラクターの検査を通る。失敗は、そのコンストラクターのエラー（たとえば `GprErrorCode::InvalidHyperparameter` や `GprErrorCode::InvalidInterval`）。
+8. ハイパーパラメータ、区間、変換の統計量が、それぞれのコンストラクターの検査を通る。失敗は、そのコンストラクターのエラー（たとえば `GprErrorCode::InvalidHyperparameter` や `GprErrorCode::InvalidInterval`）。
 9. `custom` ノードをレジストリで検索する。未知の `persist_id` は `PersistErrorKind::UnregisteredId`。
 10. `has_factor` が `false` なら、保存されたデータとハイパーパラメータから分解を再計算する。失敗は `GprErrorCode::CholeskyFailed`。
 
-`has_factor == true` のとき、ローダーは `l` と `alpha` を保存されたとおりに使い、再分解しない。`l` が `F64` かつ `factor_layout: "rfp"` の場合（`double` 精度、または `F64` フォールバック因子を保存した `mixed` モデル）、`l` を読み取り専用のメモリマップへ直接結びつける。旧 `"dense"` チェックポイントは所有 RFP メモリへ詰め替え、`F32` の因子はメモリへコピーする。
+`has_factor == true` のとき、ローダーは `l` と `alpha` を保存されたとおりに使い、再分解しない。`l` が `F64` かつ `factor_layout: "rfp"` の場合（`F64` フォールバック因子を保存したモデル）、`l` を読み取り専用のメモリマップへ直接結びつける。旧 `"dense"` チェックポイントは所有 RFP メモリへ詰め替え、`F32` の因子はメモリへコピーする。
 
 ## エラー
 

@@ -100,7 +100,7 @@ namespace cxxgpr
             KernelSpec kernel_spec;
             /// @brief Gaussian observation noise likelihood updated with final optimized variance.
             GaussianLikelihood likelihood;
-            /// @brief Compiled kernel evaluator matching Storage precision and kernel_exp mode.
+            /// @brief Compiled kernel evaluator matching Storage precision.
             std::shared_ptr<const CompiledKernel<Storage>> compiled_kernel;
             /// @brief Double-precision compiled kernel evaluator used by mixed-precision prediction.
             std::shared_ptr<const CompiledKernel<double>> compiled_kernel_f64;
@@ -181,7 +181,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::EmptyInput When x or y is empty or null.
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When matrix factorization fails after exhausting jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When matrix factorization fails.
                 [[nodiscard]] std::expected<FittedPayload, GprError> train_or_factor_payload(
             const TrainConfig& cfg,
             PointMatrixRef x,
@@ -499,7 +499,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::EmptyInput When x or y is empty or null.
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails.
         /// @pre `x` must point to finite column-major data of shape `(n, d)` and `y.size() == x.rows()`.
         /// @post On error, `*this` remains completely unchanged.
         /// @see factor(), FittedGpr::predict(), FittedGpr::predict_into()
@@ -555,7 +555,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
         /// @retval GprErrorCode::LengthMismatch When x_col_major.size() != n_rows * n_cols or y.size() != n_rows.
         /// @retval GprErrorCode::NonFiniteInput When inputs contain NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails.
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
@@ -631,7 +631,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::EmptyInput When x or y is empty or null.
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails.
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
             MatrixRef<double> x, std::span<const double> y
         ) const
@@ -684,7 +684,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
         /// @retval GprErrorCode::LengthMismatch When x_col_major.size() != n_rows * n_cols or y.size() != n_rows.
         /// @retval GprErrorCode::NonFiniteInput When inputs contain NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails.
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const
@@ -1211,7 +1211,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::EmptyInput When x or y is empty or null.
         /// @retval GprErrorCode::LengthMismatch When y.size() != x.rows().
         /// @retval GprErrorCode::NonFiniteInput When x or y contains NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails.
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
             MatrixRef<double> x, std::span<const double> y
         ) const
@@ -1264,7 +1264,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
         /// @retval GprErrorCode::LengthMismatch When x_col_major.size() != n_rows * n_cols or y.size() != n_rows.
         /// @retval GprErrorCode::NonFiniteInput When inputs contain NaN or Inf.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails after jitter retries.
+        /// @retval GprErrorCode::CholeskyFailed When Cholesky decomposition fails.
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
             std::span<const double> x_col_major, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         ) const

@@ -59,12 +59,12 @@ larger batch (256 points): first call 8 allocations, second call 0
 :::
 
 :::{note}
-The counter above sees every call to the global `operator new`, which covers `std::vector` growth. It does not see allocations made by Eigen's own aligned allocator inside the library. The project's own test suite audits both: it forbids Eigen's runtime allocation and counts `operator new` while the prediction runs. Your counter is therefore a good regression check for your own code paths, but not a proof about Eigen internals.
+The counter above sees every call to the global `operator new`, which covers `std::vector` growth and internal C++ allocations inside the library. The project's own test suite audits `operator new` while prediction and MLL evaluations run.
 :::
 
 ### Low-level equivalents
 
-If you manage the factor and the weights yourself, the free function `predict_into<P>` takes a `QueryWorkspace` you construct. The same holds for `predict_covariance_into<P>` and `loo_predict_into<P>` (which needs two scratch buffers instead of a `QueryWorkspace`). {doc}`use-low-level-building-blocks` shows all of them.
+If you manage the factor and the weights yourself, the free function `predict_into` takes a `QueryWorkspace` you construct. The same holds for `loo_predict_into` (which needs two scratch buffers instead of a `QueryWorkspace`). {doc}`use-low-level-building-blocks` shows all of them.
 
 ## Know which buffers exist
 

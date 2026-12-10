@@ -6,10 +6,10 @@ The canonical source for repository layout and naming conventions. A PR that add
 
 | Path | Contents |
 |---|---|
-| `include/cxxgpr/<module>/` | Public C++23 headers. Must not expose Eigen, `nlohmann/json`, or OpenMP |
+| `include/cxxgpr/<module>/` | Public C++23 headers. Must not expose Intel oneMKL, `nlohmann/json`, or OpenMP |
 | `src/<module>/` | Implementation of the static library `cxxgpr` and non-public `detail/` headers |
 | `tests/` | Product tests with GoogleTest / CTest (split into `tests/<module>/`) |
-| `tests/support/` | Shared test scaffolding such as allocation audits (`EIGEN_RUNTIME_NO_MALLOC` etc.) and comparison helpers |
+| `tests/support/` | Shared test scaffolding such as allocation audits (`operator new` counters) and comparison helpers |
 | `benchmarks/` | Google Benchmark kernel / integrated measurements (not linked into the product or CTest) |
 | `cmake/` | Compiler policy, warning settings, vcpkg dependency and third-party notice checks, build-information generation |
 | `docs/en/`, `docs/ja/` | User documentation sources (Diataxis: tutorials / how-to / reference / explanation), English and Japanese |

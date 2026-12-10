@@ -12,8 +12,7 @@ Definitions of the terms and symbols used throughout this documentation. Entries
 | $X$, $y$ | Training inputs ($n \times d$, column-major) and training targets (length $n$) |
 | $K$ | Gram matrix of the kernel on the training inputs, $K_{ij} = k(x_i, x_j)$ |
 | $\sigma_n^2$ | Observation noise variance |
-| $j$ | Jitter added to the diagonal when a factorization fails |
-| $A$ | The system matrix $K + \sigma_n^2 I$ (with jitter, $K + (\sigma_n^2 + j) I$) |
+| $A$ | The system matrix $K + \sigma_n^2 I$ |
 | $L$ | Lower Cholesky factor, $A = L L^\top$ |
 | $\alpha$ | Prediction weights, $\alpha = A^{-1} y$ |
 | $K_*$ | Cross-covariance between the training and the query points, $n \times m$ |
@@ -74,9 +73,6 @@ Interval
 
 Iterative refinement
 : Improving an approximate solution of a linear system by repeatedly computing the residual in higher precision and solving for a correction with a cheap factor. See {doc}`../explanation/numerical-stability`.
-
-Jitter
-: A small positive number added to the diagonal when the Cholesky factorization fails. It is a numerical device and is separate from the observation noise. See {doc}`../explanation/numerical-stability`.
 
 Kernel
 : A positive semi-definite function $k(x, x')$ that defines the prior covariance between function values. Also called covariance function. See {doc}`../explanation/kernels`.

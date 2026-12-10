@@ -68,13 +68,13 @@ stateDiagram-v2
 
 行列は列優先で、$n \times d$ 行列の要素 $(i, j)$ は添字 $j\,n + i$ にある（一般には $j \cdot \text{col\_stride} + i$）。そのため、特徴量の 1 列はメモリ上で連続した領域になる。
 
-これは Eigen、BLAS、LAPACK、Fortran、MATLAB、R と同じなので、これらの世界のデータをコピーなしで渡せる。カーネルの評価の仕方にも合う。距離やグラム行列は列ごとに作られ、下三角の因子分解は列をたどる。ビュー型は `col_stride` を持つので、大きな行列の部分ブロックは、コピーなしのビューになる。
+これは BLAS、LAPACK、Fortran、MATLAB、R と同じなので、これらの世界のデータをコピーなしで渡せる。カーネルの評価の仕方にも合う。距離やグラム行列は列ごとに作られ、下三角の因子分解は列をたどる。ビュー型は `col_stride` を持つので、大きな行列の部分ブロックは、コピーなしのビューになる。
 
 代償を払うのは、サンプルを行として保持するコード（`std::vector<std::array<double, d>>`、構造体の C 配列、NumPy の既定の順序）である。こうしたデータは 1 回だけ転置する必要がある。生のスパンを取るオーバーロード `fit(x, n_rows, n_cols, y)` は、平らな列優先のバッファを受け取る。行優先の $n \times d$ バッファをそのまま渡すと、黙って別の $d \times n$ 行列として読まれる。データの並べ方は {doc}`../how-to/prepare-data` を参照。
 
 ## 公開ヘッダーにサードパーティの型を含めない
 
-`include/cxxgpr/` のヘッダーは、C++ 標準ライブラリと互いのヘッダーしかインクルードしない。Eigen、Intel oneMKL、nlohmann/json（永続化）、OpenMP（並列化）は静的ライブラリの実装の詳細であり、シグネチャにも型にもマクロにも現れない。
+`include/cxxgpr/` のヘッダーは、C++ 標準ライブラリと互いのヘッダーしかインクルードしない。Intel oneMKL、nlohmann/json（永続化）、OpenMP（並列化）は静的ライブラリの実装の詳細であり、シグネチャにも型にもマクロにも現れない。
 
 ```{mermaid}
 flowchart LR
@@ -83,14 +83,14 @@ flowchart LR
   end
   subgraph lib ["libcxxgpr (静的)"]
     API["公開 API"] --> IMPL["実装"]
-    IMPL --> E["Eigen + Intel oneMKL"]
+    IMPL --> E["Intel oneMKL"]
     IMPL --> J["nlohmann/json"]
     IMPL --> O["OpenMP"]
   end
   U --> API
 ```
 
-おかげで、コンパイル時間が短くなり、インクルードパスに Eigen と JSON のヘッダーが入らず、ライブラリ内部の選択を API を変えずに差し替えられる。カーネル木は `CompiledKernel<T>`（実装へのポインタ）の背後に隠れ、永続化は、素の文字列とパスを受け取って返す。
+おかげで、コンパイル時間が短くなり、インクルードパスに oneMKL と JSON のヘッダーが入らず、ライブラリ内部の選択を API を変えずに差し替えられる。カーネル木は `CompiledKernel<T>`（実装へのポインタ）の背後に隠れ、永続化は、素の文字列とパスを受け取って返す。
 
 この境界は、コンパイル時の境界にすぎない。ライブラリが OpenMP つきでビルドされていれば、リンクには OpenMP ランタイムが必要で、インストールされた CMake パッケージが `find_dependency` で面倒を見る。サードパーティのライセンスも、出荷するバイナリには引き続き適用される（`THIRD_PARTY_NOTICES.md` を参照）。ビルド手順は {doc}`../reference/build-options` にある。
 
@@ -102,7 +102,7 @@ flowchart LR
 flowchart LR
   core["core<br/>エラー、ビュー、区間、<br/>尤度、乱数、ビルド情報"]
   precision["precision<br/>ポリシー、反復改良"]
-  linalg["linalg<br/>コレスキー、ジッター、<br/>並列ヘルパー"]
+  linalg["linalg<br/>RFP コレスキー、<br/>並列ヘルパー"]
   kernel["kernel<br/>葉、KernelSpec、<br/>CompiledKernel、距離"]
   transform["transform<br/>入力と目的変数の変換"]
   workspace["workspace<br/>バッファ、MLL、推論、<br/>LeafCache"]
@@ -141,6 +141,6 @@ flowchart LR
 | 検証するファクトリ | すべてのカーネルと尤度で、`create(...)` と、`.value()` か検査 |
 | 学習済みの型を分ける | 保存したモデルは `into_fitted` で戻す。新しいデータには `refit` |
 | 列優先のビュー | 行優先のデータは 1 回転置する |
-| サードパーティの型を隠す | 内部の Eigen 行列にはアクセスできない。数値計算の部分には、低レベル API で到達する |
+| サードパーティの型を隠す | 内部の BLAS/oneMKL 構造にはアクセスできない。数値計算の部分には、低レベル API で到達する |
 | 静的ライブラリのみ | ライブラリは各プログラムにリンクされる。共有ライブラリは提供しない |
 | 1.0 より前のバージョン | 既定値と補助的なフィールドが変わる可能性がある（{doc}`../reference/compatibility`） |

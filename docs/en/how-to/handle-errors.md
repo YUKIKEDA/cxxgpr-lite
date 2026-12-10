@@ -91,7 +91,6 @@ Validators for configuration values return their own errors:
 
 ```{code-block} text
 noise 0 -> InvalidNoiseVariance: invalid observation noise variance: noise variance must be positive
-negative jitter -> InvalidConfig: invalid configuration: jitter must be finite and non-negative, got -1
 negative lengthscale -> InvalidInterval: value -1 is not strictly inside (1e-05, 1e+05)
 reversed interval -> InvalidInterval: interval bounds must be finite and satisfy lo < hi (got lo=2, hi=1)
 value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
@@ -141,7 +140,7 @@ A full table with the circumstances of each code follows. The one-line version i
 
 **`InvalidInterval`**: bounds are not finite or not ordered, or a value lies outside its open interval (see above).
 
-**`InvalidConfig`**: a configuration object is invalid: a negative jitter, a retry count of zero, a negative optimizer tolerance, an inconsistent transform pipeline and similar. The message names the field.
+**`InvalidConfig`**: a configuration object is invalid: a negative optimizer tolerance, an inconsistent transform pipeline and similar. The message names the field.
 
 **`InvalidDistance`**: a supplied squared-distance matrix is not symmetric, has a non-zero diagonal, a negative entry or the wrong shape. `distance_slot()`, `distance_dim()`, `distance_pair()` and `distance_reason()` locate the problem. See {doc}`use-supplied-distances`.
 
@@ -149,9 +148,9 @@ A full table with the circumstances of each code follows. The one-line version i
 
 **`UnsupportedKernelOperation`**: the kernel cannot do what was asked, such as evaluating coordinates for a distance-only kernel, or a composite kernel with no terms.
 
-**`CholeskyFailed`**: factorization failed even after the whole jitter schedule. The next section explains how to recover. `jitter()` is the last offset tried, `matrix_size()` the order, `cholesky_stage()` is `CholeskyStage::Fit` (training) or `CholeskyStage::Predict` (prediction and sampling).
+**`CholeskyFailed`**: factorization failed (even after automatic double RFP fallback). The next section explains how to recover. `matrix_size()` is the matrix order and `cholesky_stage()` is `CholeskyStage::Fit` (training) or `CholeskyStage::Predict` (prediction).
 
-**`NonPositiveDefiniteMatrix`**: a strict definiteness check failed without any jitter retry (low-level factorization and leave-one-out evaluation of a degenerate factor).
+**`NonPositiveDefiniteMatrix`**: a strict definiteness check failed (low-level factorization and leave-one-out evaluation of a degenerate factor).
 
 **`OptimizationNotConverged`**: an optimizer gave up. The built-in optimizers do **not** return it: they report non-convergence through `optimizer_result().converged` and still deliver the best parameters found. A custom optimizer may return it with `iterations()` set (see below).
 
@@ -172,8 +171,8 @@ The Gram matrix $K + \sigma_n^2 I$ should be positive definite, but floating-poi
 ```
 
 ```{code-block} text
-CholeskyFailed: last jitter 0, matrix order 300, stage Fit
-adaptive jitter recovered, accepted jitter 0.01
+CholeskyFailed: matrix order 64, stage Fit
+recovered with well-conditioned noise variance
 ```
 
 Try these remedies in order:
@@ -182,8 +181,6 @@ Try these remedies in order:
 2. Increase the noise variance or its lower bound, if the data justify it.
 3. Check for duplicate or nearly collinear training points, or standardize inputs with `StandardizeInput`.
 4. Remove duplicate points, shorten very long lengthscales or reduce a huge amplitude.
-
-The default trainer has jitter `0`, so a trainer that must be robust should set a policy explicitly. See {doc}`configure-fit`.
 
 ## Chain operations without branching
 
@@ -216,7 +213,7 @@ chained mean at 0.5: 0.141139, failing chain stops at: InvalidNoiseVariance
 
 ## Return your own errors
 
-Custom kernels, optimizers and transforms return `GprError` through the same static factories the library uses; there is one per code, such as `GprError::invalid_config(reason)`, `GprError::optimization_not_converged(iterations)` and `GprError::cholesky_failed(jitter, matrix_size, stage)`. The library propagates your error unchanged and leaves the trainer as it was:
+Custom optimizers and transforms return `GprError` through the same static factories the library uses; there is one per code, such as `GprError::invalid_config(reason)`, `GprError::optimization_not_converged(iterations)` and `GprError::cholesky_failed(matrix_size, stage)`. The library propagates your error unchanged and leaves the trainer as it was:
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp
@@ -246,7 +243,7 @@ custom optimizer error passes through: OptimizationNotConverged after 3 iteratio
 invalid_distance: invalid squared distance in slot 2, dimension 0 at (1, 2): negative entry | slot 2, dim 0, pair (1, 2), reason "negative entry"
 distance_slot: distance slot mismatch in slot 1: a kernel slot has no supplied distance source
 persist_failed: persist failed (config): bad json
-cholesky_failed: Cholesky factorization failed (stage=Predict, size=10, jitter=1e-06 already applied)
+cholesky_failed: Cholesky factorization failed (stage=Predict, size=10)
 ```
 
 The program prints the message produced by every factory; the full list is in [error codes](../reference/error-codes.md).
@@ -279,7 +276,7 @@ load -> PersistFailed, kind Io
 | `GprError`, `code`, `message` | The error value; category and text. |
 | `GprErrorCode` | The 21 error categories. |
 | `CholeskyStage` (`Fit`, `Predict`), `SlotErrorKind` (`NotRead`, `Duplicate`, `Missing`), `PersistErrorKind`, `IntervalErrorKind` (`InvalidBounds`, `OutOfRange`) | Sub-categories of some codes. |
-| `x_dim`, `expected_dim`, `n_points`, `min_points`, `jitter`, `matrix_size`, `cholesky_stage`, `iterations` | Payload accessors for dimension, data, Cholesky and optimizer errors. |
+| `x_dim`, `expected_dim`, `n_points`, `min_points`, `matrix_size`, `cholesky_stage`, `iterations` | Payload accessors for dimension, data, Cholesky and optimizer errors. |
 | `interval_error_kind`, `interval_value`, `interval_lo`, `interval_hi` | Payload of `InvalidInterval`. |
 | `distance_slot`, `distance_dim`, `distance_pair`, `distance_reason`, `slot_error_kind` | Payload of distance errors. |
 | `persist_error_kind`, `found_version`, `supported_version` | Payload of persistence errors. |

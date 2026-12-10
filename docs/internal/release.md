@@ -14,7 +14,7 @@ Publishing a release is the owner's decision. Automation prepares a **draft**; t
 | `SHA256SUMS.txt` | SHA-256 of every asset above |
 | Source code (zip, tar.gz) | Added by GitHub |
 
-The packages are static-library installs. They locate Eigen, nlohmann/json and OpenMP with `find_dependency`, so users must have those available when they configure (for example through vcpkg).
+The packages are static-library installs. They locate Intel oneMKL, nlohmann/json and OpenMP with `find_dependency`, so users must have those available when they configure (for example through vcpkg).
 
 ## Steps for the owner
 

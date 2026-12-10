@@ -267,7 +267,7 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 | `KernelSpec` | Immutable expression tree: `custom`, `sum`, `product`, `operator+`, `operator*`, `num_params`, `get_params`, `set_params`, `bounds_into`, `parameter_bindings`, `coord_mode`, `compile` |
 | `ParameterBinding` | `index`, `leaf_id`, `local_index` |
 | `CoordMode` | `Dist`, `Points`, `Either`, `Mixed` |
-| `CompiledKernel<T>` | Execution tree: `from_spec`, `num_params`, `num_leaves`, `ard_leaf_count`, `ard_dims_per_leaf`, `coord_mode`, `nested_depth`, `reads_distances`, `needs_ard_sq_diff`, `kernel_exp`, `set_kernel_exp`, `make_nested_buffers`, `get_params`, `set_params`, `bounds_into`, `parameter_bindings` |
+| `CompiledKernel<T>` | Execution tree: `from_spec`, `num_params`, `num_leaves`, `ard_leaf_count`, `ard_dims_per_leaf`, `coord_mode`, `nested_depth`, `reads_distances`, `needs_ard_sq_diff`, `make_nested_buffers`, `get_params`, `set_params`, `bounds_into`, `parameter_bindings` |
 | `CompiledKernel<T>` evaluation | `apply`, `apply_points`, `apply_cross`, `apply_cross_points`, `fill_diag` |
 | `CompiledKernel<T>` cached and leaf-level | `apply_cached`, `leaf_index_for_param`, `apply_leaf_points`, `apply_leaf_cached`, `apply_leaf_cached_incremental`, `apply_leaf_incremental`, `commit_leaf_ard_s2`, `combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`, `rows`, `cols`, `resize`, `level` |

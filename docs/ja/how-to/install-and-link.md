@@ -10,12 +10,11 @@ cxxgpr をビルドしてインストールし、CMake プロジェクトから�
 | CMake | 3.25 以降 | |
 | Ninja | 最近のもの | プリセットは Ninja を使う（Windows は Ninja Multi-Config） |
 | vcpkg | `VCPKG_ROOT` を設定済み | 版を固定した依存ライブラリを提供する |
-| Eigen | 5.0 | 内部でのみ使い、公開ヘッダには現れない |
 | Intel oneMKL | oneMKL（LP64） | 必須の密行列・RFP BLAS/LAPACK バックエンド（`MKL::MKL`）。公開ヘッダには現れない |
 | nlohmann/json | 3.12 | 内部でのみ使い、公開ヘッダには現れない |
 | OpenMP | 任意 | 見つかれば、決定的な並列ループに使う |
 
-cxxgpr は**静的ライブラリ**である。Eigen、Intel oneMKL、nlohmann/json、OpenMP は実装の詳細で、公開ヘッダのどれもこれらをインクルードしない。そのため自分のコードがそれらのヘッダを必要とすることはない。ただし、インストールされた CMake パッケージは構成時に選んだ依存ライブラリを `find_dependency` で探す。プロジェクトを構成するときには、見つけられる状態にしておく必要がある。
+cxxgpr は**静的ライブラリ**である。Intel oneMKL、nlohmann/json、OpenMP は実装の詳細で、公開ヘッダのどれもこれらをインクルードしない。そのため自分のコードがそれらのヘッダを必要とすることはない。ただし、インストールされた CMake パッケージは構成時に選んだ依存ライブラリを `find_dependency` で探す。プロジェクトを構成するときには、見つけられる状態にしておく必要がある。
 
 ## ソースからビルドしてインストールする
 
@@ -64,7 +63,7 @@ target_compile_features(my_app PRIVATE cxx_std_23)
 target_link_libraries(my_app PRIVATE cxxgpr::cxxgpr)
 ```
 
-`cxxgpr::cxxgpr` にリンクすると、インクルードディレクトリ、静的ライブラリ、（非公開の）推移的な依存が加わる。構成のときには、インストール先のプレフィックスと、Eigen・Intel oneMKL・nlohmann/json の場所を指定する。vcpkg のツールチェーンファイルを使うと、依存ライブラリは自動で見つかるので、いちばん簡単である。
+`cxxgpr::cxxgpr` にリンクすると、インクルードディレクトリ、静的ライブラリ、（非公開の）推移的な依存が加わる。構成のときには、インストール先のプレフィックスと、Intel oneMKL・nlohmann/json の場所を指定する。vcpkg のツールチェーンファイルを使うと、依存ライブラリは自動で見つかるので、いちばん簡単である。
 
 ```{code-block} sh
 cmake -S . -B build -G Ninja \
@@ -72,10 +71,10 @@ cmake -S . -B build -G Ninja \
   -DCMAKE_PREFIX_PATH=/path/to/prefix
 ```
 
-vcpkg を使わない場合は、Eigen、Intel oneMKL、nlohmann/json のインストール先も `CMAKE_PREFIX_PATH` にセミコロン区切りで加える。
+vcpkg を使わない場合は、Intel oneMKL、nlohmann/json のインストール先も `CMAKE_PREFIX_PATH` にセミコロン区切りで加える。
 
 :::{note}
-vcpkg のマニフェストモードですべて自動取得したいなら、自分のプロジェクトの `vcpkg.json` に `eigen3`・`intel-mkl`・`nlohmann-json` を依存として書く（`intel-mkl` を省いてシステムの Intel oneAPI / `MKLROOT` を使うこともできる）。cxxgpr 自体は上の手順でインストールする。vcpkg のレジストリには登録されていない。
+vcpkg のマニフェストモードですべて自動取得したいなら、自分のプロジェクトの `vcpkg.json` に `intel-mkl`・`nlohmann-json` を依存として書く（`intel-mkl` を省いてシステムの Intel oneAPI / `MKLROOT` を使うこともできる）。cxxgpr 自体は上の手順でインストールする。vcpkg のレジストリには登録されていない。
 :::
 
 ## `FetchContent` で使う
@@ -95,7 +94,7 @@ add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE cxxgpr::cxxgpr)
 ```
 
-cxxgpr がサブプロジェクトのとき、テスト、カナリア、ベンチマーク、サンプル、インストール規則は既定で無効になり、ライブラリだけがビルドされる。cxxgpr の `CMakeLists.txt` は `find_package(Eigen3 5.0 CONFIG REQUIRED)` と `find_package(nlohmann_json 3.12 CONFIG REQUIRED)` を実行する。依存ライブラリの場所は、インストール済みパッケージの場合と同じ方法（vcpkg のツールチェーンファイル、または `CMAKE_PREFIX_PATH`）で指定する。
+cxxgpr がサブプロジェクトのとき、テスト、カナリア、ベンチマーク、サンプル、インストール規則は既定で無効になり、ライブラリだけがビルドされる。cxxgpr の `CMakeLists.txt` は `find_package(MKL CONFIG REQUIRED)` と `find_package(nlohmann_json 3.12 CONFIG REQUIRED)` を実行する。依存ライブラリの場所は、インストール済みパッケージの場合と同じ方法（vcpkg のツールチェーンファイル、または `CMAKE_PREFIX_PATH`）で指定する。
 
 ## ヘッダをインクルードする
 
@@ -133,8 +132,8 @@ platform:      Windows AMD64
 platform key:  windows-x64-msvc19.51
 configuration: Release
 fp mode:       precise (/fp:precise, AVX2)
-dependency:    eigen 5.0.1
 dependency:    nlohmann_json 3.12.0
+dependency:    blas_backend MKL
 ```
 
 値は環境によって異なる。`BuildInfo` の各フィールドは、core モジュールのほかの機能とあわせて {doc}`prepare-data` で説明している。`(dirty)` は `uncommitted_changes` が真だったことを表す。ローカルに変更のある作業ツリーからビルドされたという意味で、ビルド間で数値結果を比べるときに重要になる。
@@ -145,7 +144,7 @@ dependency:    nlohmann_json 3.12.0
 
 ## トラブルシューティング
 
-`Could NOT find Eigen3 (missing: Eigen3_DIR)`
+`Could NOT find nlohmann_json (missing: nlohmann_json_DIR)`
 : 依存ライブラリのプレフィックスが `CMAKE_PREFIX_PATH` にない。vcpkg のツールチェーンファイルを使うか、プレフィックスを明示的に加える。
 
 `error: 'expected' is not a member of 'std'`

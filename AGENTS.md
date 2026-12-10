@@ -22,7 +22,7 @@
 
 - 対象は **Exact GPR**（`Gpr` / `FittedGpr`、供給二乗距離で学習する `DistanceGpr` / `FittedDistanceGpr`（[ADR 0003](docs/internal/adr/0003-supplied-distance-models.md)）、全 10 種の組込みカーネル葉・合成・`Custom`、供給二乗距離 `DistanceKernel`、前処理変換、`Double`/`Single`/`MixedPrecision`、5 種最適化器、`persist`）に限る。
 - `Sgpr` / `Svgp` / `OnlineGpr`（`LdltStore` / `PointId` / `ldlt` persist）と誘導点座標微分は対象外とする。
-- 公開ヘッダ（`include/cxxgpr/`）へ Eigen・nlohmann/json・OpenMP の型やヘッダを露出させない。例外は API 境界へ送出せず、`std::expected<T, GprError>` を返す。入力行列は列優先（column-major）とする。
+- 公開ヘッダ（`include/cxxgpr/`）へ Intel oneMKL・nlohmann/json・OpenMP の型やヘッダを露出させない。例外は API 境界へ送出せず、`std::expected<T, GprError>` を返す。入力行列は列優先（column-major）とする。
 
 ## 必ず読む規則
 
@@ -59,7 +59,7 @@
 | `numerics` | 非有限検査、Jitter とノイズの分離、混合精度 IR、補償と安定化 |
 | `numeric-tests` | 独立参照、固定許容差、変異確認、性質試験（並列ビット一致・確保 0） |
 | `testing` | GoogleTest、CTest ラベル（`unit` / `property` / `negative` / `integration` / `verification`） |
-| `performance` | ホットパス確保 0（`EIGEN_RUNTIME_NO_MALLOC` + 監査）、決定的並列畳み込み |
+| `performance` | ホットパス確保 0（`operator new` 監査）、決定的並列畳み込み |
 | `bench` | Google Benchmark の測り方・比べ方・前後の数値報告 |
 | `python` | `tools/` の Python は `ruff` と `pyright` strict を通す |
 | `dependencies` | vcpkg manifest で版固定。公開ヘッダ非漏洩と第三者通知 |

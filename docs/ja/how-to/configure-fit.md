@@ -1,6 +1,6 @@
 # 学習を設定する
 
-このガイドは、学習の前に `Gpr` トレーナーを設定する方法を示す。観測ノイズ、ジッタ、精度、最適化器、指数関数のバックエンド、ワークスペースのメモリを扱う。末尾に、関係する公開シンボルの一覧表を置く。
+このガイドは、学習の前に `Gpr` トレーナーを設定する方法を示す。観測ノイズ、最適化器、変換、ワークスペースのメモリを扱う。末尾に、関係する公開シンボルの一覧表を置く。
 
 各スニペットは、ページ末尾に全文を載せた 1 つのプログラムから取っている。`using namespace cxxgpr;` と、`cxxgpr/gpr/gpr.hpp`、`cxxgpr/kernel/kernel.hpp`、`cxxgpr/optimizer/optimizer.hpp`、`cxxgpr/transform/transform.hpp` のインクルードを前提とする。
 
@@ -41,7 +41,7 @@ default policy is prefer_speed
 ```
 
 :::{note}
-対応するゲッターは `kernel_spec()`、`optimizer()`、`likelihood()`、`jitter()`、`kernel_exp()`、`fit_policy()` である。`FittedGpr` にも同じゲッターがある。`refit` と `into_trainer` のために設定を保持しているからだ。
+対応するゲッターは `kernel_spec()`、`optimizer()`、`likelihood()` である。`FittedGpr` にも同じゲッターがある。`refit` と `into_trainer` のために設定を保持しているからだ。
 :::
 
 `Gpr` をコピーすると変換も深くコピーされる。ムーブは `noexcept` である。コピー代入とムーブ代入も使えるため、トレーナーをコンテナに格納したり、再代入したりできる。
@@ -76,10 +76,6 @@ negative noise rejected: 1
 
 :::{warning}
 範囲は**開**区間である。既定は $(10^{-5}, 10^{5})$ なので、ノイズ分散がちょうど `1e-5` だと `GprErrorCode::InvalidInterval` で拒否される。`2e-5` を使うか、範囲を広げる。0 以下の分散は `GprErrorCode::InvalidNoiseVariance` になる。
-:::
-
-:::{tip}
-ノイズとジッタは別物である。ノイズは統計的な量で、センサーの精度の限界を表す。ジッタは数値的な量で、コレスキー分解が失敗したときの救済に使う。データが実際にそれだけ雑音を含むのでない限り、数値的な失敗をノイズの増加で解決してはならない。
 :::
 
 ## `fit` と `factor` を使い分ける
@@ -176,7 +172,7 @@ bad targets: input contains a non-finite value (NaN/Inf)
 trainer still usable: 1, noise still 0.0500
 ```
 
-成功すると、返される `FittedGpr` は独立したオブジェクトになる。学習データのコピー（`x_raw()`、`y_raw()`）、normal lower RFP 形式のコレスキー因子（`RfpRef<Storage>` を返す `l_factor()`、混合精度 のフォールバックで倍精度因子を直接保持したときは `uses_f64_factor()` が `true` で `l_factor_f64()` が返す）、重み（`alpha()`）、自身の設定を所有する。そのほかの参照メソッドは次のとおり。`n_train()`、`n_features()`、`kernel_spec()` と `likelihood()`（どちらも**学習後**のハイパーパラメータ）、`optimizer_result()`、`jitter()`、`kernel_exp()`、`fit_policy()`。`FittedGpr` をコピーすると、コピー側は独立した作業領域を持つ。ムーブは `noexcept` である。
+成功すると、返される `FittedGpr` は独立したオブジェクトになる。学習データのコピー（`x_raw()`、`y_raw()`）、normal lower RFP 形式のコレスキー因子（`RfpRef<Storage>` を返す `l_factor()`、混合精度 のフォールバックで倍精度因子を直接保持したときは `uses_f64_factor()` が `true` で `l_factor_f64()` が返す）、重み（`alpha()`）、自身の設定を所有する。そのほかの参照メソッドは次のとおり。`n_train()`、`n_features()`、`kernel_spec()` と `likelihood()`（どちらも**学習後**のハイパーパラメータ）、`optimizer_result()`。`FittedGpr` をコピーすると、コピー側は独立した作業領域を持つ。ムーブは `noexcept` である。
 
 エラーとその意味は {doc}`handle-errors` にある。
 
@@ -192,7 +188,7 @@ trainer still usable: 1, noise still 0.0500
 | シンボル | 用途 |
 |---|---|
 | `Gpr`、`Gpr::Gpr` | 未学習のトレーナー。コンストラクタは `KernelSpec` と最適化器を取る。 |
-| `kernel_spec`、`optimizer`、`likelihood`、`jitter`、`kernel_exp`、`fit_policy` | トレーナーのゲッター（`FittedGpr` にもある）。 |
+| `kernel_spec`、`optimizer`、`likelihood` | トレーナーのゲッター（`FittedGpr` にもある）。 |
 | `fit`、`factor` | 最適化あり・なしの学習。`const` で、失敗しても状態は変わらない。 |
 | `FittedGpr`、`Storage`、`Refine` | 学習済みモデルとそのスカラー型。 |
 | `input_transform`、`target_transform`、`unfitted_input_transform`、`unfitted_target_transform` | 学習済みの変換と未学習の原型。 |

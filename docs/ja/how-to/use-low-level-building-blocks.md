@@ -79,7 +79,6 @@ uncached single-shot buffers では距離キャッシュを省略し、各評価
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
-adopted jitter                   = 0
 recomputed from L and alpha      = -10.1376
 prefer_speed : distance cache 1
 prefer_memory: distance cache 0
@@ -88,9 +87,7 @@ same neg-MLL under both policies: 1
 
 | 関数 | 戻り値 | 備考 |
 |---|---|---|
-| `factor_and_mll<P>(kernel, likelihood, x, y, jitter, buffers, keep_products = 0)` | `double` の $\mathcal{L}$ | `y` は `std::span<const P::Storage>`。ジッターの段階をすべて試して失敗すると `CholeskyFailed` |
-
-`P` は `buffers` の型から推論される。
+| `factor_and_mll(kernel, likelihood, x, y, buffers)` | `double` の $\mathcal{L}$ | `y` は `std::span<const float>`。RFP コレスキー分解が失敗すると `CholeskyFailed` |
 
 ### バッファの型
 
@@ -111,7 +108,7 @@ buffer caching は距離キャッシュ方針 `distance_cache`（`prefer_speed()
 | `create(n)` | $n$ 点分のコアバッファを確保する |
 | `order()` と `order_` | 学習点の個数 $n$ |
 | `k_matrix`、`k_mut()`、`k_ref()` | normal lower RFP 形式（$n(n+1)/2$ 要素）の $A = K + \sigma_n^2 I$。`factor_and_mll` の後は $L$ |
-| `exp_buf`、`exp_mut()`、`exp_ref()` | カーネル評価、ジッターのバックアップ、導関数のための RFP スクラッチ（$n(n+1)/2$ 要素） |
+| `exp_buf`、`exp_mut()`、`exp_ref()` | カーネル評価と求解のための RFP スクラッチ（$n(n+1)/2$ 要素） |
 | `ensure_kernel_scratch()` | `kernel_scratch` を 1 回確保する |
 | `rhs` | 求解前は $y$、求解後は $\alpha$ |
 | `theta` | 因子分解の失敗後にパラメータを戻すためのバックアップ |

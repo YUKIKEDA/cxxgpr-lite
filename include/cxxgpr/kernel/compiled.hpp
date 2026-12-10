@@ -206,8 +206,7 @@ namespace cxxgpr
 
 
         /// @brief Allocates a reusable `NestedBuffers<T>` pool sized for normal lower RFP evaluation of order `order`.
-        /// @details Sizes RFP storage to `nested_depth()` levels of `rfp_size(order)` scalars and reserves minimal
-        /// dense scratch only when `has_custom_leaf()` is true.
+        /// @details Sizes RFP storage to `nested_depth()` levels of `rfp_size(order)` scalars.
         /// @param[in] order Matrix order `n`.
         /// @return Pre-sized `NestedBuffers<T>` instance for RFP calls.
         [[nodiscard]] NestedBuffers<T> make_rfp_nested_buffers(std::size_t order) const;

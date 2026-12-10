@@ -61,9 +61,9 @@ namespace cxxgpr
         DistanceSlot,
         /// @brief Kernel does not support the requested operation (e.g., feature evaluation on distance-only kernels).
         UnsupportedKernelOperation,
-        /// @brief Cholesky factorization failed even after applying the full jitter ladder.
+        /// @brief Cholesky factorization failed (including after double RFP fallback).
         CholeskyFailed,
-        /// @brief Matrix failed a strict positive-definiteness check without jitter recovery.
+        /// @brief Matrix failed a strict positive-definiteness check.
         NonPositiveDefiniteMatrix,
         /// @brief Caller-provided workspace or scratch buffer is smaller than required.
         WorkspaceTooSmall,
@@ -245,7 +245,7 @@ namespace cxxgpr
         [[nodiscard]] static GprError cholesky_failed(std::size_t matrix_size, CholeskyStage stage);
 
         /// @brief Constructs a NonPositiveDefiniteMatrix error.
-        /// @details Uses a static diagnostic message for strict definiteness checks without jitter recovery.
+        /// @details Uses a static diagnostic message for strict definiteness checks.
         /// @return GprError with code GprErrorCode::NonPositiveDefiniteMatrix.
         [[nodiscard]] static GprError non_positive_definite_matrix();
 

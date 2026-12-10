@@ -73,7 +73,6 @@ All dependencies are implementation details. None appears in a public header, an
 
 | Dependency | Required version | Source / pin | Used for |
 |---|---|---|---|
-| Eigen (`eigen3`) | 5.0 (`find_package(Eigen3 5.0 CONFIG REQUIRED)`) | vcpkg `5.0.1` | Dense linear algebra panel fallbacks & transforms. Compiled with `EIGEN_MPL2_ONLY` and `EIGEN_DONT_PARALLELIZE` |
 | Intel oneMKL (`MKL::MKL`) | oneMKL (64-bit LP64 default; ILP64 supported via `-DMKL_INTERFACE_FULL=intel_ilp64`) | vcpkg `2025.2.0#1` (or system Intel oneAPI) | Dense & RFP BLAS/LAPACK (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `GEMM`, `SYRK`, `TRSM`, `GEMV`, `DOT`) |
 | nlohmann/json (`nlohmann-json`) | 3.12 (`find_package(nlohmann_json 3.12 CONFIG REQUIRED)`) | vcpkg `3.12.0` | `config.json` of persisted models |
 | OpenMP (`OpenMP::OpenMP_CXX`) | any that the compiler provides; optional | n/a | Parallel loops. MSVC reports OpenMP 2.0 |
@@ -101,7 +100,7 @@ Floating-point semantics are strict: `/fp:precise` and `-fno-fast-math` keep `Na
 
 ## SIMD instruction set (`CXXGPR_X86_ISA`)
 
-On x86-64 the option selects the instruction set that the compiler may use for the whole library, including Eigen and cxxgpr's own SIMD kernels.
+On x86-64 the option selects the instruction set that the compiler may use for the whole library, including cxxgpr's own SIMD kernels.
 
 | Value | MSVC | GCC and Clang |
 |---|---|---|

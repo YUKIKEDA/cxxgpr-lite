@@ -19,12 +19,12 @@ The enumeration has underlying type `std::uint8_t`. Values are assigned in the o
 | `InvalidHyperparameter` | A component parameter failed validation (for example a non-positive transform scale). | none | `invalid_hyperparameter(reason)` |
 | `InvalidNoiseVariance` | The noise variance or log noise variance is invalid (non-finite, not positive, overflow). | none | `invalid_noise_variance(reason)` |
 | `InvalidInterval` | Interval bounds are invalid, or a value lies outside its open interval. | `interval_error_kind()`, `interval_value()`, `interval_lo()`, `interval_hi()` | `invalid_interval_bounds(lo, hi)`, `invalid_interval_out_of_range(value, lo, hi)` |
-| `InvalidConfig` | A model, optimizer, jitter, transform or kernel configuration is invalid. | none | `invalid_config(reason)` |
+| `InvalidConfig` | A model, optimizer, transform or kernel configuration is invalid. | none | `invalid_config(reason)` |
 | `InvalidDistance` | A supplied squared-distance matrix violates symmetry, diagonal, non-negativity or shape rules. | `distance_slot()`, `distance_dim()`, `distance_pair()`, `distance_reason()` | `invalid_distance(slot, dim, pair, reason)` |
 | `DistanceSlot` | Supplied distance sources do not match the kernel's distance slots. | `slot_error_kind()`, `distance_slot()` | `distance_slot(kind, slot)` |
 | `UnsupportedKernelOperation` | The kernel does not support the requested operation. | none | `unsupported_kernel_operation(reason)` |
-| `CholeskyFailed` | Cholesky factorization failed after the whole jitter schedule. | `jitter()`, `matrix_size()`, `cholesky_stage()` | `cholesky_failed(jitter, matrix_size, stage)` |
-| `NonPositiveDefiniteMatrix` | A strict positive-definiteness check failed without jitter recovery. | none | `non_positive_definite_matrix()` |
+| `CholeskyFailed` | Cholesky factorization failed (including after automatic double RFP fallback). | `matrix_size()`, `cholesky_stage()` | `cholesky_failed(matrix_size, stage)` |
+| `NonPositiveDefiniteMatrix` | A strict positive-definiteness check failed. | none | `non_positive_definite_matrix()` |
 | `OptimizationNotConverged` | An optimizer reported that it did not converge. Built-in optimizers do not return it; they report `OptimizerResult::converged`. | `iterations()` | `optimization_not_converged(iterations)` |
 | `WorkspaceTooSmall` | A caller-provided workspace or scratch buffer is too small. | none | `workspace_too_small()` |
 | `PersistFailed` | Saving or loading a model failed (I/O, JSON, tensors, registry). | `persist_error_kind()` | `persist_failed(kind, reason)` |
@@ -51,7 +51,6 @@ All four have underlying type `std::uint8_t`.
 | `message()` | `std::string_view` | View into the error object; valid while the error lives. `noexcept`. |
 | `x_dim()`, `expected_dim()` | `std::optional<std::size_t>` | Set by `dimension_mismatch`. |
 | `n_points()`, `min_points()` | `std::optional<std::size_t>` | Set by `insufficient_data`. |
-| `jitter()` | `std::optional<double>` | Last jitter attempted; set by `cholesky_failed`. |
 | `matrix_size()` | `std::optional<std::size_t>` | Order of the failed matrix. |
 | `cholesky_stage()` | `std::optional<CholeskyStage>` | |
 | `iterations()` | `std::optional<std::size_t>` | Set by `optimization_not_converged`. |
@@ -93,7 +92,7 @@ The text of `message()` is for people and may change between releases. Current t
 | `invalid_distance(2, 0, (1, 2), "negative entry")` | `invalid squared distance in slot 2, dimension 0 at (1, 2): negative entry` |
 | `distance_slot(Missing, 1)` | `distance slot mismatch in slot 1: a kernel slot has no supplied distance source` |
 | `unsupported_kernel_operation("...")` | `unsupported kernel operation: ...` |
-| `cholesky_failed(1e-6, 10, Predict)` | `Cholesky factorization failed (stage=Predict, size=10, jitter=1e-06 already applied)` |
+| `cholesky_failed(10, Predict)` | `Cholesky factorization failed (stage=Predict, size=10)` |
 | `non_positive_definite_matrix()` | `matrix is not positive semidefinite` |
 | `optimization_not_converged(100)` | `optimizer did not converge after 100 iterations` |
 | `workspace_too_small()` | `workspace capacity is insufficient` |
