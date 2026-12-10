@@ -103,7 +103,7 @@ The optimizers are not tied to Gaussian processes. They minimize any function th
 | `GprErrorCode::InvalidConfig` | negative or non-finite tolerance, `history_size == 0`, bad radii, non-positive temperature, negative cooling rate |
 | `GprErrorCode::EmptyInput` | `obj.dim() == 0` or empty `initial_params` |
 | `GprErrorCode::LengthMismatch` | `initial_params.size() != obj.dim()` |
-| `GprErrorCode::NonFiniteInput` | non-finite start, value, gradient or Hessian |
+| `GprErrorCode::NonFiniteInput` | non-finite start or objective value |
 | `GprErrorCode::InvalidInterval` | an interval is not `0 < lo < hi`, or the start lies outside it |
 
 Any error returned by your own `value` or derivative functions is passed through unchanged.
@@ -134,7 +134,6 @@ The midpoint of an interval maps to $z = 0$, which is why the last component abo
 | `to_constrained` | $z \to \theta$ (never fails, result stays strictly inside) |
 | `to_constrained_with_jacobian` | also returns $d\theta/dz$ |
 | `to_constrained_with_derivatives` | also returns $d^2\theta/dz^2$ |
-| `chain_gradient`, `chain_hessian` | convert a gradient or Hessian from $\theta$ to $z$ |
 | `sample_log_uniform` | draw a deterministic random point strictly inside the bounds |
 
 ## Write your own optimizer
@@ -153,7 +152,7 @@ The model hands you the same objective the built-in optimizers see. The one belo
 :dedent: 4
 ```
 
-It reaches an NLML of $-14.49$ in the comparison table above, close to the $-14.56$ of the gradient-based optimizers. Use it like a built-in: `Gpr<RandomSearch>(kernel, RandomSearch{})`.
+It reaches an NLML of $-14.49$ in the comparison table above, close to the $-14.56$ optimum found by `NelderMead` and `FastSimulatedAnnealing`. Use it like a built-in: `Gpr<RandomSearch>(kernel, RandomSearch{})`.
 
 :::{note}
 The model passes your optimizer a value-only `Objective` (`value` and `value_at_changes`).

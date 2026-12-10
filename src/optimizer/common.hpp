@@ -2,7 +2,7 @@
 /// @file common.hpp
 /// @brief Internal vector math helpers and deterministic multi-start restart driver for optimizers.
 /// @details Provides Euclidean dot product, L2 norm, and run_with_restarts() shared across
-/// FastSimulatedAnnealing, Lbfgs, NelderMead, and TrustRegion implementations.
+/// FastSimulatedAnnealing and NelderMead implementations.
 #pragma once
 
 #include "cxxgpr/core/error.hpp"

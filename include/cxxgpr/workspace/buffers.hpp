@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file buffers.hpp
 /// @brief Pre-allocated training and query-time workspace buffers for Exact GPR.
-/// @details Declares CholeskyBuffer, FitPolicy, HessianScratch, WorkspaceCore, FitBuffers, and
-/// QueryWorkspace so marginal likelihood, analytical gradient, analytical Hessian, and posterior
-/// prediction routines execute with zero heap allocations inside optimization and query hot paths.
+/// @details Declares FitPolicy, WorkspaceCore, FitBuffers, and QueryWorkspace so marginal
+/// likelihood and posterior prediction routines execute with zero heap allocations inside
+/// optimization and query hot paths.
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -22,54 +22,40 @@
 namespace cxxgpr
 {
 
-    /// @brief Selects whether the gradient weight matrix W is kept separately or overwrites L.
-    /// @details Trades O(n^2) memory for avoiding a second Cholesky factorization when evaluating
-    /// negative marginal log-likelihood gradients or Hessians.
-    enum class CholeskyBuffer : std::uint8_t
-    {
-        /// @brief Allocates a dedicated n x n buffer for W = alpha * alpha^T - A^-1 and preserves L.
-        Retain,
-        /// @brief Reuses k_matrix for W during gradient or Hessian computation and refactors L afterwards.
-        Reuse,
-    };
-
-    /// @brief Combined distance-cache and Cholesky-buffer preference preset for model fitting.
-    /// @details Bundles DistanceCachePolicy and CholeskyBuffer into speed- vs memory-oriented presets.
+    /// @brief Workspace caching preference preset for model fitting.
+    /// @details Wraps DistanceCachePolicy into speed- vs memory-oriented presets.
     struct FitPolicy
     {
         /// @brief Distance cache strategy used during optimization and fitting.
         DistanceCachePolicy distance_cache = DistanceCachePolicy::Cached;
-        /// @brief Cholesky / W buffer retention strategy used during gradient and Hessian evaluations.
-        CholeskyBuffer cholesky_buffer = CholeskyBuffer::Retain;
 
-        /// @brief Returns the default speed-preferring preset (Cached distances + Retained W buffer).
-        /// @details Avoids recomputing distances and refactoring Cholesky at the expense of extra n x n storage.
-        /// @return FitPolicy configured with DistanceCachePolicy::Cached and CholeskyBuffer::Retain.
+        /// @brief Returns the default speed-preferring preset (Cached distances and incremental leaf caches).
+        /// @details Avoids recomputing pairwise distances during optimization at the expense of cache storage.
+        /// @return FitPolicy configured with DistanceCachePolicy::Cached.
         [[nodiscard]] static constexpr FitPolicy prefer_speed() noexcept
         {
-            return {.distance_cache = DistanceCachePolicy::Cached, .cholesky_buffer = CholeskyBuffer::Retain};
+            return {.distance_cache = DistanceCachePolicy::Cached};
         }
 
-        /// @brief Returns the memory-preferring preset (Uncached distances + Reused Cholesky buffer).
-        /// @details Minimizes workspace memory footprint during fitting by avoiding distance caches and dedicated W
-        /// storage.
-        /// @return FitPolicy configured with DistanceCachePolicy::Uncached and CholeskyBuffer::Reuse.
+        /// @brief Returns the memory-preferring preset (Uncached distances).
+        /// @details Minimizes workspace memory footprint during fitting by avoiding distance and leaf caches.
+        /// @return FitPolicy configured with DistanceCachePolicy::Uncached.
         [[nodiscard]] static constexpr FitPolicy prefer_memory() noexcept
         {
-            return {.distance_cache = DistanceCachePolicy::Uncached, .cholesky_buffer = CholeskyBuffer::Reuse};
+            return {.distance_cache = DistanceCachePolicy::Uncached};
         }
 
         /// @brief Checks value equality between two FitPolicy values.
-        /// @details Compares both distance_cache and cholesky_buffer policies.
+        /// @details Compares distance_cache policies.
         /// @param[in] lhs Left-hand FitPolicy operand.
         /// @param[in] rhs Right-hand FitPolicy operand.
-        /// @return True if both policy fields match.
+        /// @return True if both policies match.
         [[nodiscard]] friend constexpr bool operator==(const FitPolicy& lhs, const FitPolicy& rhs) noexcept = default;
     };
 
-    /// @brief Reusable core training buffers shared across MLL, gradient, and Hessian evaluations.
+    /// @brief Reusable core training buffers shared across marginal likelihood evaluations.
     /// @details Owns k_matrix, exp_buf, Cholesky solve rhs/alpha, parameter rollback
-    /// buffer, deterministic column reduction partials, tree evaluation buffers, and on-demand Hessian scratch.
+    /// buffer, deterministic column reduction partials, and tree evaluation buffers.
     struct WorkspaceCore
     {
         /// @brief Storage scalar type for Cholesky factors and kernel matrices.
@@ -159,62 +145,40 @@ namespace cxxgpr
         double factor_jitter = 0.0;
     };
 
-    /// @brief Training buffers combining WorkspaceCore with optional DistanceCache and W matrix.
-    /// @details Orchestrates memory/speed tradeoffs across distance caching and Cholesky factor retention.
+    /// @brief Training buffers combining WorkspaceCore with an optional DistanceCache.
+    /// @details Orchestrates memory/speed tradeoffs across training distance caching.
     struct FitBuffers
     {
         /// @brief Storage scalar type.
         using Storage = float;
 
-        /// @brief Allocates training buffers for n points under the given cache and Cholesky buffer policies.
-        /// @details Allocates WorkspaceCore, constructs an empty DistanceCache if cache == Cached, and
-        /// allocates w_matrix of size n x n if buffer == Retain.
+        /// @brief Allocates training buffers for n points under the given distance cache policy.
+        /// @details Allocates WorkspaceCore and constructs an empty DistanceCache if cache == Cached.
         /// @param[in] n Training sample count.
         /// @param[in] cache Distance caching policy (Cached or Uncached).
-        /// @param[in] buffer Cholesky buffer retention policy (Retain or Reuse).
         /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
         /// @retval GprErrorCode::EmptyInput When n == 0.
-        /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
+        /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
         [[nodiscard]] static std::expected<FitBuffers, GprError> create(
             std::size_t n,
-            DistanceCachePolicy cache = DistanceCachePolicy::Cached,
-            CholeskyBuffer buffer = CholeskyBuffer::Retain
+            DistanceCachePolicy cache = DistanceCachePolicy::Cached
         );
 
         /// @brief Allocates training buffers for n points using a FitPolicy preset.
-        /// @details Convenience overload forwarding policy.distance_cache and policy.cholesky_buffer.
+        /// @details Convenience overload forwarding policy.distance_cache.
         /// @param[in] n Training sample count.
-        /// @param[in] policy Combined distance-cache and Cholesky-buffer preset.
+        /// @param[in] policy Distance-cache preset.
         /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
         /// @retval GprErrorCode::EmptyInput When n == 0.
-        /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
+        /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
         [[nodiscard]] static std::expected<FitBuffers, GprError> create(std::size_t n, FitPolicy policy);
 
-        /// @brief Returns true if gradient or Hessian evaluation overwrites k_matrix and requires refactoring L.
-        /// @details True exclusively when buffer_policy == CholeskyBuffer::Reuse.
-        /// @return True when w_mut() aliases core.k_matrix.
-        [[nodiscard]] bool overwrites_cholesky() const noexcept { return buffer_policy == CholeskyBuffer::Reuse; }
-
-        /// @brief Returns a mutable normal lower RFP view of the W buffer (dedicated w_matrix or k_matrix).
-        /// @details Points to w_matrix when buffer_policy == Retain, or core.k_mut() when Reuse.
-        /// @return Mutable normal lower RFP view for storing W = alpha * alpha^T - A^-1.
-        [[nodiscard]] RfpMut<Storage> w_mut() noexcept;
-
-        /// @brief Returns an immutable normal lower RFP view of the W buffer.
-        /// @details Points to w_matrix when buffer_policy == Retain, or core.k_ref() when Reuse.
-        /// @return Immutable normal lower RFP view of W.
-        [[nodiscard]] RfpRef<Storage> w_ref() const noexcept;
-
-        /// @brief Core factorization and gradient scratch buffers.
+        /// @brief Core factorization and evaluation scratch buffers.
         WorkspaceCore core;
         /// @brief Optional training distance cache (present when cache_policy == Cached).
         std::optional<DistanceCache<Storage>> dist;
-        /// @brief Dedicated W = alpha * alpha^T - A^-1 RFP buffer when buffer_policy == Retain.
-        std::vector<Storage> w_matrix;
         /// @brief Distance cache policy for this fit buffer set.
         DistanceCachePolicy cache_policy = DistanceCachePolicy::Cached;
-        /// @brief Cholesky buffer retention policy.
-        CholeskyBuffer buffer_policy = CholeskyBuffer::Retain;
     };
 
     /// @brief Reusable query-time prediction workspace owned by fitted models.

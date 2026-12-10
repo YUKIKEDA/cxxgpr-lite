@@ -103,7 +103,7 @@ restarts with the same seed give bit-identical results: yes
 | `GprErrorCode::InvalidConfig` | 許容値が負または有限でない、`history_size == 0`、半径が不正、温度が正でない、冷却率が負 |
 | `GprErrorCode::EmptyInput` | `obj.dim() == 0`、または `initial_params` が空 |
 | `GprErrorCode::LengthMismatch` | `initial_params.size() != obj.dim()` |
-| `GprErrorCode::NonFiniteInput` | 出発点、値、勾配、ヘッセ行列が有限でない |
+| `GprErrorCode::NonFiniteInput` | 出発点または目的関数値が有限でない |
 | `GprErrorCode::InvalidInterval` | 区間が `0 < lo < hi` を満たさない、または出発点が区間の外にある |
 
 自作の `value` や導関数が返したエラーは、そのまま伝わる。
@@ -134,7 +134,6 @@ z = (0.6985, -0.6985, -0.0000); round trip error = 0.0000
 | `to_constrained` | $z \to \theta$（失敗しない。結果は必ず厳密に内側に収まる） |
 | `to_constrained_with_jacobian` | $d\theta/dz$ も返す |
 | `to_constrained_with_derivatives` | $d^2\theta/dz^2$ も返す |
-| `chain_gradient`、`chain_hessian` | 勾配やヘッセ行列を $\theta$ から $z$ へ変換する |
 | `sample_log_uniform` | 境界の厳密に内側から、決定的な乱数点を引く |
 
 ## 最適化器を自作する
@@ -153,7 +152,7 @@ z = (0.6985, -0.6985, -0.0000); round trip error = 0.0000
 :dedent: 4
 ```
 
-先の比較表では、NLML が $-14.49$ になり、勾配を使う最適化器の $-14.56$ に近い値に達している。組込みの最適化器と同じように `Gpr<RandomSearch>(kernel, RandomSearch{})` で使う。
+先の比較表では、NLML が $-14.49$ になり、`NelderMead` や `FastSimulatedAnnealing` が到達する $-14.56$ に近い値に達している。組込みの最適化器と同じように `Gpr<RandomSearch>(kernel, RandomSearch{})` で使う。
 
 :::{note}
 モデルは自作の最適化器に値評価専用の `Objective`（`value` と `value_at_changes`）を渡す。

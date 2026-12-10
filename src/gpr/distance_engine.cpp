@@ -20,7 +20,6 @@
 
 #include "core/finite_simd.hpp"
 #include "gpr/mixed_refine.hpp"
-#include "gpr/refine_constants.hpp"
 #include "kernel/distance_store.hpp"
 #include "linalg/blas_backend.hpp"
 #include "linalg/factor_validation.hpp"
@@ -1293,8 +1292,7 @@ namespace cxxgpr
             payload.y_transformed[i] = static_cast<Refine>(y_f64[i]);
         }
 
-        const auto buffer_policy = cfg.value_only ? CholeskyBuffer::Reuse : CholeskyBuffer::Retain;
-        auto buffers = FitBuffers::create(n, DistanceCachePolicy::Uncached, buffer_policy);
+        auto buffers = FitBuffers::create(n, DistanceCachePolicy::Uncached);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());

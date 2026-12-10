@@ -107,7 +107,7 @@ Subnormal numbers are valid finite values and are processed normally; the librar
 Adding many numbers of different size loses low-order digits. cxxgpr uses Neumaier's compensated summation in two places, where sums collect many terms and an order must be fixed:
 
 1. `linalg::log_det_from_l` and `half_log_det_from_l` sum $2\log L_{ii}$ over all pivots.
-2. `linalg::parallel_lower_reduce_cols` sums the per-column contributions of gradient and Hessian terms after they have been computed in parallel.
+2. `linalg::parallel_lower_reduce_cols` sums per-column contributions in fixed index order after parallel evaluation.
 
 For a running sum $s$ with compensation $c$ and a new term $x$:
 

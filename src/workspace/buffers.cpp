@@ -2,7 +2,7 @@
 /// @file buffers.cpp
 /// @brief Implementations and explicit instantiations for Exact GPR workspace buffers.
 /// @details Implements checked capacity sizing, view accessors, and lazy buffer initialization for
-/// HessianScratch, WorkspaceCore, FitBuffers, and QueryWorkspace across all precision policies.
+/// WorkspaceCore, FitBuffers, and QueryWorkspace.
 
 #include "cxxgpr/workspace/buffers.hpp"
 
@@ -183,18 +183,14 @@ namespace cxxgpr
         return std::span<const Storage>(ard_s2_storage.data() + (ard_slot * per_dim), per_dim);
     }
 
-    /// @brief Allocates training buffers for n points under the given cache and Cholesky buffer policies.
-    /// @details Creates WorkspaceCore, optionally constructs DistanceCache, and allocates w_matrix
-    /// only when buffer == CholeskyBuffer::Retain.
+    /// @brief Allocates training buffers for n points under the given distance cache policy.
+    /// @details Creates WorkspaceCore and optionally constructs DistanceCache when cache == Cached.
     /// @param[in] n Training sample count.
     /// @param[in] cache Distance caching policy (Cached or Uncached).
-    /// @param[in] buffer Cholesky buffer retention policy (Retain or Reuse).
     /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
     /// @retval GprErrorCode::EmptyInput When n == 0.
-    /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
-        std::expected<FitBuffers, GprError> FitBuffers::create(
-        std::size_t n, DistanceCachePolicy cache, CholeskyBuffer buffer
-    )
+    /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
+    std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, DistanceCachePolicy cache)
     {
         auto core = WorkspaceCore::create(n);
         if (!core.has_value())
@@ -205,54 +201,24 @@ namespace cxxgpr
         FitBuffers out;
         out.core = std::move(*core);
         out.cache_policy = cache;
-        out.buffer_policy = buffer;
         // Construct the optional DistanceCache lazily; actual distance matrices are filled on first fit.
         if (cache == DistanceCachePolicy::Cached)
         {
             out.dist.emplace();
         }
-        // Allocate separate W matrix only under Retain; Reuse aliases core.k_matrix instead.
-        if (buffer == CholeskyBuffer::Retain)
-        {
-            out.w_matrix.assign(out.core.k_matrix.size(), Storage{0});
-        }
         return out;
     }
 
     /// @brief Allocates training buffers for n points using a FitPolicy preset.
-    /// @details Delegates to the policy-pair overload of FitBuffers::create().
+    /// @details Delegates to the DistanceCachePolicy overload of FitBuffers::create().
     /// @param[in] n Training sample count.
-    /// @param[in] policy Combined distance-cache and Cholesky-buffer preset.
+    /// @param[in] policy Distance-cache preset.
     /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
     /// @retval GprErrorCode::EmptyInput When n == 0.
-    /// @retval GprErrorCode::SizeOverflow When n * n overflows std::size_t.
-        std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, FitPolicy policy)
+    /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
+    std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, FitPolicy policy)
     {
-        return create(n, policy.distance_cache, policy.cholesky_buffer);
-    }
-
-    /// @brief Returns a mutable normal lower RFP view of the W buffer (dedicated w_matrix or k_matrix).
-    /// @details Returns w_matrix under CholeskyBuffer::Retain and aliases core.k_mut() under Reuse.
-    /// @return Mutable normal lower RFP view of W.
-    RfpMut<float> FitBuffers::w_mut() noexcept
-    {
-        if (buffer_policy == CholeskyBuffer::Retain)
-        {
-            return {w_matrix.data(), core.order_};
-        }
-        return core.k_mut();
-    }
-
-    /// @brief Returns an immutable normal lower RFP view of the W buffer.
-    /// @details Returns w_matrix under CholeskyBuffer::Retain and aliases core.k_ref() under Reuse.
-    /// @return Immutable normal lower RFP view of W.
-    RfpRef<float> FitBuffers::w_ref() const noexcept
-    {
-        if (buffer_policy == CholeskyBuffer::Retain)
-        {
-            return {w_matrix.data(), core.order_};
-        }
-        return core.k_ref();
+        return create(n, policy.distance_cache);
     }
 
     /// @brief Grows the query workspace to accommodate n training points, m queries, d features, and nested depth.
@@ -290,25 +256,19 @@ namespace cxxgpr
             return std::unexpected(std::move(diag_scratch_len).error());
         }
 
-        constexpr bool needs_reeval_f64 = true;
         const std::size_t block_cols = std::min(m, refinement_column_block);
-        std::size_t block_xd_len = 0U;
-        std::size_t block_nm_len = 0U;
-        if constexpr (needs_reeval_f64)
+        auto bxd = checked_mul(block_cols, d);
+        if (!bxd.has_value())
         {
-            auto bxd = checked_mul(block_cols, d);
-            if (!bxd.has_value())
-            {
-                return std::unexpected(std::move(bxd).error());
-            }
-            auto bnm = checked_mul(n, block_cols);
-            if (!bnm.has_value())
-            {
-                return std::unexpected(std::move(bnm).error());
-            }
-            block_xd_len = *bxd;
-            block_nm_len = *bnm;
+            return std::unexpected(std::move(bxd).error());
         }
+        auto bnm = checked_mul(n, block_cols);
+        if (!bnm.has_value())
+        {
+            return std::unexpected(std::move(bnm).error());
+        }
+        const std::size_t block_xd_len = *bxd;
+        const std::size_t block_nm_len = *bnm;
 
         // Grow monotonically so subsequent queries of equal or smaller size avoid heap allocations.
         if (query_xs.size() < *md)
@@ -339,36 +299,33 @@ namespace cxxgpr
         {
             query_nested.resize(nested_depth, n, m);
         }
-        if constexpr (needs_reeval_f64)
+        if (query_x_block_f64.size() < block_xd_len)
         {
-            if (query_x_block_f64.size() < block_xd_len)
-            {
-                query_x_block_f64.resize(block_xd_len);
-            }
-            if (query_k_block_f64.size() < block_nm_len)
-            {
-                query_k_block_f64.resize(block_nm_len);
-            }
-            if (query_scratch_block_f64.size() < block_nm_len)
-            {
-                query_scratch_block_f64.resize(block_nm_len);
-            }
-            if (query_nested_f64.depth() < nested_depth || query_nested_f64.rows() < n
-                || query_nested_f64.cols() < block_cols)
-            {
-                query_nested_f64.resize(
-                    std::max(query_nested_f64.depth(), nested_depth), std::max(query_nested_f64.rows(), n),
-                    std::max(query_nested_f64.cols(), block_cols)
-                );
-            }
-            if (query_kss_f64.size() < m)
-            {
-                query_kss_f64.resize(m);
-            }
-            if (query_diag_scratch_f64.size() < *diag_scratch_len)
-            {
-                query_diag_scratch_f64.resize(*diag_scratch_len);
-            }
+            query_x_block_f64.resize(block_xd_len);
+        }
+        if (query_k_block_f64.size() < block_nm_len)
+        {
+            query_k_block_f64.resize(block_nm_len);
+        }
+        if (query_scratch_block_f64.size() < block_nm_len)
+        {
+            query_scratch_block_f64.resize(block_nm_len);
+        }
+        if (query_nested_f64.depth() < nested_depth || query_nested_f64.rows() < n
+            || query_nested_f64.cols() < block_cols)
+        {
+            query_nested_f64.resize(
+                std::max(query_nested_f64.depth(), nested_depth), std::max(query_nested_f64.rows(), n),
+                std::max(query_nested_f64.cols(), block_cols)
+            );
+        }
+        if (query_kss_f64.size() < m)
+        {
+            query_kss_f64.resize(m);
+        }
+        if (query_diag_scratch_f64.size() < *diag_scratch_len)
+        {
+            query_diag_scratch_f64.resize(*diag_scratch_len);
         }
         train_n = n;
         query_m = m;

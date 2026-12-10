@@ -28,7 +28,7 @@
 |---|---|---|
 | 観測ノイズ分散 | `1e-2`、範囲 $(10^{-5}, 10^{5})$ | `with_noise_variance`、`with_likelihood` |
 | 入力・目的変数の変換 | 恒等変換 | `with_input_transform`、`with_target_transform` |
-| ワークスペースのポリシー | `FitPolicy::prefer_speed()` | `with_prefer_speed`、`with_prefer_memory`、`with_distance_cache_policy`、`with_cholesky_buffer` |
+| ワークスペースのポリシー | `FitPolicy::prefer_speed()` | `with_prefer_speed`、`with_prefer_memory`、`with_distance_cache_policy` |
 | 最適化器 | `O{}` | `with_optimizer` |
 
 ```{literalinclude} /../examples/configure_fit.cpp
@@ -38,7 +38,7 @@
 ```
 
 ```{code-block} text
-default jitter kind is fixed, kernel_exp is Accurate, policy is prefer_speed
+default policy is prefer_speed
 ```
 
 :::{note}
@@ -145,9 +145,8 @@ with 3 restarts: neg-MLL 0.7080
 | フィールド | 値 | 効果 |
 |---|---|---|
 | `distance_cache` | `DistanceCachePolicy::Cached` / `Uncached` | 最適化の各ステップ間で $O(n^2)$ の二乗距離を保持するか、座標から毎回再計算するか。 |
-| `cholesky_buffer` | `CholeskyBuffer::Retain` / `Reuse` | 勾配の重み行列用に $n \times n$ のバッファを別に持つか、`K` を上書きして後で再分解するか。 |
 
-プリセットは 2 つある。`FitPolicy::prefer_speed()` は `Cached` と `Retain` の組で、既定である。`FitPolicy::prefer_memory()` は `Uncached` と `Reuse` の組である。トレーナーには `with_prefer_speed`、`with_prefer_memory` と、フィールド単位の `with_distance_cache_policy`、`with_cholesky_buffer` がある。
+プリセットは 2 つある。`FitPolicy::prefer_speed()` は `DistanceCachePolicy::Cached`（既定）、`FitPolicy::prefer_memory()` は `DistanceCachePolicy::Uncached` である。トレーナーには `with_prefer_speed`、`with_prefer_memory` と、フィールド単位の `with_distance_cache_policy`、`with_cholesky_buffer` がある。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -207,7 +206,7 @@ trainer still usable: 1, noise still 0.0500
 | `KernelScalarConcept` | 低水準カーネル・作業領域テンプレートで `float` と `double` のみを許可するコンパイル時制約。 |
 | `FittedGpr::Storage`、`FittedGpr::Refine` | 固定スカラー型別名（記憶域 `float`、反復改良・予測 `double`）。 |
 | `copy_storage_to_refine`、`compute_storage_means` | 精度の変換と平均計算のヘルパー。 |
-| `FitPolicy`、`prefer_speed`、`prefer_memory`、`DistanceCachePolicy`、`CholeskyBuffer` | ワークスペースのトレードオフ。 |
+| `FitPolicy`、`prefer_speed`、`prefer_memory`、`DistanceCachePolicy` | ワークスペースのキャッシュ方針。 |
 | `RefinementSummary` | 混合精度の反復改良の結果。 |
 
 生成された API リファレンス: [`gpr`](../reference/api/gpr.md)、[`core`](../reference/api/core.md)、[`precision`](../reference/api/precision.md)、[`linalg`](../reference/api/linalg.md)。

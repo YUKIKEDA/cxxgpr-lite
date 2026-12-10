@@ -107,7 +107,7 @@ $$
 大きさの違う多数の数を足すと、下位の桁が失われる。cxxgpr は、多数の項を集める和で順序を固定する必要がある 2 か所で、Neumaier の補償付き総和を使う。
 
 1. `linalg::log_det_from_l` と `half_log_det_from_l` は、すべてのピボットについて $2\log L_{ii}$ を足す。
-2. `linalg::parallel_lower_reduce_cols` は、並列に計算した勾配とヘッセ行列の列ごとの寄与を足し上げる。
+2. `linalg::parallel_lower_reduce_cols` は、並列計算した列ごとの寄与を固定順序で足し上げる。
 
 現在の和を $s$、補償項を $c$、新しい項を $x$ とすると、次のように更新する。
 

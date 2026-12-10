@@ -90,7 +90,6 @@ namespace cxxgpr::detail
     /// @param[in] leaf Kernel leaf variant to evaluate.
     /// @param[in] dist Column-major n1 x n2 squared-distance matrix.
     /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.
-    /// @param[in] exp_mode Exponential evaluation backend (Accurate or FastApprox).
     /// @param[in] validate_entries When true, verifies all entries of `dist` are finite before evaluation.
     /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
     /// @return Empty expected on success or GprError on invalid inputs or coordinate-only leaf.
@@ -114,7 +113,6 @@ namespace cxxgpr::detail
     /// @param[in] x1 First point matrix of shape n1 x d in column-major order.
     /// @param[in] x2 Second point matrix of shape n2 x d in column-major order.
     /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.
-    /// @param[in] exp_mode Exponential evaluation backend (Accurate or FastApprox).
     /// @param[in] cached_ls Pre-cached ARD lengthscales in double, or empty to read from leaf.
     /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
     /// @return Empty expected on success or GprError on invalid inputs, shape/dim mismatch, or CustomKernel.
@@ -169,7 +167,6 @@ namespace cxxgpr::detail
     /// @param[in] leaf Kernel leaf variant.
     /// @param[in] dist Column-major n x n squared-distance matrix.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[in] validate_entries When true, verifies active `dist` entries are finite.
     /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
     /// @return Empty expected on success, or validation/operation error.
@@ -189,7 +186,6 @@ namespace cxxgpr::detail
     /// @param[in] packed_lower Column-major packed lower triangle of length `n * (n + 1) / 2`.
     /// @param[in] n Matrix order.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[in] validate_entries When true, checks packed entries are finite.
     /// @return Empty expected on success, or validation/operation error.
     template <KernelScalarConcept T>
@@ -206,7 +202,6 @@ namespace cxxgpr::detail
     /// @param[in] leaf Kernel leaf variant.
     /// @param[in] x Column-major n x d coordinate matrix.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[in] cached_ls Optional cached ARD lengthscales.
     /// @param[out] out_ard_s2_rfp Optional RFP-ordered $s^2$ destination buffer of length `rfp_size(n)`.
     /// @return Empty expected on success, or validation/dimension/operation error.
@@ -227,7 +222,6 @@ namespace cxxgpr::detail
     /// @param[in] ard_packed Lower-packed `(dx_d)^2` buffer, or empty when `ard_borrowed` is supplied.
     /// @param[in] n Matrix order.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[out] out_ard_s2_rfp Optional RFP-ordered $s^2$ buffer of length `rfp_size(n)`.
     /// @param[in] ard_borrowed Optional borrowed per-dimension `(n, n)` views when `ard_packed` is empty.
     /// @param[in] ard_borrowed_f64 Optional borrowed double per-dimension `(n, n)` views narrowed on the fly.
@@ -253,7 +247,6 @@ namespace cxxgpr::detail
     /// @param[in] ard_packed Lower-packed `(dx_d)^2` buffer, or empty.
     /// @param[in] n Matrix order.
     /// @param[out] out Normal lower RFP destination matrix view of order `n`.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[in,out] ard_s2_cache Caller-owned RFP-ordered $s^2$ cache of length `rfp_size(n)`.
     /// @param[in,out] prev_ls Caller-owned lengthscale baseline buffer.
     /// @param[in,out] s2_valid True while `ard_s2_cache` matches `prev_ls`.

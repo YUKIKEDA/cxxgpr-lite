@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file blas_backend.hpp
 /// @brief Internal CBLAS/LAPACKE facade isolating third-party BLAS/MKL headers from the codebase.
-/// @details Declares zero-allocation dense linear algebra wrappers implemented against OpenBLAS,
-/// Intel oneMKL, or BuiltIn SIMD+OpenMP kernels in blas_backend.cpp, plus a deterministic promoted dot helper.
+/// @details Declares zero-allocation linear algebra wrappers implemented against Intel oneMKL
+/// in blas_backend.cpp, plus a deterministic promoted dot helper.
 
 #pragma once
 
@@ -557,20 +557,5 @@ namespace cxxgpr::detail
         return dot_accum<double>(a, b, len);
     }
 
-    /// @brief Mirrors the lower triangle into the strictly upper triangle of an n x n column-major double matrix.
-    /// @param[in] n Order of square matrix A.
-    /// @param[in,out] a Pointer to column-major matrix A.
-    /// @param[in] lda Leading dimension of A.
-    void symmetrize_lower_to_upper(std::size_t n, double* a, std::size_t lda) noexcept;
-
-    /// @brief Single-precision overload of `symmetrize_lower_to_upper`.
-    /// @param[in] n Order of square matrix A.
-    /// @param[in,out] a Pointer to column-major matrix A.
-    /// @param[in] lda Leading dimension of A.
-    void symmetrize_lower_to_upper(std::size_t n, float* a, std::size_t lda) noexcept;
-
-    /// @brief Returns true when Intel oneMKL is active (for LAPACKE availability queries).
-    /// @return True when MKL is compiled and active, false otherwise.
-    [[nodiscard]] bool blas_backend_has_mkl() noexcept;
 
 }  // namespace cxxgpr::detail

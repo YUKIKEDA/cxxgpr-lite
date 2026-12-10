@@ -9,8 +9,8 @@
 | ヘッダー | 名前空間 | 内容 |
 |---|---|---|
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | 面積で均衡させた列の分割、決定的な並列ループと縮約 |
-| `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`、`FitBuffers`、`WorkspaceCore`、`HessianScratch`、`QueryWorkspace` |
-| `cxxgpr/workspace/mll.hpp` | `cxxgpr` | 負の対数周辺尤度、勾配、ヘッセ行列 |
+| `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`、`FitBuffers`、`WorkspaceCore`、`QueryWorkspace` |
+| `cxxgpr/workspace/mll.hpp` | `cxxgpr` | 負の対数周辺尤度（`factor_and_mll`） |
 | `cxxgpr/workspace/inference.hpp` | `cxxgpr` | 事後平均、分散、共分散、サンプル、1 個抜き交差検証の予測 |
 | `cxxgpr/workspace/leaf_cache.hpp` | `cxxgpr` | 増分グラム更新のための `LeafCache` と最適化器トレイト |
 | `cxxgpr/workspace/workspace.hpp` | `cxxgpr` | 上の 4 つの `workspace` ヘッダーをまとめる統合ヘッダー |
@@ -78,21 +78,15 @@ $$
 :dedent: 4
 ```
 
-`FitPolicy::prefer_memory()` では、バッファに $W$ 用の別行列も距離キャッシュもない。勾配とヘッセ行列の計算は $L$ を上書きし、戻る前に再分解する。結果は同じである。
+`FitPolicy::prefer_memory()` では距離キャッシュを省略し、各評価で距離を再計算する。目的関数値は一致する。
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
 adopted jitter                   = 0
 recomputed from L and alpha      = -10.1376
-gradient (analytic | finite difference):
-  d/dtheta0:      0.94508 |      0.94508
-  d/dtheta1:     -2.56634 |     -2.56634
-  d/dtheta2:     -2.18095 |     -2.18095
-Hessian scratch allocated before/after the first call: 0 / 1
-Hessian vs finite differences of the gradient, worst relative error = 1.6177e-08
-prefer_speed : W buffer 465 doubles, distance cache 1, overwrites L 0
-prefer_memory: W buffer 0 doubles, distance cache 0, overwrites L 1
-same value and gradient under both policies: 1
+prefer_speed : distance cache 1
+prefer_memory: distance cache 0
+same neg-MLL under both policies: 1
 ```
 
 | 関数 | 戻り値 | 備考 |
@@ -103,7 +97,7 @@ same value and gradient under both policies: 1
 
 ### バッファの型
 
-`FitPolicy` は、メモリに関する 2 つの選択をまとめる。メンバは `distance_cache`（`DistanceCachePolicy`）と `cholesky_buffer`（`CholeskyBuffer`）である。`FitPolicy::prefer_speed()` は `Cached` と `Retain`、`FitPolicy::prefer_memory()` は `Uncached` と `Reuse` を選ぶ。`operator==` は 2 つのフィールドを比較する。
+`FitPolicy` は距離キャッシュ方針 `distance_cache`（`prefer_speed()` は `Cached`、`prefer_memory()` は `Uncached`）を保持する。
 
 `FitBuffers` のメンバと関数は次のとおり。
 
@@ -112,10 +106,7 @@ same value and gradient under both policies: 1
 | `create(n, cache = Cached, buffer = Retain)` と `create(n, policy)` | $n$ 点分を確保する。`n == 0` なら `EmptyInput`、$n^2$ がオーバーフローすれば `SizeOverflow` |
 | `core` | 後述の `WorkspaceCore` |
 | `dist` | `std::optional<DistanceCache<Storage>>`。`cache_policy == Cached` のときに存在し、最初の使用時に埋まる |
-| `w_matrix` | `Retain` のとき、$W = \alpha\alpha^\top - A^{-1}$ を置く $n(n+1)/2$ 個の RFP バッファ。`Reuse` では空 |
-| `cache_policy`、`buffer_policy` | 要求された 2 つのポリシー |
-| `overwrites_cholesky()` | `Reuse` なら `true`。勾配とヘッセ行列の計算が $L$ を壊し、後で再分解する |
-| `w_mut()`、`w_ref()` | $W$ への `RfpMut<Storage>` / `RfpRef<Storage>` ビュー。`Retain` では `w_matrix`、`Reuse` では `k_matrix` |
+| `cache_policy` | 要求された `DistanceCachePolicy` |
 
 `WorkspaceCore` は、学習で共有するスクラッチを持つ。
 
@@ -125,27 +116,14 @@ same value and gradient under both policies: 1
 | `order()` と `order_` | 学習点の個数 $n$ |
 | `k_matrix`、`k_mut()`、`k_ref()` | normal lower RFP 形式（$n(n+1)/2$ 要素）の $A = K + \sigma_n^2 I$。`factor_and_mll` の後は $L$ |
 | `exp_buf`、`exp_mut()`、`exp_ref()` | カーネル評価、ジッターのバックアップ、導関数のための RFP スクラッチ（$n(n+1)/2$ 要素） |
-| `kernel_scratch`、`kernel_scratch_mut()` | カスタムカーネル葉およびヘッセ行列計算用の $n\times n$ 密スクラッチ。`ensure_kernel_scratch()` まで空 |
 | `ensure_kernel_scratch()` | `kernel_scratch` を 1 回確保する |
 | `rhs` | 求解前は $y$、求解後は $\alpha$ |
 | `theta` | 因子分解の失敗後にパラメータを戻すためのバックアップ |
 | `col_partials` | 決定的な縮約のための、列ごとの部分和（長さ $3n$） |
-| `nested`、`weighted`、`ensure_weighted(n_bufs)` | 木の評価用と、1 パス勾配用の `NestedBuffers` |
+| `nested`、`weighted`、`ensure_weighted(n_bufs)` | カーネル木の評価用 `NestedBuffers` |
 | `ard_s2_storage`、`ard_s2_ready`、`ensure_ard_s2(n_ard_leaves)`、`clear_ard_s2_ready()`、`ard_s2_mut(slot)`、`ard_s2_ref(slot)` | 順方向パスで捕捉し ARD の差分更新で再利用する、ARD 葉ごとのパック済み $s^2$ の事前確保領域 |
-| `hessian` | 遅延確保される `HessianScratch` |
 | `factor_jitter` | 直近に成功した因子分解で使ったジッター |
 
-`HessianScratch<S>` は、解析的ヘッセ行列の途中量を持つ。$p$ 個のパラメータそれぞれの $S_i = L^{-1} A_i L^{-\top}$、$v_i = L^{-1} A_i \alpha$、補助バッファ 2 つである。
-
-| メンバ | 意味 |
-|---|---|
-| `ensure(n, p)` | 次数 $n$、パラメータ数 $p$ の分を確保する。既存の容量は保つ |
-| `is_allocated()` | `ensure` が成功した後は `true` |
-| `s_mut(i)`、`s_ref(i)` | $n \times n$ 行列 $S_i$ |
-| `v_col_mut(i)`、`v_col_ref(i)` | $n \times p$ 行列 $V$ の第 $i$ 列 |
-| `d_a_mut()`、`d_a_ref()`、`d_a_buf` | ヘッセ行列の組み立て時にカーネル葉を微分するために使う、RFP パック済み微分ビュー（`RfpMut<S>` / `RfpRef<S>`）とその実体記憶域 |
-| `scratch_c_mut()` | 3 つ目の $n\times n$ スクラッチ行列 |
-| `order_`、`num_params_`、`s_storage`、`v_storage`、`u`、`scratch_c` | 大きさと、生の記憶領域 |
 
 ## `LeafCache` で増分的にグラム行列を更新する
 
@@ -341,7 +319,7 @@ refine(): ||r||_inf = 1.521e-14, ||A||_inf = 2.459e+01, tolerance met: 1, error 
 | ヘッダー | シンボル |
 |---|---|
 | `linalg/parallel.hpp` | `lower_area`、`lower_block_start`、`openmp_max_threads`、`parallel_for_lower_blocks`、`parallel_for_lower_blocks_raw`、`parallel_lower_reduce_cols`、`parallel_lower_reduce_cols_raw` |
-| `workspace/buffers.hpp` | `CholeskyBuffer`、`FitPolicy`、`HessianScratch`、`WorkspaceCore`、`FitBuffers`、`QueryWorkspace` |
+| `workspace/buffers.hpp` | `FitPolicy`、`WorkspaceCore`、`FitBuffers`、`QueryWorkspace` |
 | `workspace/mll.hpp` | `factor_and_mll` |
 | `workspace/inference.hpp` | `predict_into`、`predict`、`loo_predict_into`、`loo_predict`、`loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`、`OptimizerTraits`、`optimizer_uses_change_indices_v`、`require_change_indices`、`LeafCache` |

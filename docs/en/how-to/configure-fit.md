@@ -28,7 +28,7 @@ A new trainer starts with these settings:
 |---|---|---|
 | Observation noise variance | `1e-2`, bounds $(10^{-5}, 10^{5})$ | `with_noise_variance`, `with_likelihood` |
 | Input / target transform | identity | `with_input_transform`, `with_target_transform` |
-| Workspace policy | `FitPolicy::prefer_speed()` | `with_prefer_speed`, `with_prefer_memory`, `with_distance_cache_policy`, `with_cholesky_buffer` |
+| Workspace policy | `FitPolicy::prefer_speed()` | `with_prefer_speed`, `with_prefer_memory`, `with_distance_cache_policy` |
 | Optimizer | `O{}` | `with_optimizer` |
 
 ```{literalinclude} /../examples/configure_fit.cpp
@@ -38,7 +38,7 @@ A new trainer starts with these settings:
 ```
 
 ```{code-block} text
-default jitter kind is fixed, kernel_exp is Accurate, policy is prefer_speed
+default policy is prefer_speed
 ```
 
 :::{note}
@@ -145,9 +145,8 @@ Restarts guard against poor local minima: the best result over all starts is kep
 | Field | Values | Effect |
 |---|---|---|
 | `distance_cache` | `DistanceCachePolicy::Cached` / `Uncached` | Keep $O(n^2)$ squared distances between optimizer steps, or recompute them from the coordinates. |
-| `cholesky_buffer` | `CholeskyBuffer::Retain` / `Reuse` | Keep a separate $n \times n$ buffer for the gradient weight matrix, or overwrite `K` and refactorize afterwards. |
 
-Presets: `FitPolicy::prefer_speed()` is `Cached` + `Retain` (the default); `FitPolicy::prefer_memory()` is `Uncached` + `Reuse`. The trainer offers `with_prefer_speed`, `with_prefer_memory`, and the single-field setters `with_distance_cache_policy` and `with_cholesky_buffer`.
+Presets: `FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` (the default); `FitPolicy::prefer_memory()` uses `DistanceCachePolicy::Uncached`. The trainer offers `with_prefer_speed`, `with_prefer_memory`, and the single-field setters `with_distance_cache_policy` and `with_cholesky_buffer`.
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -209,7 +208,7 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `KernelScalarConcept` | Compile-time constraint admitting `float` and `double` for low-level kernel/workspace templates. |
 | `FittedGpr::Storage`, `FittedGpr::Refine` | Fixed scalar aliases (`float` storage, `double` refinement and predictions). |
 | `copy_storage_to_refine`, `compute_storage_means` | Precision conversion and mean helpers. |
-| `FitPolicy`, `prefer_speed`, `prefer_memory`, `DistanceCachePolicy`, `CholeskyBuffer` | Workspace trade-off. |
+| `FitPolicy`, `prefer_speed`, `prefer_memory`, `DistanceCachePolicy` | Workspace caching trade-off. |
 | `RefinementSummary` | Result of mixed-precision refinement. |
 
 Generated reference: [`gpr`](../reference/api/gpr.md), [`core`](../reference/api/core.md), [`precision`](../reference/api/precision.md), [`linalg`](../reference/api/linalg.md).

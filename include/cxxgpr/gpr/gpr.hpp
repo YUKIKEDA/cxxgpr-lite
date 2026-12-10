@@ -38,7 +38,7 @@ namespace cxxgpr
     /// @brief Unfitted Exact Gaussian Process Regression trainer parameterized by optimizer, precision
     /// policy, and kernel specification.
     /// @details Forward declaration enabling friend declarations and cross-references with FittedGpr.
-    /// @tparam O Optimizer policy type (e.g., optimizer::Lbfgs, optimizer::TrustRegion, optimizer::Fixed).
+    /// @tparam O Optimizer policy type (e.g., optimizer::NelderMead, optimizer::FastSimulatedAnnealing, optimizer::Fixed).
     /// @tparam K Kernel specification type (currently KernelSpec).
     template <typename O, typename K> class Gpr;
 
@@ -69,7 +69,7 @@ namespace cxxgpr
         std::size_t kernel_matrix_bytes{0};
         /// @brief Peak heap bytes for incremental LeafCache, ARD s^2 caches, and product-adjoint buffers.
         std::size_t leaf_cache_bytes{0};
-        /// @brief Peak heap bytes for optimizer-specific scratch (such as analytical Hessian matrices).
+        /// @brief Peak heap bytes for optimizer-specific scratch.
         std::size_t optimizer_scratch_bytes{0};
         /// @brief Peak heap bytes for mixed-precision iterative refinement scratch buffers.
         std::size_t refinement_bytes{0};
@@ -370,7 +370,7 @@ namespace cxxgpr
     /// @note Input coordinate buffers are interpreted strictly in column-major order.
     /// @attention Pre-1.0 versions (0.x) may refine template defaults and auxiliary diagnostic fields.
     /// @see FittedGpr, KernelSpec
-    /// @tparam O Hyperparameter optimizer type (defaults to optimizer::Lbfgs).
+    /// @tparam O Hyperparameter optimizer type (defaults to optimizer::NelderMead).
     /// @tparam K Kernel specification type (defaults to KernelSpec).
     template <typename O = optimizer::NelderMead, typename K = KernelSpec>
     class Gpr
@@ -380,7 +380,7 @@ namespace cxxgpr
     public:
         /// @brief Constructs an unfitted GPR trainer from a kernel specification and optional optimizer.
         /// @details Initializes noise variance to 1e-2, identity input/target transforms, a fixed zero
-        /// jitter offset (JitterPolicy default; use with_jitter() for an adaptive schedule), accurate exponential math,
+        /// direct Cholesky factorization with automatic double-precision RFP fallback, fast exponential math,
         /// and FitPolicy::prefer_speed().
         /// @param[in] kernel_spec Initial kernel expression and parameter bounds.
         /// @param[in] optimizer Optional hyperparameter optimizer configuration.
@@ -502,18 +502,7 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a copy with an updated Cholesky buffer retention policy.
-        /// @details Controls whether intermediate Cholesky and LeafCache buffers are retained across steps.
-        /// @param[in] policy Cholesky buffer retention policy.
-        /// @return Copy of *this with updated FitPolicy::cholesky_buffer.
-        [[nodiscard]] Gpr with_cholesky_buffer(CholeskyBuffer policy) const
-        {
-            Gpr copy(*this);
-            copy.fit_policy_.cholesky_buffer = policy;
-            return copy;
-        }
-
-        /// @brief Returns a copy configured for minimum memory footprint (Uncached + Reuse).
+        /// @brief Returns a copy configured for minimum memory footprint (Uncached distances).
         /// @details Applies FitPolicy::prefer_memory() while leaving *this unmodified.
         /// @return Copy of *this configured to minimize workspace memory.
         [[nodiscard]] Gpr with_prefer_memory() const
@@ -523,7 +512,7 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a copy configured for maximum optimization speed (Cached + Retain).
+        /// @brief Returns a copy configured for maximum optimization speed (Cached distances).
         /// @details Applies FitPolicy::prefer_speed() while leaving *this unmodified.
         /// @return Copy of *this configured for maximum optimization throughput.
         [[nodiscard]] Gpr with_prefer_speed() const

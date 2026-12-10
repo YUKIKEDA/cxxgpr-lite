@@ -117,7 +117,7 @@ namespace cxxgpr
     /// @brief Flattened execution-layer kernel tree dispatching statically over built-in leaves.
     /// @details Compiles a double-precision KernelSpec into an associatively flattened sum/product
     /// execution tree specialized on scalar type T, providing zero-allocation hot-path Gram,
-    /// cross-covariance, derivative, Hessian, and weighted-gradient operations.
+    /// cross-covariance, and diagonal evaluation operations.
     /// @tparam T Kernel evaluation scalar type (double or float).
     template <KernelScalarConcept T> class CompiledKernel
     {
@@ -130,7 +130,7 @@ namespace cxxgpr
         [[nodiscard]] static CompiledKernel<T> from_spec(const KernelSpec& spec);
 
         /// @brief Copy-constructs a compiled kernel with independent mutable leaf state.
-        /// @details Deep-copies the internal execution tree and cloned CustomKernel leaves.
+        /// @details Deep-copies the internal execution tree.
         /// @param[in] other CompiledKernel instance to copy.
         CompiledKernel(const CompiledKernel& other);
 
@@ -176,7 +176,7 @@ namespace cxxgpr
         [[nodiscard]] std::size_t nested_depth() const noexcept;
 
         /// @brief Returns true if any leaf in the compiled tree reads squared-distance caches.
-        /// @details Guides DistanceCache construction for isotropic distance and CustomKernel leaves.
+        /// @details Guides DistanceCache construction for isotropic distance leaves.
         /// @return True when isotropic or custom distance leaves are present.
         [[nodiscard]] bool reads_distances() const noexcept;
 
@@ -279,7 +279,7 @@ namespace cxxgpr
         ) const;
 
         /// @brief Evaluates the cross-covariance matrix from point coordinates x1 and x2 using caller buffers.
-        /// @details Computes k(x1_i, x2_j) across all pairs for any built-in or CustomKernel tree.
+        /// @details Computes k(x1_i, x2_j) across all pairs for any built-in kernel tree.
         /// @param[in] x1 First input coordinate matrix of shape n1 x d in column-major order.
         /// @param[in] x2 Second input coordinate matrix of shape n2 x d in column-major order.
         /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.

@@ -560,7 +560,6 @@ namespace cxxgpr::detail
         /// @tparam T Storage floating-point scalar type.
         /// @param[in] d2 Squared Euclidean distance.
         /// @param[in] inv_two_ell2 Precomputed factor $1 / (2 \ell^2)$.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @return Kernel value $\exp(-\max(d^2, 0) / (2 \ell^2))$.
         template <KernelScalarConcept T> [[nodiscard]] T eval_rbf_d2(T d2, T inv_two_ell2) noexcept
         {
@@ -591,7 +590,6 @@ namespace cxxgpr::detail
         /// @tparam T Storage floating-point scalar type.
         /// @param[in] u Scaled radius $u \ge 0$.
         /// @param[in] nu Matern smoothness parameter.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @return Matern kernel value.
         template <KernelScalarConcept T> [[nodiscard]] T eval_matern_u(T u, MaternNu nu) noexcept
         {
@@ -621,7 +619,6 @@ namespace cxxgpr::detail
         /// @param[in] d2 Squared Euclidean distance.
         /// @param[in] ell Lengthscale parameter $\ell > 0$.
         /// @param[in] period Period parameter $p > 0$.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @return Periodic kernel value.
         template <KernelScalarConcept T>
         [[nodiscard]] T eval_periodic_d2(T d2, T ell, T period) noexcept
@@ -641,7 +638,6 @@ namespace cxxgpr::detail
         /// @param[in] d2 Squared Euclidean distance.
         /// @param[in] ell Lengthscale parameter $\ell > 0$.
         /// @param[in] alpha Scale-mixture shape parameter $\alpha > 0$.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @return Rational-quadratic kernel value.
         template <KernelScalarConcept T> [[nodiscard]] T eval_rq_d2(T d2, T ell, T alpha) noexcept
         {
@@ -717,7 +713,6 @@ namespace cxxgpr::detail
         /// @param[in] len Number of elements in the column slice.
         /// @param[in] inv_two_ell2_coeff Precomputed negative multiplier `-2 / ell^2`.
         /// @param[in] pi_over_period Precomputed constant `pi / period`.
-        /// @param[in] exp_mode Exponential evaluation backend.
         template <KernelScalarConcept T>
         void transform_periodic_d2_slice_in_place(
             T* col_ptr, std::size_t len, T inv_two_ell2_coeff, T pi_over_period
@@ -741,7 +736,6 @@ namespace cxxgpr::detail
         /// @param[in] len Number of elements in the column slice.
         /// @param[in] w_scale Scale factor converting raw `d^2` to `w` (pass `T{1}` when already scaled).
         /// @param[in] alpha Rational quadratic shape parameter `alpha > 0`.
-        /// @param[in] exp_mode Exponential evaluation backend.
         template <KernelScalarConcept T>
         void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
         {
@@ -781,7 +775,6 @@ namespace cxxgpr::detail
         /// @param[in] leaf Kernel leaf variant to evaluate.
         /// @param[in] dist Rectangular squared-distance matrix of shape `(n1, n2)`.
         /// @param[out] out Target cross-covariance matrix of shape `(n1, n2)`.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @param[in] validate_entries When true, verifies all entries of `dist` are finite before evaluation.
         /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
         /// @return Empty expected on success, or validation/operation error.
@@ -928,7 +921,6 @@ namespace cxxgpr::detail
         /// @param[in] x1 First point matrix of shape `(n1, d)`.
         /// @param[in] x2 Second point matrix of shape `(n2, d)`.
         /// @param[out] out Target cross-covariance matrix of shape `(n1, n2)`.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @param[in] cached_ls Pre-cached ARD lengthscales, or empty to read from `leaf`.
         /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
         /// @return Empty expected on success, or validation/dimension/evaluation error.
@@ -1383,7 +1375,6 @@ namespace cxxgpr::detail
     /// @param[in] leaf Kernel leaf variant.
     /// @param[in] dist Input rectangular squared-distance matrix.
     /// @param[out] out Output cross-covariance matrix.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[in] validate_entries When true, checks that all entries of `dist` are finite.
     /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
     /// @return Empty expected on success, or validation/operation error.
@@ -1406,7 +1397,6 @@ namespace cxxgpr::detail
     /// @param[in] x1 First point matrix of shape `(n1, d)`.
     /// @param[in] x2 Second point matrix of shape `(n2, d)`.
     /// @param[out] out Output cross-covariance matrix of shape `(n1, n2)`.
-    /// @param[in] exp_mode Exponential evaluation backend.
     /// @param[in] cached_ls Pre-cached ARD lengthscales, or empty to query `leaf`.
     /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
     /// @return Empty expected on success, or validation/dimension/operation error.
@@ -1982,7 +1972,6 @@ namespace cxxgpr::detail
         /// @param[out] out_ptr Output pointer receiving kernel slice values (may alias @p s2_ptr).
         /// @param[in] len Number of elements in the RFP slice.
         /// @param[in] diag_pos Index of the diagonal entry within the slice.
-        /// @param[in] exp_mode Exponential backend mode.
         template <KernelScalarConcept T>
         void transform_ard_rfp_slice_from_s2(
             const KernelLeaf& leaf,
@@ -2222,7 +2211,6 @@ namespace cxxgpr::detail
         /// @param[in] leaf Kernel leaf variant to evaluate.
         /// @param[in] src Pre-validated dense or packed lower-triangular squared-distance source.
         /// @param[out] out Destination square RFP buffer.
-        /// @param[in] exp_mode Exponential backend mode.
         /// @return Empty expected value on success, or @c GprError if the leaf requires coordinates.
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> eval_leaf_dist_source_rfp(
@@ -2408,7 +2396,6 @@ namespace cxxgpr::detail
         /// @param[in] s2_rfp_span Precomputed ARD weighted squared distances stored in RFP layout.
         /// @param[in] n Matrix order n.
         /// @param[out] out Destination square RFP buffer.
-        /// @param[in] exp_mode Exponential backend mode.
         template <KernelScalarConcept T>
         void eval_ard_from_s2_rfp(
             const KernelLeaf& leaf, std::span<const T> s2_rfp_span, std::size_t n, RfpMut<T> out
@@ -2511,7 +2498,6 @@ namespace cxxgpr::detail
         /// @param[in] n Square matrix order n.
         /// @param[out] ard_s2_cache Destination span storing recomputed s^2 entries in RFP layout.
         /// @param[in,out] eval_out Optional RFP output receiving evaluated kernel values when non-null.
-        /// @param[in] exp_mode Exponential backend mode.
         /// @return Empty expected value on success, or @c GprError on invalid weights.
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> rebuild_ard_s2_rfp(
@@ -2596,7 +2582,6 @@ namespace cxxgpr::detail
     /// @param[in] leaf Kernel leaf variant.
     /// @param[in] dist Square matrix whose lower triangle holds pairwise squared distances.
     /// @param[out] out Destination square RFP buffer.
-    /// @param[in] exp_mode Exponential backend mode.
     /// @param[in] validate_entries If true, validates finiteness of lower-triangle entries.
     /// @param[in] dist_f64 Optional borrowed double squared-distance matrix narrowed on the fly when `T` is float.
     /// @return Empty expected value on success, or @c GprError on validation or leaf failure.
@@ -2635,7 +2620,6 @@ namespace cxxgpr::detail
     /// @param[in] packed_lower Packed column-major lower-triangle squared distances.
     /// @param[in] n Square matrix order n.
     /// @param[out] out Destination square RFP buffer.
-    /// @param[in] exp_mode Exponential backend mode.
     /// @param[in] validate_entries If true, validates finiteness of packed entries.
     /// @return Empty expected value on success, or @c GprError on validation or leaf failure.
     template <KernelScalarConcept T>
@@ -2661,7 +2645,6 @@ namespace cxxgpr::detail
     /// @param[in] leaf Kernel leaf variant.
     /// @param[in] x Coordinate matrix (n x d).
     /// @param[out] out Destination square RFP buffer.
-    /// @param[in] exp_mode Exponential backend mode.
     /// @param[in] cached_ls Optional cached ARD lengthscales matching dimension d.
     /// @param[out] out_ard_s2_rfp Optional RFP buffer capturing ARD weighted squared distances.
     /// @return Empty expected value on success, or @c GprError on invalid input or evaluation failure.
@@ -2851,7 +2834,6 @@ namespace cxxgpr::detail
     /// @param[in] ard_packed Flattened per-dimension packed lower-triangle distances.
     /// @param[in] n Square matrix order n.
     /// @param[out] out Destination square RFP buffer.
-    /// @param[in] exp_mode Exponential backend mode.
     /// @param[out] out_ard_s2_rfp Optional RFP buffer capturing combined ARD weighted squared distances.
     /// @param[in] ard_borrowed Optional span of per-dimension dense distance views overriding `ard_packed`.
     /// @param[in] ard_borrowed_f64 Optional borrowed double per-dimension `(n, n)` views narrowed on the fly.
@@ -2958,7 +2940,6 @@ namespace cxxgpr::detail
     /// @param[in] ard_packed Supplied per-dimension packed distances when @p ard_borrowed is empty.
     /// @param[in] n Square matrix order n.
     /// @param[out] out Destination square RFP buffer.
-    /// @param[in] exp_mode Exponential backend mode.
     /// @param[in,out] ard_s2_cache Cached ARD weighted squared distances in RFP storage.
     /// @param[in,out] prev_ls Lengthscale vector matching @p ard_s2_cache.
     /// @param[in,out] s2_valid Validity flag for @p ard_s2_cache.

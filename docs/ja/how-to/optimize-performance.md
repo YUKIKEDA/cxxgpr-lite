@@ -74,7 +74,6 @@ cxxgpr は一時領域を、名前のついた少数のワークスペース型�
 |---|---|---|---|
 | `FitBuffers` | `Gpr::fit` / `Gpr::factor` の中の学習処理 | 学習の開始時に、`n` 点分を 1 回で確保する | `fit` または `factor` の復帰時。`FittedGpr` は保持しない |
 | `WorkspaceCore` | `FitBuffers::core` | `FitBuffers` と同時。`kernel_scratch` は遅延確保 | `FitBuffers` と同時 |
-| `HessianScratch<S>` | `WorkspaceCore::hessian` | 最初のヘッセ行列計算（`ensure`）で確保し、以後は再利用する | `FitBuffers` と同時 |
 | `NestedBuffers<S>` | `WorkspaceCore::nested` と `weighted`、`QueryWorkspace::query_nested` | カーネル木の深さから大きさを決める | 持ち主と同時 |
 | `LeafCache<S>` | 変更座標を報告する最適化器の学習目的関数 | 学習の開始時に、カーネル葉ごとに 1 つのグラム行列 | `fit` の復帰時 |
 | `QueryWorkspace` | `FittedGpr` | 最初の予測で確保し、必要に応じて拡張する | `FittedGpr` の破棄時 |
@@ -113,7 +112,7 @@ $env:OMP_NUM_THREADS = 4
 | 1 | 約 33 ms | 約 200 ms |
 | 16 | 約 7.6 ms | 約 32 ms |
 
-結果はスレッド数に依存しない。上の例は、L-BFGS による学習を含めて、どの設定でも同じチェックサムを出力する。
+結果はスレッド数に依存しない。上の例はどのスレッド数設定でも同じチェックサムを出力する。
 
 ```{code-block} text
 $ OMP_NUM_THREADS=1  ./zero_alloc_predict | grep checksum
@@ -140,23 +139,21 @@ cxxgpr-lite は 固定の混合精度（`float` RFP＋`double` 反復改良）�
 |---|---|---|
 | `DistanceCachePolicy::Cached` | 学習点間の距離を 1 回だけ計算し、毎回の反復で再利用する | 等方カーネルで $n^2$ 個、ARD カーネルで $d \cdot n(n+1)/2$ 個、距離を読まないカーネルでは 0 |
 | `DistanceCachePolicy::Uncached` | 毎回、座標から距離を計算し直す | なし |
-| `CholeskyBuffer::Retain` | $L$ を残したまま、勾配の重み行列 $W$ を別のバッファに作る | $n \times n$ 行列 1 つ |
-| `CholeskyBuffer::Reuse` | $W$ を因子の上に作り、後で $L$ を再分解する | なし。代わりにコレスキー分解が 1 回増える |
 
-`FitPolicy::prefer_speed()` は `Cached` と `Retain` で、既定値である。`FitPolicy::prefer_memory()` は `Uncached` と `Reuse` である。
+`FitPolicy::prefer_speed()` は `DistanceCachePolicy::Cached`（既定値）、`FitPolicy::prefer_memory()` は `DistanceCachePolicy::Uncached` である。
 
 `factor_and_mll` 1 回の時間を測った（`n = 1000`、特徴量 4 個、ARD カーネル、16 スレッド）。
 
 | ポリシー | 時間 | 大きなバッファ |
 |---|---|---|
-| `Cached` + `Retain`（`prefer_speed`） | 約 7.6 ms | $K$、スクラッチ、$W$ で 24 MB と、距離キャッシュ |
-| `Uncached` + `Reuse`（`prefer_memory`） | 約 10 ms | 16 MB、距離キャッシュなし |
+| `Cached`（`prefer_speed`） | 距離を再利用して高速 | RFP バッファと距離キャッシュ |
+| `Uncached`（`prefer_memory`） | 評価ごとに距離を再計算 | RFP バッファのみ（距離キャッシュなし） |
 | `Cached` + `Reuse` | 約 10〜14 ms | |
 | `Uncached` + `Retain` | 約 6〜10 ms | |
 
-時間がかかる原因は `Reuse` である（勾配計算のたびに最後に $L$ を再分解する）。距離キャッシュの影響はここでは小さかった。メモリを節約する必要があるなら、まず `Uncached` と `Retain` の組み合わせを選び、測定する。
+距離キャッシュを無効（`Uncached`）にすると $O(n^2)$ のメモリを節約できる代わりに、各目的関数評価で距離を再計算する。
 
-低レベルのバッファにも同じ切り替えがある。`FitBuffers::create(n, cache, buffer)` または `FitBuffers::create(n, policy)` を使う。`overwrites_cholesky()` は、勾配計算が $L$ を壊して再分解するかどうかを返す。{doc}`use-low-level-building-blocks` を参照。
+低レベルのバッファにも同じ切り替えがある。`FitBuffers::create(n, cache)` または `FitBuffers::create(n, policy)` を使う。
 
 ## 高速な指数関数評価
 
@@ -183,9 +180,9 @@ if (est)
 | `fitted_bytes` | 返される学習済みモデルが保持する推定メモリ使用量 |
 | `training_data_bytes` | 保持する学習入力・目的変数および変換後コピー |
 | `distance_cache_bytes` | 事前計算した距離キャッシュまたは距離入力ストア |
-| `kernel_matrix_bytes` | グラム行列、コレスキー因子、勾配の重み行列バッファ |
+| `kernel_matrix_bytes` | グラム行列、コレスキー因子、カーネル評価スクラッチバッファ |
 | `leaf_cache_bytes` | 最適化器が使う葉ごとの増分グラムキャッシュ（`LeafCache`） |
-| `optimizer_scratch_bytes` | 目的関数・勾配・ヘッセ行列の作業バッファ |
+| `optimizer_scratch_bytes` | 目的関数・最適化器の作業バッファ |
 | `refinement_bytes` | 混合精度の反復改良用バッファ（混合精度 以外では `0`） |
 
 ## API の一覧
@@ -195,9 +192,8 @@ if (est)
 | `FittedGpr::predict_into`、`FittedGpr::predict_with_into` | 利用者が持つ `Prediction` に予測を書く。ウォームアップ後は確保なし |
 | `Prediction`、`PredictOptions`、`VarianceKind` | 結果の入れ物と、分散の選択（`Latent`、`Observation`） |
 | `QueryWorkspace` | 予測時のバッファ。`ensure` で大きさを決める |
-| `FitBuffers`、`WorkspaceCore`、`HessianScratch<S>` | 学習用バッファと、遅延確保されるヘッセ行列用の部分 |
-| `FitPolicy`、`CholeskyBuffer`、`DistanceCachePolicy` | メモリと速度のポリシー。プリセットは `prefer_speed` と `prefer_memory` |
-| `Retain`、`Reuse` | `CholeskyBuffer` の列挙子 |
+| `FitBuffers`、`WorkspaceCore` | 事前確保される学習用バッファ |
+| `FitPolicy`、`DistanceCachePolicy` | キャッシュとメモリの方針。プリセットは `prefer_speed` と `prefer_memory` |
 | `Cached`、`Uncached` | `DistanceCachePolicy` の列挙子 |
 | `NestedBuffers<S>` | 木の評価用に、段ごとの行列を連続して持つ領域 |
 | `LeafCache<S>`、`OptimizerTraits` | 1 座標ずつ動かす最適化器のための、葉ごとの増分グラム行列 |

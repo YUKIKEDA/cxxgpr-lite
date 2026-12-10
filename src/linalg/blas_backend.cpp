@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file blas_backend.cpp
-/// @brief Implementation of internal dense linear algebra wrappers across MKL, OpenBLAS, and BuiltIn SIMD backends.
+/// @brief Implementation of internal linear algebra wrappers backed by Intel oneMKL.
 
 #include "linalg/blas_backend.hpp"
 
@@ -91,42 +91,6 @@ namespace cxxgpr::detail
             return value <= static_cast<std::size_t>(std::numeric_limits<lapack_int>::max());
         }
 
-
-
-
-
-        /// @brief Initializes lower triangle of `cov_ptr` to `kss_ptr + noise_var * I`.
-        /// @tparam Storage Input prior matrix scalar type (`double` or `float`).
-        /// @tparam Refine Output covariance scalar type (`double` or `float`).
-        /// @param[in] m Order of square matrices `kss_ptr` and `cov_ptr`.
-        /// @param[in] kss_ptr Column-major `m x m` prior covariance matrix (stride `m`).
-        /// @param[in] noise_var Diagonal observation noise variance added when `row == col`.
-        /// @param[out] cov_ptr Column-major `m x m` output covariance matrix (stride `ldc`).
-        /// @param[in] ldc Column stride of `cov_ptr`.
-        template <typename Storage, typename Refine>
-        void init_posterior_cov_lower(
-            const std::size_t m,
-            const Storage* const kss_ptr,
-            const Refine noise_var,
-            Refine* const cov_ptr,
-            const std::size_t ldc
-        ) noexcept
-        {
-            for (std::size_t col = 0U; col < m; ++col)
-            {
-                const Storage* const kss_col = kss_ptr + (col * m);
-                Refine* const dst_col = cov_ptr + (col * ldc);
-                for (std::size_t row = col; row < m; ++row)
-                {
-                    auto entry = static_cast<Refine>(kss_col[row]);
-                    if (row == col)
-                    {
-                        entry += noise_var;
-                    }
-                    dst_col[row] = entry;
-                }
-            }
-        }
 
 
 
@@ -511,43 +475,6 @@ namespace cxxgpr::detail
 
 
 
-
-    /// @brief Mirrors the lower triangle into the strictly upper triangle of an n x n column-major double matrix.
-    /// @param[in] n Matrix order.
-    /// @param[in,out] a Column-major square matrix buffer.
-    /// @param[in] lda Leading dimension of `a`.
-    void symmetrize_lower_to_upper(const std::size_t n, double* const a, const std::size_t lda) noexcept
-    {
-        for (std::size_t j = 0U; j < n; ++j)
-        {
-            for (std::size_t i = j + 1U; i < n; ++i)
-            {
-                a[(i * lda) + j] = a[(j * lda) + i];
-            }
-        }
-    }
-
-    /// @brief Single-precision overload of `symmetrize_lower_to_upper`.
-    /// @param[in] n Matrix order.
-    /// @param[in,out] a Column-major square matrix buffer.
-    /// @param[in] lda Leading dimension of `a`.
-    void symmetrize_lower_to_upper(const std::size_t n, float* const a, const std::size_t lda) noexcept
-    {
-        for (std::size_t j = 0U; j < n; ++j)
-        {
-            for (std::size_t i = j + 1U; i < n; ++i)
-            {
-                a[(i * lda) + j] = a[(j * lda) + i];
-            }
-        }
-    }
-
-    /// @brief Reports whether Intel oneMKL is the active compiled BLAS/LAPACK backend.
-    /// @return True when MKL is active, false otherwise.
-    bool blas_backend_has_mkl() noexcept
-    {
-        return true;
-    }
 
     /// @brief Updates upper triangle C = alpha * op(A) * op(A)^T + beta * C for column-major double matrices.
     /// @param[in] trans_a If true uses A^T * A, else A * A^T.

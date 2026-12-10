@@ -30,21 +30,15 @@ namespace
         EXPECT_EQ(cxxgpr::WorkspaceCore::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
         EXPECT_EQ(cxxgpr::FitBuffers::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
 
-        auto retain = cxxgpr::FitBuffers::create(
-            4U, cxxgpr::DistanceCachePolicy::Cached, cxxgpr::CholeskyBuffer::Retain
-        );
-        ASSERT_TRUE(retain.has_value());
-        EXPECT_FALSE(retain->overwrites_cholesky());
-        EXPECT_TRUE(retain->dist.has_value());
-        EXPECT_EQ(retain->w_matrix.size(), 10U);
+        auto cached = cxxgpr::FitBuffers::create(4U, cxxgpr::DistanceCachePolicy::Cached);
+        ASSERT_TRUE(cached.has_value());
+        EXPECT_TRUE(cached->dist.has_value());
+        EXPECT_EQ(cached->cache_policy, cxxgpr::DistanceCachePolicy::Cached);
 
-        auto reuse = cxxgpr::FitBuffers::create(
-            4U, cxxgpr::DistanceCachePolicy::Uncached, cxxgpr::CholeskyBuffer::Reuse
-        );
-        ASSERT_TRUE(reuse.has_value());
-        EXPECT_TRUE(reuse->overwrites_cholesky());
-        EXPECT_FALSE(reuse->dist.has_value());
-        EXPECT_TRUE(reuse->w_matrix.empty());
+        auto uncached = cxxgpr::FitBuffers::create(4U, cxxgpr::DistanceCachePolicy::Uncached);
+        ASSERT_TRUE(uncached.has_value());
+        EXPECT_FALSE(uncached->dist.has_value());
+        EXPECT_EQ(uncached->cache_policy, cxxgpr::DistanceCachePolicy::Uncached);
 
         cxxgpr::QueryWorkspace qws;
         ASSERT_TRUE(qws.ensure(4U, 3U, 2U, 1U).has_value());

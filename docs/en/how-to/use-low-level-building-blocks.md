@@ -9,8 +9,8 @@ If you only want to fit and predict, stay with the high-level API ({doc}`configu
 | Header | Namespace | Contents |
 |---|---|---|
 | `cxxgpr/linalg/parallel.hpp` | `cxxgpr::linalg` | Area-balanced column partitioning, deterministic parallel loops and reductions |
-| `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`, `FitBuffers`, `WorkspaceCore`, `HessianScratch`, `QueryWorkspace` |
-| `cxxgpr/workspace/mll.hpp` | `cxxgpr` | Negative log marginal likelihood, gradient, Hessian |
+| `cxxgpr/workspace/buffers.hpp` | `cxxgpr` | `FitPolicy`, `FitBuffers`, `WorkspaceCore`, `QueryWorkspace` |
+| `cxxgpr/workspace/mll.hpp` | `cxxgpr` | Negative log marginal likelihood (`factor_and_mll`) |
 | `cxxgpr/workspace/inference.hpp` | `cxxgpr` | Posterior mean, variance, covariance, samples and leave-one-out predictions |
 | `cxxgpr/workspace/leaf_cache.hpp` | `cxxgpr` | `LeafCache` and optimizer traits for incremental Gram updates |
 | `cxxgpr/workspace/workspace.hpp` | `cxxgpr` | Umbrella header for the four `workspace` headers above |
@@ -78,21 +78,15 @@ with respect to the log-space parameters $\theta$ (all kernel parameters, then $
 :dedent: 4
 ```
 
-With `FitPolicy::prefer_memory()` the buffers have no separate $W$ matrix and no distance cache, and gradient and Hessian calls overwrite $L$ and refactor it before returning. The results are identical.
+With `FitPolicy::prefer_memory()` the buffers omit the distance cache and recompute distances on each evaluation.
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
 adopted jitter                   = 0
 recomputed from L and alpha      = -10.1376
-gradient (analytic | finite difference):
-  d/dtheta0:      0.94508 |      0.94508
-  d/dtheta1:     -2.56634 |     -2.56634
-  d/dtheta2:     -2.18095 |     -2.18095
-Hessian scratch allocated before/after the first call: 0 / 1
-Hessian vs finite differences of the gradient, worst relative error = 1.6177e-08
-prefer_speed : W buffer 465 doubles, distance cache 1, overwrites L 0
-prefer_memory: W buffer 0 doubles, distance cache 0, overwrites L 1
-same value and gradient under both policies: 1
+prefer_speed : distance cache 1
+prefer_memory: distance cache 0
+same neg-MLL under both policies: 1
 ```
 
 | Function | Returns | Notes |
@@ -103,7 +97,7 @@ same value and gradient under both policies: 1
 
 ### The buffer types
 
-`FitPolicy` bundles the two memory decisions: its members `distance_cache` (a `DistanceCachePolicy`) and `cholesky_buffer` (a `CholeskyBuffer`). `FitPolicy::prefer_speed()` selects `Cached` and `Retain`, `FitPolicy::prefer_memory()` selects `Uncached` and `Reuse`, and `operator==` compares both fields.
+`FitPolicy` wraps `distance_cache` (`DistanceCachePolicy::Cached` for `prefer_speed()`, `Uncached` for `prefer_memory()`).
 
 `FitBuffers` has these members and functions:
 
@@ -112,10 +106,7 @@ same value and gradient under both policies: 1
 | `create(n, cache = Cached, buffer = Retain)` and `create(n, policy)` | Allocate for $n$ points; `EmptyInput` for `n == 0`, `SizeOverflow` if $n^2$ overflows |
 | `core` | The `WorkspaceCore` described below |
 | `dist` | `std::optional<DistanceCache<Storage>>`, present when `cache_policy == Cached`, filled on first use |
-| `w_matrix` | The packed $n(n+1)/2$ RFP buffer for $W = \alpha\alpha^\top - A^{-1}$ under `Retain`, empty under `Reuse` |
-| `cache_policy`, `buffer_policy` | The two policies that were requested |
-| `overwrites_cholesky()` | `true` under `Reuse`: gradient and Hessian calls clobber $L$ and refactor it |
-| `w_mut()`, `w_ref()` | `RfpMut<Storage>` / `RfpRef<Storage>` views of $W$: `w_matrix` under `Retain`, `k_matrix` under `Reuse` |
+| `cache_policy` | The `DistanceCachePolicy` that was requested |
 
 `WorkspaceCore` holds the shared training scratch:
 
@@ -125,27 +116,14 @@ same value and gradient under both policies: 1
 | `order()` and `order_` | The training order $n$ |
 | `k_matrix`, `k_mut()`, `k_ref()` | $A = K + \sigma_n^2 I$ in normal lower RFP storage ($n(n+1)/2$ scalars), then $L$ after `factor_and_mll` |
 | `exp_buf`, `exp_mut()`, `exp_ref()` | Packed RFP scratch ($n(n+1)/2$ scalars) for kernel evaluation, jitter backup, and derivatives |
-| `kernel_scratch`, `kernel_scratch_mut()` | Dense $n\times n$ scratch reserved for custom kernel leaves or Hessians; empty until `ensure_kernel_scratch()` |
 | `ensure_kernel_scratch()` | Allocates `kernel_scratch` once |
 | `rhs` | $y$ before the solve, $\alpha$ after |
 | `theta` | Parameter backup for rollback after a failed factorization |
 | `col_partials` | Per-column partial sums for deterministic reductions (length $3n$) |
-| `nested`, `weighted`, `ensure_weighted(n_bufs)` | `NestedBuffers` for tree evaluation and for the single-pass gradient |
+| `nested`, `weighted`, `ensure_weighted(n_bufs)` | `NestedBuffers` for kernel tree evaluation |
 | `ard_s2_storage`, `ard_s2_ready`, `ensure_ard_s2(n_ard_leaves)`, `clear_ard_s2_ready()`, `ard_s2_mut(slot)`, `ard_s2_ref(slot)` | Pre-allocated per-ARD-leaf packed $s^2$ storage captured on the forward pass for incremental ARD updates |
-| `hessian` | The lazily allocated `HessianScratch` |
 | `factor_jitter` | The jitter used by the last successful factorization |
 
-`HessianScratch<S>` stores the quantities of the analytic Hessian, $S_i = L^{-1} A_i L^{-\top}$ for each of the $p$ parameters, $v_i = L^{-1} A_i \alpha$ and two auxiliary buffers:
-
-| Member | Meaning |
-|---|---|
-| `ensure(n, p)` | Allocates for order $n$ and $p$ parameters; existing capacity is kept |
-| `is_allocated()` | `true` after a successful `ensure` |
-| `s_mut(i)`, `s_ref(i)` | The $n \times n$ matrix $S_i$ |
-| `v_col_mut(i)`, `v_col_ref(i)` | Column $i$ of the $n \times p$ matrix $V$ |
-| `d_a_mut()`, `d_a_ref()`, `d_a_buf` | Compact RFP derivative view (`RfpMut<S>` / `RfpRef<S>`) and its backing storage used while differentiating kernel leaves |
-| `scratch_c_mut()` | A third $n\times n$ scratch matrix |
-| `order_`, `num_params_`, `s_storage`, `v_storage`, `u`, `scratch_c` | The sizes and the raw storage |
 
 ## Incremental Gram updates with `LeafCache`
 
@@ -341,7 +319,7 @@ The tables above list every function with its role. As a checklist of the header
 | Header | Symbols |
 |---|---|
 | `linalg/parallel.hpp` | `lower_area`, `lower_block_start`, `openmp_max_threads`, `parallel_for_lower_blocks`, `parallel_for_lower_blocks_raw`, `parallel_lower_reduce_cols`, `parallel_lower_reduce_cols_raw` |
-| `workspace/buffers.hpp` | `CholeskyBuffer`, `FitPolicy`, `HessianScratch`, `WorkspaceCore`, `FitBuffers`, `QueryWorkspace` |
+| `workspace/buffers.hpp` | `FitPolicy`, `WorkspaceCore`, `FitBuffers`, `QueryWorkspace` |
 | `workspace/mll.hpp` | `factor_and_mll` |
 | `workspace/inference.hpp` | `predict_into`, `predict`, `loo_predict_into`, `loo_predict`, `loo_predict_f64` |
 | `workspace/leaf_cache.hpp` | `OptimizerHasChangeIndicesConcept`, `OptimizerTraits`, `optimizer_uses_change_indices_v`, `require_change_indices`, `LeafCache` |

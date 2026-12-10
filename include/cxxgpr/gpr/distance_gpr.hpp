@@ -771,7 +771,7 @@ namespace cxxgpr
     /// @brief Unfitted trainer for Gaussian process regression on supplied squared distances.
     /// @details All methods are `const`; builder methods return a new trainer, and a failed fit leaves the trainer and
     /// every previously fitted model unchanged.
-    /// @tparam O Optimizer policy (Lbfgs, NelderMead, TrustRegion, FastSimulatedAnnealing, Fixed, or a user type).
+    /// @tparam O Optimizer policy (NelderMead, FastSimulatedAnnealing, Fixed, or a user type).
     /// @tparam C Distance mode (DistanceOnly or WithPoints).
     template <
         typename O = optimizer::NelderMead,

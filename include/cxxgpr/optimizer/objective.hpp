@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file objective.hpp
 /// @brief Abstract hyperparameter optimization objective hierarchy, result types, and traits.
-/// @details Defines Objective, Differentiable, and TwiceDifferentiable operating in log-theta space
+/// @details Defines Objective operating in log-theta space
 /// alongside open user-space Interval bounds, plus OptimizerResult and RestartConfig.
 #pragma once
 
@@ -86,7 +86,7 @@ namespace cxxgpr::optimizer
     };
 
     /// @brief Objective additionally providing exact first-order analytical gradients in log-theta space.
-    /// @details Required by gradient-based first-order solvers such as Lbfgs.
+    /// @details Summarizes the final parameters, objective value, and evaluation counts.
     struct OptimizerResult
     {
         /// @brief Best log-space parameter vector found.

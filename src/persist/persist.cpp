@@ -1069,7 +1069,7 @@ namespace cxxgpr::persist
                 .likelihood = src.likelihood,
                 .input_transform = *src.x_unfitted,
                 .target_transform = *src.y_unfitted,
-                .fit_policy = FitPolicy{src.distance_cache, CholeskyBuffer::Retain},
+                .fit_policy = FitPolicy{src.distance_cache},
                 .optimize = should_optimize,
                 .use_change_indices = handle.uses_change_indices,
                 .value_only = handle.value_only,

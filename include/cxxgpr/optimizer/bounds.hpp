@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file bounds.hpp
-/// @brief Log-space parameter bounds, midpoint unit-Jacobian logit transforms, and evaluation cache.
+/// @brief Log-space parameter bounds and midpoint unit-Jacobian logit transforms.
 /// @details Declares LogBounds for mapping open positive intervals (lo, hi) between constrained
 /// log-space theta in (log(lo), log(hi)) and unconstrained z in R^d with d(theta)/dz = 1 at the
-/// midpoint, plus EvalCache for avoiding duplicate Differentiable evaluations at identical points.
+/// midpoint.
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -23,7 +23,7 @@ namespace cxxgpr::optimizer
     /// @brief Log-space open parameter bounds (log(lo), log(hi)) with midpoint unit-Jacobian logit mapping.
     /// @details Maps strictly interior log-theta coordinates to and from unconstrained z in R^d via
     /// theta_i = lo_i + width_i * sigmoid(4 * z_i / width_i), so d(theta_i)/dz_i = 1 at the midpoint
-    /// z_i = 0, and provides first- and second-order chain-rule helpers plus log-uniform restart sampling.
+    /// z_i = 0, and provides deterministic log-uniform restart sampling.
     class LogBounds
     {
     public:
@@ -89,52 +89,6 @@ namespace cxxgpr::optimizer
         /// @param[in] z Unconstrained logit coordinate vector of length dim().
         /// @param[out] out_theta Destination span of length dim() receiving interior log-space theta.
         void to_constrained(std::span<const double> z, std::span<double> out_theta) const noexcept;
-
-        /// @brief Maps unconstrained z to theta and computes first derivatives d(theta_i)/dz_i.
-        /// @details Evaluates out_theta[i] and d1[i] = 4 * s_i * (1 - s_i), equal to 1 at z_i = 0.
-        /// @param[in] z Unconstrained logit coordinate vector of length dim().
-        /// @param[out] out_theta Destination span of length dim() receiving interior log-space theta.
-        /// @param[out] out_dtheta_dz Destination span of length dim() receiving Jacobian diagonal d(theta)/dz.
-        void to_constrained_with_jacobian(
-            std::span<const double> z, std::span<double> out_theta, std::span<double> out_dtheta_dz
-        ) const noexcept;
-
-        /// @brief Maps unconstrained z to theta and computes first and second derivatives d(theta)/dz and
-        /// d^2(theta)/dz^2.
-        /// @details Computes out_theta[i], d1[i] = 4 * s_i * (1 - s_i), and
-        /// d2[i] = (16 / width_i) * s_i * (1 - s_i) * (1 - 2 * s_i).
-        /// @param[in] z Unconstrained logit coordinate vector of length dim().
-        /// @param[out] out_theta Destination span of length dim() receiving interior log-space theta.
-        /// @param[out] out_d1 Destination span of length dim() receiving first derivatives d(theta_i)/dz_i.
-        /// @param[out] out_d2 Destination span of length dim() receiving second derivatives d^2(theta_i)/dz_i^2.
-        void to_constrained_with_derivatives(
-            std::span<const double> z, std::span<double> out_theta, std::span<double> out_d1, std::span<double> out_d2
-        ) const noexcept;
-
-        /// @brief Applies the first-order chain rule g_z[i] = g_theta[i] * d1[i].
-        /// @details Scales log-theta gradient entries by the diagonal Jacobian d(theta)/dz.
-        /// @param[in] g_theta Gradient with respect to constrained log-space theta (length dim()).
-        /// @param[in] d1 First derivatives d(theta_i)/dz_i (length dim()).
-        /// @param[out] out_g_z Destination span receiving gradient with respect to unconstrained z.
-        static void chain_gradient(
-            std::span<const double> g_theta, std::span<const double> d1, std::span<double> out_g_z
-        ) noexcept;
-
-        /// @brief Applies the second-order chain rule H_z = J^T * H_theta * J + diag(g_theta * d2).
-        /// @details Transforms the dim x dim log-theta Hessian into unconstrained logit coordinates,
-        /// adding the coordinate-transform curvature term g_theta[i] * d2[i] on the diagonal.
-        /// @param[in] h_theta Flattened dim x dim Hessian in log-theta space.
-        /// @param[in] g_theta Gradient in log-theta space (length dim()).
-        /// @param[in] d1 First derivatives d(theta_i)/dz_i (length dim()).
-        /// @param[in] d2 Second derivatives d^2(theta_i)/dz_i^2 (length dim()).
-        /// @param[out] out_h_z Destination flattened dim x dim span receiving Hessian in unconstrained z space.
-        static void chain_hessian(
-            std::span<const double> h_theta,
-            std::span<const double> g_theta,
-            std::span<const double> d1,
-            std::span<const double> d2,
-            std::span<double> out_h_z
-        ) noexcept;
 
         /// @brief Samples a deterministic log-uniform point strictly inside (lo_log, hi_log).
         /// @details Draws u ~ open_unit() from rng and maps lo_log_i + width_i * u clamped strictly inside.

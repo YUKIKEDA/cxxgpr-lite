@@ -9,7 +9,7 @@ The snippets come from one complete program, listed at the end of the page. They
 Every hyperparameter has two representations:
 
 - **User units**: the lengthscale, the constant or the noise variance as you would write it down, always strictly positive. Bounds are given here, as open intervals.
-- **Log space**: $\theta = \log(\text{value})$. All `get_params` / `set_params` functions, gradients and Hessians use this representation, so the optimizer works on an unconstrained scale.
+- **Log space**: $\theta = \log(\text{value})$. All `get_params` / `set_params` functions and optimizers use this representation.
 
 The full vector the optimizer sees has $p$ entries: the kernel parameters in depth-first, left-to-right leaf order, followed by one entry for the noise, $\log\sigma_n^2$. Gradients and Hessians are with respect to this log-space vector.
 
@@ -157,7 +157,7 @@ To evaluate a model at *given* hyperparameters without searching, build a traine
 factor at learned values reproduces neg-MLL: -8.8970 vs -8.8970
 ```
 
-## Evaluate the objective, its gradient and its Hessian
+## Evaluate the marginal likelihood objective
 
 During `fit`, the optimizer receives an `optimizer::Objective` (value-only): the negative log marginal likelihood as a function of the log-space vector. You can reach it by writing an optimizer type. The requirements are small:
 
@@ -179,7 +179,7 @@ The example below evaluates the negative log marginal likelihood at the starting
 ```
 
 ```{code-block} text
-neg-MLL at the start -1.5600, max gradient error 3.6651e-09, max Hessian error 9.3551e-09
+neg-MLL at the start -1.5600
 ```
 
 The objective interface:

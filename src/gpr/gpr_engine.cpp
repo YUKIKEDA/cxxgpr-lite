@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "gpr/mixed_refine.hpp"
-#include "gpr/refine_constants.hpp"
 #include "linalg/factor_validation.hpp"
 #include "linalg/rfp.hpp"
 #include "workspace/predict_diagonal.hpp"
@@ -193,7 +192,7 @@ namespace cxxgpr::detail
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             ) override
             {
-                // Fall back to full evaluation when LeafCache is disabled (e.g., CholeskyBuffer::Reuse).
+                // Fall back to full evaluation when LeafCache is disabled (e.g., DistanceCachePolicy::Uncached).
                 if (!enable_leaf_cache_)
                 {
                     return value(params);
@@ -1129,11 +1128,10 @@ namespace cxxgpr::detail
         auto compiled = std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(cfg.kernel_spec));
 
         const FitPolicy effective_fit_policy = cfg.optimize ? cfg.fit_policy : FitPolicy::prefer_memory();
-        // Value-only optimizers never construct W. Keep the requested distance and incremental leaf caches.
+        // Keep the requested distance and incremental leaf caches when caching is enabled.
         const bool use_leaf_cache =
-            cfg.use_change_indices && effective_fit_policy.cholesky_buffer == CholeskyBuffer::Retain;
-        const auto buffer_policy = cfg.value_only ? CholeskyBuffer::Reuse : effective_fit_policy.cholesky_buffer;
-        auto buffers = FitBuffers::create(n, effective_fit_policy.distance_cache, buffer_policy);
+            cfg.use_change_indices && effective_fit_policy.distance_cache == DistanceCachePolicy::Cached;
+        auto buffers = FitBuffers::create(n, effective_fit_policy.distance_cache);
         if (!buffers.has_value())
         {
             return std::unexpected(std::move(buffers).error());
@@ -1899,9 +1897,7 @@ namespace cxxgpr::detail
 
         const FitPolicy effective_policy = cfg.optimize ? cfg.fit_policy : FitPolicy::prefer_memory();
         const bool use_leaf_cache =
-            cfg.optimize && cfg.use_change_indices && effective_policy.cholesky_buffer == CholeskyBuffer::Retain;
-        const CholeskyBuffer buffer_policy =
-            (cfg.optimize && !cfg.value_only) ? effective_policy.cholesky_buffer : CholeskyBuffer::Reuse;
+            cfg.optimize && cfg.use_change_indices && effective_policy.distance_cache == DistanceCachePolicy::Cached;
 
         // 1. Training data copies: x_f64, x_raw, y_raw, y_f64, x_storage, y_storage, y_refine.
         auto x_copy_bytes = checked_mul(nd, (2U * f64_bytes) + s_bytes);
@@ -1958,7 +1954,7 @@ namespace cxxgpr::detail
 
         // 3. Core workspace & kernel matrix bytes.
         const std::size_t nested_depth = compiled.nested_depth();
-        const std::size_t rfp_buf_count = 2U + nested_depth + (buffer_policy == CholeskyBuffer::Retain ? 1U : 0U);
+        const std::size_t rfp_buf_count = 2U + nested_depth;
         auto core_rfp_elems = checked_mul(rfp_buf_count, rfp_len);
         auto core_rfp_bytes = core_rfp_elems.has_value() ? checked_mul(*core_rfp_elems, s_bytes)
                                                          : std::unexpected(core_rfp_elems.error());

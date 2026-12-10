@@ -19,8 +19,8 @@ MODULES: dict[str, tuple[str, str]] = {
         "エラー型、行列ビュー、区間型、尤度、検査付き算術、乱数、ビルド情報。",
     ),
     "precision": (
-        "Mixed precision policy (`MixedPrecision<ReevaluateKernel>`) and iterative refinement.",
-        "混合精度ポリシー（`MixedPrecision<ReevaluateKernel>`）と反復改良エンジン。",
+        "Fixed mixed-precision iterative refinement engine (`float` RFP Cholesky + `double` kernel re-evaluation).",
+        "固定混合精度の反復改良エンジン（`float` RFP コレスキー + `double` カーネル再評価）。",
     ),
     "linalg": (
         "Deterministic parallel helpers (Intel oneMKL RFP Cholesky and BLAS are internal).",

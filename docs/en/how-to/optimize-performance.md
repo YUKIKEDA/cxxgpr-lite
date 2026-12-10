@@ -74,7 +74,6 @@ cxxgpr keeps its temporaries in a small number of named workspace types. Knowing
 |---|---|---|---|
 | `FitBuffers` | the training run inside `Gpr::fit` / `Gpr::factor` | once at the start of a fit, sized for `n` points | when `fit` or `factor` returns; a `FittedGpr` does not keep it |
 | `WorkspaceCore` | `FitBuffers::core` | with `FitBuffers`; `kernel_scratch` is allocated lazily | with `FitBuffers` |
-| `HessianScratch<S>` | `WorkspaceCore::hessian` | on the first Hessian evaluation (`ensure`), reused afterwards | with `FitBuffers` |
 | `NestedBuffers<S>` | `WorkspaceCore::nested` and `weighted`, `QueryWorkspace::query_nested` | sized from the kernel tree depth | with the owner |
 | `LeafCache<S>` | the training objective of optimizers that report changed coordinates | at the start of the fit, one Gram matrix per kernel leaf | when `fit` returns |
 | `QueryWorkspace` | the `FittedGpr` | on the first prediction, grown on demand | when the `FittedGpr` is destroyed |
@@ -113,7 +112,7 @@ Measured on the same machine, one gradient evaluation of the negative log margin
 | 1 | about 33 ms | about 200 ms |
 | 16 | about 7.6 ms | about 32 ms |
 
-The results do not depend on the thread count. The example above prints the same checksum, including the L-BFGS fit, for every setting:
+The results do not depend on the thread count. The example above prints the same checksum for every setting:
 
 ```{code-block} text
 $ OMP_NUM_THREADS=1  ./zero_alloc_predict | grep checksum
@@ -140,23 +139,21 @@ Two enumerations decide how much memory training uses. `FitPolicy` bundles them,
 |---|---|---|
 | `DistanceCachePolicy::Cached` | Compute the training distances once and reuse them in every iteration | $n^2$ values for isotropic kernels, $d \cdot n(n+1)/2$ for ARD kernels, nothing for kernels that read no distances |
 | `DistanceCachePolicy::Uncached` | Recompute distances from the coordinates every time | none |
-| `CholeskyBuffer::Retain` | Keep $L$ and build the gradient weight matrix $W$ in its own buffer | one $n \times n$ matrix |
-| `CholeskyBuffer::Reuse` | Build $W$ over the factor and refactor $L$ afterwards | none, at the cost of one more Cholesky factorization |
 
-`FitPolicy::prefer_speed()` is `Cached` plus `Retain` and is the default. `FitPolicy::prefer_memory()` is `Uncached` plus `Reuse`.
+`FitPolicy::prefer_speed()` uses `DistanceCachePolicy::Cached` and is the default. `FitPolicy::prefer_memory()` uses `DistanceCachePolicy::Uncached`.
 
 Measured for one `factor_and_mll` call (`n = 1000`, four features, ARD kernel, 16 threads):
 
 | Policy | Time | Large buffers |
 |---|---|---|
-| `Cached` + `Retain` (`prefer_speed`) | about 7.6 ms | 24 MB for $K$, scratch and $W$, plus the distance cache |
-| `Uncached` + `Reuse` (`prefer_memory`) | about 10 ms | 16 MB, no distance cache |
+| `Cached` (`prefer_speed`) | lower evaluation time | RFP buffers plus the distance cache |
+| `Uncached` (`prefer_memory`) | recomputes distances each step | RFP buffers only, no distance cache |
 | `Cached` + `Reuse` | about 10 to 14 ms | |
 | `Uncached` + `Retain` | about 6 to 10 ms | |
 
-`Reuse` is what costs time (it refactors $L$ at the end of every gradient evaluation), while the distance cache made little difference here. If you must save memory, start by choosing `Uncached` with `Retain` and measure.
+Disabling the distance cache (`Uncached`) saves $O(n^2)$ memory at the cost of recomputing pairwise distances on each evaluation.
 
-The same switches exist for the low-level buffers: `FitBuffers::create(n, cache, buffer)` or `FitBuffers::create(n, policy)`. `overwrites_cholesky()` tells you whether the gradient pass clobbers $L$ and refactors it afterwards. See {doc}`use-low-level-building-blocks`.
+The same switch exists for the low-level buffers: `FitBuffers::create(n, cache)` or `FitBuffers::create(n, policy)`.
 
 ## Fast exponential evaluation
 
@@ -183,9 +180,9 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | `fitted_bytes` | Estimated memory retained by the returned fitted model |
 | `training_data_bytes` | Retained training inputs/targets and transformed copies |
 | `distance_cache_bytes` | Precomputed pairwise distance cache or supplied-distance store |
-| `kernel_matrix_bytes` | Gram matrix, Cholesky factor, and gradient weight matrix buffers |
+| `kernel_matrix_bytes` | Gram matrix, Cholesky factor, and kernel evaluation scratch buffers |
 | `leaf_cache_bytes` | Incremental per-leaf Gram cache (`LeafCache`) when used by the optimizer |
-| `optimizer_scratch_bytes` | Objective, gradient, and Hessian scratch buffers |
+| `optimizer_scratch_bytes` | Objective and optimizer scratch buffers |
 | `refinement_bytes` | Mixed-precision iterative refinement buffers (`0` outside mixed-precision) |
 
 ## API summary
@@ -195,9 +192,8 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | `FittedGpr::predict_into`, `FittedGpr::predict_with_into` | Predict into a caller-owned `Prediction`; allocation-free after warm-up |
 | `Prediction`, `PredictOptions`, `VarianceKind` | Result container and variance selection (`Latent`, `Observation`) |
 | `QueryWorkspace` | Query-time buffers; `ensure` sizes them |
-| `FitBuffers`, `WorkspaceCore`, `HessianScratch<S>` | Training buffers and their lazily allocated Hessian part |
-| `FitPolicy`, `CholeskyBuffer`, `DistanceCachePolicy` | Memory and speed policy; `prefer_speed`, `prefer_memory` presets |
-| `Retain`, `Reuse` | `CholeskyBuffer` enumerators |
+| `FitBuffers`, `WorkspaceCore` | Pre-allocated training buffers |
+| `FitPolicy`, `DistanceCachePolicy` | Memory and speed caching policy; `prefer_speed`, `prefer_memory` presets |
 | `Cached`, `Uncached` | `DistanceCachePolicy` enumerators |
 | `NestedBuffers<S>` | Contiguous per-level matrices for tree evaluation |
 | `LeafCache<S>`, `OptimizerTraits` | Incremental per-leaf Gram matrices for optimizers that change one coordinate at a time |

@@ -611,7 +611,7 @@ namespace cxxgpr::persist
         /// unfitted/fitted transforms so the resulting FittedGpr is completely decoupled from mmap lifetimes.
         /// @tparam O Optimizer type associated with the returned FittedGpr for refit/into_trainer.
         /// @param[in] optimizer Optimizer instance stored on the extracted FittedGpr.
-        /// @return Typed FittedGpr configured with CholeskyBuffer::Retain on precision match, or
+        /// @return Typed FittedGpr on success, or
         /// PersistFailed(WrongModel) on mismatch.
         /// @retval GprErrorCode::PersistFailed When P::persist_kind() != precision_kind().
         template <typename O = optimizer::NelderMead>
@@ -695,7 +695,7 @@ namespace cxxgpr::persist
         }
         return FittedGpr<O, KernelSpec>(
             std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt),
-            FitPolicy{distance_cache_policy(), CholeskyBuffer::Retain}
+            FitPolicy{distance_cache_policy()}
         );
     }
 
@@ -827,7 +827,7 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(opt_desc).error());
         }
         const std::size_t n = model.n_train();
-        // Bind the RFP Cholesky factor span (F64 when DoublePrecision or MixedPrecision fallback retained L_f64).
+        // Bind the RFP Cholesky factor span (F64 when the double-precision RFP fallback retained L_f64).
         std::span<const double> l_f64;
         std::span<const float> l_f32;
         if (model.uses_f64_factor())

@@ -2,7 +2,7 @@
 /// @file rfp.hpp
 /// @brief Internal LAPACK Rectangular Full Packed (RFP) views, factorizations, triangular solves, and W computation.
 /// @details Uses column-major normal lower RFP storage (`TRANSR='N'`, `UPLO='L'`) occupying `n * (n + 1) / 2` scalars
-/// and dispatching across BuiltIn SIMD, OpenBLAS, and oneMKL BLAS-3 kernels without intermediate `n x n` heap
+/// and dispatching to Intel oneMKL BLAS-3/LAPACKE kernels without intermediate `n x n` heap
 /// allocation.
 #pragma once
 

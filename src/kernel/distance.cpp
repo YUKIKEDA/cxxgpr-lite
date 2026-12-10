@@ -475,7 +475,6 @@ namespace cxxgpr
         /// @param[in,out] col_ptr Contiguous column slice storing scaled squared distances `w`.
         /// @param[in] len Number of elements in the column slice.
         /// @param[in] alpha Rational quadratic shape parameter $\alpha > 0$.
-        /// @param[in] exp_mode Exponential evaluation backend.
         template <KernelScalarConcept T>
         void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T alpha) noexcept
         {
@@ -619,7 +618,6 @@ namespace cxxgpr
         /// @tparam T Storage floating-point scalar type.
         /// @param[in] u Scaled radius $u = \sqrt{2\nu\, s^2}$.
         /// @param[in] nu Matern smoothness parameter.
-        /// @param[in] exp_mode Exponential evaluation backend.
         /// @return Matern kernel value.
         template <KernelScalarConcept T> [[nodiscard]] T eval_matern_u_d(T u, MaternNu nu) noexcept
         {

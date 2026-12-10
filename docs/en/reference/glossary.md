@@ -19,7 +19,6 @@ Definitions of the terms and symbols used throughout this documentation. Entries
 | $K_*$ | Cross-covariance between the training and the query points, $n \times m$ |
 | $\theta$ | Vector of log-space hyperparameters: all kernel parameters followed by $\log\sigma_n^2$ |
 | $p$ | Length of $\theta$ |
-| $W$ | Gradient weight matrix $\alpha\alpha^\top - A^{-1}$ |
 | $\varepsilon_{64}$, $u_{32}$ | Machine epsilon of `double` ($2^{-52}$) and unit roundoff of `float` ($\approx 6 \times 10^{-8}$) |
 | $\kappa(A)$ | Condition number of $A$ |
 

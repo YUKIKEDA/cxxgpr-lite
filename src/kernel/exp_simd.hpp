@@ -3,7 +3,7 @@
 /// @brief Internal AVX-512, AVX2+FMA, SSE2, and portable SIMD batch helpers for kernel evaluation.
 /// @details Provides contiguous column-slice primitives (`scale_set_slice`, `axpy_slice`, `set_scaled_sq_diff_slice`,
 /// `add_scaled_sq_diff_slice`, `set_dot_slice`, `add_dot_slice`, `exp_scaled_nonpos_in_place`, and
-/// `matern_s2_in_place`) dispatching both `Accurate` (<0.55 ULP table+Estrin) and `FastApprox` (1-2 ULP Estrin)
+/// `matern_s2_in_place`) using `FastApprox` (1-2 ULP Estrin)
 /// across AVX-512, AVX2+FMA, SSE2, and portable C++23 scalar fallbacks.
 #pragma once
 
@@ -1630,13 +1630,12 @@ namespace cxxgpr::detail
 
     /// @brief Evaluates the radial Matern correlation `k(u)` over a squared-distance buffer `buf` in place.
     /// @details Overwrites `buf[k]` (containing `s^2 >= 0`) with Matern `nu` evaluated at `u = sqrt(scale_sq * s^2)`,
-    /// using fused SIMD vector paths under both `<0.55 ULP` `Accurate` and 1-2 ULP `FastApprox`.
+    /// using fused SIMD vector paths under 1-2 ULP `FastApprox`.
     /// @tparam T Storage floating-point scalar type (`double` or `float`).
     /// @param[in,out] buf Buffer containing non-negative `s^2` entries overwritten with Matern kernel values.
     /// @param[in] len Number of contiguous elements in `buf`.
     /// @param[in] scale_sq Positive Matern factor `2 * nu` (`1`, `3`, or `5`).
     /// @param[in] nu Matern smoothness parameter (`OneHalf`, `ThreeHalves`, or `FiveHalves`).
-    /// @param[in] exp_mode Exponential evaluation backend (`Accurate` or `FastApprox`).
     template <KernelScalarConcept T>
     inline void matern_s2_in_place(T* buf, std::size_t len, T scale_sq, MaternNu nu) noexcept
     {
