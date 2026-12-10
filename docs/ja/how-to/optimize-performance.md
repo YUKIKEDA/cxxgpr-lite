@@ -130,7 +130,7 @@ checksum of the 64-point prediction: edb08ca7add4082b
 
 ## 混合精度と RFP レイアウト
 
-cxxgpr-lite は `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）に統一している。下三角のグラム行列とコレスキー因子を `float` の RFP（Rectangular Full Packed、`n(n+1)/2` 要素、通常の倍精度 $n \times n$ 行列の約 4 分の 1）で保持し、Intel oneMKL の `spftrf` で分解した後、カーネルをブロック単位で倍精度再評価して重み $\alpha$ を `double` で反復改良する。単精度の分解や反復改良が失敗した場合はエラーを返さず自動的に `double` RFP（`dpftrf`）へフォールバックする。学習後の状態・補正回数・最終残差は `FittedGpr::refinement_summary()` で確認できる。詳細は {doc}`../explanation/numerical-stability` を参照。
+cxxgpr-lite は 固定の混合精度（`float` RFP＋`double` 反復改良）に統一している。下三角のグラム行列とコレスキー因子を `float` の RFP（Rectangular Full Packed、`n(n+1)/2` 要素、通常の倍精度 $n \times n$ 行列の約 4 分の 1）で保持し、Intel oneMKL の `spftrf` で分解した後、カーネルをブロック単位で倍精度再評価して重み $\alpha$ を `double` で反復改良する。単精度の分解や反復改良が失敗した場合はエラーを返さず自動的に `double` RFP（`dpftrf`）へフォールバックする。学習後の状態・補正回数・最終残差は `FittedGpr::refinement_summary()` で確認できる。詳細は {doc}`../explanation/numerical-stability` を参照。
 
 ## 学習時にメモリと速度を取引する
 
@@ -179,14 +179,14 @@ if (est)
 | フィールド | 意味 |
 |---|---|
 | `peak_bytes` | 通常経路における推定ピークメモリ使用量 |
-| `fallback_peak_bytes` | `MixedPrecision<ReevaluateKernel>` で倍精度 RFP コレスキー分解へフォールバックした場合の推定ピークヒープ使用量 |
+| `fallback_peak_bytes` | 固定の混合精度 で倍精度 RFP コレスキー分解へフォールバックした場合の推定ピークヒープ使用量 |
 | `fitted_bytes` | 返される学習済みモデルが保持する推定メモリ使用量 |
 | `training_data_bytes` | 保持する学習入力・目的変数および変換後コピー |
 | `distance_cache_bytes` | 事前計算した距離キャッシュまたは距離入力ストア |
 | `kernel_matrix_bytes` | グラム行列、コレスキー因子、勾配の重み行列バッファ |
 | `leaf_cache_bytes` | 最適化器が使う葉ごとの増分グラムキャッシュ（`LeafCache`） |
 | `optimizer_scratch_bytes` | 目的関数・勾配・ヘッセ行列の作業バッファ |
-| `refinement_bytes` | 混合精度の反復改良用バッファ（`MixedPrecision` 以外では `0`） |
+| `refinement_bytes` | 混合精度の反復改良用バッファ（混合精度 以外では `0`） |
 
 ## API の一覧
 
@@ -201,8 +201,7 @@ if (est)
 | `Cached`、`Uncached` | `DistanceCachePolicy` の列挙子 |
 | `NestedBuffers<S>` | 木の評価用に、段ごとの行列を連続して持つ領域 |
 | `LeafCache<S>`、`OptimizerTraits` | 1 座標ずつ動かす最適化器のための、葉ごとの増分グラム行列 |
-| `MixedPrecision<ReevaluateKernel>`、`ReevaluateKernel`、`DefaultPrecision` | 混合精度ポリシーと残差タグ |
-| `MixedPrecision::Residual` | 残差の式（`ReevaluateKernel`）を指す型別名 |
+| `FittedGpr::Storage`、`FittedGpr::Refine` | 固定スカラー型別名（`float` RFP 記憶域、`double` 反復改良・予測） |
 | `RefinementSummary`、`RefinementStatus` | 学習済みモデルの混合精度反復改良の結果 |
 | `linalg::openmp_max_threads` | 現在の OpenMP スレッド数 |
 | `Gpr::estimate_fit_memory`、`Gpr::estimate_factor_memory`、`DistanceGpr::estimate_fit_memory`、`DistanceGpr::estimate_factor_memory` | 学習・因子分解前のメモリ使用量推定 |

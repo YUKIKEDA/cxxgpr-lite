@@ -101,7 +101,7 @@ KernelSpec
 : 入力とハイパーパラメータが与えられたときの、目的変数の確率の対数。cxxgpr は、その符号を反転したものを最小化する（最適化器の目的関数）。{doc}`../explanation/gaussian-processes` を参照。
 
 混合精度
-: `MixedPrecision<ReevaluateKernel>`。`float` の RFP 形式で因子分解し、カーネルをブロック単位で倍精度再評価して重みを `double` で反復改良する。必要時は自動的に `double` RFP にフォールバックする。
+: 固定の混合精度。`float` の RFP 形式で因子分解し、カーネルをブロック単位で倍精度再評価して重みを `double` で反復改良する。必要時は自動的に `double` RFP にフォールバックする。
 
 NestedBuffers
 : カーネル木の再帰的な評価が確保なしで済むように、事前確保しておく行列のまとまり。
@@ -122,7 +122,7 @@ OpenMP
 : 学習データで条件づけた後の、新しい点での関数値の分布。予測平均と予測共分散を持つガウス分布。
 
 精度ポリシー（precision policy）
-: `PrecisionPolicyConcept` により記憶精度と改良精度のスカラー型を選ぶ型。cxxgpr-lite では `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）のみが提供される。
+: cxxgpr-lite では混合精度（`float` RFP コレスキー分解＋`double` カーネル再評価反復改良、自動 `double` RFP フォールバック付き）に固定されており、精度ポリシーの型引数は持たない。
 
 予測重み
 : 交差共分散を予測平均へ変えるベクトル $\alpha = A^{-1}y$。
@@ -131,7 +131,7 @@ OpenMP
 : モデルを評価する点（テスト点ともいう）。
 
 Refine 型
-: 精度ポリシーでの、重みと予測のスカラー型（`P::Refine`）。`MixedPrecision<ReevaluateKernel>` では `double`。
+: 重みと予測のスカラー型（`Refine`）。cxxgpr-lite では `double` に固定。
 
 残差（residual）
 : 線形系 $Bw = b$ と反復解 $w$ に対する、ベクトル $r = b - Bw$。

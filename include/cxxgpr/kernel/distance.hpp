@@ -430,8 +430,7 @@ namespace cxxgpr
         DistanceSource& bind_scalar(SlotId slot, MatrixRef<double> d2);
 
         /// @brief Binds a single float-precision scalar squared-distance table (n x n for square, n x m for cross).
-        /// @details Used without conversion by SinglePrecision models and widened to double for DoublePrecision or
-        /// MixedPrecision models.
+        /// @details Stored as float for RFP Cholesky and widened to double for iterative refinement and prediction.
         /// @param[in] slot Target scalar SlotId obtained from ScalarDistance::slot().
         /// @param[in] d2 Column-major squared-distance matrix view in single precision.
         /// @return Reference to *this for fluent chaining.
@@ -445,8 +444,7 @@ namespace cxxgpr
         DistanceSource& bind_ard(SlotId slot, std::span<const MatrixRef<double>> d2_per_dim);
 
         /// @brief Binds per-dimension float-precision ARD squared-distance tables (length dims) to slot.
-        /// @details Used without precision loss on SinglePrecision and widened to double on DoublePrecision or
-        /// MixedPrecision models.
+        /// @details Stored as float for RFP Cholesky and widened to double for iterative refinement and prediction.
         /// @param[in] slot Target ARD SlotId obtained from ArdDistance::slot().
         /// @param[in] d2_per_dim Span of column-major squared-distance matrices in float precision, one per ARD dim.
         /// @return Reference to *this for fluent chaining.

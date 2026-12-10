@@ -41,8 +41,8 @@
 | `factor_kind` | 文字列 | はい | — | `"llt"`（コレスキー $LL^\top$）でなければならない |
 | `factor_layout` | 文字列 | いいえ | `"dense"` | `"rfp"`（`[n(n+1)/2]`）または旧 `"dense"`（`[n, n]`）。`save_with_factor` は `"rfp"` を出力し、`save` は省略する |
 | `factor_jitter` | 数値、$\ge 0$ | いいえ | `0.0` | モデルを分解したときに採用された対角ジッタ |
-| `precision` | 文字列 | いいえ | `"mixed"` | `"mixed"`（cxxgpr-lite は `MixedPrecision<ReevaluateKernel>` のみ） |
-| `residual` | 文字列 | いいえ | `"reevaluate_kernel"` | `"reevaluate_kernel"`（`MixedPrecision<ReevaluateKernel>` のみ） |
+| `precision` | 文字列 | いいえ | `"mixed"` | `"mixed"`（cxxgpr-lite は 固定の混合精度 のみ） |
+| `residual` | 文字列 | いいえ | `"reevaluate_kernel"` | `"reevaluate_kernel"`（固定の混合精度 のみ） |
 | `math` | 文字列 | いいえ | `"fast_approx"` | `"fast_approx"`（高速 SIMD 指数関数のみ） |
 | `distance_cache` | 文字列 | いいえ | `"always"` | `"always"` か `"never"`（`DistanceCachePolicy`） |
 | `kernel` | オブジェクト | はい | — | カーネルの木 |
@@ -55,11 +55,11 @@
 | `save_id` | 文字列（小文字 16 進 32 桁） | いいえ | なし（ペアリング検査なし） | `model.safetensors` の `cxxgpr.save_id` と対になる内容ハッシュ識別子 |
 | `optimizer` | オブジェクト | いいえ | なし（`has_optimizer() == false`） | 学習時の最適化器設定（組込み 3 種または `custom`） |
 
-cxxgpr-lite では `MixedPrecision<ReevaluateKernel>` のみをサポートし、他の精度・残差モードを持つチェックポイントは `PersistErrorKind::Config` で拒否される。
+cxxgpr-lite では 固定の混合精度 のみをサポートし、他の精度・残差モードを持つチェックポイントは `PersistErrorKind::Config` で拒否される。
 
-| `precision` | `residual` | `PersistPrecisionKind` | ポリシー |
-|---|---|---|---|
-| `"mixed"` | `"reevaluate_kernel"` | `MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
+| `precision` | `residual` | モード |
+|---|---|---|
+| `"mixed"` | `"reevaluate_kernel"` | 固定混合精度（`float` RFP コレスキー＋`double` カーネル再評価反復改良） |
 
 浮動小数点数は、正確な値を読み戻せるだけの桁数で書く。整数値の数も、JSON の浮動小数点数として書く（`0.0`、`100000.0`）。
 

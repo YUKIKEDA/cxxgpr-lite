@@ -41,8 +41,8 @@ The file is a single JSON object. The writer emits it with two-space indentation
 | `factor_kind` | string | yes | — | must be `"llt"` (Cholesky $LL^\top$) |
 | `factor_layout` | string | no | `"dense"` | `"rfp"` (`[n(n+1)/2]`) or legacy `"dense"` (`[n, n]`); `save_with_factor` writes `"rfp"` and `save` omits it |
 | `factor_jitter` | number, $\ge 0$ | no | `0.0` | diagonal jitter accepted when the model was factored |
-| `precision` | string | no | `"mixed"` | `"mixed"` (`MixedPrecision<ReevaluateKernel>` only in cxxgpr-lite) |
-| `residual` | string | no | `"reevaluate_kernel"` | `"reevaluate_kernel"` (`MixedPrecision<ReevaluateKernel>` only) |
+| `precision` | string | no | `"mixed"` | `"mixed"` (fixed mixed precision only in cxxgpr-lite) |
+| `residual` | string | no | `"reevaluate_kernel"` | `"reevaluate_kernel"` (fixed mixed precision only) |
 | `math` | string | no | `"fast_approx"` | `"fast_approx"` (fast SIMD exponential only) |
 | `distance_cache` | string | no | `"always"` | `"always"` or `"never"` (`DistanceCachePolicy`) |
 | `kernel` | object | yes | — | the kernel tree |
@@ -55,11 +55,11 @@ The file is a single JSON object. The writer emits it with two-space indentation
 | `save_id` | string (32 lowercase hex digits) | no | absent (no pairing check) | content-hash pairing identifier matching `cxxgpr.save_id` in `model.safetensors` |
 | `optimizer` | object | no | absent (`has_optimizer() == false`) | Training optimizer configuration (3 built-ins or `custom`) |
 
-In cxxgpr-lite, only `MixedPrecision<ReevaluateKernel>` is supported; checkpoints with other precision or residual modes are rejected with `PersistErrorKind::Config`:
+In cxxgpr-lite, only fixed mixed precision is supported; checkpoints with other precision or residual modes are rejected with `PersistErrorKind::Config`:
 
-| `precision` | `residual` | `PersistPrecisionKind` | Policy |
-|---|---|---|---|
-| `"mixed"` | `"reevaluate_kernel"` | `MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
+| `precision` | `residual` | Mode |
+|---|---|---|
+| `"mixed"` | `"reevaluate_kernel"` | Fixed mixed precision (`float` RFP Cholesky + `double` kernel re-evaluation refinement) |
 
 Floating-point numbers are written with enough digits to read back the exact value. A number that is an integer value is still written as a JSON float (`0.0`, `100000.0`).
 

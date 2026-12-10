@@ -51,13 +51,13 @@ namespace cxxgpr
     /// @ingroup cxxgpr_gpr
     /// @brief Estimated heap memory footprint in bytes for a GPR fit() or factor() call.
     /// @details Captures peak normal-path memory, worst-case double-precision RFP fallback peak memory
-    /// (equal to peak_bytes when not using MixedPrecision), steady-state fitted model memory, and major
+    /// (equal to peak_bytes when double fallback is not triggered), steady-state fitted model memory, and major
     /// workspace buffer breakdowns. Excludes caller-owned input buffers passed into fit() or factor().
     struct FitMemoryEstimate
     {
         /// @brief Peak heap memory in bytes on the normal execution path.
         std::size_t peak_bytes{0};
-        /// @brief Peak heap memory in bytes if MixedPrecision falls back to double RFP Cholesky.
+        /// @brief Peak heap memory in bytes if mixed-precision fitting falls back to double RFP Cholesky.
         std::size_t fallback_peak_bytes{0};
         /// @brief Steady-state heap memory in bytes retained by the fitted model on the normal path.
         std::size_t fitted_bytes{0};
@@ -71,7 +71,7 @@ namespace cxxgpr
         std::size_t leaf_cache_bytes{0};
         /// @brief Peak heap bytes for optimizer-specific scratch (such as analytical Hessian matrices).
         std::size_t optimizer_scratch_bytes{0};
-        /// @brief Peak heap bytes for MixedPrecision iterative refinement scratch buffers.
+        /// @brief Peak heap bytes for mixed-precision iterative refinement scratch buffers.
         std::size_t refinement_bytes{0};
     };
 
@@ -102,7 +102,7 @@ namespace cxxgpr
             GaussianLikelihood likelihood;
             /// @brief Compiled kernel evaluator matching Storage precision and kernel_exp mode.
             std::shared_ptr<const CompiledKernel<Storage>> compiled_kernel;
-            /// @brief Double-precision compiled kernel evaluator used by MixedPrecision<ReevaluateKernel> prediction.
+            /// @brief Double-precision compiled kernel evaluator used by mixed-precision prediction.
             std::shared_ptr<const CompiledKernel<double>> compiled_kernel_f64;
             /// @brief Fitted input transform applied to training and query feature matrices.
             std::unique_ptr<transform::FittedInputTransform> input_transform;
@@ -114,14 +114,14 @@ namespace cxxgpr
             std::vector<double> y_raw;
             /// @brief Transformed column-major training features cast to Storage precision (n_train * n_features).
             std::vector<Storage> x_train;
-            /// @brief Double-precision transformed training features used by MixedPrecision<ReevaluateKernel>
+            /// @brief Double-precision transformed training features used by mixed-precision
             /// prediction.
             std::vector<double> x_train_f64;
             /// @brief Transformed training targets cast to Refine precision (n_train).
             std::vector<Refine> y_transformed;
             /// @brief Lower-triangular Cholesky factor L of K + (sigma_n^2 + j) I in normal lower RFP storage.
             std::vector<Storage> l_factor;
-            /// @brief Double-precision normal lower RFP factor L retained after MixedPrecision fallback solves.
+            /// @brief Double-precision normal lower RFP factor L retained after double-precision fallback solves.
             std::vector<double> l_factor_f64;
             /// @brief Linear solve weight vector alpha = A^-1 y_transformed in Refine precision (n_train).
             std::vector<Refine> alpha;
@@ -287,7 +287,7 @@ namespace cxxgpr
             double factor_jitter = 0.0;
         };
 
-        /// @brief Factors and refines a MixedPrecision<ReevaluateKernel> system from pre-transformed data.
+        /// @brief Factors and refines a mixed-precision system from pre-transformed data.
         /// @param[in] spec Immutable kernel specification evaluated in double during refinement.
         /// @param[in] likelihood Observation Gaussian noise likelihood.
         /// @param[in] x_f64 Pre-transformed training coordinates in double precision.
@@ -812,7 +812,7 @@ namespace cxxgpr
         }
 
         /// @brief Estimates heap memory usage for fit() with n_samples training points and n_features columns.
-        /// @details Computes peak normal-path bytes, MixedPrecision fallback peak bytes, fitted model bytes,
+        /// @details Computes peak normal-path bytes, double-precision fallback peak bytes, fitted model bytes,
         /// and major workspace buffer breakdowns without allocating training matrices.
         /// @param[in] n_samples Number of training samples n.
         /// @param[in] n_features Number of feature columns d.
@@ -954,7 +954,7 @@ namespace cxxgpr
     public:
         /// @brief Storage scalar type used for training features and Cholesky factors.
         using Storage = float;
-        /// @brief Output and weight scalar type (double for DoublePrecision and MixedPrecision).
+        /// @brief Output and weight scalar type (fixed to double).
         using Refine = double;
 
         /// @brief Copy-constructs a fitted model with an independent QueryWorkspace.
@@ -1440,15 +1440,15 @@ namespace cxxgpr
         [[nodiscard]] std::span<const Refine> alpha() const noexcept { return payload_.alpha; }
 
         /// @brief Returns the normal lower RFP Cholesky factor L of A = K + (sigma_n^2 + j) I.
-        /// @details Empty when MixedPrecision fell back to direct double Cholesky; inspect l_factor_f64() instead.
+        /// @details Empty when fitting fell back to direct double Cholesky; inspect l_factor_f64() instead.
         /// @return RfpRef<Storage> view of order n_train(), or an empty view when a double fallback factor is active.
         [[nodiscard]] RfpRef<Storage> l_factor() const noexcept
         {
             return {payload_.l_factor.data(), payload_.l_factor.empty() ? std::size_t{0} : payload_.n_train};
         }
 
-        /// @brief Returns the double-precision normal lower RFP Cholesky factor when DoublePrecision or a
-        /// MixedPrecision fallback factor is active.
+        /// @brief Returns the double-precision normal lower RFP Cholesky factor when a double-precision
+        /// fallback factor is active.
         /// @return RfpRef<double> view of order n_train(), or an empty view otherwise.
         [[nodiscard]] RfpRef<double> l_factor_f64() const noexcept
         {
@@ -1478,7 +1478,7 @@ namespace cxxgpr
             return *payload_.target_transform;
         }
 
-        /// @brief Returns the iterative refinement summary when P is MixedPrecision, or std::nullopt.
+        /// @brief Returns the iterative refinement summary from mixed-precision fitting, or std::nullopt when loaded from disk.
         /// @return Constant reference to optional RefinementSummary diagnostics.
         [[nodiscard]] const std::optional<RefinementSummary>& refinement_summary() const noexcept
         {

@@ -6,7 +6,7 @@ Every snippet assumes `using namespace cxxgpr;` and the headers `cxxgpr/gpr/gpr.
 
 ## Start from a trainer
 
-`Gpr<O, K>` is the *unfitted* trainer. Its three template parameters are the optimizer `O` (default `optimizer::NelderMead`), the precision policy `P` (`MixedPrecision<ReevaluateKernel>`, aliased as `DefaultPrecision`) and the kernel specification `K` (always `KernelSpec`). A trainer offers no `predict`; training turns it into a `FittedGpr` (see {doc}`predict-and-sample`).
+`Gpr<O, K>` is the *unfitted* trainer. Its two template parameters are the optimizer `O` (default `optimizer::NelderMead`) and the kernel specification `K` (always `KernelSpec`). Precision is fixed to mixed precision (`float` RFP Cholesky + `double` kernel re-evaluation refinement with automatic `double` RFP fallback), so there is no precision template parameter `P`. A trainer offers no `predict`; training turns it into a `FittedGpr` (see {doc}`predict-and-sample`).
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -114,13 +114,13 @@ A fit that does not converge is **not** an error. Check `optimizer_result().conv
 
 ## Precision policy
 
-cxxgpr-lite standardizes on `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`):
+cxxgpr-lite fixes precision to mixed precision with no policy template parameter:
 
-| Policy | Storage | Refine | Mixed | Behaviour |
-|---|---|---|---|---|
-| `MixedPrecision<ReevaluateKernel>` | `float` (RFP) | `double` | `true` | `float` RFP Cholesky factor; `double` weights via block-wise kernel re-evaluation refinement; automatic fallback to `double` RFP if `float` factorization or refinement fails. |
+| Storage | Refine | Behaviour |
+|---|---|---|
+| `float` (RFP) | `double` | `float` RFP Cholesky factor; `double` weights via block-wise kernel re-evaluation refinement; automatic fallback to `double` RFP if `float` factorization or refinement fails. |
 
-`PrecisionPolicyConcept` (alias `GpScalarConcept`) constrains the template parameter `P` to `MixedPrecision<ReevaluateKernel>`. `PersistPrecisionKind::MixedReevaluate` and `to_precision_string` / `to_residual_string` identify this mode in persisted checkpoints. See {doc}`optimize-performance` and {doc}`persist-models` for details.
+`KernelScalarConcept` constrains low-level scalar templates to `float` and `double`. See {doc}`optimize-performance` and {doc}`persist-models` for details.
 
 ## Set the optimizer, restarts and iteration limits
 
@@ -180,7 +180,7 @@ bad targets: input contains a non-finite value (NaN/Inf)
 trainer still usable: 1, noise still 0.0500
 ```
 
-On success, the returned `FittedGpr` is an independent object that owns copies of the training data (`x_raw()`, `y_raw()`), the normal lower RFP Cholesky factor (`l_factor()`, returning an `RfpRef<Storage>`, or `l_factor_f64()` when `MixedPrecision` retained a double fallback factor as reported by `uses_f64_factor()`), the weights (`alpha()`) and its own configuration. Other inspectors are `n_train()`, `n_features()`, `kernel_spec()` and `likelihood()` (both with the *fitted* hyperparameters), `optimizer_result()`, `jitter()`, `kernel_exp()` and `fit_policy()`. Copying a `FittedGpr` gives the copy independent scratch space; moving is `noexcept`.
+On success, the returned `FittedGpr` is an independent object that owns copies of the training data (`x_raw()`, `y_raw()`), the normal lower RFP Cholesky factor (`l_factor()`, returning an `RfpRef<Storage>`, or `l_factor_f64()` when mixed-precision retained a double fallback factor as reported by `uses_f64_factor()`), the weights (`alpha()`) and its own configuration. Other inspectors are `n_train()`, `n_features()`, `kernel_spec()` and `likelihood()` (both with the *fitted* hyperparameters), `optimizer_result()`, `jitter()`, `kernel_exp()` and `fit_policy()`. Copying a `FittedGpr` gives the copy independent scratch space; moving is `noexcept`.
 
 Errors and their meaning are in {doc}`handle-errors`.
 
@@ -206,9 +206,8 @@ Errors and their meaning are in {doc}`handle-errors`.
 | `input_transform`, `target_transform`, `unfitted_input_transform`, `unfitted_target_transform` | Fitted and prototype transforms. |
 | `refinement_summary`, `optimizer_result` | Diagnostics of refinement and optimization. |
 | `GaussianLikelihood`, `create`, `from_log_noise_variance`, `with_bounds`, `noise_variance`, `bounds` | Observation noise (more in {doc}`tune-hyperparameters`). |
-| `MixedPrecision<ReevaluateKernel>`, `ReevaluateKernel`, `DefaultPrecision` | Mixed precision policy and residual tag. |
-| `PrecisionPolicyConcept`, `GpScalarConcept`, `KernelScalarConcept`, `ResidualFormulaConcept` | Compile-time constraints. |
-| `refines_in_f64`, `reads_storage`, `name`, `persist_kind`, `PersistPrecisionKind`, `to_precision_string`, `to_residual_string` | Policy properties and persistence names. |
+| `KernelScalarConcept` | Compile-time constraint admitting `float` and `double` for low-level kernel/workspace templates. |
+| `FittedGpr::Storage`, `FittedGpr::Refine` | Fixed scalar aliases (`float` storage, `double` refinement and predictions). |
 | `copy_storage_to_refine`, `compute_storage_means` | Precision conversion and mean helpers. |
 | `FitPolicy`, `prefer_speed`, `prefer_memory`, `DistanceCachePolicy`, `CholeskyBuffer` | Workspace trade-off. |
 | `RefinementSummary` | Result of mixed-precision refinement. |

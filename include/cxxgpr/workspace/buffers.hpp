@@ -253,13 +253,13 @@ namespace cxxgpr
         std::vector<Storage> query_kss;
         /// @brief Scratch for zero-allocation diagonal tree evaluation (length >= (nested_depth + 1) * m).
         std::vector<Storage> query_diag_scratch;
-        /// @brief Reusable double query coordinate block (min(m, 32) x d) for ReevaluateKernel predictions.
+        /// @brief Reusable double query coordinate block (min(m, 32) x d) for double-precision cross-kernel predictions.
         std::vector<double> query_x_block_f64;
-        /// @brief Reusable double cross-covariance block (n x min(m, 32)) for ReevaluateKernel predictions.
+        /// @brief Reusable double cross-covariance block (n x min(m, 32)) for double-precision cross-kernel predictions.
         std::vector<double> query_k_block_f64;
-        /// @brief Reusable double cross-evaluation scratch block (n x min(m, 32)) for ReevaluateKernel predictions.
+        /// @brief Reusable double cross-evaluation scratch block (n x min(m, 32)) for double-precision cross-kernel predictions.
         std::vector<double> query_scratch_block_f64;
-        /// @brief Reusable double nested tree buffers (depth x n x min(m, 32)) for ReevaluateKernel predictions.
+        /// @brief Reusable double nested tree buffers (depth x n x min(m, 32)) for double-precision cross-kernel predictions.
         NestedBuffers<double> query_nested_f64;
         /// @brief Reusable double prior diagonal k(x*_j, x*_j) buffer (length m) when retaining an f64 factor.
         std::vector<double> query_kss_f64;

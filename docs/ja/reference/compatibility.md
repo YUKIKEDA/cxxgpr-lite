@@ -53,7 +53,7 @@ cxxgpr は、C++ のインターフェースを持つ C++ の静的ライブラ�
 
 - **更新のたびに再ビルドする。** ライブラリの新しい版、新しいコンパイラの版、変更したコンパイラオプションは、型のレイアウトと装飾名を変えうる。対応するヘッダーとライブラリに対して、プログラムを再ビルドする。
 - **ビルド構成を揃える。** ライブラリとプログラムは、同じ C++ 標準ライブラリの実装を使わなければならない。Windows では、同じ C ランタイム、同じデバッグ／リリースの設定（イテレーターデバッグと `_ITERATOR_DEBUG_LEVEL`、`/MD` か `/MT` かの選択）も揃える。Release のライブラリを Debug のプログラムと混ぜると、MSVC では失敗する可能性が高い。
-- **重いテンプレートは、`MixedPrecision<ReevaluateKernel>` についてライブラリ内にインスタンス化されている。** `FitBuffers`、`WorkspaceCore`、`QueryWorkspace`、`LeafCache`、`predict_into` などの workspace 関数は、`MixedPrecision<ReevaluateKernel>` について `extern template` で宣言されている。ほかのポリシーは、`PrecisionPolicyConcept` がコンパイル時に拒否する。
+- **重い作業領域・カーネル型は精度パラメータを持たないか、ライブラリ内に明示的インスタンス化されている。** `FitBuffers`、`WorkspaceCore`、`QueryWorkspace` および `predict_into`・`loo_predict`・`factor_and_mll` は精度型引数を持たない固定混合精度の具象型・関数であり、低水準の `float`/`double` テンプレート（`CompiledKernel`、`LeafCache`、`DistanceCache`、`CompiledDistanceKernel`）はライブラリ内に明示的インスタンス化されている。
 - **OpenMP ランタイム。** ライブラリが OpenMP つきでビルドされていれば、最終的なリンクには、同じコンパイラの OpenMP ランタイムも必要である。
 - **共有ライブラリはない。** ビルドされるのは静的ライブラリだけなので、プロセス間で安定に保つべきバイナリインターフェースはない。
 

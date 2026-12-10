@@ -94,7 +94,7 @@ The guarantee covers the hot paths: negative log marginal likelihood evaluation,
 
 ### The trade-off
 
-Preallocation means memory is committed for the largest problem even if an iteration needs less, and the symmetric Gram and factor matrices dominate. Storing the lower triangle in Rectangular Full Packed (RFP) layout (`n(n+1)/2` entries) in `float` under `MixedPrecision<ReevaluateKernel>` cuts matrix storage to roughly a quarter of a full double-precision $n \times n$ matrix (about 2 MB at $n = 1000$ and 200 MB at $n = 10\,000$). `FitPolicy` lets you choose the lean variant at some cost in time (see {doc}`../how-to/optimize-performance`). The $O(n^3)$ time and $O(n^2)$ memory of exact inference are inherent; the allocation policy decides only how predictable they are.
+Preallocation means memory is committed for the largest problem even if an iteration needs less, and the symmetric Gram and factor matrices dominate. Storing the lower triangle in Rectangular Full Packed (RFP) layout (`n(n+1)/2` entries) in `float` under fixed mixed precision cuts matrix storage to roughly a quarter of a full double-precision $n \times n$ matrix (about 2 MB at $n = 1000$ and 200 MB at $n = 10\,000$). `FitPolicy` lets you choose the lean variant at some cost in time (see {doc}`../how-to/optimize-performance`). The $O(n^3)$ time and $O(n^2)$ memory of exact inference are inherent; the allocation policy decides only how predictable they are.
 
 ## Vectorized kernels, BLAS backends, and instruction sets
 

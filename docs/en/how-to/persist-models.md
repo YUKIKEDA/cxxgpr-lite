@@ -73,7 +73,6 @@ A `LoadedGpr` reports what the file contained:
 | Member | Returns |
 |---|---|
 | `n`, `d` | number of training samples and features |
-| `precision_kind` | the `PersistPrecisionKind` the model was trained with: `Double`, `Single`, `MixedPromote` or `MixedReevaluate` |
 | `has_factor` | whether the file stored $L$ and $\alpha$ |
 | `has_mmap_factor` | whether $L$ is read directly from the memory-mapped file |
 | `factor_jitter` | the diagonal jitter that was accepted when the factorization succeeded |
@@ -131,11 +130,11 @@ into_fitted prediction is bit-identical: true
 
 | Stored `precision_kind()` | Policy to ask for |
 |---|---|
-| `PersistPrecisionKind::MixedReevaluate` | `MixedPrecision<ReevaluateKernel>` |
+| `"mixed"` / `"reevaluate_kernel"` | Fixed mixed precision (`float` RFP + `double` refinement) |
 
 ## Know when the factor is memory-mapped
 
-When a `MixedPrecision<ReevaluateKernel>` model whose fit fell back to a retained `F64` factor (`uses_f64_factor() == true`) with `has_factor == true` and `factor_layout: "rfp"` is loaded, the `F64` factor $L$ is not copied: `has_mmap_factor()` is `true` and the operating system pages the data in on demand. That makes loading a large model almost instant and lets several processes share one copy. Legacy checkpoints with `factor_layout: "dense"` (or an omitted `factor_layout` key and a 2D `[n, n]` tensor) still load cleanly by packing the lower triangle into owned RFP memory, so `has_mmap_factor()` is `false` for them. `F32` factors (stored by non-fallback `MixedPrecision<ReevaluateKernel>` models) are copied into memory, so `has_mmap_factor()` is `false` for them, and so it is for models saved with `save`.
+When a fixed mixed precision model whose fit fell back to a retained `F64` factor (`uses_f64_factor() == true`) with `has_factor == true` and `factor_layout: "rfp"` is loaded, the `F64` factor $L$ is not copied: `has_mmap_factor()` is `true` and the operating system pages the data in on demand. That makes loading a large model almost instant and lets several processes share one copy. Legacy checkpoints with `factor_layout: "dense"` (or an omitted `factor_layout` key and a 2D `[n, n]` tensor) still load cleanly by packing the lower triangle into owned RFP memory, so `has_mmap_factor()` is `false` for them. `F32` factors (stored by non-fallback fixed mixed precision models) are copied into memory, so `has_mmap_factor()` is `false` for them, and so it is for models saved with `save`.
 
 The mapping lives as long as any copy of the `LoadedGpr` does: copies share the underlying data, and the file stays mapped until the last one is destroyed.
 
@@ -273,8 +272,8 @@ Loading issues **fresh slots**. A `ScalarDistance` or `ArdDistance` that you use
 
 `LoadedDistanceGpr` offers `load`, `n`, `d`, `precision_kind`, `has_factor`, `has_mmap_factor`, `factor_jitter`, `kernel`, `likelihood`, `predict`, `loo_predict` and `into_fitted`. The query methods take the same tables as `FittedDistanceGpr` (and the query coordinates for `WithPoints`) and return `double` results. `into_fitted` gives back a typed `FittedDistanceGpr` for the precision policy that was saved.
 
-- With `save_with_factor`, the factor and weights are restored as stored, and every prediction is bit-identical to the model before saving. An `F64` RFP factor (from a `MixedPrecision<ReevaluateKernel>` fallback) is read through a read-only memory map, as for `LoadedGpr` (`has_mmap_factor()` is `true`), so the same rule holds: do not rewrite the file in place while the model or a copy of it is alive. `into_fitted` copies the factor, so the model it returns does not depend on the file. With `save`, the factor is computed again at load, and predictions agree to rounding.
-- A loaded `MixedPrecision` model has no `refinement_summary`, and its `neg_log_marginal_likelihood` is recomputed from the stored factor and the refined weights, so it can differ slightly from the value reported at training, which comes from the single-precision solve.
+- With `save_with_factor`, the factor and weights are restored as stored, and every prediction is bit-identical to the model before saving. An `F64` RFP factor (from a fixed mixed precision fallback) is read through a read-only memory map, as for `LoadedGpr` (`has_mmap_factor()` is `true`), so the same rule holds: do not rewrite the file in place while the model or a copy of it is alive. `into_fitted` copies the factor, so the model it returns does not depend on the file. With `save`, the factor is computed again at load, and predictions agree to rounding.
+- A loaded mixed-precision model has no `refinement_summary`, and its `neg_log_marginal_likelihood` is recomputed from the stored factor and the refined weights, so it can differ slightly from the value reported at training, which comes from the single-precision solve.
 - The tables are validated again on load. A negative entry or a nonzero diagonal gives `InvalidDistance`; a non-finite value is rejected as a corrupt tensor (`PersistErrorKind::Tensor`).
 - A checkpoint of the other mode, or of a coordinate model, is refused with `PersistErrorKind::WrongModel`:
 
@@ -284,7 +283,7 @@ Loading issues **fresh slots**. A `ScalarDistance` or `ArdDistance` that you use
 :end-before: // [end]
 ```
 
-A `MixedPrecision` model stores its tables in single precision, which is the precision it predicts with.
+A mixed-precision model stores its tables in single precision, which is the precision it predicts with.
 
 ## API summary
 

@@ -101,7 +101,7 @@ Log marginal likelihood
 : The log of the probability of the targets given the inputs and hyperparameters. cxxgpr minimizes its negative (the objective of the optimizers). See {doc}`../explanation/gaussian-processes`.
 
 Mixed precision
-: `MixedPrecision<ReevaluateKernel>`: factor in `float` RFP layout, refine the weights in `double` by re-evaluating the kernel block by block, and fall back automatically to `double` RFP if needed.
+: fixed mixed precision: factor in `float` RFP layout, refine the weights in `double` by re-evaluating the kernel block by block, and fall back automatically to `double` RFP if needed.
 
 NestedBuffers
 : A block of preallocated matrices used by the recursive evaluation of a kernel tree so that evaluation does not allocate.
@@ -122,7 +122,7 @@ Posterior
 : The distribution of the function values at new points after conditioning on the training data; a Gaussian with the predictive mean and covariance.
 
 Precision policy
-: A type constrained by `PrecisionPolicyConcept` that selects storage and refinement scalar types. In cxxgpr-lite, `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`) is the sole policy.
+: Fixed in cxxgpr-lite to mixed precision (`float` RFP Cholesky + `double` kernel re-evaluation refinement with automatic `double` RFP fallback); there is no precision policy template parameter.
 
 Prediction weights
 : The vector $\alpha = A^{-1}y$ that turns cross-covariances into predictive means.
@@ -131,7 +131,7 @@ Query point
 : A point at which the model is evaluated (also test point).
 
 Refine type
-: The scalar type of weights and predictions in a precision policy (`P::Refine`): `double` for `MixedPrecision<ReevaluateKernel>`.
+: The scalar type of weights and predictions (`Refine`): fixed to `double` in cxxgpr-lite.
 
 Residual
 : For a linear system $Bw = b$ and an iterate $w$, the vector $r = b - Bw$.

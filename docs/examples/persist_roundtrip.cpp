@@ -171,7 +171,7 @@ int main()
 
     // ---- Turn the loaded model back into a typed FittedGpr ------------------------------------------------------
     // [into-fitted]
-    auto typed = loaded->into_fitted<cxxgpr::optimizer::NelderMead, cxxgpr::MixedPrecision<cxxgpr::ReevaluateKernel>>();
+    auto typed = loaded->into_fitted<cxxgpr::optimizer::NelderMead>();
     if (!typed)
     {
         std::cerr << typed.error().message() << '\n';

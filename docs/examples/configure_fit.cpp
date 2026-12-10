@@ -108,8 +108,7 @@ int main()
     ok = ok && fitted->likelihood().noise_variance() < 0.05;
 
     // [precision]
-    using Mixed = MixedPrecision<ReevaluateKernel>;
-    const auto mixed = Gpr<optimizer::NelderMead, Mixed>(kernel)
+    const auto mixed = Gpr<optimizer::NelderMead>(kernel)
                            .with_likelihood(*bounded_noise)
                            .with_input_transform(transform::StandardizeInput())
                            .with_target_transform(transform::StandardizeTarget());
@@ -153,21 +152,10 @@ int main()
     ok = ok && !failed && failed.error().code() == GprErrorCode::NonFiniteInput && again.has_value();
 
     // [precision-helpers]
-    static_assert(PrecisionPolicyConcept<Mixed>);
-    static_assert(std::same_as<Mixed::Storage, float> && std::same_as<Mixed::Refine, double>);
-    static_assert(Mixed::refines_in_f64);
-    std::cout << to_precision_string(Mixed::persist_kind()) << " / " << to_residual_string(Mixed::persist_kind())
-              << ", tag name " << ReevaluateKernel::name() << '\n';
-    const std::array<float, 3> weights_f{0.5F, 1.5F, -2.0F};
-    std::array<double, 3> weights_d{};
-    ok = ok && copy_storage_to_refine<Mixed>(weights_f, weights_d).has_value() && weights_d[2] == -2.0;
-    const std::array<float, 4> cross{1.0F, 2.0F, 3.0F, 4.0F};  // 2 x 2 column-major k(X, X*)
-    const std::array<double, 2> alpha{1.0, -1.0};
-    std::array<double, 2> means{};
-    ok = ok && compute_storage_means<Mixed>(MatrixRef<float>(cross.data(), 2U, 2U), alpha, means).has_value();
-    std::cout << "k^T alpha = " << means[0] << ", " << means[1] << '\n';
+    static_assert(std::same_as<FittedGpr<optimizer::NelderMead>::Storage, float>);
+    static_assert(std::same_as<FittedGpr<optimizer::NelderMead>::Refine, double>);
+    static_assert(KernelScalarConcept<float> && KernelScalarConcept<double>);
     // [end]
-    ok = ok && means[0] == -1.0 && means[1] == -1.0;
 
     std::cout << (ok ? "OK" : "FAILED") << '\n';
     return ok ? 0 : 1;

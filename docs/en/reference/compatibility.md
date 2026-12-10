@@ -53,7 +53,7 @@ cxxgpr is a C++ static library with a C++ interface. It makes no ABI promise acr
 
 - **Rebuild with every update.** A new library version, a new compiler version or a changed compiler option can change type layouts and mangled names. Rebuild your program against the matching headers and library.
 - **Keep the build configuration consistent.** The library and your program must use the same C++ standard library implementation and, on Windows, the same C runtime and the same debug or release settings (iterator debugging and `_ITERATOR_DEBUG_LEVEL`, the `/MD` or `/MT` choice). Mixing a Release library with a Debug program is likely to fail on MSVC.
-- **The heavy templates are instantiated inside the library for `MixedPrecision<ReevaluateKernel>`.** `FitBuffers`, `WorkspaceCore`, `QueryWorkspace`, `LeafCache` and the workspace functions such as `predict_into` are declared `extern template` for `MixedPrecision<ReevaluateKernel>`, and `PrecisionPolicyConcept` rejects every other policy at compile time.
+- **Heavy workspace and kernel types are non-templated on precision or instantiated inside the library.** `FitBuffers`, `WorkspaceCore`, `QueryWorkspace`, and workspace functions (`predict_into`, `loo_predict`, `factor_and_mll`) use fixed mixed precision directly without a precision template parameter; low-level `float`/`double` templates (`CompiledKernel`, `LeafCache`, `DistanceCache`, `CompiledDistanceKernel`) are explicitly instantiated inside the library.
 - **OpenMP runtime.** If the library was built with OpenMP, your final link also needs the OpenMP runtime of the same compiler.
 - **There is no shared library.** Only a static library is built, so there is no binary interface to keep stable across processes.
 

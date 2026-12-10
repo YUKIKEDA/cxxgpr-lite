@@ -30,7 +30,7 @@ A type that can be created in an invalid state forces every function that takes 
 - **Fallible construction is a named factory.** `RbfKernel::create(length_scale)`, `GaussianLikelihood::create(noise_variance)` and `Interval::create(lo, hi)` return `std::expected`; their constructors are private. A `RbfKernel` that exists therefore has a positive finite length scale.
 - **Infallible construction is an ordinary constructor.** Types with defaults that are always valid, such as `Gpr`, `NelderMead`, `IdentityInput` or `StandardizeTarget`, use constructors.
 - **Bounded parameters carry their interval.** A hyperparameter and its allowed range travel together (`BoundedParam`, `Interval`), so the optimizer cannot step outside the range and a stored value is always inside it.
-- **Closed sets are enumerations and concepts.** `MaternNu` has three values, `VarianceKind` two, and precision is constrained by `PrecisionPolicyConcept` to `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`). `KernelScalarConcept` admits only `float` and `double`. A typo or an unsupported combination is a compile error, not a run-time surprise.
+- **Closed sets are enumerations and concepts.** `MaternNu` has three values, `VarianceKind` two, and `KernelScalarConcept` admits only `float` and `double` (model precision itself is fixed to mixed precision with no policy template parameter). A typo or an unsupported combination is a compile error, not a run-time surprise.
 - **Builders return copies.** The `with_...` functions of `Gpr` leave the original untouched and return a modified copy, so a configured trainer is never in an intermediate state.
 
 ## Training and inference are different types
@@ -118,7 +118,7 @@ flowchart LR
 | Module | Namespace | You use it to | Guide |
 |---|---|---|---|
 | `core` | `cxxgpr` | Handle errors, pass matrices, set intervals, seed random numbers | {doc}`../how-to/handle-errors`, {doc}`../how-to/prepare-data` |
-| `precision` | `cxxgpr` | `MixedPrecision<ReevaluateKernel>` policy and iterative refinement | {doc}`../how-to/optimize-performance` |
+| `precision` | `cxxgpr` | Mixed-precision iterative refinement engine (`refine.hpp`) | {doc}`../how-to/optimize-performance` |
 | `linalg` | `cxxgpr::linalg` | RFP Cholesky factorization, solves, deterministic parallel loops | {doc}`../how-to/use-low-level-building-blocks` |
 | `kernel` | `cxxgpr` | Build, compile and evaluate built-in and distance kernels | {doc}`../how-to/build-kernels` |
 | `transform` | `cxxgpr::transform` | Standardize, scale or otherwise map inputs and targets | {doc}`../how-to/transform-data` |

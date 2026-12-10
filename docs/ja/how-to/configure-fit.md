@@ -6,7 +6,7 @@
 
 ## トレーナーから始める
 
-`Gpr<O, K>` は**未学習**のトレーナーである。テンプレート引数は 3 つある。最適化器 `O`（既定は `optimizer::NelderMead`）、精度ポリシー `P`（`MixedPrecision<ReevaluateKernel>`、別名 `DefaultPrecision`）、カーネル仕様 `K`（常に `KernelSpec`）である。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
+`Gpr<O, K>` は**未学習**のトレーナーである。テンプレート引数は 2 つ（最適化器 `O`（既定は `optimizer::NelderMead`）とカーネル仕様 `K`（常に `KernelSpec`））であり、精度は混合精度（`float` RFP コレスキー分解＋`double` カーネル再評価反復改良、必要時は `double` RFP へ自動フォールバック）に固定されているため、精度ポリシーの型引数 `P` は存在しない。トレーナーに `predict` はない。学習すると `FittedGpr` になり、予測はそちらで行う（{doc}`predict-and-sample` を参照）。
 
 ```{literalinclude} /../examples/configure_fit.cpp
 :language: cpp
@@ -114,13 +114,13 @@ fit:    neg-MLL 0.7080, noise 0.0227, iterations 15, converged 1
 
 ## 精度ポリシー
 
-cxxgpr-lite は `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）に統一している。
+cxxgpr-lite は精度を混合精度 1 種類に固定しており、精度ポリシーの型引数 `P` は持たない。
 
-| ポリシー | 記憶精度 | 改良精度 | 混合精度 | 挙動 |
-|---|---|---|---|---|
-| `MixedPrecision<ReevaluateKernel>` | `float`（RFP） | `double` | `true` | `float` RFP コレスキー分解＋ブロック単位のカーネル倍精度再評価による反復改良。単精度の分解や反復改良が失敗すると自動的に `double` RFP にフォールバックする。 |
+| 記憶精度 | 改良精度 | 挙動 |
+|---|---|---|
+| `float`（RFP） | `double` | `float` RFP コレスキー分解＋ブロック単位のカーネル倍精度再評価による反復改良。単精度の分解や反復改良が失敗すると自動的に `double` RFP にフォールバックする。 |
 
-`PrecisionPolicyConcept`（別名 `GpScalarConcept`）はテンプレート引数 `P` を `MixedPrecision<ReevaluateKernel>` に制約する。永続化では `PersistPrecisionKind::MixedReevaluate` と `to_precision_string` / `to_residual_string` がこのモードを表す。詳細は {doc}`optimize-performance` と {doc}`persist-models` を参照。
+低水準テンプレートのスカラー型は `KernelScalarConcept`（`float` と `double`）で制約される。詳細は {doc}`optimize-performance` と {doc}`persist-models` を参照。
 
 ## 最適化器、再スタート、反復の上限を設定する
 
@@ -180,7 +180,7 @@ bad targets: input contains a non-finite value (NaN/Inf)
 trainer still usable: 1, noise still 0.0500
 ```
 
-成功すると、返される `FittedGpr` は独立したオブジェクトになる。学習データのコピー（`x_raw()`、`y_raw()`）、normal lower RFP 形式のコレスキー因子（`RfpRef<Storage>` を返す `l_factor()`、`MixedPrecision` のフォールバックで倍精度因子を直接保持したときは `uses_f64_factor()` が `true` で `l_factor_f64()` が返す）、重み（`alpha()`）、自身の設定を所有する。そのほかの参照メソッドは次のとおり。`n_train()`、`n_features()`、`kernel_spec()` と `likelihood()`（どちらも**学習後**のハイパーパラメータ）、`optimizer_result()`、`jitter()`、`kernel_exp()`、`fit_policy()`。`FittedGpr` をコピーすると、コピー側は独立した作業領域を持つ。ムーブは `noexcept` である。
+成功すると、返される `FittedGpr` は独立したオブジェクトになる。学習データのコピー（`x_raw()`、`y_raw()`）、normal lower RFP 形式のコレスキー因子（`RfpRef<Storage>` を返す `l_factor()`、混合精度 のフォールバックで倍精度因子を直接保持したときは `uses_f64_factor()` が `true` で `l_factor_f64()` が返す）、重み（`alpha()`）、自身の設定を所有する。そのほかの参照メソッドは次のとおり。`n_train()`、`n_features()`、`kernel_spec()` と `likelihood()`（どちらも**学習後**のハイパーパラメータ）、`optimizer_result()`、`jitter()`、`kernel_exp()`、`fit_policy()`。`FittedGpr` をコピーすると、コピー側は独立した作業領域を持つ。ムーブは `noexcept` である。
 
 エラーとその意味は {doc}`handle-errors` にある。
 
@@ -204,9 +204,8 @@ trainer still usable: 1, noise still 0.0500
 | `input_transform`、`target_transform`、`unfitted_input_transform`、`unfitted_target_transform` | 学習済みの変換と未学習の原型。 |
 | `refinement_summary`、`optimizer_result` | 反復改良と最適化の診断。 |
 | `GaussianLikelihood`、`create`、`from_log_noise_variance`、`with_bounds`、`noise_variance`、`bounds` | 観測ノイズ（詳細は {doc}`tune-hyperparameters`）。 |
-| `MixedPrecision<ReevaluateKernel>`、`ReevaluateKernel`、`DefaultPrecision` | 混合精度ポリシーと残差タグ。 |
-| `PrecisionPolicyConcept`、`GpScalarConcept`、`KernelScalarConcept`、`ResidualFormulaConcept` | コンパイル時の制約。 |
-| `refines_in_f64`、`reads_storage`、`name`、`persist_kind`、`PersistPrecisionKind`、`to_precision_string`、`to_residual_string` | ポリシーの性質と保存名。 |
+| `KernelScalarConcept` | 低水準カーネル・作業領域テンプレートで `float` と `double` のみを許可するコンパイル時制約。 |
+| `FittedGpr::Storage`、`FittedGpr::Refine` | 固定スカラー型別名（記憶域 `float`、反復改良・予測 `double`）。 |
 | `copy_storage_to_refine`、`compute_storage_means` | 精度の変換と平均計算のヘルパー。 |
 | `FitPolicy`、`prefer_speed`、`prefer_memory`、`DistanceCachePolicy`、`CholeskyBuffer` | ワークスペースのトレードオフ。 |
 | `RefinementSummary` | 混合精度の反復改良の結果。 |

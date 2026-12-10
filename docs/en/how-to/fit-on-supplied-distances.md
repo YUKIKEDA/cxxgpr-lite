@@ -51,7 +51,7 @@ Training always uses owned packed lower-triangular distance tables (`CheckedDist
 `fit` optimizes the kernel hyperparameters and the noise variance by maximizing the marginal likelihood. To factorize at the current hyperparameters without optimizing, call `factor`. For a `WithPoints` kernel both take the coordinates as an extra argument: `fit(train, x, y)` and `factor(train, x, y)`. Both `DistanceSource` and a pre-validated `CheckedDistanceStore<Storage>` (matching the model's `DistanceInputConcept`) are accepted wherever training, cross or query tables are taken (`fit`, `factor`, `refit`, `predict`, `predict_into`).
 
 :::{note}
-The precision policy is `MixedPrecision<ReevaluateKernel>` (`DefaultPrecision`). `DistanceGpr<optimizer::NelderMead>` and the other derivative-free optimizers report `refinement_summary()` after fitting.
+The precision policy is fixed mixed precision (`float` RFP + `double` refinement). `DistanceGpr<optimizer::NelderMead>` and the other derivative-free optimizers report `refinement_summary()` after fitting.
 :::
 
 ## Step 3: Predict

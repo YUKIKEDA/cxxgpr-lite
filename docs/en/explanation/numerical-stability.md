@@ -1,6 +1,6 @@
 # Numerical stability
 
-Gaussian process regression is a sequence of linear-algebra operations on a matrix that is mathematically positive definite and numerically often barely so. This page explains how cxxgpr-lite keeps the computation trustworthy: how observation noise and direct RFP Cholesky factorization with automatic `double` fallback work, what mixed-precision refinement (`MixedPrecision<ReevaluateKernel>`) does and does not guarantee, how non-finite values are rejected, and where compensated summation is used. For recipes see {doc}`../how-to/optimize-performance` and {doc}`../how-to/use-low-level-building-blocks`; for the error codes see {doc}`../reference/error-codes`.
+Gaussian process regression is a sequence of linear-algebra operations on a matrix that is mathematically positive definite and numerically often barely so. This page explains how cxxgpr-lite keeps the computation trustworthy: how observation noise and direct RFP Cholesky factorization with automatic `double` fallback work, what mixed-precision refinement (fixed mixed precision) does and does not guarantee, how non-finite values are rejected, and where compensated summation is used. For recipes see {doc}`../how-to/optimize-performance` and {doc}`../how-to/use-low-level-building-blocks`; for the error codes see {doc}`../reference/error-codes`.
 
 ## Why the covariance matrix is hard to factor
 
@@ -26,7 +26,7 @@ cxxgpr-lite does not add an adaptive jitter retry loop on top of $\sigma_n^2$. I
 
 ```{mermaid}
 flowchart TD
-  A["Factor A in float RFP (spftrf)"] -->|success| R["Iterative refinement in double<br/>(ReevaluateKernel)"]
+  A["Factor A in float RFP (spftrf)"] -->|success| R["Iterative refinement in double<br/>(kernel re-evaluation)"]
   A -->|"CholeskyFailed"| D["Automatic fallback:<br/>Factor A in double RFP (dpftrf)"]
   R -->|converged| Done["Keep float RFP factor + double weights"]
   R -->|"stagnated / max corrections"| D
@@ -36,13 +36,13 @@ flowchart TD
 
 ### What a Cholesky failure tells you
 
-`CholeskyFailed` carries the matrix size (`matrix_size()`) and the stage (`cholesky_stage()`). If `float` RFP factorization fails, `MixedPrecision<ReevaluateKernel>` automatically retries the exact same system in `double` RFP (`RefinementStatus::FloatFactorFailed`); `CholeskyFailed` is returned to the caller only if even the `double` RFP factorization encounters a non-positive pivot. The triangular solves report a different code: `NonPositiveDefiniteMatrix` means that a *given* factor has a non-positive diagonal entry.
+`CholeskyFailed` carries the matrix size (`matrix_size()`) and the stage (`cholesky_stage()`). If `float` RFP factorization fails, fixed mixed precision automatically retries the exact same system in `double` RFP (`RefinementStatus::FloatFactorFailed`); `CholeskyFailed` is returned to the caller only if even the `double` RFP factorization encounters a non-positive pivot. The triangular solves report a different code: `NonPositiveDefiniteMatrix` means that a *given* factor has a non-positive diagonal entry.
 
 On failure `Gpr::fit` and `Gpr::factor` leave the trainer unchanged.
 
 ## Mixed-precision iterative refinement
 
-`MixedPrecision` stores the matrix and its Cholesky factor in `float` (roughly half the memory and time) and then repairs the loss of accuracy in the weights $\alpha$ with a few cheap iterations in `double`. This is classical iterative refinement.
+mixed-precision stores the matrix and its Cholesky factor in `float` (roughly half the memory and time) and then repairs the loss of accuracy in the weights $\alpha$ with a few cheap iterations in `double`. This is classical iterative refinement.
 
 Let $B = K + (\sigma_n^2 + j)I$ be the system to solve, $b$ the (transformed) targets and $\tilde L$ the `float` Cholesky factor, so that $\tilde L \tilde L^\top \approx B$. The initial iterate $w_0$ is the `float` solution widened to `double`. Each step computes the residual in double precision and solves for a correction with the cheap factor:
 
@@ -68,9 +68,9 @@ It gives up and re-solves the system with a full double-precision Cholesky facto
 
 The fallback is an error-free path: no `GprError` is returned for it, and `FittedGpr::refinement_summary()` records the outcome (`Converged` or one of the fallback reasons), together with the number of corrections and the final residual.
 
-### Block-wise kernel re-evaluation (`ReevaluateKernel`)
+### Block-wise kernel re-evaluation (kernel re-evaluation)
 
-`MixedPrecision<ReevaluateKernel>` computes each residual $r_k = b - A\,w_k$ by re-evaluating the kernel in `double` precision column block by column block (never materializing a full `double` Gram matrix unless fallback is triggered). Because the residual is measured against the true `double` kernel, converged iterates satisfy the strict double-precision tolerance $10\,n\,\varepsilon_{64}$.
+fixed mixed precision computes each residual $r_k = b - A\,w_k$ by re-evaluating the kernel in `double` precision column block by column block (never materializing a full `double` Gram matrix unless fallback is triggered). Because the residual is measured against the true `double` kernel, converged iterates satisfy the strict double-precision tolerance $10\,n\,\varepsilon_{64}$.
 
 ### Small residual is not small error
 
@@ -80,7 +80,7 @@ $$
 \frac{\lVert w - B^{-1}b\rVert}{\lVert B^{-1}b\rVert} \lesssim \kappa(B)\,\frac{\lVert r\rVert}{\lVert B\rVert\,\lVert w\rVert}.
 $$
 
-In the example of {doc}`../how-to/optimize-performance`, the converged `ReevaluateKernel` residual is at the level of $10^{-13}$, yet the weights differ from the double-precision weights by $2 \times 10^{-6}$, because $\kappa(B)$ is of the order $10^{7}$ there. This is not a defect; it is the conditioning of the problem. The predictions are less sensitive than the weights.
+In the example of {doc}`../how-to/optimize-performance`, the converged kernel re-evaluation residual is at the level of $10^{-13}$, yet the weights differ from the double-precision weights by $2 \times 10^{-6}$, because $\kappa(B)$ is of the order $10^{7}$ there. This is not a defect; it is the conditioning of the problem. The predictions are less sensitive than the weights.
 
 ### What refinement does not improve
 

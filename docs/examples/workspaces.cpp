@@ -33,7 +33,6 @@ namespace
 int main()
 {
     using namespace cxxgpr;
-    using Policy = MixedPrecision<ReevaluateKernel>;
     std::cout << std::setprecision(6);
 
     // Noisy samples of sin(2x) on [0, 3]; the generator is deterministic on every platform.
@@ -56,7 +55,7 @@ int main()
     const auto likelihood = GaussianLikelihood::create(0.01).value();
 
     // [factor]
-    auto buffers = FitBuffers<Policy>::create(n, FitPolicy::prefer_speed());
+    auto buffers = FitBuffers::create(n, FitPolicy::prefer_speed());
     if (!buffers)
     {
         return fail("FitBuffers::create", buffers.error());
@@ -87,7 +86,7 @@ int main()
     // [end]
 
     // [policies]
-    auto lean = FitBuffers<Policy>::create(n, FitPolicy::prefer_memory());
+    auto lean = FitBuffers::create(n, FitPolicy::prefer_memory());
     if (!lean)
     {
         return 1;
@@ -195,9 +194,9 @@ int main()
     }
     const MatrixRef<float> xq_ref(xqf.data(), m, 1, m);
 
-    QueryWorkspace<Policy> query;
+    QueryWorkspace query;
     Prediction<double> pred;
-    if (auto r = predict_into<Policy>(
+    if (auto r = predict_into(
             kernel, likelihood, x_ref, buffers->core.k_ref(), std::span<const double>(alpha_d), xq_ref,
             PredictOptions{}, query, pred
         );
@@ -240,7 +239,7 @@ int main()
 
     // Leave-one-out predictions need only the factor, the weights and the targets.
     const std::span<const double> y_span(y);
-    auto loo = loo_predict<Policy>(likelihood, buffers->core.k_ref(), std::span<const double>(alpha_d), y_span, PredictOptions{});
+    auto loo = loo_predict(likelihood, buffers->core.k_ref(), std::span<const double>(alpha_d), y_span, PredictOptions{});
     if (!loo)
     {
         return fail("loo_predict", loo.error());

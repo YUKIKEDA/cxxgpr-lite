@@ -99,7 +99,7 @@ namespace cxxgpr
             GaussianLikelihood likelihood;
             /// @brief Execution-layer kernel compiled in the storage scalar.
             std::shared_ptr<const CompiledDistanceKernel<Storage>> compiled;
-            /// @brief Double-precision compiled kernel used by MixedPrecision<ReevaluateKernel> prediction.
+            /// @brief Double-precision compiled kernel used by mixed-precision prediction.
             std::shared_ptr<const CompiledDistanceKernel<double>> compiled64;
             /// @brief Validated training distance tables in the storage scalar.
             std::shared_ptr<const CheckedDistanceStore<Storage>> store;
@@ -113,13 +113,13 @@ namespace cxxgpr
             std::vector<double> y_raw;
             /// @brief Transformed training coordinates in the storage scalar (WithPoints only).
             std::vector<Storage> x_train;
-            /// @brief Double-precision transformed coordinates (WithPoints ReevaluateKernel only).
+            /// @brief Double-precision transformed coordinates (WithPoints mode only).
             std::vector<double> x_train_f64;
             /// @brief Transformed training targets in the refinement scalar.
             std::vector<Refine> y_transformed;
             /// @brief Lower Cholesky factor of K + (noise + jitter) I in normal lower RFP storage (owned or mapped).
             DistanceFactorStorage<Storage> l_factor;
-            /// @brief Double-precision lower RFP Cholesky factor retained after MixedPrecision fallback (owned or
+            /// @brief Double-precision lower RFP Cholesky factor retained after double-precision fallback (owned or
             /// mapped).
             DistanceFactorStorage<double> l_factor_f64;
             /// @brief Weights alpha = (K + (noise + jitter) I)^-1 y.
@@ -165,15 +165,15 @@ namespace cxxgpr
             std::vector<double> mean_tmp;
             /// @brief Double-precision staging of the variances for the inverse target transform.
             std::vector<double> var_tmp;
-            /// @brief Reusable double cross-distance store for ReevaluateKernel predictions.
+            /// @brief Reusable double cross-distance store for double-precision cross-kernel predictions.
             std::optional<CheckedDistanceStore<double>> cross_store64;
-            /// @brief Reusable double cross-covariance block (n x min(m, 32)) for ReevaluateKernel predictions.
+            /// @brief Reusable double cross-covariance block (n x min(m, 32)) for double-precision cross-kernel predictions.
             std::vector<double> k_block64;
-            /// @brief Reusable double kernel scratch block (n x min(m, 32)) for ReevaluateKernel predictions.
+            /// @brief Reusable double kernel scratch block (n x min(m, 32)) for double-precision cross-kernel predictions.
             std::vector<double> scratch_block64;
-            /// @brief Reusable double query coordinate block (min(m, 32) x d) for ReevaluateKernel predictions.
+            /// @brief Reusable double query coordinate block (min(m, 32) x d) for double-precision cross-kernel predictions.
             std::vector<double> xq_block64;
-            /// @brief Reusable double nested tree buffers (depth x n x min(m, 32)) for ReevaluateKernel predictions.
+            /// @brief Reusable double nested tree buffers (depth x n x min(m, 32)) for double-precision cross-kernel predictions.
             NestedBuffers<double> nested64;
             /// @brief Prior diagonal k(x*, x*) in double precision when a double fallback factor is active.
             std::vector<double> k_ss64;
@@ -687,7 +687,7 @@ namespace cxxgpr
         [[nodiscard]] std::span<const Refine> alpha() const noexcept { return payload_->alpha; }
 
         /// @brief Returns a read-only view of the normal lower RFP Cholesky factor L.
-        /// @details Empty when MixedPrecision fell back to direct double Cholesky; inspect l_factor_f64() instead.
+        /// @details Empty when fitting fell back to direct double Cholesky; inspect l_factor_f64() instead.
         /// @return Normal lower RFP factor view of order n_train(), or an empty view when a double fallback factor is
         /// active.
         [[nodiscard]] RfpRef<Storage> l_factor() const noexcept
@@ -697,8 +697,8 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Returns a read-only view of the double-precision normal lower RFP factor when DoublePrecision or a
-        /// MixedPrecision fallback factor is active.
+        /// @brief Returns a read-only view of the double-precision normal lower RFP factor when a double-precision
+        /// fallback factor is active.
         /// @return Normal lower RFP double factor view of order n_train(), or an empty view otherwise.
         [[nodiscard]] RfpRef<double> l_factor_f64() const noexcept
         {
@@ -1131,7 +1131,7 @@ namespace cxxgpr
 
         /// @brief Estimates heap memory usage for fit() of a DistanceOnly model with n_samples points.
         /// @details Assumes owned packed lower-triangular training distance tables when retain_distances()
-        /// is true or when MixedPrecision promotes tables to double precision.
+        /// is true or when tables are promoted to double precision for refinement.
         /// @param[in] n_samples Number of training samples n.
         /// @return Estimated FitMemoryEstimate on success, or GprError on zero sample count or overflow.
         /// @retval GprErrorCode::EmptyInput When n_samples == 0.

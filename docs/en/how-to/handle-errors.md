@@ -163,7 +163,7 @@ A full table with the circumstances of each code follows. The one-line version i
 
 ## Recover from `CholeskyFailed`
 
-The Gram matrix $K + \sigma_n^2 I$ should be positive definite, but floating-point rounding can break that—especially with very small observation noise, very large kernel amplitudes, or near-duplicate points. `MixedPrecision<ReevaluateKernel>` automatically falls back to `double` RFP if `float` RFP fails; `CholeskyFailed` is returned only when even `double` RFP cannot factor the matrix. The error records what happened:
+The Gram matrix $K + \sigma_n^2 I$ should be positive definite, but floating-point rounding can break that—especially with very small observation noise, very large kernel amplitudes, or near-duplicate points. fixed mixed precision automatically falls back to `double` RFP if `float` RFP fails; `CholeskyFailed` is returned only when even `double` RFP cannot factor the matrix. The error records what happened:
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp

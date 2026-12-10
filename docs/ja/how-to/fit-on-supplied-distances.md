@@ -51,7 +51,7 @@
 `fit` は周辺尤度を最大化して、カーネルのハイパーパラメータとノイズ分散を最適化する。最適化せずに現在のハイパーパラメータのまま分解したいときは `factor` を呼ぶ。`WithPoints` のカーネルでは、どちらも座標を追加の引数に取る（`fit(train, x, y)`、`factor(train, x, y)`）。`DistanceSource` だけでなく事前検証済みの `CheckedDistanceStore<Storage>`（`DistanceInputConcept` を満たす入力）も、`fit`・`factor`・`refit`・`predict`・`predict_into` へそのまま渡せる。
 
 :::{note}
-精度ポリシーは `MixedPrecision<ReevaluateKernel>`（`DefaultPrecision`）である。`DistanceGpr<optimizer::NelderMead>` をはじめとする勾配不要オプティマイザで学習でき、学習後に `refinement_summary()` を報告する。
+精度ポリシーは 固定の混合精度（`float` RFP＋`double` 反復改良）である。`DistanceGpr<optimizer::NelderMead>` をはじめとする勾配不要オプティマイザで学習でき、学習後に `refinement_summary()` を報告する。
 :::
 
 ## 手順 3: 予測する

@@ -225,13 +225,13 @@ The standard deviation includes the observation noise (`VarianceKind::Observatio
 | `query_k_star`, `query_scratch` | Cross-covariance $K_*$ (later $L^{-1}K_*$) and its scratch (n × m) |
 | `query_nested` | `NestedBuffers` for the cross-covariance tree |
 | `query_kss`, `query_diag_scratch` | Prior variances $k(x_*,x_*)$ and the diagonal-evaluation scratch |
-| `query_kss_f64`, `query_diag_scratch_f64` | Double-precision prior variances $k(x_*,x_*)$ and diagonal scratch used when `MixedPrecision` predicts with a retained `double` fallback factor |
+| `query_kss_f64`, `query_diag_scratch_f64` | Double-precision prior variances $k(x_*,x_*)$ and diagonal scratch used when mixed-precision predicts with a retained `double` fallback factor |
 | `train_n`, `query_m`, `dims` | The capacities last requested |
-| `query_x_block_f64`, `query_k_block_f64`, `query_scratch_block_f64`, `query_nested_f64` | Double-precision column-block buffers (up to `refinement_column_block` columns) used by `MixedPrecision<ReevaluateKernel>` for predictive means |
+| `query_x_block_f64`, `query_k_block_f64`, `query_scratch_block_f64`, `query_nested_f64` | Double-precision column-block buffers (up to `refinement_column_block` columns) used by fixed mixed precision for predictive means |
 
 ## Drive the mixed-precision refinement yourself
 
-`cxxgpr/precision/refine.hpp` contains the engine that `MixedPrecision` uses to improve a single-precision solution. You can reuse it for any linear system $B w = b$ for which you have a cheap approximate solver (the `float` factor) and an accurate residual (a `double` matrix or a re-evaluated kernel). The complete source is `mixed_precision_refine.cpp`.
+`cxxgpr/precision/refine.hpp` contains the engine that mixed-precision uses to improve a single-precision solution. You can reuse it for any linear system $B w = b$ for which you have a cheap approximate solver (the `float` factor) and an accurate residual (a `double` matrix or a re-evaluated kernel). The complete source is `mixed_precision_refine.cpp`.
 
 You describe the system by deriving from `RefineSystem` and implementing four functions (a fifth, `accept`, has a default):
 
@@ -285,7 +285,7 @@ weak correction (x0.2)     MaxCorrectionsReached, corrections 10, fallback 1, re
 Read it row by row:
 
 - *Stored float matrix.* The residual is computed from the `float` matrix. The loop converges (to a residual far below the tolerance), but it has solved the rounded system: the error against the exact double-precision solution is still $2 \times 10^{-5}$.
-- *Exact double residual.* The residual uses the double-precision matrix. Two corrections reach an error of $2.5\times10^{-12}$ and the status is `Converged`. This is the idea behind `MixedPrecision<ReevaluateKernel>`.
+- *Exact double residual.* The residual uses the double-precision matrix. Two corrections reach an error of $2.5\times10^{-12}$ and the status is `Converged`. This is the idea behind fixed mixed precision.
 - *Useless and weak corrections.* Corrections that do not reduce the residual end in `Stagnated`; corrections that reduce it too slowly use up all ten steps (`MaxCorrectionsReached`). Both fall back to the exact solve.
 
 ```{literalinclude} /../examples/mixed_precision_refine.cpp

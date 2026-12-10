@@ -130,7 +130,7 @@ When using Intel oneMKL (`-DCXXGPR_BLAS_BACKEND=MKL`) on hybrid P-core / E-core 
 
 ## Mixed precision and RFP layout
 
-cxxgpr-lite uses `MixedPrecision<ReevaluateKernel>` (aliased as `DefaultPrecision`) exclusively. It stores the lower-triangular Gram matrix and Cholesky factor in `float` Rectangular Full Packed (RFP) layout (`n(n+1)/2` entries, roughly a quarter of a full `double` $n \times n$ matrix), factors with Intel oneMKL `spftrf`, and refines the weights $\alpha$ in `double` by re-evaluating the kernel block by block. If `float` RFP factorization fails or refinement stagnates, it automatically falls back to `double` RFP (`dpftrf`) without returning an error. Inspect `FittedGpr::refinement_summary()` after fitting to see the refinement status, correction count, and final residual. See {doc}`../explanation/numerical-stability` for details.
+cxxgpr-lite uses fixed mixed precision (`float` RFP + `double` refinement) exclusively. It stores the lower-triangular Gram matrix and Cholesky factor in `float` Rectangular Full Packed (RFP) layout (`n(n+1)/2` entries, roughly a quarter of a full `double` $n \times n$ matrix), factors with Intel oneMKL `spftrf`, and refines the weights $\alpha$ in `double` by re-evaluating the kernel block by block. If `float` RFP factorization fails or refinement stagnates, it automatically falls back to `double` RFP (`dpftrf`) without returning an error. Inspect `FittedGpr::refinement_summary()` after fitting to see the refinement status, correction count, and final residual. See {doc}`../explanation/numerical-stability` for details.
 
 ## Trade memory for speed while fitting
 
@@ -179,14 +179,14 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | Field | Meaning |
 |---|---|
 | `peak_bytes` | Estimated peak heap usage on the normal path |
-| `fallback_peak_bytes` | Estimated peak heap usage if `MixedPrecision<ReevaluateKernel>` falls back to a double-precision RFP Cholesky factorization |
+| `fallback_peak_bytes` | Estimated peak heap usage if fixed mixed precision falls back to a double-precision RFP Cholesky factorization |
 | `fitted_bytes` | Estimated memory retained by the returned fitted model |
 | `training_data_bytes` | Retained training inputs/targets and transformed copies |
 | `distance_cache_bytes` | Precomputed pairwise distance cache or supplied-distance store |
 | `kernel_matrix_bytes` | Gram matrix, Cholesky factor, and gradient weight matrix buffers |
 | `leaf_cache_bytes` | Incremental per-leaf Gram cache (`LeafCache`) when used by the optimizer |
 | `optimizer_scratch_bytes` | Objective, gradient, and Hessian scratch buffers |
-| `refinement_bytes` | Mixed-precision iterative refinement buffers (`0` outside `MixedPrecision`) |
+| `refinement_bytes` | Mixed-precision iterative refinement buffers (`0` outside mixed-precision) |
 
 ## API summary
 
@@ -201,8 +201,7 @@ Each method returns `std::expected<FitMemoryEstimate, GprError>` (reporting `Emp
 | `Cached`, `Uncached` | `DistanceCachePolicy` enumerators |
 | `NestedBuffers<S>` | Contiguous per-level matrices for tree evaluation |
 | `LeafCache<S>`, `OptimizerTraits` | Incremental per-leaf Gram matrices for optimizers that change one coordinate at a time |
-| `MixedPrecision<ReevaluateKernel>`, `ReevaluateKernel`, `DefaultPrecision` | Mixed precision policy and residual tag |
-| `MixedPrecision::Residual` | Alias naming the residual formula (`ReevaluateKernel`) |
+| `FittedGpr::Storage`, `FittedGpr::Refine` | Fixed scalar aliases (`float` RFP storage, `double` refinement and predictions) |
 | `RefinementSummary`, `RefinementStatus` | Outcome of the mixed-precision refinement of a fitted model |
 | `linalg::openmp_max_threads` | Current OpenMP thread budget |
 | `Gpr::estimate_fit_memory`, `Gpr::estimate_factor_memory`, `DistanceGpr::estimate_fit_memory`, `DistanceGpr::estimate_factor_memory` | Pre-flight training and factoring memory estimation |

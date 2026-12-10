@@ -1,6 +1,6 @@
 # 数値的安定性
 
-ガウス過程回帰は、数学的には正定値でも数値的にはぎりぎり正定値であるような行列に対する線形代数演算の連鎖である。このページでは、cxxgpr-lite が計算の信頼性をどう保つかを説明する。観測ノイズと自動倍精度フォールバック付きの直接 RFP コレスキー分解、混合精度の反復改良（`MixedPrecision<ReevaluateKernel>`）が保証することと保証しないこと、非有限値の拒否、補償付き総和の使いどころを扱う。手順は {doc}`../how-to/optimize-performance` と {doc}`../how-to/use-low-level-building-blocks`、エラーコードは {doc}`../reference/error-codes` を参照。
+ガウス過程回帰は、数学的には正定値でも数値的にはぎりぎり正定値であるような行列に対する線形代数演算の連鎖である。このページでは、cxxgpr-lite が計算の信頼性をどう保つかを説明する。観測ノイズと自動倍精度フォールバック付きの直接 RFP コレスキー分解、混合精度の反復改良（固定の混合精度）が保証することと保証しないこと、非有限値の拒否、補償付き総和の使いどころを扱う。手順は {doc}`../how-to/optimize-performance` と {doc}`../how-to/use-low-level-building-blocks`、エラーコードは {doc}`../reference/error-codes` を参照。
 
 ## 共分散行列が分解しにくい理由
 
@@ -26,7 +26,7 @@ cxxgpr-lite は $\sigma_n^2$ の上に適応的なジッター再試行ループ
 
 ```{mermaid}
 flowchart TD
-  A["float RFP で A を分解 (spftrf)"] -->|成功| R["double で反復改良<br/>(ReevaluateKernel)"]
+  A["float RFP で A を分解 (spftrf)"] -->|成功| R["double で反復改良<br/>(カーネル再評価)"]
   A -->|"CholeskyFailed"| D["自動フォールバック:<br/>double RFP で A を分解 (dpftrf)"]
   R -->|収束| Done["float RFP 因子 + double 重みを保持"]
   R -->|"停滞 / 最大回数到達"| D
@@ -36,13 +36,13 @@ flowchart TD
 
 ### コレスキー分解の失敗が教えること
 
-`CholeskyFailed` は行列サイズ（`matrix_size()`）と段階（`cholesky_stage()`）を伝える。`float` RFP 分解が失敗した場合、`MixedPrecision<ReevaluateKernel>` は同一の系を自動的に `double` RFP で再分解する（`RefinementStatus::FloatFactorFailed`）。呼び出し元に `CholeskyFailed` が返るのは、`double` RFP 分解でも非正のピボットに遭遇したときだけである。三角解きは別のコードを使い、`NonPositiveDefiniteMatrix` は*与えられた*因子に非正の対角要素があることを意味する。
+`CholeskyFailed` は行列サイズ（`matrix_size()`）と段階（`cholesky_stage()`）を伝える。`float` RFP 分解が失敗した場合、固定の混合精度 は同一の系を自動的に `double` RFP で再分解する（`RefinementStatus::FloatFactorFailed`）。呼び出し元に `CholeskyFailed` が返るのは、`double` RFP 分解でも非正のピボットに遭遇したときだけである。三角解きは別のコードを使い、`NonPositiveDefiniteMatrix` は*与えられた*因子に非正の対角要素があることを意味する。
 
 失敗時、`Gpr::fit` と `Gpr::factor` はトレーナーを変更しない。
 
 ## 混合精度の反復改良
 
-`MixedPrecision` は、行列とそのコレスキー因子を `float` で保持し（メモリも時間も約半分になる）、その後、重み $\alpha$ の精度低下を、`double` の安価な反復で修復する。これは古典的な反復改良である。
+混合精度 は、行列とそのコレスキー因子を `float` で保持し（メモリも時間も約半分になる）、その後、重み $\alpha$ の精度低下を、`double` の安価な反復で修復する。これは古典的な反復改良である。
 
 解く系を $B = K + (\sigma_n^2 + j)I$、（変換後の）目的変数を $b$、`float` のコレスキー因子を $\tilde L$ とする。$\tilde L \tilde L^\top \approx B$ である。初期の反復解 $w_0$ は、`float` の解を `double` に広げたものである。各ステップで、残差を倍精度で計算し、安価な因子で補正量を求める。
 
@@ -68,9 +68,9 @@ $$
 
 フォールバックはエラーのない経路であり、`GprError` は返されない。`FittedGpr::refinement_summary()` には結果（`Converged` またはフォールバック理由）、補正回数、最終残差が記録される。
 
-### ブロック単位のカーネル再評価（`ReevaluateKernel`）
+### ブロック単位のカーネル再評価（カーネル再評価）
 
-`MixedPrecision<ReevaluateKernel>` は、各ステップの残差 $r_k = b - A\,w_k$ をカーネルの倍精度再評価により列ブロック単位で計算する（フォールバックが起きない限り、完全な `double` グラム行列は確保しない）。真の倍精度カーネルに対する残差で判定するため、収束解は厳格な倍精度許容値 $10\,n\,\varepsilon_{64}$ を満たす。
+固定の混合精度 は、各ステップの残差 $r_k = b - A\,w_k$ をカーネルの倍精度再評価により列ブロック単位で計算する（フォールバックが起きない限り、完全な `double` グラム行列は確保しない）。真の倍精度カーネルに対する残差で判定するため、収束解は厳格な倍精度許容値 $10\,n\,\varepsilon_{64}$ を満たす。
 
 ### 残差が小さいことと誤差が小さいことは別である
 
@@ -80,7 +80,7 @@ $$
 \frac{\lVert w - B^{-1}b\rVert}{\lVert B^{-1}b\rVert} \lesssim \kappa(B)\,\frac{\lVert r\rVert}{\lVert B\rVert\,\lVert w\rVert}.
 $$
 
-{doc}`../how-to/optimize-performance` の例では、収束した `ReevaluateKernel` の残差は $10^{-13}$ の水準にある。それでも重みは、倍精度の重みと $2 \times 10^{-6}$ 違う。そこでは $\kappa(B)$ が $10^{7}$ 程度だからである。これは欠陥ではなく、問題の条件数である。予測は、重みより感度が低い。
+{doc}`../how-to/optimize-performance` の例では、収束した カーネル再評価 の残差は $10^{-13}$ の水準にある。それでも重みは、倍精度の重みと $2 \times 10^{-6}$ 違う。そこでは $\kappa(B)$ が $10^{7}$ 程度だからである。これは欠陥ではなく、問題の条件数である。予測は、重みより感度が低い。
 
 ### 反復改良が改善しないもの
 

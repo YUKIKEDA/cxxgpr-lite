@@ -225,13 +225,13 @@ leave-one-out RMSE against the noisy targets = 0.120851
 | `query_k_star`、`query_scratch` | 交差共分散 $K_*$（のちに $L^{-1}K_*$）とそのスクラッチ（n × m） |
 | `query_nested` | 交差共分散の木のための `NestedBuffers` |
 | `query_kss`、`query_diag_scratch` | 事前分散 $k(x_*,x_*)$ と、対角評価のスクラッチ |
-| `query_kss_f64`、`query_diag_scratch_f64` | `MixedPrecision` が倍精度のフォールバック因子を直接保持しているときの、倍精度の事前分散 $k(x_*,x_*)$ と対角評価スクラッチ |
+| `query_kss_f64`、`query_diag_scratch_f64` | 混合精度 が倍精度のフォールバック因子を直接保持しているときの、倍精度の事前分散 $k(x_*,x_*)$ と対角評価スクラッチ |
 | `train_n`、`query_m`、`dims` | 直近に要求された容量 |
-| `query_x_block_f64`、`query_k_block_f64`、`query_scratch_block_f64`、`query_nested_f64` | `MixedPrecision<ReevaluateKernel>` が予測平均を倍精度で計算するための列ブロック用バッファ（最大 `refinement_column_block` 列） |
+| `query_x_block_f64`、`query_k_block_f64`、`query_scratch_block_f64`、`query_nested_f64` | 固定の混合精度 が予測平均を倍精度で計算するための列ブロック用バッファ（最大 `refinement_column_block` 列） |
 
 ## 混合精度の反復改良を自分で動かす
 
-`cxxgpr/precision/refine.hpp` は、`MixedPrecision` が単精度の解を改良するのに使うエンジンを含む。安価な近似解法（`float` の因子）と正確な残差（`double` の行列、または再評価したカーネル）があれば、任意の線形系 $B w = b$ に使える。全文は `mixed_precision_refine.cpp` にある。
+`cxxgpr/precision/refine.hpp` は、混合精度 が単精度の解を改良するのに使うエンジンを含む。安価な近似解法（`float` の因子）と正確な残差（`double` の行列、または再評価したカーネル）があれば、任意の線形系 $B w = b$ に使える。全文は `mixed_precision_refine.cpp` にある。
 
 系は、`RefineSystem` から派生して 4 つの関数を実装することで記述する（5 つ目の `accept` には既定の実装がある）。
 
@@ -285,7 +285,7 @@ weak correction (x0.2)     MaxCorrectionsReached, corrections 10, fallback 1, re
 行ごとに読むと次のようになる。
 
 - *stored float matrix*（保存された float 行列）。残差を `float` の行列から計算する。ループは許容値をはるかに下回る残差まで収束する。ただし、解いたのは丸めた系である。倍精度の厳密な解との誤差は、まだ $2 \times 10^{-5}$ ある。
-- *exact double residual*（厳密な倍精度の残差）。残差を倍精度の行列から計算する。2 回の補正で誤差は $2.5\times10^{-12}$ になり、状態は `Converged` である。`MixedPrecision<ReevaluateKernel>` の考え方はこれにあたる。
+- *exact double residual*（厳密な倍精度の残差）。残差を倍精度の行列から計算する。2 回の補正で誤差は $2.5\times10^{-12}$ になり、状態は `Converged` である。固定の混合精度 の考え方はこれにあたる。
 - *useless / weak corrections*（役に立たない補正、弱い補正）。残差を減らさない補正は `Stagnated` で終わる。減り方が遅すぎる補正は 10 回の補正を使い切って `MaxCorrectionsReached` になる。どちらも厳密な求解に切り替わる。
 
 ```{literalinclude} /../examples/mixed_precision_refine.cpp

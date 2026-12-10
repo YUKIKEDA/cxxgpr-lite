@@ -163,7 +163,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 ## `CholeskyFailed` から回復する
 
-グラム行列 $K + \sigma_n^2 I$ は正定値のはずだが、極めて小さい観測ノイズ、非常に大きなカーネル振幅、ほぼ重複した点などがあると浮動小数点の丸めで崩れることがある。`MixedPrecision<ReevaluateKernel>` は `float` RFP が失敗すると自動的に `double` RFP にフォールバックするため、`CholeskyFailed` が返るのは `double` RFP でも分解できないときだけである。エラーは、何が起きたかを記録している。
+グラム行列 $K + \sigma_n^2 I$ は正定値のはずだが、極めて小さい観測ノイズ、非常に大きなカーネル振幅、ほぼ重複した点などがあると浮動小数点の丸めで崩れることがある。固定の混合精度 は `float` RFP が失敗すると自動的に `double` RFP にフォールバックするため、`CholeskyFailed` が返るのは `double` RFP でも分解できないときだけである。エラーは、何が起きたかを記録している。
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp

@@ -30,7 +30,7 @@ auto prediction = fitted->predict(xs, m, n_cols);
 - **失敗しうる構築は、名前のあるファクトリである。** `RbfKernel::create(length_scale)`、`GaussianLikelihood::create(noise_variance)`、`Interval::create(lo, hi)` は `std::expected` を返す。コンストラクタは private である。存在する `RbfKernel` の長さスケールは、必ず正で有限である。
 - **失敗しない構築は、普通のコンストラクタである。** `Gpr`、`NelderMead`、`IdentityInput`、`StandardizeTarget` のように、既定値が常に有効な型は、コンストラクタを使う。
 - **有界のパラメータは区間を持ち歩く。** ハイパーパラメータと許容範囲は一緒に運ばれる（`BoundedParam`、`Interval`）。最適化器が範囲外に出ることはなく、保存された値は常に範囲内にある。
-- **閉じた集合は、列挙型とコンセプトである。** `MaternNu` は 3 値、`VarianceKind` は 2 値である。精度は `PrecisionPolicyConcept` により `MixedPrecision<ReevaluateKernel>`（別名 `DefaultPrecision`）に制約される。`KernelScalarConcept` は `float` と `double` だけを受け付ける。打ち間違いや未対応の組み合わせは、実行時の驚きではなくコンパイルエラーになる。
+- **閉じた集合は、列挙型とコンセプトである。** `MaternNu` は 3 値、`VarianceKind` は 2 値であり、`KernelScalarConcept` は `float` と `double` だけを受け付ける（モデルの精度自体は混合精度に固定されており、ポリシー型引数は持たない）。打ち間違いや未対応の組み合わせは、実行時の驚きではなくコンパイルエラーになる。
 - **ビルダーはコピーを返す。** `Gpr` の `with_...` 関数は、元のオブジェクトに触れず、変更を加えたコピーを返す。設定途中の状態のトレーナーが存在することはない。
 
 ## 学習と推論は別の型である
@@ -118,7 +118,7 @@ flowchart LR
 | モジュール | 名前空間 | 使う目的 | ガイド |
 |---|---|---|---|
 | `core` | `cxxgpr` | エラーの処理、行列の受け渡し、区間の設定、乱数のシード | {doc}`../how-to/handle-errors`、{doc}`../how-to/prepare-data` |
-| `precision` | `cxxgpr` | `MixedPrecision<ReevaluateKernel>` ポリシーと反復改良 | {doc}`../how-to/optimize-performance` |
+| `precision` | `cxxgpr` | 混合精度の反復改良エンジン（`refine.hpp`） | {doc}`../how-to/optimize-performance` |
 | `linalg` | `cxxgpr::linalg` | RFP コレスキー分解、求解、決定的な並列ループ | {doc}`../how-to/use-low-level-building-blocks` |
 | `kernel` | `cxxgpr` | 組込みカーネルと距離カーネルの構築、コンパイル、評価 | {doc}`../how-to/build-kernels` |
 | `transform` | `cxxgpr::transform` | 入力と目的変数の標準化、スケーリングなどの変換 | {doc}`../how-to/transform-data` |

@@ -356,7 +356,7 @@ namespace cxxgpr::persist
 
     }  // namespace detail
 
-    /// @brief Type-erased Exact GPR model loaded from disk (MixedPrecision<ReevaluateKernel>),
+    /// @brief Type-erased Exact GPR model loaded from disk (fixed mixed precision: float RFP Cholesky + double refinement),
     /// supporting zero-copy read-only mmap for F64 Cholesky factors and precision-agnostic prediction.
     /// @details Holds immutable checkpoint state via std::shared_ptr<const Impl> so copies share mapped
     /// factor backing storage while remaining ready for double-promoted inference or typed extraction.
@@ -409,7 +409,7 @@ namespace cxxgpr::persist
         [[nodiscard]] bool has_factor() const noexcept;
 
         /// @brief Returns true if the F64 Cholesky factor l is backed directly by a read-only mmap view.
-        /// @return True when an F64 factor (DoublePrecision or MixedPrecision fallback) is memory-mapped.
+        /// @return True when an F64 factor (double-precision fallback) is memory-mapped.
         [[nodiscard]] bool has_mmap_factor() const noexcept;
 
         /// @brief Returns the accepted Cholesky jitter offset.
@@ -1160,7 +1160,7 @@ namespace cxxgpr::persist
         [[nodiscard]] bool has_factor() const noexcept;
 
         /// @brief Returns whether the Cholesky factor is read directly from a read-only memory map of the file.
-        /// @details True when an F64 factor (DoublePrecision or MixedPrecision fallback) was loaded via
+        /// @details True when an F64 factor (double-precision fallback) was loaded via
         /// save_with_factor(). The file must not be rewritten in place while this object or a copy exists;
         /// replacing it through save() is safe. into_fitted() copies the factor so it does not depend on the file.
         /// @return True when the factor is memory-mapped, false when it is owned.
