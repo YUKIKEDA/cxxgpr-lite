@@ -935,6 +935,364 @@ namespace cxxgpr::detail
         axpy_slice(dst, x, x_ref, len);
     }
 
+    /// @brief 4本の連続スライスを一括で `dst[k] += s0[k]*w0 + s1[k]*w1 + s2[k]*w2 + s3[k]*w3` と累積加算します。
+    /// @details 出力バッファ `dst` のロード/ストアを 4 次元あたり 1 回に集約し、高次元時の L1 キャッシュ帯域消費を削減します。
+    template <KernelScalarConcept T>
+    inline void axpy_slice_4(
+        T* dst,
+        const T* s0,
+        T w0,
+        const T* s1,
+        T w1,
+        const T* s2,
+        T w2,
+        const T* s3,
+        T w3,
+        std::size_t len
+    ) noexcept
+    {
+        std::size_t k = 0U;
+        if constexpr (std::same_as<T, double>)
+        {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+            if (k + 8U <= len)
+            {
+                const __m512d vw0 = _mm512_set1_pd(w0);
+                const __m512d vw1 = _mm512_set1_pd(w1);
+                const __m512d vw2 = _mm512_set1_pd(w2);
+                const __m512d vw3 = _mm512_set1_pd(w3);
+                for (; k + 8U <= len; k += 8U)
+                {
+                    __m512d vd = _mm512_loadu_pd(dst + k);
+                    vd = _mm512_fmadd_pd(_mm512_loadu_pd(s0 + k), vw0, vd);
+                    vd = _mm512_fmadd_pd(_mm512_loadu_pd(s1 + k), vw1, vd);
+                    vd = _mm512_fmadd_pd(_mm512_loadu_pd(s2 + k), vw2, vd);
+                    vd = _mm512_fmadd_pd(_mm512_loadu_pd(s3 + k), vw3, vd);
+                    _mm512_storeu_pd(dst + k, vd);
+                }
+            }
+#endif
+#ifdef __AVX2__
+            if (k + 4U <= len)
+            {
+                const __m256d vw0 = _mm256_set1_pd(w0);
+                const __m256d vw1 = _mm256_set1_pd(w1);
+                const __m256d vw2 = _mm256_set1_pd(w2);
+                const __m256d vw3 = _mm256_set1_pd(w3);
+                for (; k + 4U <= len; k += 4U)
+                {
+                    __m256d vd = _mm256_loadu_pd(dst + k);
+#    ifdef __FMA__
+                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s0 + k), vw0, vd);
+                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s1 + k), vw1, vd);
+                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s2 + k), vw2, vd);
+                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s3 + k), vw3, vd);
+#    else
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s0 + k), vw0));
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s1 + k), vw1));
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s2 + k), vw2));
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s3 + k), vw3));
+#    endif
+                    _mm256_storeu_pd(dst + k, vd);
+                }
+            }
+#endif
+#if defined(_M_X64) || defined(__x86_64__)
+            if (k + 2U <= len)
+            {
+                const __m128d vw0 = _mm_set1_pd(w0);
+                const __m128d vw1 = _mm_set1_pd(w1);
+                const __m128d vw2 = _mm_set1_pd(w2);
+                const __m128d vw3 = _mm_set1_pd(w3);
+                for (; k + 2U <= len; k += 2U)
+                {
+                    __m128d vd = _mm_loadu_pd(dst + k);
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_loadu_pd(s0 + k), vw0));
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_loadu_pd(s1 + k), vw1));
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_loadu_pd(s2 + k), vw2));
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_loadu_pd(s3 + k), vw3));
+                    _mm_storeu_pd(dst + k, vd);
+                }
+            }
+#endif
+        }
+        else
+        {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+            if (k + 16U <= len)
+            {
+                const __m512 vw0 = _mm512_set1_ps(w0);
+                const __m512 vw1 = _mm512_set1_ps(w1);
+                const __m512 vw2 = _mm512_set1_ps(w2);
+                const __m512 vw3 = _mm512_set1_ps(w3);
+                for (; k + 16U <= len; k += 16U)
+                {
+                    __m512 vd = _mm512_loadu_ps(dst + k);
+                    vd = _mm512_fmadd_ps(_mm512_loadu_ps(s0 + k), vw0, vd);
+                    vd = _mm512_fmadd_ps(_mm512_loadu_ps(s1 + k), vw1, vd);
+                    vd = _mm512_fmadd_ps(_mm512_loadu_ps(s2 + k), vw2, vd);
+                    vd = _mm512_fmadd_ps(_mm512_loadu_ps(s3 + k), vw3, vd);
+                    _mm512_storeu_ps(dst + k, vd);
+                }
+            }
+#endif
+#ifdef __AVX2__
+            if (k + 8U <= len)
+            {
+                const __m256 vw0 = _mm256_set1_ps(w0);
+                const __m256 vw1 = _mm256_set1_ps(w1);
+                const __m256 vw2 = _mm256_set1_ps(w2);
+                const __m256 vw3 = _mm256_set1_ps(w3);
+                for (; k + 8U <= len; k += 8U)
+                {
+                    __m256 vd = _mm256_loadu_ps(dst + k);
+#    ifdef __FMA__
+                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s0 + k), vw0, vd);
+                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s1 + k), vw1, vd);
+                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s2 + k), vw2, vd);
+                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s3 + k), vw3, vd);
+#    else
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s0 + k), vw0));
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s1 + k), vw1));
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s2 + k), vw2));
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s3 + k), vw3));
+#    endif
+                    _mm256_storeu_ps(dst + k, vd);
+                }
+            }
+#endif
+#if defined(_M_X64) || defined(__x86_64__)
+            if (k + 4U <= len)
+            {
+                const __m128 vw0 = _mm_set1_ps(w0);
+                const __m128 vw1 = _mm_set1_ps(w1);
+                const __m128 vw2 = _mm_set1_ps(w2);
+                const __m128 vw3 = _mm_set1_ps(w3);
+                for (; k + 4U <= len; k += 4U)
+                {
+                    __m128 vd = _mm_loadu_ps(dst + k);
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_loadu_ps(s0 + k), vw0));
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_loadu_ps(s1 + k), vw1));
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_loadu_ps(s2 + k), vw2));
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_loadu_ps(s3 + k), vw3));
+                    _mm_storeu_ps(dst + k, vd);
+                }
+            }
+#endif
+        }
+        for (; k < len; ++k)
+        {
+            dst[k] += (s0[k] * w0) + (s1[k] * w1) + (s2[k] * w2) + (s3[k] * w3);
+        }
+    }
+
+    /// @brief 4本の連続特徴列スライスを一括で `dst[k] += sum_{m=0..3} (x_m[k] - r_m)^2 * w_m` と累積加算します。
+    /// @details 出力バッファ `dst` のロード/ストアを 4 次元あたり 1 回に集約します。
+    template <KernelScalarConcept T>
+    inline void add_scaled_sq_diff_slice_4(
+        T* dst,
+        const T* x0,
+        T r0,
+        T w0,
+        const T* x1,
+        T r1,
+        T w1,
+        const T* x2,
+        T r2,
+        T w2,
+        const T* x3,
+        T r3,
+        T w3,
+        std::size_t len
+    ) noexcept
+    {
+        std::size_t k = 0U;
+        if constexpr (std::same_as<T, double>)
+        {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+            if (k + 8U <= len)
+            {
+                const __m512d vr0 = _mm512_set1_pd(r0);
+                const __m512d vr1 = _mm512_set1_pd(r1);
+                const __m512d vr2 = _mm512_set1_pd(r2);
+                const __m512d vr3 = _mm512_set1_pd(r3);
+                const __m512d vw0 = _mm512_set1_pd(w0);
+                const __m512d vw1 = _mm512_set1_pd(w1);
+                const __m512d vw2 = _mm512_set1_pd(w2);
+                const __m512d vw3 = _mm512_set1_pd(w3);
+                for (; k + 8U <= len; k += 8U)
+                {
+                    __m512d vd = _mm512_loadu_pd(dst + k);
+                    const __m512d d0 = _mm512_sub_pd(_mm512_loadu_pd(x0 + k), vr0);
+                    const __m512d d1 = _mm512_sub_pd(_mm512_loadu_pd(x1 + k), vr1);
+                    const __m512d d2 = _mm512_sub_pd(_mm512_loadu_pd(x2 + k), vr2);
+                    const __m512d d3 = _mm512_sub_pd(_mm512_loadu_pd(x3 + k), vr3);
+                    vd = _mm512_fmadd_pd(_mm512_mul_pd(d0, d0), vw0, vd);
+                    vd = _mm512_fmadd_pd(_mm512_mul_pd(d1, d1), vw1, vd);
+                    vd = _mm512_fmadd_pd(_mm512_mul_pd(d2, d2), vw2, vd);
+                    vd = _mm512_fmadd_pd(_mm512_mul_pd(d3, d3), vw3, vd);
+                    _mm512_storeu_pd(dst + k, vd);
+                }
+            }
+#endif
+#ifdef __AVX2__
+            if (k + 4U <= len)
+            {
+                const __m256d vr0 = _mm256_set1_pd(r0);
+                const __m256d vr1 = _mm256_set1_pd(r1);
+                const __m256d vr2 = _mm256_set1_pd(r2);
+                const __m256d vr3 = _mm256_set1_pd(r3);
+                const __m256d vw0 = _mm256_set1_pd(w0);
+                const __m256d vw1 = _mm256_set1_pd(w1);
+                const __m256d vw2 = _mm256_set1_pd(w2);
+                const __m256d vw3 = _mm256_set1_pd(w3);
+                for (; k + 4U <= len; k += 4U)
+                {
+                    __m256d vd = _mm256_loadu_pd(dst + k);
+                    const __m256d d0 = _mm256_sub_pd(_mm256_loadu_pd(x0 + k), vr0);
+                    const __m256d d1 = _mm256_sub_pd(_mm256_loadu_pd(x1 + k), vr1);
+                    const __m256d d2 = _mm256_sub_pd(_mm256_loadu_pd(x2 + k), vr2);
+                    const __m256d d3 = _mm256_sub_pd(_mm256_loadu_pd(x3 + k), vr3);
+#    ifdef __FMA__
+                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d0, d0), vw0, vd);
+                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d1, d1), vw1, vd);
+                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d2, d2), vw2, vd);
+                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d3, d3), vw3, vd);
+#    else
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d0, d0), vw0));
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d1, d1), vw1));
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d2, d2), vw2));
+                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d3, d3), vw3));
+#    endif
+                    _mm256_storeu_pd(dst + k, vd);
+                }
+            }
+#endif
+#if defined(_M_X64) || defined(__x86_64__)
+            if (k + 2U <= len)
+            {
+                const __m128d vr0 = _mm_set1_pd(r0);
+                const __m128d vr1 = _mm_set1_pd(r1);
+                const __m128d vr2 = _mm_set1_pd(r2);
+                const __m128d vr3 = _mm_set1_pd(r3);
+                const __m128d vw0 = _mm_set1_pd(w0);
+                const __m128d vw1 = _mm_set1_pd(w1);
+                const __m128d vw2 = _mm_set1_pd(w2);
+                const __m128d vw3 = _mm_set1_pd(w3);
+                for (; k + 2U <= len; k += 2U)
+                {
+                    __m128d vd = _mm_loadu_pd(dst + k);
+                    const __m128d d0 = _mm_sub_pd(_mm_loadu_pd(x0 + k), vr0);
+                    const __m128d d1 = _mm_sub_pd(_mm_loadu_pd(x1 + k), vr1);
+                    const __m128d d2 = _mm_sub_pd(_mm_loadu_pd(x2 + k), vr2);
+                    const __m128d d3 = _mm_sub_pd(_mm_loadu_pd(x3 + k), vr3);
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_mul_pd(d0, d0), vw0));
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_mul_pd(d1, d1), vw1));
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_mul_pd(d2, d2), vw2));
+                    vd = _mm_add_pd(vd, _mm_mul_pd(_mm_mul_pd(d3, d3), vw3));
+                    _mm_storeu_pd(dst + k, vd);
+                }
+            }
+#endif
+        }
+        else
+        {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+            if (k + 16U <= len)
+            {
+                const __m512 vr0 = _mm512_set1_ps(r0);
+                const __m512 vr1 = _mm512_set1_ps(r1);
+                const __m512 vr2 = _mm512_set1_ps(r2);
+                const __m512 vr3 = _mm512_set1_ps(r3);
+                const __m512 vw0 = _mm512_set1_ps(w0);
+                const __m512 vw1 = _mm512_set1_ps(w1);
+                const __m512 vw2 = _mm512_set1_ps(w2);
+                const __m512 vw3 = _mm512_set1_ps(w3);
+                for (; k + 16U <= len; k += 16U)
+                {
+                    __m512 vd = _mm512_loadu_ps(dst + k);
+                    const __m512 d0 = _mm512_sub_ps(_mm512_loadu_ps(x0 + k), vr0);
+                    const __m512 d1 = _mm512_sub_ps(_mm512_loadu_ps(x1 + k), vr1);
+                    const __m512 d2 = _mm512_sub_ps(_mm512_loadu_ps(x2 + k), vr2);
+                    const __m512 d3 = _mm512_sub_ps(_mm512_loadu_ps(x3 + k), vr3);
+                    vd = _mm512_fmadd_ps(_mm512_mul_ps(d0, d0), vw0, vd);
+                    vd = _mm512_fmadd_ps(_mm512_mul_ps(d1, d1), vw1, vd);
+                    vd = _mm512_fmadd_ps(_mm512_mul_ps(d2, d2), vw2, vd);
+                    vd = _mm512_fmadd_ps(_mm512_mul_ps(d3, d3), vw3, vd);
+                    _mm512_storeu_ps(dst + k, vd);
+                }
+            }
+#endif
+#ifdef __AVX2__
+            if (k + 8U <= len)
+            {
+                const __m256 vr0 = _mm256_set1_ps(r0);
+                const __m256 vr1 = _mm256_set1_ps(r1);
+                const __m256 vr2 = _mm256_set1_ps(r2);
+                const __m256 vr3 = _mm256_set1_ps(r3);
+                const __m256 vw0 = _mm256_set1_ps(w0);
+                const __m256 vw1 = _mm256_set1_ps(w1);
+                const __m256 vw2 = _mm256_set1_ps(w2);
+                const __m256 vw3 = _mm256_set1_ps(w3);
+                for (; k + 8U <= len; k += 8U)
+                {
+                    __m256 vd = _mm256_loadu_ps(dst + k);
+                    const __m256 d0 = _mm256_sub_ps(_mm256_loadu_ps(x0 + k), vr0);
+                    const __m256 d1 = _mm256_sub_ps(_mm256_loadu_ps(x1 + k), vr1);
+                    const __m256 d2 = _mm256_sub_ps(_mm256_loadu_ps(x2 + k), vr2);
+                    const __m256 d3 = _mm256_sub_ps(_mm256_loadu_ps(x3 + k), vr3);
+#    ifdef __FMA__
+                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d0, d0), vw0, vd);
+                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d1, d1), vw1, vd);
+                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d2, d2), vw2, vd);
+                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d3, d3), vw3, vd);
+#    else
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d0, d0), vw0));
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d1, d1), vw1));
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d2, d2), vw2));
+                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d3, d3), vw3));
+#    endif
+                    _mm256_storeu_ps(dst + k, vd);
+                }
+            }
+#endif
+#if defined(_M_X64) || defined(__x86_64__)
+            if (k + 4U <= len)
+            {
+                const __m128 vr0 = _mm_set1_ps(r0);
+                const __m128 vr1 = _mm_set1_ps(r1);
+                const __m128 vr2 = _mm_set1_ps(r2);
+                const __m128 vr3 = _mm_set1_ps(r3);
+                const __m128 vw0 = _mm_set1_ps(w0);
+                const __m128 vw1 = _mm_set1_ps(w1);
+                const __m128 vw2 = _mm_set1_ps(w2);
+                const __m128 vw3 = _mm_set1_ps(w3);
+                for (; k + 4U <= len; k += 4U)
+                {
+                    __m128 vd = _mm_loadu_ps(dst + k);
+                    const __m128 d0 = _mm_sub_ps(_mm_loadu_ps(x0 + k), vr0);
+                    const __m128 d1 = _mm_sub_ps(_mm_loadu_ps(x1 + k), vr1);
+                    const __m128 d2 = _mm_sub_ps(_mm_loadu_ps(x2 + k), vr2);
+                    const __m128 d3 = _mm_sub_ps(_mm_loadu_ps(x3 + k), vr3);
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_mul_ps(d0, d0), vw0));
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_mul_ps(d1, d1), vw1));
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_mul_ps(d2, d2), vw2));
+                    vd = _mm_add_ps(vd, _mm_mul_ps(_mm_mul_ps(d3, d3), vw3));
+                    _mm_storeu_ps(dst + k, vd);
+                }
+            }
+#endif
+        }
+        for (; k < len; ++k)
+        {
+            const T d0 = x0[k] - r0;
+            const T d1 = x1[k] - r1;
+            const T d2 = x2[k] - r2;
+            const T d3 = x3[k] - r3;
+            dst[k] += ((d0 * d0) * w0) + ((d1 * d1) * w1) + ((d2 * d2) * w2) + ((d3 * d3) * w3);
+        }
+    }
+
     /// @brief `out[k] = exp(neg_scale * max(out[k], 0))` をインプレースで評価する共有SIMD＋スカラー指数カーネル。
     /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
     /// @param[in,out] buf カーネル指数値で上書きされる非負値格納バッファ。

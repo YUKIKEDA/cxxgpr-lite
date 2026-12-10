@@ -129,11 +129,14 @@ namespace cxxgpr::detail
                 }
                 if (buffers_.dist.has_value())
                 {
+                    // 等方性カーネル用の単一距離行列 (n x n) のみキャッシュする。
+                    // 座標 ARD の次元別キャッシュ (d * n(n+1)/2) は L2/L3 に収まる座標 x からの直接計算より
+                    // メモリ帯域が支配的になり高次元で低速化するため構築せず、x と RFP s^2 キャッシュで評価する。
                     const bool need_dist = kernel_.reads_distances();
-                    const bool need_ard = kernel_.needs_ard_sq_diff();
-                    if ((need_dist || need_ard)
+                    const bool need_ard = false;
+                    if (need_dist
                         && (buffers_.dist->num_points() != n || buffers_.dist->num_dims() != x_train_.cols()
-                            || (need_dist && !buffers_.dist->has_dist()) || (need_ard && !buffers_.dist->has_ard())))
+                            || !buffers_.dist->has_dist()))
                     {
                         if (auto ok = buffers_.dist->ensure(x_train_, need_dist, need_ard);
                             !ok.has_value())

@@ -936,7 +936,9 @@ namespace cxxgpr
             /// @return 格納されている `(x_{row, dim} - x_{col, dim})^2` 要素。
             [[nodiscard]] T at(std::size_t dim, std::size_t row, std::size_t col) const noexcept
             {
-                return packed[(dim * per_dim) + detail::packed_lower_index(n, row, col)];
+                const std::size_t r = (row >= col) ? row : col;
+                const std::size_t c = (row >= col) ? col : row;
+                return packed[(dim * per_dim) + detail::rfp_index(n, r, c)];
             }
 
             /// @brief `(row_begin, col)` から始まる下三角列スライスへの連続ポインタを返す。
@@ -1883,10 +1885,38 @@ namespace cxxgpr
                     T* col_ptr = &out(0U, c);
                     std::fill_n(col_ptr, c, T{0});
                     const std::size_t len = n - j;
-                    detail::scale_set_slice(col_ptr + c, ard.lower_col_ptr(0U, j, j), weights[0U], len);
-                    for (std::size_t m = 1U; m < weights.size(); ++m)
+                    const std::size_t n1 = (n + 1U) / 2U;
+                    const std::size_t k_contig = ((n & 1U) != 0U) ? n1 : (n / 2U);
+                    if (j < k_contig)
                     {
-                        detail::axpy_slice(col_ptr + c, ard.lower_col_ptr(m, j, j), weights[m], len);
+                        const std::size_t off = detail::rfp_index(n, j, j);
+                        detail::scale_set_slice(col_ptr + c, ard.packed.data() + off, weights[0U], len);
+                        for (std::size_t m = 1U; m < weights.size(); ++m)
+                        {
+                            detail::axpy_slice(
+                                col_ptr + c, ard.packed.data() + (m * ard.per_dim) + off, weights[m], len
+                            );
+                        }
+                    }
+                    else
+                    {
+                        const std::size_t lda = ((n & 1U) != 0U) ? n : (n + 1U);
+                        const std::size_t off = detail::rfp_index(n, j, j);
+                        const T* const src0 = ard.packed.data() + off;
+                        const T w0 = weights[0U];
+                        for (std::size_t r = 0U; r < len; ++r)
+                        {
+                            col_ptr[c + r] = src0[r * lda] * w0;
+                        }
+                        for (std::size_t m = 1U; m < weights.size(); ++m)
+                        {
+                            const T* const srcm = ard.packed.data() + (m * ard.per_dim) + off;
+                            const T wm = weights[m];
+                            for (std::size_t r = 0U; r < len; ++r)
+                            {
+                                col_ptr[c + r] += srcm[r * lda] * wm;
+                            }
+                        }
                     }
                     col_ptr[c] = T{0};
                     slice_fn(col_ptr + c, len);
@@ -1949,8 +1979,22 @@ namespace cxxgpr
             const std::size_t j = col_begin + c;
             std::fill_n(dst_col, c, T{0});
             const std::size_t lower_len = n - j;
-            const std::size_t diag_p = detail::packed_lower_index(n, j, j);
-            std::copy_n(packed.data() + diag_p, lower_len, dst_col + c);
+            const std::size_t n1 = (n + 1U) / 2U;
+            const std::size_t k_contig = ((n & 1U) != 0U) ? n1 : (n / 2U);
+            const std::size_t diag_p = detail::rfp_index(n, j, j);
+            if (j < k_contig)
+            {
+                std::copy_n(packed.data() + diag_p, lower_len, dst_col + c);
+            }
+            else
+            {
+                const std::size_t lda = ((n & 1U) != 0U) ? n : (n + 1U);
+                const T* const src_col = packed.data() + diag_p;
+                for (std::size_t r = 0U; r < lower_len; ++r)
+                {
+                    dst_col[c + r] = src_col[r * lda];
+                }
+            }
             return lower_len;
         }
 

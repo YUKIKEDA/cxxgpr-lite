@@ -12,93 +12,16 @@ namespace cxxgpr::detail
     {
 
         /// @brief 対称要素 `(row, col)` に対する列優先パック下三角インデックスを計算します。
-        /// @details $r = \max(\text{row}, \text{col})$、$c = \min(\text{row}, \text{col})$ として `(row, col)` を
-        /// $c(2n - c - 1)/2 + r$ に写像します。
-        /// @param[in] n 正方行列の一辺の長さ。
-        /// @param[in] row 行インデックス。
-        /// @param[in] col 列インデックス。
-        /// @return 長さ $n(n + 1)/2$ のパック下三角ブロック内の線形オフセット。
-        [[nodiscard]] inline std::size_t packed_lower_index(std::size_t n, std::size_t row, std::size_t col) noexcept
-        {
-            const std::size_t r = row >= col ? row : col;
-            const std::size_t c = row >= col ? col : row;
-            return ((c * ((2U * n) - c - 1U)) / 2U) + r;
-        }
-
-        /// @brief 事前計算済みの逆二乗重みを用いてパック差分からARDスケール二乗距離 $s^2$ を
-        /// 計算します。
-        /// @details 内側ループで除算する代わりに、各次元のパック要素に `weights[dim] = 1 / ell_dim^2` を
-        /// 乗算します。
-        /// @tparam T 格納用浮動小数点スカラー型。
-        /// @param[in] packed `dims x per_dim` 配置で格納されたパック下三角二乗差分。
-        /// @param[in] n データ点数。
-        /// @param[in] per_dim 連続する特徴次元ブロック間のストライド（$n(n + 1)/2$ に等しい）。
-        /// @param[in] weights 事前計算済みの逆二乗長さスケール。
-        /// @param[in] row 行側の点インデックス。
-        /// @param[in] col 列側の点インデックス。
-        /// @return ARDスケール二乗距離 $s^2$。
-        /// @brief パック済み正方ARD二乗差分に対する軽量な非所有アダプタ。
+        /// @brief RFP パック済み正方ARD二乗差分に対する軽量な非所有アダプタ。
         /// @tparam T 格納用浮動小数点スカラー型。
         template <KernelScalarConcept T> struct ArdSquareView
         {
-            /// @brief 非空時のパック下三角 `(dx_d)^2` バッファ。
+            /// @brief 非空時の RFP パック `(dx_d)^2` バッファ（次元外側 `dims x per_dim`）。
             std::span<const T> packed;
             /// @brief 正方行列の次数 `n`。
             std::size_t n{0U};
-            /// @brief 1次元あたりの下三角要素数 `n * (n + 1) / 2`。
+            /// @brief 1次元あたりの RFP 要素数 `n * (n + 1) / 2`。
             std::size_t per_dim{0U};
-
-            /// @brief 次元 `dim` およびペア `(row, col)` の対称二乗差分を読み込みます。
-            /// @param[in] dim 0始まりの特徴次元インデックス。
-            /// @param[in] row 0始まりの行インデックス。
-            /// @param[in] col 0始まりの列インデックス。
-            /// @return 格納されている `(x_{row, dim} - x_{col, dim})^2` の値。
-            [[nodiscard]] T at(std::size_t dim, std::size_t row, std::size_t col) const noexcept
-            {
-                return packed[(dim * per_dim) + packed_lower_index(n, row, col)];
-            }
-
-            /// @brief `(row_begin, col)` から始まる下三角列スライスへの連続ポインタを返します。
-            /// @param[in] dim 0始まりの特徴次元インデックス。
-            /// @param[in] col 0始まりの列インデックス。
-            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
-            /// @return 連続列要素 `[row_begin .. n - 1]` へのポインタ。
-            [[nodiscard]] const T* lower_col_ptr(std::size_t dim, std::size_t col, std::size_t row_begin) const noexcept
-            {
-                const std::size_t col_packed_base = ((col * ((2U * n) - col - 1U)) / 2U) + row_begin;
-                return &packed[(dim * per_dim) + col_packed_base];
-            }
-
-            /// @brief 重み付き下三角列スライス `[row_begin .. row_begin + len)` を `dst` に累積します。
-            /// @param[out] dst 重み付き二乗距離を受け取る出力先スライス。
-            /// @param[in] col 0始まりの列インデックス。
-            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
-            /// @param[in] weights 事前計算済みの次元ごとの逆二乗長さスケール重み。
-            /// @param[in] len スライス内の連続要素数。
-            void accum_lower_col(
-                T* dst, std::size_t col, std::size_t row_begin, ArdWeightView<T> weights, std::size_t len
-            ) const noexcept
-            {
-                detail::scale_set_slice(dst, lower_col_ptr(0U, col, row_begin), weights[0U], len);
-                for (std::size_t dim = 1U; dim < weights.size(); ++dim)
-                {
-                    detail::axpy_slice(dst, lower_col_ptr(dim, col, row_begin), weights[dim], len);
-                }
-            }
-
-            /// @brief 次元 `dim` のスケーリング済み下三角スライスを `dst` に加算します。
-            /// @param[in,out] dst インプレースで更新される出力先スライス。
-            /// @param[in] dim 0始まりの特徴次元インデックス。
-            /// @param[in] col 0始まりの列インデックス。
-            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
-            /// @param[in] delta_w 次元 `dim` に適用するインクリメンタル重み差分。
-            /// @param[in] len スライス内の連続要素数。
-            void axpy_lower_col(
-                T* dst, std::size_t dim, std::size_t col, std::size_t row_begin, T delta_w, std::size_t len
-            ) const noexcept
-            {
-                detail::axpy_slice(dst, lower_col_ptr(dim, col, row_begin), delta_w, len);
-            }
         };
 
 
@@ -116,7 +39,7 @@ namespace cxxgpr::detail
         };
 
         /// @brief ヒープ確保なしで変更ARD次元を高速列挙するためのスタックバッファ容量。
-        constexpr std::size_t k_inline_ard_delta_cap = 32U;
+        constexpr std::size_t k_inline_ard_delta_cap = 64U;
 
         /// @brief インクリメンタルARD更新が数値的に安全かを記述する解析済みプラン。
         struct ArdDeltaPlan
@@ -513,6 +436,26 @@ namespace cxxgpr::detail
         void eval_sq_dist_rfp_slices(const SquareDistRfpSource<T>& src, RfpMut<T> out, SliceFn&& slice_fn) noexcept
         {
             const std::size_t n = src.n;
+            if (src.dense.is_empty())
+            {
+                // RFP レイアウトでパックされたスカラー距離テーブルは 1 次元連続配列として直接 SIMD 変換する。
+                const std::size_t total = rfp_size(n);
+                constexpr std::size_t k_chunk = 2048U;
+                const std::size_t chunks = (total + k_chunk - 1U) / k_chunk;
+                const T* const src_ptr = src.packed.data();
+                T* const out_ptr = out.data();
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if (total >= 16384U && chunks > 1U)
+#endif
+                for (std::ptrdiff_t c_s = 0; c_s < static_cast<std::ptrdiff_t>(chunks); ++c_s)
+                {
+                    const std::size_t off = static_cast<std::size_t>(c_s) * k_chunk;
+                    const std::size_t len = std::min(k_chunk, total - off);
+                    std::copy_n(src_ptr + off, len, out_ptr + off);
+                    slice_fn(out_ptr + off, len);
+                }
+                return;
+            }
             parallel_for_rfp_slices(
                 n, 128U, [&](std::size_t s_begin, std::size_t s_end)
             {
@@ -609,6 +552,51 @@ namespace cxxgpr::detail
             );
         }
 
+        template <KernelScalarConcept T>
+        inline void accum_points_sq_diff_slice(
+            T* dst,
+            MatrixRef<T> x,
+            std::size_t anchor,
+            std::size_t partner_begin,
+            std::size_t len,
+            ArdWeightView<T> weights
+        ) noexcept
+        {
+            const std::size_t d = x.cols();
+            const bool use_weights = !weights.empty();
+            const T w0 = use_weights ? weights[0U] : T{1};
+            constexpr std::size_t k_tile = 256U;
+            for (std::size_t t0 = 0U; t0 < len; t0 += k_tile)
+            {
+                const std::size_t tlen = std::min(k_tile, len - t0);
+                const std::size_t p_off = partner_begin + t0;
+                T* const tile_ptr = dst + t0;
+                detail::set_scaled_sq_diff_slice(tile_ptr, x.col(0U).data() + p_off, x(anchor, 0U), w0, tlen);
+                std::size_t dim = 1U;
+                for (; dim + 4U <= d; dim += 4U)
+                {
+                    const T wa = use_weights ? weights[dim] : T{1};
+                    const T wb = use_weights ? weights[dim + 1U] : T{1};
+                    const T wc = use_weights ? weights[dim + 2U] : T{1};
+                    const T wd = use_weights ? weights[dim + 3U] : T{1};
+                    detail::add_scaled_sq_diff_slice_4(
+                        tile_ptr,
+                        x.col(dim).data() + p_off, x(anchor, dim), wa,
+                        x.col(dim + 1U).data() + p_off, x(anchor, dim + 1U), wb,
+                        x.col(dim + 2U).data() + p_off, x(anchor, dim + 2U), wc,
+                        x.col(dim + 3U).data() + p_off, x(anchor, dim + 3U), wd,
+                        tlen
+                    );
+                }
+                for (; dim < d; ++dim)
+                {
+                    const auto col_vec = x.col(dim);
+                    const T w_d = use_weights ? weights[dim] : T{1};
+                    detail::add_scaled_sq_diff_slice(tile_ptr, col_vec.data() + p_off, col_vec[anchor], w_d, tlen);
+                }
+            }
+        }
+
         /// @brief 座標から重み付き二乗距離を直接RFPスライスへ計算します。
         /// @tparam T スカラー評価型（@c double または @c float）。
         /// @tparam SliceFn 任意の $s^2$ キャプチャ後に @c slice_fn(ptr, len) として呼び出されるオブジェクト。
@@ -625,31 +613,45 @@ namespace cxxgpr::detail
         ) noexcept
         {
             const std::size_t n = x.rows();
-            const std::size_t d = x.cols();
-            const bool use_weights = !weights.empty();
-            const T w0 = use_weights ? weights[0U] : T{1};
             parallel_for_rfp_slices(
                 n, 128U, [&](std::size_t s_begin, std::size_t s_end)
             {
                 for (std::size_t s = s_begin; s < s_end; ++s)
                 {
                     const auto sl = rfp_slice(out, s);
-                    detail::set_scaled_sq_diff_slice(
-                        sl.ptr, x.col(0U).data() + sl.partner_begin, x(sl.anchor, 0U), w0, sl.len
-                    );
-                    for (std::size_t dim = 1U; dim < d; ++dim)
-                    {
-                        const auto col_vec = x.col(dim);
-                        const T w_d = use_weights ? weights[dim] : T{1};
-                        detail::add_scaled_sq_diff_slice(
-                            sl.ptr, col_vec.data() + sl.partner_begin, col_vec[sl.anchor], w_d, sl.len
-                        );
-                    }
+                    accum_points_sq_diff_slice(sl.ptr, x, sl.anchor, sl.partner_begin, sl.len, weights);
                     sl.ptr[sl.diag_pos] = T{0};
                     slice_fn(sl.ptr, sl.len);
                 }
             }
             );
+        }
+
+        template <KernelScalarConcept T>
+        inline void accum_rfp_packed_ard_chunk(
+            T* dst, const ArdSquareView<T>& ard, std::size_t off, std::size_t len, ArdWeightView<T> weights
+        ) noexcept
+        {
+            const std::size_t d = weights.size();
+            const std::size_t per_dim = ard.per_dim;
+            const T* const base = ard.packed.data() + off;
+            detail::scale_set_slice(dst, base, weights[0U], len);
+            std::size_t dim = 1U;
+            for (; dim + 4U <= d; dim += 4U)
+            {
+                detail::axpy_slice_4(
+                    dst,
+                    base + (dim * per_dim), weights[dim],
+                    base + ((dim + 1U) * per_dim), weights[dim + 1U],
+                    base + ((dim + 2U) * per_dim), weights[dim + 2U],
+                    base + ((dim + 3U) * per_dim), weights[dim + 3U],
+                    len
+                );
+            }
+            for (; dim < d; ++dim)
+            {
+                detail::axpy_slice(dst, base + (dim * per_dim), weights[dim], len);
+            }
         }
 
         /// @brief 供給された次元ごとのARD二乗距離を直接RFPスライスへ合成します。
@@ -667,38 +669,21 @@ namespace cxxgpr::detail
             SliceFn&& slice_fn
         ) noexcept
         {
-            const std::size_t n = ard.n;
-            parallel_for_rfp_slices(
-                n, 128U, [&](std::size_t s_begin, std::size_t s_end)
+            // RFP パック ARD バッファを L1 に収まる 1024 要素チャンク単位で 4 次元融合 SIMD 累算し、直後にカーネル変換する。
+            const std::size_t total = ard.per_dim;
+            constexpr std::size_t k_chunk = 1024U;
+            const std::size_t chunks = (total + k_chunk - 1U) / k_chunk;
+            T* const out_ptr = out.data();
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((total * weights.size()) >= 16384U && chunks > 1U)
+#endif
+            for (std::ptrdiff_t c_s = 0; c_s < static_cast<std::ptrdiff_t>(chunks); ++c_s)
             {
-                for (std::size_t s = s_begin; s < s_end; ++s)
-                {
-                    const auto sl = rfp_slice(out, s);
-                    if (sl.is_col_slice)
-                    {
-                        ard.accum_lower_col(sl.ptr, sl.anchor, sl.anchor, weights, sl.len);
-                    }
-                    else
-                    {
-                        const T w0 = weights[0U];
-                        for (std::size_t k = 0U; k < sl.diag_pos; ++k)
-                        {
-                            sl.ptr[k] = ard.at(0U, sl.anchor, sl.partner_begin + k) * w0;
-                        }
-                        for (std::size_t dim = 1U; dim < weights.size(); ++dim)
-                        {
-                            const T wd = weights[dim];
-                            for (std::size_t k = 0U; k < sl.diag_pos; ++k)
-                            {
-                                sl.ptr[k] += ard.at(dim, sl.anchor, sl.partner_begin + k) * wd;
-                            }
-                        }
-                    }
-                    sl.ptr[sl.diag_pos] = T{0};
-                    slice_fn(sl.ptr, sl.len);
-                }
+                const std::size_t off = static_cast<std::size_t>(c_s) * k_chunk;
+                const std::size_t len = std::min(k_chunk, total - off);
+                accum_rfp_packed_ard_chunk(out_ptr + off, ard, off, len, weights);
+                slice_fn(out_ptr + off, len);
             }
-            );
         }
 
         /// @brief 事前計算済みのARD $s^2$ RFPバッファを並列にカーネル値へ変換します。
@@ -741,6 +726,7 @@ namespace cxxgpr::detail
         template <KernelScalarConcept T>
         void apply_ard_delta_rfp_slice(
             T* dst_ptr,
+            std::size_t flat_off,
             const RfpSlice<T>& sl,
             bool use_supplied,
             MatrixRef<T> x,
@@ -759,17 +745,10 @@ namespace cxxgpr::detail
                 }
                 if (use_supplied)
                 {
-                    if (sl.is_col_slice)
-                    {
-                        ard.axpy_lower_col(dst_ptr, dim, sl.anchor, sl.anchor, delta_w, sl.len);
-                    }
-                    else
-                    {
-                        for (std::size_t k = 0U; k < sl.diag_pos; ++k)
-                        {
-                            dst_ptr[k] += ard.at(dim, sl.anchor, sl.partner_begin + k) * delta_w;
-                        }
-                    }
+                    // RFP パック ARD では全スライスが連続配置のため転置側でも直接 SIMD axpy 可能。
+                    detail::axpy_slice(
+                        dst_ptr, ard.packed.data() + (dim * ard.per_dim) + flat_off, delta_w, sl.len
+                    );
                 }
                 else
                 {
@@ -834,41 +813,19 @@ namespace cxxgpr::detail
                         const auto s2_sl = rfp_slice(s2_rfp, s);
                         if (use_supplied)
                         {
-                            if (s2_sl.is_col_slice)
+                            const auto flat_off = static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data());
+                            constexpr std::size_t k_tile = 256U;
+                            for (std::size_t t0 = 0U; t0 < s2_sl.len; t0 += k_tile)
                             {
-                                ard.accum_lower_col(s2_sl.ptr, s2_sl.anchor, s2_sl.anchor, weights, s2_sl.len);
-                            }
-                            else
-                            {
-                                const T w0 = weights[0U];
-                                for (std::size_t k = 0U; k < s2_sl.diag_pos; ++k)
-                                {
-                                    s2_sl.ptr[k] = ard.at(0U, s2_sl.anchor, s2_sl.partner_begin + k) * w0;
-                                }
-                                for (std::size_t dim = 1U; dim < weights.size(); ++dim)
-                                {
-                                    const T wd = weights[dim];
-                                    for (std::size_t k = 0U; k < s2_sl.diag_pos; ++k)
-                                    {
-                                        s2_sl.ptr[k] += ard.at(dim, s2_sl.anchor, s2_sl.partner_begin + k) * wd;
-                                    }
-                                }
+                                const std::size_t tlen = std::min(k_tile, s2_sl.len - t0);
+                                accum_rfp_packed_ard_chunk(s2_sl.ptr + t0, ard, flat_off + t0, tlen, weights);
                             }
                         }
                         else
                         {
-                            detail::set_scaled_sq_diff_slice(
-                                s2_sl.ptr, x.col(0U).data() + s2_sl.partner_begin, x(s2_sl.anchor, 0U), weights[0U],
-                                s2_sl.len
+                            accum_points_sq_diff_slice(
+                                s2_sl.ptr, x, s2_sl.anchor, s2_sl.partner_begin, s2_sl.len, weights
                             );
-                            for (std::size_t dim = 1U; dim < weights.size(); ++dim)
-                            {
-                                const auto col_vec = x.col(dim);
-                                detail::add_scaled_sq_diff_slice(
-                                    s2_sl.ptr, col_vec.data() + s2_sl.partner_begin, col_vec[s2_sl.anchor],
-                                    weights[dim], s2_sl.len
-                                );
-                            }
                         }
                         s2_sl.ptr[s2_sl.diag_pos] = T{0};
                         if (eval_out != nullptr)
@@ -1089,15 +1046,32 @@ namespace cxxgpr::detail
                     for (std::size_t s = s_begin; s < s_end; ++s)
                     {
                         const auto sl = rfp_slice(out, s);
-                        detail::set_dot_slice(sl.ptr, x.col(0U).data() + sl.partner_begin, x(sl.anchor, 0U), sl.len);
-                        for (std::size_t dim = 1U; dim < d; ++dim)
+                        constexpr std::size_t k_tile = 256U;
+                        for (std::size_t t0 = 0U; t0 < sl.len; t0 += k_tile)
                         {
-                            const auto col_vec = x.col(dim);
-                            detail::add_dot_slice(
-                                sl.ptr, col_vec.data() + sl.partner_begin, col_vec[sl.anchor], sl.len
-                            );
+                            const std::size_t tlen = std::min(k_tile, sl.len - t0);
+                            const std::size_t p_off = sl.partner_begin + t0;
+                            T* const tile_ptr = sl.ptr + t0;
+                            detail::set_dot_slice(tile_ptr, x.col(0U).data() + p_off, x(sl.anchor, 0U), tlen);
+                            std::size_t dim = 1U;
+                            for (; dim + 4U <= d; dim += 4U)
+                            {
+                                detail::axpy_slice_4(
+                                    tile_ptr,
+                                    x.col(dim).data() + p_off, x(sl.anchor, dim),
+                                    x.col(dim + 1U).data() + p_off, x(sl.anchor, dim + 1U),
+                                    x.col(dim + 2U).data() + p_off, x(sl.anchor, dim + 2U),
+                                    x.col(dim + 3U).data() + p_off, x(sl.anchor, dim + 3U),
+                                    tlen
+                                );
+                            }
+                            for (; dim < d; ++dim)
+                            {
+                                const auto col_vec = x.col(dim);
+                                detail::add_dot_slice(tile_ptr, col_vec.data() + p_off, col_vec[sl.anchor], tlen);
+                            }
+                            detail::scale_set_slice(tile_ptr, tile_ptr, var, tlen);
                         }
-                        detail::scale_set_slice(sl.ptr, sl.ptr, var, sl.len);
                     }
                 }
                 );
@@ -1286,7 +1260,7 @@ namespace cxxgpr::detail
                     const auto out_sl = rfp_slice(out, s);
                     if (commit_s2)
                     {
-                        apply_ard_delta_rfp_slice(s2_sl.ptr, s2_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
+                        apply_ard_delta_rfp_slice(s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
                         transform_ard_rfp_slice_from_s2(
                             leaf, s2_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos
                         );
@@ -1294,7 +1268,7 @@ namespace cxxgpr::detail
                     else
                     {
                         std::copy_n(s2_sl.ptr, s2_sl.len, out_sl.ptr);
-                        apply_ard_delta_rfp_slice(out_sl.ptr, out_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
+                        apply_ard_delta_rfp_slice(out_sl.ptr, static_cast<std::size_t>(out_sl.ptr - out.data()), out_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
                         transform_ard_rfp_slice_from_s2(
                             leaf, out_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos
                         );
@@ -1400,7 +1374,7 @@ namespace cxxgpr::detail
                 for (std::size_t s = s_begin; s < s_end; ++s)
                 {
                     const auto s2_sl = rfp_slice(s2_rfp, s);
-                    apply_ard_delta_rfp_slice(s2_sl.ptr, s2_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
+                    apply_ard_delta_rfp_slice(s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
                     s2_sl.ptr[s2_sl.diag_pos] = T{0};
                 }
             }

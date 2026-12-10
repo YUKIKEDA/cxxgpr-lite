@@ -28,13 +28,13 @@ namespace cxxgpr::detail
             const std::size_t n2 = x2.rows();
             const std::size_t d = x1.cols();
             const bool has_weights = !weights.empty();
-            // 単一クエリであっても行数・特徴量の多い列をSIMD整列スライスに分割します。
-            const std::size_t block = (d >= 8U && n2 <= 8U) ? 256U : n1;
+            // 高次元時はバッチクエリでも出力スライスを L1 キャッシュ内に収めるため 256 要素単位でブロック化します。
+            const std::size_t block = (d >= 4U) ? 256U : n1;
             const std::size_t blocks = 1U + ((n1 - 1U) / block);
             const auto jobs = static_cast<std::ptrdiff_t>(n2 * blocks);
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if (jobs > 1 \
-            && (n1 * n2 >= 65536U || (blocks > 1U && n1 * n2 >= 131072U / d)))
+            && (n1 * n2 >= 65536U || (blocks > 1U && n1 * n2 * d >= 131072U)))
 #endif
             for (std::ptrdiff_t job = 0; job < jobs; ++job)
             {
@@ -44,7 +44,23 @@ namespace cxxgpr::detail
                 T* col_ptr = &out(begin, col);
                 const T w0 = has_weights ? weights[0U] : T{1};
                 detail::set_scaled_sq_diff_slice(col_ptr, x1.col(0U).data() + begin, x2(col, 0U), w0, len);
-                for (std::size_t dim = 1U; dim < d; ++dim)
+                std::size_t dim = 1U;
+                for (; dim + 4U <= d; dim += 4U)
+                {
+                    const T wa = has_weights ? weights[dim] : T{1};
+                    const T wb = has_weights ? weights[dim + 1U] : T{1};
+                    const T wc = has_weights ? weights[dim + 2U] : T{1};
+                    const T wd = has_weights ? weights[dim + 3U] : T{1};
+                    detail::add_scaled_sq_diff_slice_4(
+                        col_ptr,
+                        x1.col(dim).data() + begin, x2.col(dim)[col], wa,
+                        x1.col(dim + 1U).data() + begin, x2.col(dim + 1U)[col], wb,
+                        x1.col(dim + 2U).data() + begin, x2.col(dim + 2U)[col], wc,
+                        x1.col(dim + 3U).data() + begin, x2.col(dim + 3U)[col], wd,
+                        len
+                    );
+                }
+                for (; dim < d; ++dim)
                 {
                     const T wd = has_weights ? weights[dim] : T{1};
                     detail::add_scaled_sq_diff_slice(col_ptr, x1.col(dim).data() + begin, x2.col(dim)[col], wd, len);

@@ -543,11 +543,10 @@ namespace cxxgpr
                 {
                     for (std::size_t j = col_begin; j < col_end; ++j)
                     {
-                        const std::size_t diag_p = base_offset + detail::packed_lower_index(n, j, j);
-                        dst[diag_p] = DstT{0};
+                        dst[base_offset + detail::rfp_index(n, j, j)] = DstT{0};
                         for (std::size_t i = j + 1U; i < n; ++i)
                         {
-                            dst[diag_p + (i - j)] = static_cast<DstT>(src(i, j));
+                            dst[base_offset + detail::rfp_index(n, i, j)] = static_cast<DstT>(src(i, j));
                         }
                     }
                 };
@@ -589,14 +588,13 @@ namespace cxxgpr
                             failed.store(true, std::memory_order_relaxed);
                             return;
                         }
-                        dst[base_offset + detail::packed_lower_index(n, j, j)] = DstT{0};
+                        dst[base_offset + detail::rfp_index(n, j, j)] = DstT{0};
                     }
                     for (std::size_t i0 = j0; i0 < n; i0 += k_pair_tile)
                     {
                         const std::size_t i1 = std::min(i0 + k_pair_tile, n);
                         for (std::size_t j = j0; j < j1; ++j)
                         {
-                            const std::size_t diag_p = base_offset + detail::packed_lower_index(n, j, j);
                             for (std::size_t i = std::max(i0, j + 1U); i < i1; ++i)
                             {
                                 const auto a = static_cast<double>(src(i, j));
@@ -629,7 +627,7 @@ namespace cxxgpr
                                         return;
                                     }
                                 }
-                                dst[diag_p + (i - j)] = val;
+                                dst[base_offset + detail::rfp_index(n, i, j)] = val;
                             }
                         }
                     }
@@ -1389,17 +1387,37 @@ namespace cxxgpr
         template <KernelScalarConcept T> static std::vector<std::vector<T>> packed(const CheckedDistanceStore<T>& store)
         {
             const auto& impl = *store.impl_;
+            const std::size_t n = impl.n_rows;
+            const std::size_t per_dim = rfp_size(n);
+            auto rfp_to_packed_lower = [n, per_dim](std::span<const T> rfp_buf, std::size_t num_tables)
+            {
+                std::vector<T> res(num_tables * per_dim);
+                for (std::size_t m = 0U; m < num_tables; ++m)
+                {
+                    const T* const src_tbl = rfp_buf.data() + (m * per_dim);
+                    T* const dst_tbl = res.data() + (m * per_dim);
+                    std::size_t p = 0U;
+                    for (std::size_t j = 0U; j < n; ++j)
+                    {
+                        for (std::size_t i = j; i < n; ++i)
+                        {
+                            dst_tbl[p++] = src_tbl[detail::rfp_index(n, i, j)];
+                        }
+                    }
+                }
+                return res;
+            };
             std::vector<std::vector<T>> out;
             out.reserve(impl.kernel_slots.size());
             for (const auto& slot : impl.kernel_slots)
             {
                 if (slot.ard_dims.has_value())
                 {
-                    out.push_back(impl.ard_data[slot.at]);
+                    out.push_back(rfp_to_packed_lower(impl.ard_data[slot.at], *slot.ard_dims));
                 }
                 else
                 {
-                    out.push_back(impl.scalar_tables[slot.at]);
+                    out.push_back(rfp_to_packed_lower(impl.scalar_tables[slot.at], 1U));
                 }
             }
             return out;

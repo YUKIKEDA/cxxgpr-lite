@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "kernel/exp_simd.hpp"
+#include "kernel/rfp_ops.hpp"
 
 #ifdef _OPENMP
 #    include <omp.h>
@@ -121,29 +122,65 @@ namespace cxxgpr
                         continue;
                     }
                     T* col_ptr = dst.data() + (col * n) + (col + 1U);
-                    detail::set_scaled_sq_diff_slice(col_ptr, x.col(0U).data() + col + 1U, x(col, 0U), T{1}, len);
-                    for (std::size_t k = 1U; k < d; ++k)
+                    constexpr std::size_t k_tile = 256U;
+                    for (std::size_t t0 = 0U; t0 < len; t0 += k_tile)
                     {
-                        detail::add_scaled_sq_diff_slice(col_ptr, x.col(k).data() + col + 1U, x(col, k), T{1}, len);
+                        const std::size_t tlen = std::min(k_tile, len - t0);
+                        const std::size_t row_off = col + 1U + t0;
+                        detail::set_scaled_sq_diff_slice(
+                            col_ptr + t0, x.col(0U).data() + row_off, x(col, 0U), T{1}, tlen
+                        );
+                        std::size_t k = 1U;
+                        for (; k + 4U <= d; k += 4U)
+                        {
+                            detail::add_scaled_sq_diff_slice_4(
+                                col_ptr + t0,
+                                x.col(k).data() + row_off, x(col, k), T{1},
+                                x.col(k + 1U).data() + row_off, x(col, k + 1U), T{1},
+                                x.col(k + 2U).data() + row_off, x(col, k + 2U), T{1},
+                                x.col(k + 3U).data() + row_off, x(col, k + 3U), T{1},
+                                tlen
+                            );
+                        }
+                        for (; k < d; ++k)
+                        {
+                            detail::add_scaled_sq_diff_slice(
+                                col_ptr + t0, x.col(k).data() + row_off, x(col, k), T{1}, tlen
+                            );
+                        }
                     }
                 }
             };
-            if (n >= 256U)
+            const std::size_t nt = (n >= 256U) ? distance_cache_openmp_threads(n) : 1U;
+            if (nt > 1U)
             {
-                linalg::parallel_for_lower_blocks(n, distance_cache_openmp_threads(n), fill_lower_range);
+                linalg::parallel_for_lower_blocks(n, nt, fill_lower_range);
             }
             else
             {
                 fill_lower_range(0U, n);
             }
-            // 全行列読み出しで対称要素を参照できるよう、タイル化パスで下三角を上三角へミラーする。
-            for (std::size_t col = 0U; col < n; ++col)
+            // 全行列読み出しで対称要素を参照できるよう、並列タイル化パスで下三角を上三角へミラーする。
+            constexpr std::size_t k_mirror_tile = 64U;
+            const std::size_t num_tiles = (n + k_mirror_tile - 1U) / k_mirror_tile;
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(dynamic, 1) if (nt > 1U && num_tiles > 1U) num_threads(static_cast<int>(nt))
+#endif
+            for (std::ptrdiff_t tj_s = 0; tj_s < static_cast<std::ptrdiff_t>(num_tiles); ++tj_s)
             {
-                for (std::size_t row = col + 1U; row < n; ++row)
+                const std::size_t j0 = static_cast<std::size_t>(tj_s) * k_mirror_tile;
+                const std::size_t j1 = std::min(j0 + k_mirror_tile, n);
+                for (std::size_t i0 = j0; i0 < n; i0 += k_mirror_tile)
                 {
-                    const std::size_t r1 = row;
-                    const std::size_t r2 = col;
-                    dist(r2, r1) = dist(r1, r2);
+                    const std::size_t i1 = std::min(i0 + k_mirror_tile, n);
+                    for (std::size_t col = j0; col < j1; ++col)
+                    {
+                        const std::size_t row_start = std::max(i0, col + 1U);
+                        for (std::size_t row = row_start; row < i1; ++row)
+                        {
+                            dist(col, row) = dist(row, col);
+                        }
+                    }
                 }
             }
         }
@@ -172,17 +209,14 @@ namespace cxxgpr
             {
                 const auto job = static_cast<std::size_t>(job_s);
                 const std::size_t dim = job / n;
-                const std::size_t col = job % n;
+                const std::size_t s = job % n;
                 const auto x_col = x.col(dim);
-                const std::size_t col_base = (dim * per_dim) + ((col * ((2U * n) - col + 1U)) / 2U);
-                dst[col_base] = T{0};
-                const std::size_t len = n - (col + 1U);
-                if (len > 0U)
-                {
-                    detail::set_scaled_sq_diff_slice(
-                        dst.data() + col_base + 1U, x_col.data() + col + 1U, x_col[col], T{1}, len
-                    );
-                }
+                RfpMut<T> dim_rfp(dst.data() + (dim * per_dim), n);
+                const auto sl = detail::rfp_slice(dim_rfp, s);
+                detail::set_scaled_sq_diff_slice(
+                    sl.ptr, x_col.data() + sl.partner_begin, x_col[sl.anchor], T{1}, sl.len
+                );
+                sl.ptr[sl.diag_pos] = T{0};
             }
         }
 

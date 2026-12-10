@@ -2,7 +2,7 @@
 /// @file distance_cache.hpp
 /// @brief カーネル評価用の事前計算済み二乗距離およびパック済み ARD 差分キャッシュ。
 /// @details 最適化反復における座標の再スキャンを避けるため、密な n x n ユークリッド二乗距離行列と
-/// 下三角にパックされた次元ごとの二乗差分 (dx_d)^2 を保持する DistanceCache<T> を定義する。
+/// 通常下三角 RFP レイアウトでパックされた次元ごとの二乗差分 (dx_d)^2 を保持する DistanceCache<T> を定義する。
 /// 
 #pragma once
 
@@ -21,7 +21,7 @@ namespace cxxgpr
 
     /// @brief 学習点の事前計算済みユークリッド二乗距離およびパック済み ARD 二乗差分。
     /// @details 等方性リーフ用の任意な n x n 列優先二乗距離テーブルと、ARD リーフ用の
-    /// サイズ d * n * (n + 1) / 2 の任意なパック済み下三角次元別 (dx_d)^2 バッファを保持する。
+    /// サイズ d * rfp_size(n) の任意な RFP パック済み次元別 (dx_d)^2 バッファを保持する。
     /// 
     /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class DistanceCache
@@ -36,7 +36,7 @@ namespace cxxgpr
         /// @details x を検証し、要求された距離バッファおよび/または ARD バッファを構築する。
         /// @param[in] x 列優先順の形状 n x d の学習入力行列。
         /// @param[in] cache_dist 密な n x n 二乗距離行列を構築するかどうか。
-        /// @param[in] cache_ard パック済み下三角 ARD 二乗差分配列を構築するかどうか。
+        /// @param[in] cache_ard RFP パック済み ARD 二乗差分配列を構築するかどうか。
         /// @return 成功時は構築された DistanceCache<T>、不正な入力の場合は GprError。
         /// @retval GprErrorCode::EmptyInput x の行数または列数が 0、あるいはデータが null の場合。
         /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
@@ -50,7 +50,7 @@ namespace cxxgpr
         /// false の場合、対応する内部ベクタはクリアされる。
         /// @param[in] x 列優先順の形状 n x d の学習入力行列。
         /// @param[in] cache_dist 密な n x n 二乗距離行列を構築するかどうか。
-        /// @param[in] cache_ard パック済み下三角 ARD 二乗差分配列を構築するかどうか。
+        /// @param[in] cache_ard RFP パック済み ARD 二乗差分配列を構築するかどうか。
         /// @return 成功時は空の expected、x が不正または確保サイズがオーバーフローした場合は GprError。
         /// @retval GprErrorCode::EmptyInput x の行数または列数が 0、あるいはデータが null の場合。
         /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
@@ -78,7 +78,7 @@ namespace cxxgpr
         /// @return dist_view() が有効な n x n キャッシュ済み距離を指す場合は true。
         [[nodiscard]] bool has_dist() const noexcept { return !dist_.empty(); }
 
-        /// @brief パック済み下三角 ARD 二乗差分配列が構築されている場合に true を返す。
+        /// @brief RFP パック済み ARD 二乗差分配列が構築されている場合に true を返す。
         /// @details 内部の d * n * (n + 1) / 2 ARD ストレージが空でないかを確認する。
         /// @return ard_packed() が有効なパック済み次元別二乗差分を指す場合は true。
         [[nodiscard]] bool has_ard() const noexcept { return !ard_sq_diff_.empty(); }
@@ -88,10 +88,10 @@ namespace cxxgpr
         /// @return キャッシュ済みユークリッド二乗距離に対する不変な n x n 列優先ビュー。
         [[nodiscard]] MatrixRef<T> dist_view() const noexcept;
 
-        /// @brief パック済み下三角 ARD 二乗差分に対する不変なスパンを返す。
-        /// @details レイアウトは長さ n * (n + 1) / 2 の連続した d 個の次元ブロックで構成され、各ブロックは
-        /// 列優先の下三角要素（row >= col）を col * (2n - col + 1) / 2 + (row - col) に格納する。
-        /// @return 長さ d * n * (n + 1) / 2 の不変スパン（未構築の場合は空）。
+        /// @brief RFP パック済み ARD 二乗差分に対する不変なスパンを返す。
+        /// @details レイアウトは長さ rfp_size(n) = n * (n + 1) / 2 の連続した d 個の次元ブロックで構成され、
+        /// 各ブロックは通常下三角 RFP 順（TRANSR='N', UPLO='L'）で二乗差分を格納する。
+        /// @return 長さ d * rfp_size(n) の不変スパン（未構築の場合は空）。
         [[nodiscard]] std::span<const T> ard_packed() const noexcept { return ard_sq_diff_; }
 
     private:
@@ -101,7 +101,7 @@ namespace cxxgpr
         std::size_t num_dims_ = 0;
         /// @brief 点対間のユークリッド二乗距離を保持する列優先の密な n x n バッファ。
         std::vector<T> dist_;
-        /// @brief 長さ d * n * (n + 1) / 2 のパック済み下三角次元別 (dx_d)^2 バッファ。
+        /// @brief 長さ d * rfp_size(n) の RFP パック済み次元別 (dx_d)^2 バッファ。
         std::vector<T> ard_sq_diff_;
     };
 
