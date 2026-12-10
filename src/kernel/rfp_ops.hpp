@@ -353,11 +353,13 @@ namespace cxxgpr::detail
     {
         const std::size_t n_rows = dst.rows();
         const std::size_t n_cols = dst.cols();
+        const auto n_cols_s = static_cast<std::ptrdiff_t>(n_cols);
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && n_cols >= 16U)
 #endif
-        for (std::size_t col = 0U; col < n_cols; ++col)
+        for (std::ptrdiff_t col_s = 0; col_s < n_cols_s; ++col_s)
         {
+            const auto col = static_cast<std::size_t>(col_s);
             T* dst_col = &dst(0U, col);
             const T* src_col = &src(0U, col);
             for (std::size_t row = 0U; row < n_rows; ++row)
