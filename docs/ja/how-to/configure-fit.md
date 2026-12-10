@@ -37,7 +37,7 @@
 ```
 
 ```{code-block} text
-default policy is prefer_speed
+default noise variance is 0.0100
 ```
 
 :::{note}
@@ -132,26 +132,9 @@ with 3 restarts: neg-MLL 0.7080
 
 再スタートは、悪い局所解を避けるためのものだ。すべての開始点の中で最良の結果が採用される。`optimizer::Fixed` は探索せず、トレーナーのハイパーパラメータで目的関数を 1 回評価するだけである。ほかの最適化器とそのオプションは {doc}`choose-optimizer` で説明する。
 
-## メモリと速度のトレードオフを決める
+## 学習時のメモリと距離キャッシュ
 
-buffer caching は、独立した 2 つの選択をまとめたものである。
-
-| フィールド | 値 | 効果 |
-|---|---|---|
-
-距離キャッシュは `fit()` による最適化時に自動で有効化され、1 回限りの `factor()` では自動的に省略される。
-
-```{literalinclude} /../examples/configure_fit.cpp
-:language: cpp
-:start-after: // [policy]
-:end-before: // [end]
-```
-
-```{code-block} text
-prefer_memory neg-MLL 0.7080, custom policy neg-MLL 0.7080
-```
-
-ポリシーが変えるのはメモリ使用量と実行時間で、結果は変わらない。2 つのモデルは、表示した桁の範囲で同じ最適値に達している。buffer caching は `==` で比較できる。
+高水準 API の `Gpr` では、距離キャッシュは `fit()` による最適化時に自動で有効化され、1 回限りの `factor()` では自動的に省略される。事前に確保量を確認したい場合は `estimate_fit_memory()` または `estimate_factor_memory()` を使う（詳細は {doc}`optimize-performance`）。
 
 ## 前処理を加える
 

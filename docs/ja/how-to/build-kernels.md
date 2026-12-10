@@ -201,7 +201,7 @@ K(0,0) = 2.1  K(1,0) = 1.60147  K(2,0) = 0.822225
 
 | コード | 典型的な原因 |
 |---|---|
-| `UnsupportedKernelOperation` | 座標が必要な `Points` または `Mixed` のカーネルに `apply`、`apply_cross`、`grad`、`hess` を使った |
+| `UnsupportedKernelOperation` | 座標が必要な `Points` または `Mixed` のカーネルに距離専用操作を使った |
 | `DimensionMismatch` | `x.cols()` が ARD の葉の長さスケール数と合わない |
 | `LengthMismatch`、`EmptyInput` | 出力や入力の形が合わない、または入力が空 |
 | `WorkspaceTooSmall`、`InvalidConfig` | スクラッチやネストバッファが小さい、またはスクラッチが出力と重なっている |
@@ -264,11 +264,10 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 | `MaternNu` | `OneHalf`、`ThreeHalves`、`FiveHalves` |
 | `RbfKernel`、`RbfArdKernel`、`MaternKernel`、`MaternArdKernel`、`PeriodicKernel`、`RationalQuadraticKernel`、`RationalQuadraticArdKernel`、`ConstantKernel`、`LinearKernel`、`WhiteKernel` | 組込みの葉。`create`、`num_params`、`get_params`、`set_params`、`bounds_into`、`operator==` を持つ |
 | `KernelLeaf` | 10 種の組込み葉を束ねる `std::variant` |
-| `KernelSpec` | 不変な式の木: `custom`、`sum`、`product`、`operator+`、`operator*`、`num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`coord_mode`、`compile` |
+| `KernelSpec` | 不変な式の木: `sum`、`product`、`operator+`、`operator*`、`num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`coord_mode`、`compile` |
 | `ParameterBinding` | `index`、`leaf_id`、`local_index` |
 | `CoordMode` | `Dist`、`Points`、`Either`、`Mixed` |
 | `CompiledKernel<T>` | 実行用の木: `from_spec`、`num_params`、`num_leaves`、`ard_leaf_count`、`ard_dims_per_leaf`、`coord_mode`、`nested_depth`、`reads_distances`、`needs_ard_sq_diff`、`make_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` |
 | `CompiledKernel<T>` のキャッシュと葉レベル | `apply_cached`、`leaf_index_for_param`、`apply_leaf_points`、`apply_leaf_cached`、`apply_leaf_cached_incremental`、`apply_leaf_incremental`、`commit_leaf_ard_s2`、`combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`、`rows`、`cols`、`resize`、`level` |
-| `ExpJet<T>` | `v`、`d1`、`d2` |
 | `fast_exp_f64`、`fast_exp_f32` | 組込みカーネルが使用する高速 1–2 ULP Estrin minimax 指数関数 |

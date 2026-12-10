@@ -96,7 +96,6 @@ out-of-bounds update rejected: 1, spec unchanged: 1
 
 ```{code-block} text
 noise variance 0.0400 = exp(-3.2189), num_params 1, default bounds (1.0000e-05, 1.0000e+05)
-diagonal after adding noise: 1.0400, gradient diagonal 0.0400
 ```
 
 | 関数 | 用途 |

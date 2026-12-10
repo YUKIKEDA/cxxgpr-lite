@@ -111,7 +111,7 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 | 対処 | コード | すること |
 |---|---|---|
 | 呼び出しを直す | `EmptyInput`、`SizeOverflow`、`LengthMismatch`、`DimensionMismatch`、`IndexOutOfRange`、`NonFiniteInput`、`InvalidHyperparameter`、`InvalidNoiseVariance`、`InvalidInterval`、`InvalidConfig`、`InvalidDistance`、`DistanceSlot`、`UnsupportedKernelOperation`、`WorkspaceTooSmall` | 前提条件が破られている。同じ呼び出しを繰り返しても再び失敗する。データか設定を直す。 |
-| 数値設定を変えて再試行する | `CholeskyFailed`、`NonPositiveDefiniteMatrix`、`NonFiniteKernelValue`、`OptimizationNotConverged` | 入力は正しいが、演算が破綻した。ノイズ、カーネルのハイパーパラメータや境界、最適化器を変える。 |
+| 数値設定を変えて再試行する | `CholeskyFailed`、`NonPositiveDefiniteMatrix`、`NonFiniteKernelValue` | 入力は正しいが、演算が破綻した。ノイズ、カーネルのハイパーパラメータや境界、最適化器を変える。 |
 | 利用者に知らせる | `PersistFailed`、`UnsupportedPersistVersion` | ファイルシステムか、保存されたモデルに原因がある。 |
 
 以下では、各コードが生じる状況を挙げる。1 行の要約は[エラーコード](../reference/error-codes.md)にある。
@@ -151,7 +151,6 @@ value outside interval -> InvalidInterval: value 5 is not strictly inside (0, 1)
 
 **`NonPositiveDefiniteMatrix`**: 厳密な正定値性の検査に失敗した（低レベルの分解と、退化した因子に対する leave-one-out の評価）。
 
-**`OptimizationNotConverged`**: 最適化器が諦めた。組込みの最適化器はこのコードを返さない。`optimizer_result().converged` で収束の有無を報告し、それまでに見つけた最良のパラメータを返す。自作の最適化器は、`iterations()` を設定してこのコードを返してよい（後述）。
 
 **`WorkspaceTooSmall`**: 呼び出し側が渡した作業バッファが、必要な大きさより小さい（低レベル API のみ）。
 
@@ -227,7 +226,7 @@ chained mean at 0.5: 0.141139, failing chain stops at: InvalidNoiseVariance
 ```
 
 ```{code-block} text
-custom optimizer error passes through: OptimizationNotConverged after 3 iterations
+custom optimizer error passes through: InvalidConfig (invalid configuration: custom optimizer gave up)
 ```
 
 `GprError` は値型である。コピーでき、`operator==` はコード、メッセージ、すべてのペイロードを比較する。

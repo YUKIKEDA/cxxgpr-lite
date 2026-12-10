@@ -72,14 +72,14 @@ $$
 :dedent: 4
 ```
 
-uncached single-shot buffers では距離キャッシュを省略し、各評価で距離を再計算する。目的関数値は一致する。
+`FitBuffers::create(n, false)` では距離キャッシュを省略し、各評価で距離を再計算する。目的関数値は一致する。
 
 ```{code-block} text
 negative log marginal likelihood = -10.1376
 recomputed from L and alpha      = -10.1376
-prefer_speed : distance cache 1
-prefer_memory: distance cache 0
-same neg-MLL under both policies: 1
+cached  : distance cache 1
+uncached: distance cache 0
+same value under both policies: 1
 ```
 
 | 関数 | 戻り値 | 備考 |
@@ -88,15 +88,13 @@ same neg-MLL under both policies: 1
 
 ### バッファの型
 
-buffer caching は距離キャッシュ方針 `distance_cache`（`prefer_speed()` は `Cached`、`prefer_memory()` は `Uncached`）を保持する。
-
 `FitBuffers` のメンバと関数は次のとおり。
 
 | メンバ | 意味 |
 |---|---|
-| `create(n, cache = Cached, buffer = Retain)` と `create(n, policy)` | $n$ 点分を確保する。`n == 0` なら `EmptyInput`、$n^2$ がオーバーフローすれば `SizeOverflow` |
+| `create(n, enable_distance_cache = true)` | $n$ 点分を確保する。`n == 0` なら `EmptyInput`、$n^2$ がオーバーフローすれば `SizeOverflow` |
 | `core` | 後述の `WorkspaceCore` |
-| `dist` | `std::optional<DistanceCache<Storage>>`。`cache_policy == Cached` のときに存在し、最初の使用時に埋まる |
+| `dist` | `std::optional<DistanceCache<Storage>>`。`enable_distance_cache` が `true` のときに存在し、最初の使用時に埋まる |
 
 `WorkspaceCore` は、学習で共有するスクラッチを持つ。
 

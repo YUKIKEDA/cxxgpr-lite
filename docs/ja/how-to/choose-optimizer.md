@@ -61,7 +61,7 @@ cxxgpr-lite は 3 種類の自前実装の勾配不要オプティマイザを�
 
 ### 許容値と反復の予算
 
-反復の上限は、1 回の出発ごとに適用される。許容値を満たす前に上限で止まると、`OptimizerResult::converged` は `false` になるが、見つかった最良の点は返され（`converged` は常に返したパラメータについての判定である）、`fit` も成功する。`GprErrorCode::OptimizationNotConverged` では失敗しない。気になるときは `FittedGpr::optimizer_result()` を確認する。
+反復の上限は、1 回の出発ごとに適用される。許容値を満たす前に上限で止まると、`OptimizerResult::converged` は `false` になるが、見つかった最良の点は返され（`converged` は常に返したパラメータについての判定である）、`fit` も成功する。気になるときは `FittedGpr::optimizer_result()` を確認する。
 
 ```cpp
 const auto& r = model->optimizer_result();   // OptimizerResult
@@ -106,7 +106,7 @@ restarts with the same seed give bit-identical results: yes
 | `GprErrorCode::NonFiniteInput` | 出発点または目的関数値が有限でない |
 | `GprErrorCode::InvalidInterval` | 区間が `0 < lo < hi` を満たさない、または出発点が区間の外にある |
 
-自作の `value` や導関数が返したエラーは、そのまま伝わる。
+自作の `value` が返したエラーは、そのまま伝わる。
 
 ## 境界を直接扱う
 

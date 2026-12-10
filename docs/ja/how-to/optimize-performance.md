@@ -105,7 +105,7 @@ $env:OMP_NUM_THREADS = 4
 
 小さな問題では、ライブラリは直列のまま動く。複数のスレッドが使え、かつ行列が並列化の費用に見合う大きさのときだけ、並列領域を開く。学習点が数十点なら、スレッドを増やしても何も変わらない。
 
-同じマシンで、負の対数周辺尤度の勾配計算 1 回（`n = 1000`、特徴量 4 個）と、`factor` 1 回（`n = 2000`）を測った。
+同じマシンで、負の対数周辺尤度の評価 1 回（`n = 1000`、特徴量 4 個）と、`factor` 1 回（`n = 2000`）を測った。
 
 | スレッド数 | `factor_and_mll` | `Gpr::factor` |
 |---|---|---|
@@ -125,33 +125,22 @@ checksum of the 64-point prediction: edb08ca7add4082b
 
 この性質を実現する仕組みは {doc}`../explanation/determinism-and-performance` で説明する。自分の並列ループから cxxgpr を呼ぶ場合は、スレッドごとに `FittedGpr` のコピーを持たせる。また、入れ子の並列領域がそれぞれ `OMP_NUM_THREADS` 個のスレッドを起こさないように、OpenMP ランタイムの設定を確かめる。そうしないと、マシンの能力を超えてスレッドを走らせてしまう。
 
-ハイブリッド構成の CPU（P コアと E コアの混在環境）や MSVC OpenMP との併用環境で Intel oneMKL（`-DCXXGPR_BLAS_BACKEND=MKL`）を使う場合、Windows 版 Intel oneMKL（`libiomp5md.dll`）の既定値は `KMP_BLOCKTIME=0`（passive wait）である。短いカーネル評価や小〜中規模の最適化反復を連続実行する専用ワークロードでは、`KMP_BLOCKTIME=200` および `KMP_AFFINITY=disabled` を設定し、`OMP_NUM_THREADS` / `MKL_NUM_THREADS` を物理 P コア数に合わせて P コアへ固定すると、スレッド起床オーバーヘッドと E コアへのスピルを抑えられる。他プロセスや別スレッド群と CPU を共有する場合は、既定の `KMP_BLOCKTIME=0` のまま運用する。
+ハイブリッド構成の CPU（P コアと E コアの混在環境）や MSVC OpenMP との併用環境で Intel oneMKL を使う場合、Windows 版 Intel oneMKL（`libiomp5md.dll`）の既定値は `KMP_BLOCKTIME=0`（passive wait）である。短いカーネル評価や小〜中規模の最適化反復を連続実行する専用ワークロードでは、`KMP_BLOCKTIME=200` および `KMP_AFFINITY=disabled` を設定し、`OMP_NUM_THREADS` / `MKL_NUM_THREADS` を物理 P コア数に合わせて P コアへ固定すると、スレッド起床オーバーヘッドと E コアへのスピルを抑えられる。他プロセスや別スレッド群と CPU を共有する場合は、既定の `KMP_BLOCKTIME=0` のまま運用する。
 
 ## 混合精度と RFP レイアウト
 
 cxxgpr-lite は 固定の混合精度（`float` RFP＋`double` 反復改良）に統一している。下三角のグラム行列とコレスキー因子を `float` の RFP（Rectangular Full Packed、`n(n+1)/2` 要素、通常の倍精度 $n \times n$ 行列の約 4 分の 1）で保持し、Intel oneMKL の `spftrf` で分解した後、カーネルをブロック単位で倍精度再評価して重み $\alpha$ を `double` で反復改良する。単精度の分解や反復改良が失敗した場合はエラーを返さず自動的に `double` RFP（`dpftrf`）へフォールバックする。学習後の状態・補正回数・最終残差は `FittedGpr::refinement_summary()` で確認できる。詳細は {doc}`../explanation/numerical-stability` を参照。
 
-## 学習時にメモリと速度を取引する
+## 学習時の距離キャッシュとメモリ管理
 
-学習時の距離キャッシュ方針は distance caching が決める。buffer caching がこれを保持し、最適化時は常に距離キャッシュを有効化し、`Gpr::factor()` では省略する。
+高水準 API（`Gpr` / `DistanceGpr`）では、用途に応じて距離キャッシュの有無が自動で決まる。
 
-| 設定 | 意味 | `n` 点での追加メモリ |
+| 呼び出し | 距離キャッシュ | 動作 |
 |---|---|---|
+| `fit()`（最適化あり） | 自動で有効 | 学習点間の二乗距離（および ARD 差分）をキャッシュし、反復評価を高速化する |
+| `factor()`（単発分解） | 省略 | $O(n^2)$ の距離キャッシュを確保せず、RFP バッファのみで 1 回分解する |
 
-`fit()` による最適化時は学習点間の距離を自動でキャッシュし、`factor()` では距離キャッシュを省略する。
-
-`factor_and_mll` 1 回の時間を測った（`n = 1000`、特徴量 4 個、ARD カーネル、16 スレッド）。
-
-| ポリシー | 時間 | 大きなバッファ |
-|---|---|---|
-| `Cached`（`prefer_speed`） | 距離を再利用して高速 | RFP バッファと距離キャッシュ |
-| `Uncached`（`prefer_memory`） | 評価ごとに距離を再計算 | RFP バッファのみ（距離キャッシュなし） |
-| `Cached` + `Reuse` | 約 10〜14 ms | |
-| `Uncached` + `Retain` | 約 6〜10 ms | |
-
-距離キャッシュを無効（`Uncached`）にすると $O(n^2)$ のメモリを節約できる代わりに、各目的関数評価で距離を再計算する。
-
-低レベルのバッファにも同じ切り替えがある。`FitBuffers::create(n, enable_distance_cache)` で距離キャッシュの有無を指定する。
+低レベルの `FitBuffers` を直接使う場合は、`FitBuffers::create(n, enable_distance_cache)` の第 2 引数（既定 `true`）で距離キャッシュの有無を明示的に切り替えられる。`false` にすると $O(n^2)$ のメモリを節約できる代わりに、各評価で距離を再計算する。
 
 ## 高速な指数関数評価
 

@@ -32,8 +32,8 @@ namespace cxxgpr
         /// 点数および次元数を 0 として初期化する。
         DistanceCache() noexcept = default;
 
-        /// @brief キャッシュフラグおよびポリシーに従い、学習点 x に対する距離キャッシュを構築する。
-        /// @details x を検証し、ポリシーが Cached の場合に要求された距離バッファおよび/または ARD バッファを構築する。
+        /// @brief キャッシュフラグに従い、学習点 x に対する距離キャッシュを構築する。
+        /// @details x を検証し、要求された距離バッファおよび/または ARD バッファを構築する。
         /// @param[in] x 列優先順の形状 n x d の学習入力行列。
         /// @param[in] cache_dist 密な n x n 二乗距離行列を構築するかどうか。
         /// @param[in] cache_ard パック済み下三角 ARD 二乗差分配列を構築するかどうか。
@@ -46,7 +46,7 @@ namespace cxxgpr
         );
 
         /// @brief 学習点 x に対してこのキャッシュをインプレースで構築または再利用する。
-        /// @details 内部バッファを変更する前に x を検証する。ポリシーが Uncached またはフラグが
+        /// @details 内部バッファを変更する前に x を検証する。フラグが
         /// false の場合、対応する内部ベクタはクリアされる。
         /// @param[in] x 列優先順の形状 n x d の学習入力行列。
         /// @param[in] cache_dist 密な n x n 二乗距離行列を構築するかどうか。

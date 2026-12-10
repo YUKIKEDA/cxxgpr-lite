@@ -24,7 +24,6 @@
 | `UnsupportedKernelOperation` | カーネルが、要求された操作に対応しない。 | なし | `unsupported_kernel_operation(reason)` |
 | `CholeskyFailed` | コレスキー分解に失敗した（`double` RFP への自動フォールバック後も含む）。 | `matrix_size()`、`cholesky_stage()` | `cholesky_failed(matrix_size, stage)` |
 | `NonPositiveDefiniteMatrix` | 厳密な正定値性の検査に失敗した。 | なし | `non_positive_definite_matrix()` |
-| `OptimizationNotConverged` | 最適化器が収束しなかったと報告した。組込みの最適化器は返さず、`OptimizerResult::converged` で報告する。 | `iterations()` | `optimization_not_converged(iterations)` |
 | `WorkspaceTooSmall` | 呼び出し側が渡したワークスペースまたは作業バッファが小さすぎる。 | なし | `workspace_too_small()` |
 | `PersistFailed` | モデルの保存または読み込みに失敗した（I/O、JSON、テンソル、レジストリ）。 | `persist_error_kind()` | `persist_failed(kind, reason)` |
 | `UnsupportedPersistVersion` | 保存された形式のバージョンが、このビルドに対応していない。 | `found_version()`、`supported_version()` | `unsupported_persist_version(found, supported)` |

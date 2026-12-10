@@ -120,7 +120,7 @@ namespace cxxgpr::detail
                     return res;
                 }
 
-                // 1 パスで DistanceCache (Cached 時) を構築し、LeafCache と ARD s^2 ベースラインを初期化する。
+                // 1 パスで DistanceCache を構築し、LeafCache と ARD s^2 ベースラインを初期化する。
                 const std::size_t n = x_train_.rows();
                 if (buffers_.core.nested.rfp_depth() < kernel_.nested_depth()
                     || buffers_.core.nested.rfp_stride() < rfp_size(n))
@@ -1271,7 +1271,7 @@ namespace cxxgpr::detail
         }
         const std::size_t training_data_bytes = *training_data_bytes_res;
 
-        // 2. 距離キャッシュバイト数 (optimize && Cached 時)。
+        // 2. 距離キャッシュバイト数（最適化時のみ確保）。
         std::size_t distance_cache_bytes = 0U;
         if (cfg.optimize)
         {

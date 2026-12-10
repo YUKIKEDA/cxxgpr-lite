@@ -145,11 +145,11 @@ into_fitted prediction is bit-identical: true
 
 保存されたモデルは、カーネル・変換・最適化器を名前で記述する。組込みのものはローダーが認識できる。変換インターフェースから派生した自作の変換や自作の最適化器はそうではないため、それぞれに安定した識別子を与え、再構築方法をローダーへ伝える必要がある。
 
-1. クラスで、一意な識別子を返す `persist_id()` と、オブジェクトを再構築するための状態を返す `persist_state_json()` を上書きする。変換については {doc}`transform-data` で説明した 2 つの仮想関数と同じである。カーネルの葉では `KernelTerm` にある。
+1. クラスで、一意な識別子を返す `persist_id()` と、オブジェクトを再構築するための状態を返す `persist_state_json()` を上書きする。変換については {doc}`transform-data` で説明した 2 つの仮想関数と同じである。
 2. 識別子ごとに 1 つのファクトリを `PersistRegistry` へ登録する。`register_unfitted_input`、`register_fitted_input`、`register_unfitted_target`、`register_fitted_target` を使う。
 3. 同じレジストリを `save` や `save_with_factor` と `LoadedGpr::load` の両方に渡す。
 
-例では、自作のカーネルと自作の入力変換（対数のあとに標準化）を持つモデルを保存する。クラス `GaussTerm`、`FittedLog`、`UnfittedLog` が、インターフェースと保存用のペアを実装している。たとえば次のようになる。
+例では、自作の入力変換（対数のあとに標準化）を持つモデルを保存する。クラス `FittedLog` と `UnfittedLog` が、変換インターフェースと保存用のペアを実装している。たとえば次のようになる。
 
 ```{literalinclude} /../examples/custom_persist_registry.cpp
 :language: cpp

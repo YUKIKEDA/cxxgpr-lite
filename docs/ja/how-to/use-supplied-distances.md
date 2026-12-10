@@ -29,7 +29,7 @@ flowchart LR
     S --> P["prepare_square / prepare_cross"]
     C --> P
     P --> V["CheckedDistanceStore"]
-    V --> E["apply / apply_cross / grad / hess / fill_diag"]
+    V --> E["apply / apply_cross / fill_diag"]
     C --> E
 ```
 
@@ -144,8 +144,6 @@ K(0,0) = 2.1  K(1,0) = 1.21306  K(3,0) = 0.0995741  K(4,0) = 0.913896
 k(1.0, 0.0) = 0.735759 (hand 0.735759)
 ```
 
-パラメータ 1 は対数の長さスケールなので、`param_idx = 1` の `grad` は $2e^{-r/\ell}$ の $\log\ell$ による微分、つまり $2e^{-r/\ell}\,r/\ell$ を返す。例は 1 要素をこの値と照合している。
-
 
 ## ARD: 特徴量ごとに 1 つの表
 
@@ -196,10 +194,10 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 
 | メンバ | 役割 |
 |---|---|
-| `DistanceCache::build(x, cache_dist, cache_ard, policy)` | 構築済みのキャッシュかエラー（`EmptyInput`、`NonFiniteInput`、`SizeOverflow`）を返す静的ファクトリ |
-| `ensure(x, cache_dist, cache_ard, policy)` | 既存のキャッシュをその場で埋め直す。フラグが false か方針が `Uncached` ならバッファを空にする |
+| `DistanceCache::build(x, cache_dist, cache_ard)` | 構築済みのキャッシュかエラー（`EmptyInput`、`NonFiniteInput`、`SizeOverflow`）を返す静的ファクトリ |
+| `ensure(x, cache_dist, cache_ard)` | 既存のキャッシュをその場で埋め直す。フラグが false なら対応するバッファを空にする |
 | `reset` | 容量を残したままキャッシュを空にする |
-| `policy`、`num_points`、`num_dims` | 直近の `build` か `ensure` が記録した内容 |
+| `num_points`、`num_dims` | 直近の `build` か `ensure` が記録した内容 |
 | `has_dist`、`has_ard` | どのバッファが埋まっているか |
 | `dist_view` | 二乗距離の $n \times n$ ビュー（キャッシュしていなければ空） |
 | `ard_packed`、`ard_packed_mut` | $d \cdot n(n+1)/2$ 要素のスパン |
