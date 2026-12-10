@@ -177,40 +177,11 @@ namespace
         EXPECT_NEAR(diag[0], 1.25, 1e-12);
         EXPECT_NEAR(diag[1], 2.25, 1e-12);
         EXPECT_NEAR(diag[2], 3.25, 1e-12);
-
-        // theta = log(sigma_n^2) なので、dK/dtheta = sigma_n^2 I である（2 * sigma_n I ではない）。
-        std::array<double, 2> grad{0.0, 0.0};
-        ASSERT_TRUE(lik->noise_grad_diag(grad, 0).has_value());
-        EXPECT_NEAR(grad[0], variance, 1e-12);
-        EXPECT_NEAR(grad[1], variance, 1e-12);
-        EXPECT_GT(std::abs(grad[0] - (2.0 * std::sqrt(variance))), 0.1);
-
-        // 非ゼロのパラメータ添字は grad を変更せずに IndexOutOfRange を返す必要がある。
-        const auto idx_err = lik->noise_grad_diag(grad, 1);
-        ASSERT_FALSE(idx_err.has_value());
-        EXPECT_EQ(idx_err.error().code(), cxxgpr::GprErrorCode::IndexOutOfRange);
-        EXPECT_NEAR(grad[0], variance, 1e-12);
-
-        // 対数空間での中心有限差分に対して検証する。
-        const auto probe = cxxgpr::GaussianLikelihood::from_log_noise_variance(-1.5);
-        ASSERT_TRUE(probe.has_value());
-        const double theta = probe->log_noise_variance();
-        const double step = 1e-6;
-        const auto plus = cxxgpr::GaussianLikelihood::from_log_noise_variance(theta + step);
-        const auto minus = cxxgpr::GaussianLikelihood::from_log_noise_variance(theta - step);
-        ASSERT_TRUE(plus.has_value());
-        ASSERT_TRUE(minus.has_value());
-        const double fd = (plus->noise_variance() - minus->noise_variance()) / (2.0 * step);
-
-        std::array<double, 1> fd_check{0.0};
-        ASSERT_TRUE(probe->noise_grad_diag(fd_check, 0).has_value());
-        EXPECT_NEAR(fd_check[0], fd, 1e-10);
-        EXPECT_NEAR(fd_check[0], probe->noise_variance(), 1e-12);
     }
 
     /// @brief GaussianLikelihood のすべてのホットパス操作がヒープメモリを一切確保しないことを検証する。
     /// @details AuditMode::CppOnly の NoAllocationScope 内で get_params、set_params、bounds_into、
-    /// add_noise_diag、noise_grad_diag を実行し、確保増分ゼロを表明する。
+    /// add_noise_diag を実行し、確保増分ゼロを表明する。
     TEST(GaussianLikelihoodTest, HotPathOperationsAllocateZero)
     {
         auto lik = cxxgpr::GaussianLikelihood::create(0.2);
@@ -220,7 +191,6 @@ namespace
         const std::array<double, 1> updated{std::log(0.3)};
         std::array<cxxgpr::Interval, 1> ivs{cxxgpr::Interval::default_positive()};
         std::array<double, 4> diag{1.0, 2.0, 3.0, 4.0};
-        std::array<double, 4> grad{0.0, 0.0, 0.0, 0.0};
 
         std::size_t delta = 1;
         bool all_ok = false;
@@ -231,15 +201,13 @@ namespace
             const bool ok2 = lik->set_params(updated).has_value();
             const bool ok3 = lik->bounds_into(ivs).has_value();
             lik->add_noise_diag(diag);
-            const bool ok4 = lik->noise_grad_diag(grad, 0).has_value();
             cxxgpr::test_support::touch_for_test(diag.data());
-            cxxgpr::test_support::touch_for_test(grad.data());
-            all_ok = ok1 && ok2 && ok3 && ok4;
+            all_ok = ok1 && ok2 && ok3;
             delta = scope.delta_allocations();
         }
         EXPECT_TRUE(all_ok);
         EXPECT_EQ(delta, 0U);
-        EXPECT_NEAR(grad[0], 0.3, 1e-12);
+        EXPECT_NEAR(diag[0], 1.3, 1e-12);
     }
 
     /// @brief 2 引数 GaussianLikelihood::create が既定と互いに素な境界内で構築できることを検証する。

@@ -211,12 +211,6 @@ namespace cxxgpr
         /// @return `leaf_idx` ストレージの変更可能 RFP ビュー。
         [[nodiscard]] RfpMut<T> leaf_gram_rfp_mut(std::size_t leaf_idx) noexcept;
 
-        /// @brief `leaf_idx` に対するキャッシュ済みグラム行列の読み取り専用通常下三角 RFP ビューを返す。
-        /// @details `leaf_idx >= num_leaves()` またはキャッシュが RFP モードでない場合は空の `RfpRef<T>` を返す。
-        /// @param[in] leaf_idx `[0, num_leaves())` の範囲の 0 始まりリーフインデックス。
-        /// @return `leaf_idx` ストレージの読み取り専用 RFP ビュー。
-        [[nodiscard]] RfpRef<T> leaf_gram_rfp(std::size_t leaf_idx) const noexcept;
-
     private:
         friend struct detail::LeafCacheOps;
         /// @brief 呼び出し元が ARD 次元なしの 2 引数 resize を使用した際の既定のリーフあたり長さスケールスナップショット容量。

@@ -71,7 +71,6 @@ namespace cxxgpr::detail
                 if (enable_leaf_cache_)
                 {
                     (void)leaf_cache_.resize_rfp(kernel_.num_leaves(), x_train_.rows(), kernel_.ard_dims_per_leaf());
-                    leaf_gram_views_.resize(kernel_.num_leaves(), RfpRef<Storage>{});
                 }
             }
 
@@ -238,15 +237,12 @@ namespace cxxgpr::detail
             MatrixRef<Storage> x_train_;
             /// @brief Storage 精度での長さ n の変換済み学習目的変数。
             std::span<const Storage> y_train_;
-            /// @brief コレスキー安定化ジッタポリシー。
             /// @brief 共有学習用ワークスペースバッファ。
             FitBuffers& buffers_;
             /// @brief value_at_changes() 向けの差分 LeafCache 更新が有効な場合に true。
             bool enable_leaf_cache_{false};
             /// @brief 差分パラメータ評価を支えるリーフ単位のキャッシュ済みカーネルブロック。
             LeafCache<Storage> leaf_cache_;
-            /// @brief ゼロアロケーション再構築のために leaf_cache_.leaf_gram_rfp(i) を写すスクラッチスパン表。
-            std::vector<RfpRef<Storage>> leaf_gram_views_;
             /// @brief buffers_.core 内の現在の因子に対応するパラメータおよび MLL のスナップショット。
             LastFactorTracker last_factor_;
         };

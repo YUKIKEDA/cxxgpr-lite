@@ -20,12 +20,12 @@
 | **Jitter** | 直接 Cholesky 分解 + 失敗時の double RFP 自動フォールバック | `JitterPolicy`, `JitterSchedule`, 適応 Jitter 再試行ループ |
 | **対象環境** | Windows MSVC + Intel oneMKL（主対象）、Linux Clang + Intel oneMKL（検証・CI 用） | MKL 以外の BLAS/プラットフォーム分岐 |
 
-### コード規模の比較（`scc` 実測）
+### コード規模の比較（実測）
 
 | 対象 | 上流 `cxxgpr` | `cxxgpr-lite` | 削減率 |
 | --- | --- | --- | --- |
-| ライブラリ本体（`include/` + `src/`） | 110 files / 67,828 SLOC | 93 files / 38,433 SLOC | **-43.3%**（-29,395 SLOC） |
-| テスト（`tests/`） | 43 files / 24,610 SLOC | 39 files / 7,035 SLOC | **-71.4%**（-17,575 SLOC） |
+| ライブラリ本体（`include/` + `src/`） | 110 files / 67,828 SLOC | 106 files / 33,278 SLOC | **-50.9%**（-34,550 SLOC） |
+| テスト（`tests/`） | 43 files / 24,610 SLOC | 38 files / 6,756 SLOC | **-72.5%**（-17,854 SLOC） |
 
 ## 必要環境
 

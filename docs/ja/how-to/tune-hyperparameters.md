@@ -209,7 +209,7 @@ neg-MLL at the start -1.5600
 | `BoundedParam`、`create`、`default_positive`、`value`、`interval`、`ln`、`with_value`、`with_interval` | 区間内にあることが保証されたパラメータ。 |
 | `KernelSpec::num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` | カーネルのハイパーパラメータ（対数空間）。 |
 | `ParameterBinding` | 通し番号、葉 ID、葉内のスロット。 |
-| `GaussianLikelihood`、`create`、`from_log_noise_variance`、`noise_variance`、`log_noise_variance`、`bounds`、`with_bounds`、`num_params`、`get_params`、`set_params`、`bounds_into`、`add_noise_diag`、`noise_grad_diag` | ノイズ尤度。 |
+| `GaussianLikelihood`、`create`、`from_log_noise_variance`、`noise_variance`、`log_noise_variance`、`bounds`、`with_bounds`、`num_params`、`get_params`、`set_params`、`bounds_into`、`add_noise_diag` | ノイズ尤度。 |
 | `FittedGpr::kernel_spec`、`likelihood`、`neg_log_marginal_likelihood`、`optimizer_result` | 学習された値と、最適点での目的関数。 |
 | `refit`、`into_trainer` | 学習済みモデルからのウォームスタート。 |
 | `optimizer::Objective`、`dim`、`value`、`value_at_changes` | 最適化器から見える値評価専用の目的関数。 |

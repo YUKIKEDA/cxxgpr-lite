@@ -484,21 +484,6 @@ namespace cxxgpr::detail
         return inf_norm(row_abs);
     }
 
-    /// @brief インデックス昇順で決定的な倍精度内積 a^T * b を計算する。
-    /// @param[in] a 長さ n の第 1 ベクトルスパン。
-    /// @param[in] b 長さ n の第 2 ベクトルスパン。
-    /// @return 内積 sum_{i=0}^{n-1} a[i] * b[i]。
-    [[nodiscard]] inline double dot_f64(std::span<const double> a, std::span<const double> b) noexcept
-    {
-        double acc = 0.0;
-        const std::size_t n = a.size();
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            acc += a[i] * b[i];
-        }
-        return acc;
-    }
-
     /// @brief float オーバーフローを防ぐ無限大ノルムスケーリング付きで float RFP コレスキー前処理器
     /// L * L^T を適用する。
     /// @details float RFP 三角代入の前に出力入力 r を 1 / ||r||_inf でスケールし、out_z を

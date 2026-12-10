@@ -144,8 +144,7 @@ undeclared change rejected: 1
 | `record(params)` | `params` を新しい基準として保存し、キャッシュを初期化済みにする |
 | `mark_all_dirty()`、`invalidate()` | 全再計算を強制する（後者は初期化済みの状態も解除する） |
 | `is_primed()`、`is_leaf_dirty(leaf)`、`num_leaves()`、`order()`、`last_params()` | 状態の問い合わせ |
-| `leaf_gram(leaf)`、`leaf_gram_mut(leaf)` | 1 つの葉のキャッシュされた密グラム行列 |
-| `leaf_gram_rfp(leaf)`、`leaf_gram_rfp_mut(leaf)` | 1 つの葉のキャッシュされた RFP グラムビュー（`RfpRef<T>` / `RfpMut<T>`） |
+| `leaf_gram_rfp_mut(leaf)` | 1 つの葉のキャッシュされた変更可能 RFP グラムビュー（`RfpMut<T>`） |
 
 関連する自由シンボルがある。`require_change_indices(indices, n_params)` は、空、範囲外、重複のあるインデックス列を拒否する。`OptimizerTraits<O>::uses_change_indices` と変数テンプレート `optimizer_uses_change_indices_v<O>` は、最適化器の型が変更インデックスを供給するかどうかを、コンパイル時に示す。コンセプト `OptimizerHasChangeIndicesConcept` は、`bool` に変換できる静的メンバ `uses_change_indices` を持つ型に合致する。自分の最適化器の型は、`static constexpr bool uses_change_indices = true;` と宣言すれば、この仕組みに参加できる。
 

@@ -110,16 +110,6 @@ namespace cxxgpr
         /// @param[in,out] k_diag グラム行列の n 個の対角成分を指す変更可能スパン。
         void add_noise_diag(std::span<double> k_diag) const noexcept;
 
-        /// @brief dK/dtheta_i の対角成分（i = 0 に対して sigma_n^2）を dk_diag に書き込む。
-        /// @details d(sigma_n^2)/d(log(sigma_n^2)) = sigma_n^2 を用い、param_idx != 0 は拒否する。
-        /// @param[out] dk_diag n 個の対角微分要素を受け取る変更可能スパン。
-        /// @param[in] param_idx 0 始まりの尤度パラメータインデックス（0 でなければならない）。
-        /// @return 成功時は空の expected、param_idx が範囲外の場合は GprError。
-        /// @retval GprErrorCode::IndexOutOfRange param_idx != 0 の場合。
-        [[nodiscard]] std::expected<void, GprError> noise_grad_diag(
-            std::span<double> dk_diag, std::size_t param_idx
-        ) const;
-
         /// @brief 2 つの GaussianLikelihood インスタンスの値等価性を比較する。
         /// @details 内部の BoundedParam の値と区間を比較する。
         /// @param[in] other 比較対象の GaussianLikelihood インスタンス。

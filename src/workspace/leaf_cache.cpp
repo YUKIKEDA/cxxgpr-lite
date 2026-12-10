@@ -369,19 +369,6 @@ namespace cxxgpr
         return {storage_.data() + (leaf_idx * mat_len), order_};
     }
 
-    /// @brief leaf_idx に対するキャッシュ済みグラム行列の不変 normal 下三角 RFP ビューを返す。
-    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
-    /// @param[in] leaf_idx [0, num_leaves()) 内の 0 始まりリーフインデックス。
-    /// @return 不変 RfpRef<T> ビュー、または範囲外インデックスの場合は空ビュー。
-    template <KernelScalarConcept T> RfpRef<T> LeafCache<T>::leaf_gram_rfp(std::size_t leaf_idx) const noexcept
-    {
-        if (leaf_idx >= n_leaves_)
-        {
-            return {};
-        }
-        return rfp_views_[leaf_idx];
-    }
-
     template class LeafCache<double>;
     template class LeafCache<float>;
 

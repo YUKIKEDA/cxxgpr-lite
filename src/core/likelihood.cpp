@@ -194,27 +194,4 @@ namespace cxxgpr
         }
     }
 
-    /// @brief dK/dtheta_i の対角成分 (i = 0 で sigma_n^2) を dk_diag へ書き込む。
-    /// @details param_idx == 0 の場合、dk_diag の全要素に sigma_n^2 を設定する。
-    /// @param[out] dk_diag 対角勾配要素を受け取る可変スパン。
-    /// @param[in] param_idx 尤度内のパラメータインデックス (0 である必要がある)。
-    /// @return 成功時は空の expected、param_idx != 0 の場合は GprError。
-    /// @retval GprErrorCode::IndexOutOfRange param_idx != 0 の場合。
-    std::expected<void, GprError> GaussianLikelihood::noise_grad_diag(
-        std::span<double> dk_diag, std::size_t param_idx
-    ) const
-    {
-        if (param_idx != 0)
-        {
-            return std::unexpected(GprError::index_out_of_range("likelihood has a single parameter at index 0"));
-        }
-        // theta = log(sigma_n^2) のため、d(sigma_n^2)/dtheta = exp(theta) = sigma_n^2 となる。
-        const double dkd_theta = noise_variance();
-        for (double& entry : dk_diag)
-        {
-            entry = dkd_theta;
-        }
-        return {};
-    }
-
 }  // namespace cxxgpr
