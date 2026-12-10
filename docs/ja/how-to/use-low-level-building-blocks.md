@@ -103,8 +103,7 @@ same value under both policies: 1
 | `create(n)` | $n$ 点分のコアバッファを確保する |
 | `order()` と `order_` | 学習点の個数 $n$ |
 | `k_matrix`、`k_mut()`、`k_ref()` | normal lower RFP 形式（$n(n+1)/2$ 要素）の $A = K + \sigma_n^2 I$。`factor_and_mll` の後は $L$ |
-| `exp_buf`、`exp_mut()`、`exp_ref()` | カーネル評価と求解のための RFP スクラッチ（$n(n+1)/2$ 要素） |
-| `ensure_kernel_scratch()` | `kernel_scratch` を 1 回確保する |
+| `exp_buf`、`exp_mut()` | カーネル評価と求解のための RFP スクラッチ（$n(n+1)/2$ 要素） |
 | `rhs` | 求解前は $y$、求解後は $\alpha$ |
 | `theta` | 因子分解の失敗後にパラメータを戻すためのバックアップ |
 
@@ -138,7 +137,7 @@ undeclared change rejected: 1
 | `commit_candidate(accepted, kernel, x, dist_cache)` | `accepted == true` のとき試行した ARD $s^2$ 基準を確定し、`false` なら受理済みの基準を壊さず $O(1)$ で破棄する |
 | `record(params)` | `params` を新しい基準として保存し、キャッシュを初期化済みにする |
 | `mark_all_dirty()`、`invalidate()` | 全再計算を強制する（後者は初期化済みの状態も解除する） |
-| `num_leaves()`、`order()`、`last_params()` | 状態の問い合わせ |
+| `num_leaves()`、`order()` | 状態の問い合わせ |
 | `leaf_gram_rfp_mut(leaf)` | 1 つの葉のキャッシュされた変更可能 RFP グラムビュー（`RfpMut<T>`） |
 
 関連する自由シンボルがある。`require_change_indices(indices, n_params)` は、空、範囲外、重複のあるインデックス列を拒否する。`OptimizerTraits<O>::uses_change_indices` と変数テンプレート `optimizer_uses_change_indices_v<O>` は、最適化器の型が変更インデックスを供給するかどうかを、コンパイル時に示す。コンセプト `OptimizerHasChangeIndicesConcept` は、`bool` に変換できる静的メンバ `uses_change_indices` を持つ型に合致する。自分の最適化器の型は、`static constexpr bool uses_change_indices = true;` と宣言すれば、この仕組みに参加できる。
@@ -288,10 +287,8 @@ refine(): ||r||_inf = 1.521e-14, ||A||_inf = 2.459e+01, tolerance met: 1, error 
 | 関数 | 用途 |
 |---|---|
 | `inf_norm(values)` | $\max_i \lvert v_i\rvert$。空のスパンなら 0、要素に `NaN` があれば `NaN` |
-| `promoted_residual_into(a_f32, alpha, y, residual, row_abs_scratch, sum_scratch)` | `double` で累積し、利用者が持つスクラッチを使って $r = y - A_{f32}\alpha$ を求める。$\lVert A_{f32}\rVert_\infty$ を返す |
 | `meets_relative_residual(...)` | 上の収束判定 |
 | `refinement_tolerance(dim)` | 許容値 $10\,\text{dim}\,\varepsilon_{64}$ |
-| `symmetrize_lower(matrix)` | ビューの下三角を上三角へ鏡映する（前述） |
 
 ## API の一覧
 

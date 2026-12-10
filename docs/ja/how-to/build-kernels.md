@@ -236,7 +236,7 @@ predict(3.75) = -0.571757 (sin = -0.571561)
 
 ### 葉のグラム行列を再利用する
 
-`apply_leaf_points` は 1 枚の葉だけを評価する。`apply_leaf_cached` は同じことを `DistanceCache` から行い、`apply_leaf_cached_incremental` は一部の長さスケールだけが変わったときに呼び出し側のパック済み ARD 行列を差分更新し、`apply_leaf_incremental` と `commit_leaf_ard_s2`（RFP 格納向けには `CompiledKernel::commit_leaf_ard_s2_rfp`）はキャッシュあり・なしを統一しつつ非破壊な試行評価に対応する。`ard_leaf_count` と `ard_dims_per_leaf` は ARD の次元メタデータを返し、`leaf_index_for_param` は平坦なパラメータ添字から葉を引き、`combine_from_leaf_grams` は葉ごとの行列から合成後の行列を組み立て直す。
+`apply_leaf_incremental` と `commit_leaf_ard_s2_rfp` は 1 枚の葉だけを RFP 格納で評価・差分更新し、キャッシュあり・なしを統一しつつ非破壊な試行評価に対応する。`ard_leaf_count` と `ard_dims_per_leaf` は ARD の次元メタデータを返し、`leaf_index_for_param` は平坦なパラメータ添字から葉を引き、`combine_from_leaf_grams` は葉ごとの RFP 行列から合成後の行列を組み立て直す。
 
 ```{literalinclude} /../examples/kernel_composition.cpp
 :language: cpp
@@ -251,7 +251,7 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 
 ### DistanceCache を使う
 
-`apply_cached`、`grad_cached`、`hess_cached` は `DistanceCache` を受け取り、距離の再計算を省く。{doc}`use-supplied-distances` を参照。
+`apply_cached` は `DistanceCache` を受け取り、距離の再計算を省く。{doc}`use-supplied-distances` を参照。
 
 ## NestedBuffers
 
@@ -268,6 +268,6 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 | `ParameterBinding` | `index`、`leaf_id`、`local_index` |
 | `CoordMode` | `Dist`、`Points`、`Either`、`Mixed` |
 | `CompiledKernel<T>` | 実行用の木: `from_spec`、`num_params`、`num_leaves`、`ard_leaf_count`、`ard_dims_per_leaf`、`coord_mode`、`nested_depth`、`reads_distances`、`needs_ard_sq_diff`、`make_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` |
-| `CompiledKernel<T>` のキャッシュと葉レベル | `apply_cached`、`leaf_index_for_param`、`apply_leaf_points`、`apply_leaf_cached`、`apply_leaf_cached_incremental`、`apply_leaf_incremental`、`commit_leaf_ard_s2`、`combine_from_leaf_grams` |
+| `CompiledKernel<T>` のキャッシュと葉レベル | `apply_cached`、`leaf_index_for_param`、`apply_leaf_incremental`、`commit_leaf_ard_s2_rfp`、`combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`、`rows`、`cols`、`resize`、`level` |
 | `fast_exp_f64`、`fast_exp_f32` | 組込みカーネルが使用する高速 1–2 ULP Estrin minimax 指数関数 |

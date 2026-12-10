@@ -1,6 +1,6 @@
 # 最適化器を選んで設定する
 
-`Gpr` のトレーナーは、負の対数周辺尤度を最小化して、カーネルのハイパーパラメータとノイズ分散を決める。このガイドでは、5 種類の組込み最適化器から 1 つを選び、設定し、結果を読み、複数回の初期化（リスタート）を再現可能にする手順を示す。自分の目的関数に最適化器を直接使う方法と、自作の最適化器を差し込む方法も扱う。最適化器が 5 種類ある理由と、それぞれの仕組みは {doc}`../explanation/optimizers` を参照。
+`Gpr` のトレーナーは、負の対数周辺尤度を最小化して、カーネルのハイパーパラメータとノイズ分散を決める。このガイドでは、3 種類の組込み最適化器から 1 つを選び、設定し、結果を読み、複数回の初期化（リスタート）を再現可能にする手順を示す。自分の目的関数に最適化器を直接使う方法と、自作の最適化器を差し込む方法も扱う。最適化器が 3 種類ある理由と、それぞれの仕組みは {doc}`../explanation/optimizers` を参照。
 
 このページのプログラムは `optimizers.cpp`（最初の表以外のすべて）と `transforms.cpp` である。ここで使うクラスは `cxxgpr/optimizer/optimizer.hpp` を include すればすべて使える。
 
@@ -100,7 +100,7 @@ restarts with the same seed give bit-identical results: yes
 
 | コード | 原因 |
 |---|---|
-| `GprErrorCode::InvalidConfig` | 許容値が負または有限でない、`history_size == 0`、半径が不正、温度が正でない、冷却率が負 |
+| `GprErrorCode::InvalidConfig` | 許容値が負または有限でない、温度が正でない、冷却率が負 |
 | `GprErrorCode::EmptyInput` | `obj.dim() == 0`、または `initial_params` が空 |
 | `GprErrorCode::LengthMismatch` | `initial_params.size() != obj.dim()` |
 | `GprErrorCode::NonFiniteInput` | 出発点または目的関数値が有限でない |
@@ -156,7 +156,7 @@ z = (0.6985, -0.6985, -0.0000); round trip error = 0.0000
 モデルは自作の最適化器に値評価専用の `Objective`（`value` と `value_at_changes`）を渡す。
 :::
 
-自分の停止判定を満たす前に止まったが使える点は得られた、と知らせるには、組込みの最適化器と同じく、最良の点を `converged = false` で返す。このとき `fit` は成功する。`fit` を失敗させたいときは、`std::unexpected(GprError::optimization_not_converged(iterations))`（または他の `GprError`）を返す。`fit` はそのエラーを変えずに返す。{doc}`handle-errors` を参照。
+自分の停止判定を満たす前に止まったが使える点は得られた、と知らせるには、組込みの最適化器と同じく、最良の点を `converged = false` で返す。このとき `fit` は成功する。`fit` を失敗させたいときは、`std::unexpected(GprError::invalid_config(reason))` などの `GprError` を返す。`fit` はそのエラーを変えずに返す。{doc}`handle-errors` を参照。
 
 最適化器が提案する点は、`LogBounds::validate_log_params` で確かめるか、`sample_log_uniform` で引き、開区間の厳密に内側に保つ。外側の点は、目的関数が `GprErrorCode::InvalidInterval` などのエラーで拒否する。
 

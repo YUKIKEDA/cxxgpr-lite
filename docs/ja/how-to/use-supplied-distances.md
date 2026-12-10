@@ -200,7 +200,7 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 | `num_points`、`num_dims` | 直近の `build` か `ensure` が記録した内容 |
 | `has_dist`、`has_ard` | どのバッファが埋まっているか |
 | `dist_view` | 二乗距離の $n \times n$ ビュー（キャッシュしていなければ空） |
-| `ard_packed`、`ard_packed_mut` | $d \cdot n(n+1)/2$ 要素のスパン |
+| `ard_packed` | $d \cdot n(n+1)/2$ 要素のスパン |
 
 パック済み ARD の配置は、特徴量ごとに $d$ 個のブロックを並べ、各ブロックが下三角を列ごとに保持する。行 $i \ge j$ の要素は、ブロック内の `j * (2n - j + 1) / 2 + (i - j)` にある。例は、$(s_1 - s_0)^2$ がこの式で求めた位置にあることを確かめている。
 
@@ -213,10 +213,10 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 | `DistanceOnly`、`WithPoints`、`DistanceModeConcept` | `DistanceKernel` のモードタグと、それを許すコンセプト |
 | `SlotId` | プロセス内で一意なスロット ID: `value`、`operator==`、`operator<=>` |
 | `SlotDescriptor` | `id`、`ard_dims`、`at` |
-| `ScalarDistance` | 等方的なスロット: `slot`、`rbf`、`matern`、`periodic`、`rational_quadratic`、`custom` |
+| `ScalarDistance` | 等方的なスロット: `slot`、`rbf`、`matern`、`periodic`、`rational_quadratic` |
 | `ArdDistance` | ARD のスロット: `create`、`slot`、`dims`、`rbf_ard`、`matern_ard`、`rational_quadratic_ard` |
 | `DistanceKernel<Mode>` | 式の木: `with_points`、`num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`slots`、`num_scalar_slots`、`num_ard_slots`、`compile`、`operator+`、`operator*` |
 | `DistanceSource` | `bind_scalar`（`double`/`float`）、`bind_ard`（`double`/`float`）、`tidy`、`tidy_tolerance`、`assume_valid`、`assumes_valid` |
 | `CheckedDistanceStore<T>` | コピー可能（共有不変保持・$O(1)$）かつムーブ可能な検証済みの表: `rows`、`cols`、`is_square` |
 | `CompiledDistanceKernel<T>` | `num_params`、`num_leaves`、`requires_points`、`nested_depth`、`make_nested_buffers`、`make_rfp_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`slots`、`prepare_square`、`prepare_cross`、`apply`、`apply_cross`、`fill_diag` |
-| `DistanceCache<T>` | `build`、`ensure`、`reset`、`policy`、`num_points`、`num_dims`、`has_dist`、`has_ard`、`dist_view`、`ard_packed`、`ard_packed_mut` |
+| `DistanceCache<T>` | `build`、`ensure`、`reset`、`num_points`、`num_dims`、`has_dist`、`has_ard`、`dist_view`、`ard_packed` |

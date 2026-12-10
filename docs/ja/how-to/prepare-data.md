@@ -133,7 +133,7 @@ default view: is_empty = true, is_square = true
 default options are Observation: true, options equal: false, prediction == itself: true
 ```
 
-`T` は、モデルの精度ポリシーに応じて `double` か `float` になる。結果の取得は {doc}`predict-and-sample`、潜在分散と観測分散の違いは {doc}`../explanation/gaussian-processes` を参照してほしい。
+`FittedGpr` / `FittedDistanceGpr` の予測結果は常に `Prediction<double>` である。結果の取得は {doc}`predict-and-sample`、潜在分散と観測分散の違いは {doc}`../explanation/gaussian-processes` を参照してほしい。
 
 ## 検査付き演算でオーバーフローを防ぐ
 

@@ -211,7 +211,7 @@ chained mean at 0.5: 0.141139, failing chain stops at: InvalidNoiseVariance
 
 ## 自分のエラーを返す
 
-自作の最適化器や変換は、ライブラリと同じ静的ファクトリで `GprError` を返す。コードごとに 1 つずつある。たとえば、`GprError::invalid_config(reason)`、`GprError::optimization_not_converged(iterations)`、`GprError::cholesky_failed(matrix_size, stage)` である。ライブラリは、そのエラーを変えずに伝え、トレーナーは元のまま残る。
+自作の最適化器や変換は、ライブラリと同じ静的ファクトリで `GprError` を返す。コードごとに 1 つずつある。たとえば、`GprError::invalid_config(reason)`、`GprError::cholesky_failed(matrix_size, stage)` である。ライブラリは、そのエラーを変えずに伝え、トレーナーは元のまま残る。
 
 ```{literalinclude} /../examples/handle_errors.cpp
 :language: cpp
@@ -272,13 +272,13 @@ load -> PersistFailed, kind Io
 | シンボル | 用途 |
 |---|---|
 | `GprError`、`code`、`message` | エラー値。分類と文面。 |
-| `GprErrorCode` | 21 種類のエラー分類。 |
+| `GprErrorCode` | 19 種類のエラー分類。 |
 | `CholeskyStage`（`Fit`、`Predict`）、`SlotErrorKind`（`NotRead`、`Duplicate`、`Missing`）、`PersistErrorKind`、`IntervalErrorKind`（`InvalidBounds`、`OutOfRange`） | 一部のコードの下位分類。 |
-| `x_dim`、`expected_dim`、`n_points`、`min_points`、`matrix_size`、`cholesky_stage`、`iterations` | 次元、データ、コレスキー、最適化器のエラーのペイロード用アクセサ。 |
+| `x_dim`、`expected_dim`、`matrix_size`、`cholesky_stage` | 次元およびコレスキー分解エラーのペイロード用アクセサ。 |
 | `interval_error_kind`、`interval_value`、`interval_lo`、`interval_hi` | `InvalidInterval` のペイロード。 |
 | `distance_slot`、`distance_dim`、`distance_pair`、`distance_reason`、`slot_error_kind` | 距離エラーのペイロード。 |
 | `persist_error_kind`、`found_version`、`supported_version` | 永続化エラーのペイロード。 |
 | `operator==` | 構造的等価性の比較。 |
-| `empty_input`、`size_overflow`、`length_mismatch`、`dimension_mismatch`、`index_out_of_range`、`non_finite_input`、`non_finite_kernel_value`、`invalid_hyperparameter`、`invalid_noise_variance`、`invalid_interval_bounds`、`invalid_interval_out_of_range`、`invalid_config`、`invalid_distance`、`distance_slot`、`unsupported_kernel_operation`、`cholesky_failed`、`non_positive_definite_matrix`、`optimization_not_converged`、`workspace_too_small`、`persist_failed`、`unsupported_persist_version` | 静的ファクトリ。コードごとに 1 つ（`InvalidInterval` は 2 つ）。 |
+| `empty_input`、`size_overflow`、`length_mismatch`、`dimension_mismatch`、`index_out_of_range`、`non_finite_input`、`non_finite_kernel_value`、`invalid_hyperparameter`、`invalid_noise_variance`、`invalid_interval_bounds`、`invalid_interval_out_of_range`、`invalid_config`、`invalid_distance`、`distance_slot`、`unsupported_kernel_operation`、`cholesky_failed`、`non_positive_definite_matrix`、`workspace_too_small`、`persist_failed`、`unsupported_persist_version` | 静的ファクトリ。コードごとに 1 つ（`InvalidInterval` は 2 つ）。 |
 
 生成された API リファレンス: [`core`](../reference/api/core.md)。

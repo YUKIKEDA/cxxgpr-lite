@@ -179,7 +179,6 @@ trainer still usable: 1, noise still 0.0500
 | `GaussianLikelihood`、`create`、`from_log_noise_variance`、`with_bounds`、`noise_variance`、`bounds` | 観測ノイズ（詳細は {doc}`tune-hyperparameters`）。 |
 | `KernelScalarConcept` | 低水準カーネル・作業領域テンプレートで `float` と `double` のみを許可するコンパイル時制約。 |
 | `FittedGpr::Storage`、`FittedGpr::Refine` | 固定スカラー型別名（記憶域 `float`、反復改良・予測 `double`）。 |
-| `copy_storage_to_refine`、`compute_storage_means` | 精度の変換と平均計算のヘルパー。 |
 | `RefinementSummary` | 混合精度の反復改良の結果。 |
 
 生成された API リファレンス: [`gpr`](../reference/api/gpr.md)、[`core`](../reference/api/core.md)、[`precision`](../reference/api/precision.md)、[`linalg`](../reference/api/linalg.md)。

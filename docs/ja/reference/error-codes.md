@@ -50,7 +50,6 @@
 | `x_dim()`、`expected_dim()` | `std::optional<std::size_t>` | `dimension_mismatch` が設定する。 |
 | `matrix_size()` | `std::optional<std::size_t>` | 分解に失敗した行列の次数。 |
 | `cholesky_stage()` | `std::optional<CholeskyStage>` | |
-| `iterations()` | `std::optional<std::size_t>` | `optimization_not_converged` が設定する。 |
 | `interval_error_kind()` | `std::optional<IntervalErrorKind>` | |
 | `interval_value()` | `std::optional<double>` | `IntervalErrorKind::OutOfRange` のみ。 |
 | `interval_lo()`、`interval_hi()` | `std::optional<double>` | |
@@ -88,7 +87,6 @@
 | `unsupported_kernel_operation("...")` | `unsupported kernel operation: ...` |
 | `cholesky_failed(10, Predict)` | `Cholesky factorization failed (stage=Predict, size=10)` |
 | `non_positive_definite_matrix()` | `matrix is not positive semidefinite` |
-| `optimization_not_converged(100)` | `optimizer did not converge after 100 iterations` |
 | `workspace_too_small()` | `workspace capacity is insufficient` |
 | `persist_failed(Config, "bad json")` | `persist failed (config): bad json` |
 | `unsupported_persist_version(2, 1)` | `unsupported persist format version 2; this library reads version 1` |

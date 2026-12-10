@@ -8,7 +8,7 @@
 
 | ファイル | 内容 |
 |---|---|
-| `config.json` | UTF-8 の JSON。モデルの構造、精度、ポリシー、区間付きのハイパーパラメータ、変換の状態 |
+| `config.json` | UTF-8 の JSON。モデルの構造、精度、区間付きのハイパーパラメータ、変換の状態 |
 | `model.safetensors` | [safetensors](https://github.com/huggingface/safetensors) コンテナ形式のバイナリテンソル。学習データと、任意でコレスキー因子と重み |
 
 保存の最中は、同じディレクトリに `config.json.tmp` と `model.safetensors.tmp` が一時的に存在することがある。保存が完了すると、上の 2 つのファイルだけが残る。
@@ -306,7 +306,7 @@ def read_safetensors(path):
 | ファイルを開けない、読めない、書けない、マップできない | `PersistFailed`、`PersistErrorKind::Io` |
 | JSON が不正、キーが欠けている・型が違う、未対応の `factor_layout`、`save_id` の形式が不正、入れ子が 128 段を超える（読込時、または保存で書く `config.json`） | `PersistFailed`、`PersistErrorKind::Config` |
 | テンソルがない、形状・ランク・`factor_layout` との不整合や `dtype` が違う、アラインメントが合わない、有限でない要素がある、`__metadata__` / `cxxgpr.save_id` が不正、またはペア識別子の不一致・片側欠落 | `PersistFailed`、`PersistErrorKind::Tensor` |
-| `model` キーがある、`LoadedGpr` で `distance` キーがある、`LoadedDistanceGpr` で `distance` キーがないか `distance.points` が別、`factor_kind` が `"llt"` 以外、`into_fitted` で精度が合わない | `PersistFailed`、`PersistErrorKind::WrongModel` |
+| `model` キーがある、`LoadedGpr` で `distance` キーがある、`LoadedDistanceGpr` で `distance` キーがないか `distance.points` が別、`factor_kind` が `"llt"` 以外、`into_fitted_saved` で最適化器種別が合わない | `PersistFailed`、`PersistErrorKind::WrongModel` |
 | ファイルの `persist_id` に登録されたファクトリがない | `PersistFailed`、`PersistErrorKind::UnregisteredId` |
 | `persist_id` が空、`cxxgpr.` で始まる、有効な UTF-8 でない、または二重登録 | `PersistFailed`、`PersistErrorKind::InvalidPersistId` |
 | `persist_id` のない自作の構成要素、または文字列として保存する状態が有効な UTF-8 でない構成要素を保存した | `PersistFailed`、`PersistErrorKind::NotPersistable` |

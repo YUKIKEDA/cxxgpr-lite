@@ -1,6 +1,6 @@
 # 性能を最適化する
 
-このガイドは、予測でヒープを使わない方法、スレッド数の制御、精度ポリシーの選び方、学習時のメモリと速度の兼ね合いを説明する。動くモデルがすでにあることを前提とする。`Gpr` のオプション一覧は {doc}`configure-fit`、ライブラリがこう振る舞う理由は {doc}`../explanation/determinism-and-performance` を参照。
+このガイドは、予測でヒープを使わない方法、スレッド数の制御、混合精度と RFP レイアウト、学習時の距離キャッシュとメモリ管理を説明する。動くモデルがすでにあることを前提とする。`Gpr` のオプション一覧は {doc}`configure-fit`、ライブラリがこう振る舞う理由は {doc}`../explanation/determinism-and-performance` を参照。
 
 :::{note}
 このページの数値は、Release ビルドのライブラリ（MSVC、既定の AVX2 コード生成）を、16 ハードウェアスレッドの x86-64 デスクトップ機で測ったものである。値は繰り返し測定の中央値で、実行ごとに最大 2 割ほどばらついた。桁を把握する目安として読み、判断の前に自分のワークロードで測ること。
@@ -73,7 +73,7 @@ cxxgpr は一時領域を、名前のついた少数のワークスペース型�
 | 型 | 持ち主 | 確保 | 解放 |
 |---|---|---|---|
 | `FitBuffers` | `Gpr::fit` / `Gpr::factor` の中の学習処理 | 学習の開始時に、`n` 点分を 1 回で確保する | `fit` または `factor` の復帰時。`FittedGpr` は保持しない |
-| `WorkspaceCore` | `FitBuffers::core` | `FitBuffers` と同時。`kernel_scratch` は遅延確保 | `FitBuffers` と同時 |
+| `WorkspaceCore` | `FitBuffers::core` | `FitBuffers` と同時 | `FitBuffers` と同時 |
 | `NestedBuffers<S>` | `WorkspaceCore::nested` と `weighted`、`QueryWorkspace::query_nested` | カーネル木の深さから大きさを決める | 持ち主と同時 |
 | `LeafCache<S>` | 変更座標を報告する最適化器の学習目的関数 | 学習の開始時に、カーネル葉ごとに 1 つのグラム行列 | `fit` の復帰時 |
 | `QueryWorkspace` | `FittedGpr` | 最初の予測で確保し、必要に応じて拡張する | `FittedGpr` の破棄時 |

@@ -595,15 +595,12 @@ namespace cxxgpr::persist
             return refit(*view, y, registry);
         }
 
-        /// @brief 指定された最適化器を用いて型付き FittedGpr<O> を抽出する
-        /// （精度不一致時は PersistFailed(WrongModel) を返す）。
+        /// @brief 指定された最適化器を用いて型付き FittedGpr<O> を抽出する。
         /// @details 結果の FittedGpr が mmap の寿命から完全に独立するよう、復元されたテンソルを独立した FittedPayload へ
         /// コピーし、クローンされた未学習・学習済み変換と対にする。
         /// @tparam O 返却される FittedGpr に refit / into_trainer 用として関連付ける最適化器型。
         /// @param[in] optimizer 抽出された FittedGpr に格納される最適化器インスタンス。
-        /// @return 成功時は型付き FittedGpr、または
-        /// 不一致時は PersistFailed(WrongModel)。
-        /// @retval GprErrorCode::PersistFailed P::persist_kind() != precision_kind() の場合。
+        /// @return 成功時は型付き FittedGpr、変換の複製失敗時は GprError。
         template <typename O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> into_fitted(O optimizer = O{}) const;
 
@@ -611,7 +608,7 @@ namespace cxxgpr::persist
         /// @details into_fitted() へ委譲する前に永続化された最適化器設定から最適化器 O を復元する。
         /// @tparam O チェックポイントの永続化最適化器に一致する組み込み最適化器型。
         /// @return 復元された最適化器を持つ型付き FittedGpr、または不一致時は PersistFailed(WrongModel)。
-        /// @retval GprErrorCode::PersistFailed 精度または永続化最適化器が <O, P> と一致しない場合。
+        /// @retval GprErrorCode::PersistFailed 永続化最適化器が存在しないか O と一致しない場合（WrongModel）。
         template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> into_fitted_saved() const
         {
@@ -670,8 +667,7 @@ namespace cxxgpr::persist
     /// @brief LoadedGpr::into_fitted() のクラス外定義。公開ドキュメントは宣言側に記載されている。
     /// @tparam O 返却される FittedGpr に付与する最適化器型。
     /// @param[in] optimizer 返却される FittedGpr へ転送される最適化器設定。
-    /// @return 型付き FittedGpr、または精度不一致時は GprError。
-    /// @retval GprErrorCode::PersistFailed P::persist_kind() が precision_kind() と一致しない場合。
+    /// @return 型付き FittedGpr、失敗時は GprError。
     template <typename O>
     std::expected<FittedGpr<O>, GprError> LoadedGpr::into_fitted(O optimizer) const
     {
@@ -1256,7 +1252,7 @@ namespace cxxgpr::persist
         /// @brief config.json に格納された組み込み最適化器を用いて型付き FittedDistanceGpr を抽出する。
         /// @tparam O チェックポイントの永続化最適化器に一致する組み込み最適化器型。
         /// @return 復元された最適化器を持つ型付き FittedDistanceGpr、または不一致時は PersistFailed(WrongModel)。
-        /// @retval GprErrorCode::PersistFailed 精度または永続化最適化器が <O, P> と一致しない場合。
+        /// @retval GprErrorCode::PersistFailed 永続化最適化器が存在しないか O と一致しない場合（WrongModel）。
         template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> into_fitted_saved() const
         {

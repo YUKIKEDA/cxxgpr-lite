@@ -1,6 +1,6 @@
 # モデルを保存して読み込む
 
-学習済みモデルは、ディレクトリに書き出して、あとで別のプロセスや別のマシンで読み戻せる。読み戻したモデルは、同じ予測を返す。このガイドでは、`save` と `save_with_factor` で保存し、`LoadedGpr` で読み込む手順を示す。読み込んだモデルで予測する方法、型付きの `FittedGpr` へ戻す方法、自作のカーネルや変換を含むモデルを `PersistRegistry` で保存する方法、ファイルに伴うエラーの扱いも扱う。ディレクトリの構造そのものは {doc}`../reference/file-format` にある。
+学習済みモデルは、ディレクトリに書き出して、あとで別のプロセスや別のマシンで読み戻せる。読み戻したモデルは、同じ予測を返す。このガイドでは、`save` と `save_with_factor` で保存し、`LoadedGpr` で読み込む手順を示す。読み込んだモデルで予測する方法、型付きの `FittedGpr` へ戻す方法、自作の変換を含むモデルを `PersistRegistry` で保存する方法、ファイルに伴うエラーの扱いも扱う。ディレクトリの構造そのものは {doc}`../reference/file-format` にある。
 
 このページのプログラムは `persist_roundtrip.cpp` と `custom_persist_registry.cpp` である。どちらも一時ディレクトリに書き出し、終了前に削除する。`cxxgpr/persist/persist.hpp` を include して使う。
 
@@ -27,7 +27,7 @@ model.safetensors: 5440 bytes
 
 ディレクトリがなければ作成される。保存に成功すると、ディレクトリには `config.json` と `model.safetensors` の 2 ファイルだけが残る。`save_with_factor` は `factor_layout: "rfp"` を出力し、24 点分の下三角因子を $n(n+1)/2$ 個の 1 次元テンソルとして書き出す。`save` は `factor_layout` を省略する（上のコードブロックは従来の dense 出力時のサイズ例であり、RFP では因子の格納サイズが約半分になる）。
 
-どちらの関数も、すべての精度ポリシーと、すべての組込みカーネル・変換で使える。自作のカーネルや変換を含むモデルには、レジストリの引数が必要である。{ref}`persist-models-custom` を参照。
+どちらの関数も、すべての組込みカーネル・変換で使える。自作の変換を含むモデルには、レジストリの引数が必要である。{ref}`persist-models-custom` を参照。
 
 ## 保存が保証することを知る
 
@@ -111,7 +111,7 @@ covariance entries = 16, samples = 12, loo points = 24
 
 ## 読み込んだモデルを `FittedGpr` に戻す
 
-`into_fitted` は、自分でデータを所有する型付きのモデルを取り出す。このモデルは、ファイルにもメモリマップにも依存しない。最適化器の型と精度ポリシーを渡す。精度ポリシーは、ファイルに保存されているものと一致していなければならない。
+`into_fitted<O>(optimizer)` は、自分でデータを所有する型付きのモデル `FittedGpr<O>` を取り出す。このモデルは、ファイルにもメモリマップにも依存しない。取り出した後に `refit` や `into_trainer` を使う場合の最適化器をここで指定できる（保存された組み込み最適化器をそのまま復元したい場合は `into_fitted_saved<O>()` を使う）。
 
 ```{literalinclude} /../examples/persist_roundtrip.cpp
 :language: cpp
@@ -124,11 +124,7 @@ covariance entries = 16, samples = 12, loo points = 24
 into_fitted prediction is bit-identical: true
 ```
 
-`P` が保存されたポリシーと違うと、`into_fitted<O>(optimizer)` は `PersistErrorKind::WrongModel` を返す。倍精度のモデルを単精度として読み替えることはできない。最適化器はファイルに保存されないので、ここで選ぶ。結果に対して `refit` や `into_trainer` を呼ぶときだけ意味を持つ。取り出したモデルはコレスキー因子を保持しているので、学習したばかりのモデルと同じように振る舞う。
-
-| 保存された `precision_kind()` | 指定するポリシー |
-|---|---|
-| `"mixed"` / `"reevaluate_kernel"` | 固定混合精度（`float` RFP＋`double` 反復改良） |
+取り出したモデルはコレスキー因子を保持しているので、学習したばかりのモデルと同じように振る舞う。なお、`into_fitted_saved<O>()` で指定した型 `O` がチェックポイントに保存された組み込み最適化器と一致しない場合（または未保存の場合）は、`PersistErrorKind::WrongModel` を返す。
 
 ## 因子がメモリマップされる条件を知る
 
@@ -212,9 +208,9 @@ reserved prefix rejected: true, duplicate rejected: true
 | `Config` | `config.json` が壊れている | JSON が不正、キーが欠けている、入れ子が 128 段を超える |
 | `Tensor` | `model.safetensors` が不正 | ファイルが切り詰められた、形状や `dtype` が違う、有限でない値、アラインメントが合わない |
 | `InvalidPersistId` | 自作の識別子が許されない | 空、予約された接頭辞、有効な UTF-8 でない、すでに登録済み |
-| `NotPersistable` | 保存できない構成要素または状態がある | `with_retain_distances(false)` で学習した `FittedDistanceGpr`、`persist_id` のない自作のカーネルや変換、JSON でも有効な UTF-8 でもない状態 |
+| `NotPersistable` | 保存できない構成要素または状態がある | `with_retain_distances(false)` で学習した `FittedDistanceGpr`、`persist_id` のない自作の変換、JSON でも有効な UTF-8 でもない状態 |
 | `UnregisteredId` | 登録されていない自作の構成要素がファイルにある | `save` で使ったレジストリなしで `load` した |
-| `WrongModel` | ファイルが呼び出し側の求めるものと違う | `into_fitted` での精度の不一致、または別のモデル族のファイル |
+| `WrongModel` | ファイルが呼び出し側の求めるものと違う | `into_fitted_saved` での最適化器種別の不一致、または別のモデル族のファイル |
 
 ```{literalinclude} /../examples/persist_roundtrip.cpp
 :language: cpp
@@ -268,7 +264,7 @@ if (!loaded && loaded.error().code() == cxxgpr::GprErrorCode::UnsupportedPersist
 :end-before: // [end]
 ```
 
-`LoadedDistanceGpr` が持つのは、`load`、`n`、`d`、`precision_kind`、`has_factor`、`has_mmap_factor`、`kernel`、`likelihood`、`predict`、`loo_predict`、`into_fitted` である。予測系のメソッドは `FittedDistanceGpr` と同じ表（`WithPoints` では予測点の座標も）を受け取り、`double` の結果を返す。`into_fitted` は、保存した精度ポリシーの型付き `FittedDistanceGpr` を返す。
+`LoadedDistanceGpr` が持つのは、`load`、`n`、`d`、`has_factor`、`has_mmap_factor`、`kernel`、`likelihood`、`predict`、`loo_predict`、`into_fitted`、`into_fitted_saved` である。予測系のメソッドは `FittedDistanceGpr` と同じ表（`WithPoints` では予測点の座標も）を受け取り、`double` の結果を返す。`into_fitted` は型付きの `FittedDistanceGpr` を返す。
 
 - `save_with_factor` で保存すると、因子と重みは保存した値のまま復元され、予測は保存前のモデルとビット単位で一致する。`F64` RFP 形式の因子（固定の混合精度 のフォールバック）は `LoadedGpr` と同じく読み取り専用のメモリマップで読む（`has_mmap_factor()` が `true`）。そのため同じ決まりに従い、モデルやそのコピーが生きている間はファイルをその場で書き換えないこと。`into_fitted` は因子をコピーするので、返すモデルはファイルに依存しない。`save` で保存した場合は、読み込み時に因子を計算し直し、予測は丸めの範囲で一致する。
 - 読み込んだ 混合精度 のモデルは `refinement_summary` を持たない。`neg_log_marginal_likelihood` は保存した因子と改良後の重みから計算し直すので、学習時に報告した値（単精度の解から得た値）とわずかに違うことがある。

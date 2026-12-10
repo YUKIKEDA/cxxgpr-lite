@@ -101,7 +101,7 @@ flowchart LR
 ```{mermaid}
 flowchart LR
   core["core<br/>エラー、ビュー、区間、<br/>尤度、乱数、ビルド情報"]
-  precision["precision<br/>ポリシー、反復改良"]
+  precision["precision<br/>反復改良"]
   linalg["linalg<br/>RFP コレスキー、<br/>並列ヘルパー"]
   kernel["kernel<br/>葉、KernelSpec、<br/>CompiledKernel、距離"]
   transform["transform<br/>入力と目的変数の変換"]
