@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file detail.hpp
-/// @brief Internal validation and numerical summary helpers for transform implementations.
-/// @details Provides canonical input matrix and target vector validation, min-max interval validation, two-pass
-/// population standard deviation, and safe zero-span fallback helpers.
+/// @brief 変換実装向けの内部検証および数値要約ヘルパー。
+/// @details 正規の入力行列およびターゲットベクトル検証、最小最大区間検証、2 パス
+/// 母標準偏差、および安全なゼロスパンフォールバックヘルパーを提供する。
 
 #pragma once
 
@@ -17,19 +17,19 @@
 #include <span>
 #include <utility>
 
-/// @brief Internal validation and numerical summary helpers for transform implementations.
+/// @brief 変換実装向けの内部検証および数値要約ヘルパー。
 namespace cxxgpr::transform::detail
 {
 
-    /// @brief Validates that a min-max output interval [lo, hi] is finite and strictly ordered.
-    /// @details Rejects NaN, infinity, or degenerate/inverted bounds where hi <= lo.
-    /// @param[in] lo Lower endpoint of the target interval.
-    /// @param[in] hi Upper endpoint of the target interval.
-    /// @return Empty expected on success, or GprErrorCode::InvalidConfig on invalid bounds.
-    /// @retval GprErrorCode::InvalidConfig When lo or hi is non-finite or hi <= lo.
+    /// @brief 最小最大出力区間 [lo, hi] が有限かつ厳密に順序付けられていることを検証する。
+    /// @details NaN、無限大、または hi <= lo の縮退／逆転境界を拒否する。
+    /// @param[in] lo ターゲット区間の下端。
+    /// @param[in] hi ターゲット区間の上端。
+    /// @return 成功時は空の expected、不正な境界時は GprErrorCode::InvalidConfig。
+    /// @retval GprErrorCode::InvalidConfig lo または hi が非有限、または hi <= lo の場合。
     [[nodiscard]] inline std::expected<void, GprError> validate_feature_range(double lo, double hi)
     {
-        // Reject non-finite or collapsed/inverted intervals so scaling denominators stay strictly positive.
+        // スケーリング分母が厳密に正となるよう、非有限または縮退／逆転した区間を拒否する。
         if (!std::isfinite(lo) || !std::isfinite(hi) || hi <= lo)
         {
             return std::unexpected(
@@ -41,20 +41,20 @@ namespace cxxgpr::transform::detail
         return {};
     }
 
-    /// @brief Validates a column-major feature matrix buffer and optional column count and output buffer length.
-    /// @details Enforces the canonical validation sequence EmptyInput -> SizeOverflow -> LengthMismatch ->
-    /// DimensionMismatch -> NonFiniteInput.
-    /// @param[in] x Read-only column-major feature buffer.
-    /// @param[in] n_rows Number of sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @param[in] expected_cols Optional expected feature column count checked against n_cols.
-    /// @param[in] out_size Optional output buffer length checked against n_rows * n_cols.
-    /// @return Empty expected on success, or the highest-precedence GprError.
-    /// @retval GprErrorCode::EmptyInput When n_rows == 0, n_cols == 0, or x is empty.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() or *out_size differs from n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When expected_cols is provided and n_cols != *expected_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x is NaN or infinite.
+    /// @brief 列優先の特徴量行列バッファ、および省略可能な列数と出力バッファ長を検証する。
+    /// @details 正規の検証順序 EmptyInput -> SizeOverflow -> LengthMismatch ->
+    /// DimensionMismatch -> NonFiniteInput を強制する。
+    /// @param[in] x 読み取り専用の列優先特徴量バッファ。
+    /// @param[in] n_rows サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @param[in] expected_cols n_cols と照合する省略可能な期待特徴量列数。
+    /// @param[in] out_size n_rows * n_cols と照合する省略可能な出力バッファ長。
+    /// @return 成功時は空の expected、失敗時は最優先の GprError。
+    /// @retval GprErrorCode::EmptyInput n_rows == 0、n_cols == 0、または x が空の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() または *out_size が n_rows * n_cols と異なる場合。
+    /// @retval GprErrorCode::DimensionMismatch expected_cols が指定され n_cols != *expected_cols の場合。
+    /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
     [[nodiscard]] inline std::expected<void, GprError> validate_input_matrix(
         std::span<const double> x,
         std::size_t n_rows,
@@ -63,8 +63,8 @@ namespace cxxgpr::transform::detail
         std::optional<std::size_t> out_size = std::nullopt
     )
     {
-        // Validate in canonical order: EmptyInput -> SizeOverflow -> LengthMismatch -> DimensionMismatch ->
-        // NonFiniteInput.
+        // 正規順序で検証する: EmptyInput -> SizeOverflow -> LengthMismatch -> DimensionMismatch ->
+        // NonFiniteInput。
         if (n_rows == 0 || n_cols == 0 || x.empty())
         {
             return std::unexpected(GprError::empty_input());
@@ -92,19 +92,19 @@ namespace cxxgpr::transform::detail
         return require_finite(x);
     }
 
-    /// @brief Validates a target or predictive vector buffer and optional output buffer length.
-    /// @details Enforces the canonical validation sequence EmptyInput -> LengthMismatch -> NonFiniteInput.
-    /// @param[in] y Read-only span of target or prediction values.
-    /// @param[in] out_size Optional output buffer length checked against y.size().
-    /// @return Empty expected on success, or the highest-precedence GprError.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::LengthMismatch When out_size is provided and *out_size != y.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief ターゲットまたは予測ベクトルバッファ、および省略可能な出力バッファ長を検証する。
+    /// @details 正規の検証順序 EmptyInput -> LengthMismatch -> NonFiniteInput を強制する。
+    /// @param[in] y ターゲット値または予測値の読み取り専用スパン。
+    /// @param[in] out_size y.size() と照合する省略可能な出力バッファ長。
+    /// @return 成功時は空の expected、失敗時は最優先の GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out_size が指定され *out_size != y.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     [[nodiscard]] inline std::expected<void, GprError> validate_target_vector(
         std::span<const double> y, std::optional<std::size_t> out_size = std::nullopt
     )
     {
-        // Validate in canonical order: EmptyInput -> LengthMismatch -> NonFiniteInput.
+        // 正規順序で検証する: EmptyInput -> LengthMismatch -> NonFiniteInput。
         if (y.empty())
         {
             return std::unexpected(GprError::empty_input());
@@ -119,16 +119,16 @@ namespace cxxgpr::transform::detail
         return require_finite(y);
     }
 
-    /// @brief Computes empirical mean and population standard deviation for a non-empty finite span.
-    /// @details Uses a two-pass calculation dividing squared deviations by N and falls back to 1.0 when the population
-    /// standard deviation is zero or non-finite.
-    /// @param[in] values Non-empty finite span of sample observations.
-    /// @return Pair {mean, safe_population_std} where safe_population_std > 0.
+    /// @brief 非空の有限スパンに対して標本平均および母標準偏差を計算する。
+    /// @details 偏差二乗和を N で割る 2 パス計算を行い、母標準偏差が 0 または非有限の場合は
+    /// 1.0 にフォールバックする。
+    /// @param[in] values サンプル観測値の非空かつ有限なスパン。
+    /// @return safe_population_std > 0 を満たすペア {mean, safe_population_std}。
     [[nodiscard]] inline std::pair<double, double> compute_mean_and_population_std(
         std::span<const double> values
     ) noexcept
     {
-        // Two-pass evaluation keeps centered squared deviations accurate; constant inputs fall back to scale 1.0.
+        // 2 パス評価により中心化二乗偏差の精度を保つ。定数入力はスケール 1.0 にフォールバックする。
         const auto n = static_cast<double>(values.size());
         double sum = 0.0;
         for (const double v : values)
@@ -147,14 +147,14 @@ namespace cxxgpr::transform::detail
         return {mean, safe_std};
     }
 
-    /// @brief Computes max_val - min_val with a 1.0 fallback for zero or non-finite spans.
-    /// @details Prevents division by zero when transforming or inverting constant features or targets.
-    /// @param[in] max_val Observed maximum value.
-    /// @param[in] min_val Observed minimum value.
-    /// @return Strictly positive finite span (max_val - min_val when positive and finite, otherwise 1.0).
+    /// @brief ゼロまたは非有限スパンに対する 1.0 フォールバック付きで max_val - min_val を計算する。
+    /// @details 定数の特徴量やターゲットを変換または逆変換する際のゼロ除算を防止する。
+    /// @param[in] max_val 観測された最大値。
+    /// @param[in] min_val 観測された最小値。
+    /// @return 厳密に正の有限スパン（max_val - min_val が正かつ有限ならその値、そうでなければ 1.0）。
     [[nodiscard]] inline double safe_span(double max_val, double min_val) noexcept
     {
-        // Fall back to unit span when extrema coincide or their difference overflows to infinity.
+        // 極値が一致するか差が無限大へオーバーフローする場合は単位スパン 1.0 にフォールバックする。
         const double span = max_val - min_val;
         if (span > 0.0 && std::isfinite(span))
         {

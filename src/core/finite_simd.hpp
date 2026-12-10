@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file finite_simd.hpp
-/// @brief Internal 3-tier SIMD finiteness checks shared across core-dependent modules.
-/// @details Scans IEEE-754 exponent bits via 4-way unrolled AVX-512, AVX2, or SSE2 loads on x86-64 and finishes
-/// any scalar tail with `std::isfinite` so normal, zero, and subnormal values pass while NaN and +/-Inf fail.
+/// @brief core 依存モジュール間で共有される内部 3 階層 SIMD 有限性チェック。
+/// @details x86-64 上で 4 路アンロールした AVX-512・AVX2・SSE2 ロードにより IEEE-754 指数ビットを走査し、
+/// スカラー端数は `std::isfinite` で処理することで、正規化数・ゼロ・非正規化数を通過させ NaN と +/-Inf を失敗とする。
 #pragma once
 
 #include <cmath>
@@ -13,17 +13,17 @@
 #    include <immintrin.h>
 #endif
 
-/// @brief Internal shared SIMD validation helpers.
+/// @brief 内部共有の SIMD 検証ヘルパー。
 namespace cxxgpr::detail
 {
 
-    /// @brief Checks whether every entry in a contiguous scalar slice `ptr[0..len)` is finite.
-    /// @details Uses branchless 4-way unrolled AVX-512, AVX2, or SSE2 exponent-mask checks on x86-64 with scalar
-    /// `std::isfinite` tail handling; preserves subnormal values and returns false on any NaN or +/-Inf.
-    /// @tparam T Floating-point storage scalar type (`double` or `float`).
-    /// @param[in] ptr Contiguous input buffer (`nullptr` allowed only when `len == 0`).
-    /// @param[in] len Number of contiguous elements to inspect.
-    /// @return `true` when all elements are finite; `false` on any `NaN` or `+/-Inf`.
+    /// @brief 連続スカラースライス `ptr[0..len)` の全要素が有限かどうかを検査する。
+    /// @details x86-64 上で分岐なしの 4 路アンロール AVX-512・AVX2・SSE2 指数マスク検査とスカラー
+    /// `std::isfinite` の端数処理を使用し、非正規化数を保持しつつ任意の NaN または +/-Inf で false を返す。
+    /// @tparam T 浮動小数点格納スカラー型 (`double` または `float`)。
+    /// @param[in] ptr 連続入力バッファ (`len == 0` の場合のみ `nullptr` を許容)。
+    /// @param[in] len 検査対象の連続要素数。
+    /// @return 全要素が有限であれば `true`、任意の `NaN` または `+/-Inf` があれば `false`。
     template <typename T>
         requires(std::same_as<T, double> || std::same_as<T, float>)
     [[nodiscard]] inline bool all_finite_simd(const T* ptr, std::size_t len) noexcept
@@ -61,7 +61,7 @@ namespace cxxgpr::detail
                 return false;
             }
 #elifdef __AVX2__
-            // Exponent bits [62:52] == 0x7FF identify NaN and +/-Inf across 4 binary64 lanes at once.
+            // 指数ビット [62:52] == 0x7FF により、4 つの binary64 レーン同時に NaN と +/-Inf を判定する。
             const __m256i exp_mask = _mm256_set1_epi64x(0x7FF0000000000000LL);
             __m256i bad0 = _mm256_setzero_si256();
             __m256i bad1 = _mm256_setzero_si256();
@@ -87,7 +87,7 @@ namespace cxxgpr::detail
                 return false;
             }
 #elif defined(_M_X64) || defined(__x86_64__)
-            // Exponent bits [62:52] == 0x7FF identify NaN and +/-Inf without floating-point exceptions.
+            // 指数ビット [62:52] == 0x7FF により、浮動小数点例外を起こさずに NaN と +/-Inf を判定する。
             const __m128i exp_mask = _mm_set_epi32(0x7FF00000, 0, 0x7FF00000, 0);
             const __m128i exp_target = _mm_set_epi32(0x7FF00000, -1, 0x7FF00000, -1);
             __m128i bad0 = _mm_setzero_si128();
@@ -143,7 +143,7 @@ namespace cxxgpr::detail
                 return false;
             }
 #elifdef __AVX2__
-            // Exponent bits [30:23] == 0xFF identify NaN and +/-Inf across 8 binary32 lanes at once.
+            // 指数ビット [30:23] == 0xFF により、8 つの binary32 レーン同時に NaN と +/-Inf を判定する。
             const __m256i exp_mask = _mm256_set1_epi32(0x7F800000);
             __m256i bad0 = _mm256_setzero_si256();
             __m256i bad1 = _mm256_setzero_si256();
@@ -169,7 +169,7 @@ namespace cxxgpr::detail
                 return false;
             }
 #elif defined(_M_X64) || defined(__x86_64__)
-            // Exponent bits [30:23] == 0xFF identify NaN and +/-Inf across 4 binary32 lanes at once.
+            // 指数ビット [30:23] == 0xFF により、4 つの binary32 レーン同時に NaN と +/-Inf を判定する。
             const __m128i exp_mask = _mm_set1_epi32(0x7F800000);
             __m128i bad0 = _mm_setzero_si128();
             __m128i bad1 = _mm_setzero_si128();

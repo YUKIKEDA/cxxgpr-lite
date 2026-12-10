@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file allocation_audit.cpp
-/// @brief Implementation of global operator new allocation counters and NoAllocationScope guards.
-/// @details Overrides all standard aligned and unaligned global operator new/delete variants to increment
-/// a thread-local counter without triggering recursive allocations,.
+/// @brief グローバル operator new 確保カウンタおよび NoAllocationScope ガードの実装。
+/// @details すべての標準アライン済み／非アラインのグローバル operator new/delete オーバーロードを上書きし、
+/// 再帰的確保を引き起こさずにスレッドローカルカウンタを加算する。
 
 #include "allocation_audit.hpp"
 
@@ -16,44 +16,44 @@
 namespace
 {
 
-    /// @brief Thread-local counter incremented on each tracked global operator new call.
+    /// @brief 追跡対象のグローバル operator new 呼び出しごとに加算されるスレッドローカルカウンタ。
     thread_local std::size_t g_thread_alloc_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-    /// @brief Thread-local cumulative byte counter updated on each tracked operator new call.
+    /// @brief 追跡対象の operator new 呼び出しごとに更新されるスレッドローカル累積バイトカウンタ。
     thread_local std::size_t g_thread_alloc_bytes = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-    /// @brief Thread-local maximum single-allocation byte count observed in the active AllocationBytesScope.
+    /// @brief アクティブな AllocationBytesScope 内で観測されたスレッドローカル単一確保最大バイト数。
     thread_local std::size_t g_thread_max_alloc_bytes =
         0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-    /// @brief Volatile pointer sink written by touch_for_test() to defeat dead-store elimination.
+    /// @brief デッドストア除去を防ぐため touch_for_test() が書き込む volatile ポインタシンク。
     volatile const void* g_escape_sink = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-    /// @brief Allocates unaligned storage via std::malloc and increments the thread allocation counters.
-    /// @details Requests at least 1 byte when size is zero to satisfy C++ unique-pointer allocation rules.
-    /// @param[in] size Requested allocation size in bytes.
-    /// @return Pointer to allocated storage, or nullptr on allocation failure.
+    /// @brief std::malloc で非アライン領域を確保し、スレッドの確保カウンタを加算する。
+    /// @details C++ の一意ポインタ確保規則を満たすため、size が 0 のときは最低 1 バイトを要求する。
+    /// @param[in] size 要求する確保サイズ（バイト）。
+    /// @return 確保された領域へのポインタ、または確保失敗時は nullptr。
     void* alloc_unaligned(std::size_t size) noexcept
     {
-        // Increment before malloc so even failed allocations are visible to audit counters.
+        // 失敗した確保も監査カウンタに現れるよう malloc より前に加算する。
         ++g_thread_alloc_count;
         g_thread_alloc_bytes += size;
         g_thread_max_alloc_bytes = std::max(g_thread_max_alloc_bytes, size);
-        // Clamp zero-byte allocations to 1 byte for portable non-null returns across libc implementations.
+        // 各 libc 実装間で移植性のある非ヌル返却を得るため、0 バイト確保は 1 バイトに丸める。
         return std::malloc(size == 0 ? 1 : size);
     }
 
-    /// @brief Allocates over-aligned storage via platform aligned malloc and increments the thread counters.
-    /// @details Enforces a minimum alignment of sizeof(void*) as required by posix_memalign and _aligned_malloc.
-    /// @param[in] size Requested allocation size in bytes.
-    /// @param[in] alignment Requested alignment in bytes.
-    /// @return Pointer to aligned storage, or nullptr on allocation failure.
+    /// @brief プラットフォームのアライン済み malloc で過アライン領域を確保し、スレッドカウンタを加算する。
+    /// @details posix_memalign および _aligned_malloc の要件に従い、最小アラインメント sizeof(void*) を強制する。
+    /// @param[in] size 要求する確保サイズ（バイト）。
+    /// @param[in] alignment 要求するアラインメント（バイト）。
+    /// @return アライン済み領域へのポインタ、または確保失敗時は nullptr。
     void* alloc_aligned(std::size_t size, std::size_t alignment) noexcept
     {
         ++g_thread_alloc_count;
         g_thread_alloc_bytes += size;
         g_thread_max_alloc_bytes = std::max(g_thread_max_alloc_bytes, size);
-        // Ensure alignment satisfies platform minimums (>= sizeof(void*)).
+        // アラインメントがプラットフォーム最小値（>= sizeof(void*)）を満たすようにする。
         const std::size_t effective_align = alignment < sizeof(void*) ? sizeof(void*) : alignment;
         const std::size_t effective_size = size == 0 ? effective_align : size;
 #ifdef _WIN32
@@ -68,12 +68,12 @@ namespace
 #endif
     }
 
-    /// @brief Releases storage allocated by alloc_aligned() using the matching platform deallocator.
-    /// @details Dispatches to _aligned_free on Windows and std::free on POSIX platforms.
-    /// @param[in,out] ptr Pointer previously returned by alloc_aligned(), or nullptr.
+    /// @brief alloc_aligned() で確保した領域を対応するプラットフォーム解放関数で解放する。
+    /// @details Windows では _aligned_free、POSIX プラットフォームでは std::free に振り分ける。
+    /// @param[in,out] ptr 以前 alloc_aligned() が返したポインタ、または nullptr。
     void free_aligned(void* ptr) noexcept
     {
-        // Match _aligned_malloc on Windows because std::free is invalid for _aligned_malloc pointers.
+        // Windows では _aligned_malloc ポインタに std::free が無効なため _aligned_free と対にする。
 #ifdef _WIN32
         _aligned_free(ptr);
 #else
@@ -84,10 +84,10 @@ namespace
 }  // namespace
 
 // NOLINTBEGIN(readability-inconsistent-declaration-parameter-name)
-/// @brief Replaces global throwing single-object operator new with audited unaligned allocation.
-/// @details Increments the thread-local allocation count and throws std::bad_alloc on failure.
-/// @param[in] size Number of bytes to allocate.
-/// @return Non-null pointer to allocated storage.
+/// @brief グローバルな例外送出単一オブジェクト operator new を監査付き非アライン確保で置換する。
+/// @details スレッドローカル確保回数を加算し、失敗時は std::bad_alloc を送出する。
+/// @param[in] size 確保するバイト数。
+/// @return 確保された領域への非ヌルポインタ。
 void* operator new(std::size_t size)
 {
     if (void* ptr = alloc_unaligned(size))
@@ -97,86 +97,86 @@ void* operator new(std::size_t size)
     throw std::bad_alloc();
 }
 
-/// @brief Replaces global throwing array operator new[] by delegating to single-object operator new.
-/// @details Shares the same audited allocation counter and bad_alloc behavior.
-/// @param[in] size Number of bytes to allocate.
-/// @return Non-null pointer to allocated array storage.
+/// @brief グローバルな例外送出配列 operator new[] を単一オブジェクト operator new へ委譲して置換する。
+/// @details 同じ監査付き確保カウンタと bad_alloc 動作を共有する。
+/// @param[in] size 確保するバイト数。
+/// @return 確保された配列領域への非ヌルポインタ。
 void* operator new[](std::size_t size)
 {
     return ::operator new(size);
 }
 
-/// @brief Replaces global nothrow single-object operator new with audited unaligned allocation.
-/// @details Increments the thread-local allocation count and returns nullptr on failure.
-/// @param[in] size Number of bytes to allocate.
-/// @return Pointer to allocated storage, or nullptr if allocation fails.
+/// @brief グローバルな nothrow 単一オブジェクト operator new を監査付き非アライン確保で置換する。
+/// @details スレッドローカル確保回数を加算し、失敗時は nullptr を返す。
+/// @param[in] size 確保するバイト数。
+/// @return 確保された領域へのポインタ、または確保失敗時は nullptr。
 void* operator new(std::size_t size, const std::nothrow_t&) noexcept
 {
     return alloc_unaligned(size);
 }
 
-/// @brief Replaces global nothrow array operator new[] with audited unaligned allocation.
-/// @details Increments the thread-local allocation count and returns nullptr on failure.
-/// @param[in] size Number of bytes to allocate.
-/// @return Pointer to allocated array storage, or nullptr if allocation fails.
+/// @brief グローバルな nothrow 配列 operator new[] を監査付き非アライン確保で置換する。
+/// @details スレッドローカル確保回数を加算し、失敗時は nullptr を返す。
+/// @param[in] size 確保するバイト数。
+/// @return 確保された配列領域へのポインタ、または確保失敗時は nullptr。
 void* operator new[](std::size_t size, const std::nothrow_t&) noexcept
 {
     return alloc_unaligned(size);
 }
 
-/// @brief Replaces global unsized single-object operator delete using std::free.
-/// @details Pairs with unaligned operator new overrides backed by std::malloc.
-/// @param[in,out] ptr Pointer to storage to free, or nullptr.
+/// @brief グローバルなサイズなし単一オブジェクト operator delete を std::free で置換する。
+/// @details std::malloc による非アライン operator new 上書きと対になる。
+/// @param[in,out] ptr 解放する領域へのポインタ、または nullptr。
 void operator delete(void* ptr) noexcept
 {
     std::free(ptr);
 }
 
-/// @brief Replaces global unsized array operator delete[] using std::free.
-/// @details Pairs with unaligned operator new[] overrides backed by std::malloc.
-/// @param[in,out] ptr Pointer to array storage to free, or nullptr.
+/// @brief グローバルなサイズなし配列 operator delete[] を std::free で置換する。
+/// @details std::malloc による非アライン operator new[] 上書きと対になる。
+/// @param[in,out] ptr 解放する配列領域へのポインタ、または nullptr。
 void operator delete[](void* ptr) noexcept
 {
     std::free(ptr);
 }
 
-/// @brief Replaces global sized single-object operator delete using std::free.
-/// @details Ignores size because std::malloc tracks block extents internally.
-/// @param[in,out] ptr Pointer to storage to free, or nullptr.
+/// @brief グローバルなサイズ付き単一オブジェクト operator delete を std::free で置換する。
+/// @details std::malloc が内部でブロックサイズを追跡するため size は無視する。
+/// @param[in,out] ptr 解放する領域へのポインタ、または nullptr。
 void operator delete(void* ptr, std::size_t) noexcept
 {
     std::free(ptr);
 }
 
-/// @brief Replaces global sized array operator delete[] using std::free.
-/// @details Ignores size because std::malloc tracks block extents internally.
-/// @param[in,out] ptr Pointer to array storage to free, or nullptr.
+/// @brief グローバルなサイズ付き配列 operator delete[] を std::free で置換する。
+/// @details std::malloc が内部でブロックサイズを追跡するため size は無視する。
+/// @param[in,out] ptr 解放する配列領域へのポインタ、または nullptr。
 void operator delete[](void* ptr, std::size_t) noexcept
 {
     std::free(ptr);
 }
 
-/// @brief Replaces global nothrow single-object operator delete using std::free.
-/// @details Pairs with nothrow unaligned operator new on constructor unwinds.
-/// @param[in,out] ptr Pointer to storage to free, or nullptr.
+/// @brief グローバルな nothrow 単一オブジェクト operator delete を std::free で置換する。
+/// @details コンストラクタ巻き戻し時の nothrow 非アライン operator new と対になる。
+/// @param[in,out] ptr 解放する領域へのポインタ、または nullptr。
 void operator delete(void* ptr, const std::nothrow_t&) noexcept
 {
     std::free(ptr);
 }
 
-/// @brief Replaces global nothrow array operator delete[] using std::free.
-/// @details Pairs with nothrow unaligned operator new[] on constructor unwinds.
-/// @param[in,out] ptr Pointer to array storage to free, or nullptr.
+/// @brief グローバルな nothrow 配列 operator delete[] を std::free で置換する。
+/// @details コンストラクタ巻き戻し時の nothrow 非アライン operator new[] と対になる。
+/// @param[in,out] ptr 解放する配列領域へのポインタ、または nullptr。
 void operator delete[](void* ptr, const std::nothrow_t&) noexcept
 {
     std::free(ptr);
 }
 
-/// @brief Replaces global throwing aligned single-object operator new with audited aligned allocation.
-/// @details Increments the thread-local allocation count and throws std::bad_alloc on failure.
-/// @param[in] size Number of bytes to allocate.
-/// @param[in] alignment Required alignment in bytes.
-/// @return Non-null pointer to aligned storage.
+/// @brief グローバルな例外送出アライン済み単一オブジェクト operator new を監査付きアライン確保で置換する。
+/// @details スレッドローカル確保回数を加算し、失敗時は std::bad_alloc を送出する。
+/// @param[in] size 確保するバイト数。
+/// @param[in] alignment 要求アラインメント（バイト）。
+/// @return 確保されたアライン済み領域への非ヌルポインタ。
 void* operator new(std::size_t size, std::align_val_t alignment)
 {
     if (void* ptr = alloc_aligned(size, static_cast<std::size_t>(alignment)))
@@ -186,79 +186,79 @@ void* operator new(std::size_t size, std::align_val_t alignment)
     throw std::bad_alloc();
 }
 
-/// @brief Replaces global throwing aligned array operator new[] by delegating to aligned operator new.
-/// @details Shares the same audited aligned allocation counter and bad_alloc behavior.
-/// @param[in] size Number of bytes to allocate.
-/// @param[in] alignment Required alignment in bytes.
-/// @return Non-null pointer to aligned array storage.
+/// @brief グローバルな例外送出アライン済み配列 operator new[] をアライン済み operator new へ委譲して置換する。
+/// @details 同じ監査付きアライン確保カウンタと bad_alloc 動作を共有する。
+/// @param[in] size 確保するバイト数。
+/// @param[in] alignment 要求アラインメント（バイト）。
+/// @return 確保されたアライン済み配列領域への非ヌルポインタ。
 void* operator new[](std::size_t size, std::align_val_t alignment)
 {
     return ::operator new(size, alignment);
 }
 
-/// @brief Replaces global nothrow aligned single-object operator new with audited aligned allocation.
-/// @details Increments the thread-local allocation count and returns nullptr on failure.
-/// @param[in] size Number of bytes to allocate.
-/// @param[in] alignment Required alignment in bytes.
-/// @return Pointer to aligned storage, or nullptr if allocation fails.
+/// @brief グローバルな nothrow アライン済み単一オブジェクト operator new を監査付きアライン確保で置換する。
+/// @details スレッドローカル確保回数を加算し、失敗時は nullptr を返す。
+/// @param[in] size 確保するバイト数。
+/// @param[in] alignment 要求アラインメント（バイト）。
+/// @return 確保されたアライン済み領域へのポインタ、または確保失敗時は nullptr。
 void* operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
     return alloc_aligned(size, static_cast<std::size_t>(alignment));
 }
 
-/// @brief Replaces global nothrow aligned array operator new[] with audited aligned allocation.
-/// @details Increments the thread-local allocation count and returns nullptr on failure.
-/// @param[in] size Number of bytes to allocate.
-/// @param[in] alignment Required alignment in bytes.
-/// @return Pointer to aligned array storage, or nullptr if allocation fails.
+/// @brief グローバルな nothrow アライン済み配列 operator new[] を監査付きアライン確保で置換する。
+/// @details スレッドローカル確保回数を加算し、失敗時は nullptr を返す。
+/// @param[in] size 確保するバイト数。
+/// @param[in] alignment 要求アラインメント（バイト）。
+/// @return 確保されたアライン済み配列領域へのポインタ、または確保失敗時は nullptr。
 void* operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
     return alloc_aligned(size, static_cast<std::size_t>(alignment));
 }
 
-/// @brief Replaces global unsized aligned single-object operator delete using free_aligned().
-/// @details Pairs with aligned operator new overrides using platform aligned allocation.
-/// @param[in,out] ptr Pointer to aligned storage to free, or nullptr.
+/// @brief グローバルなサイズなしアライン済み単一オブジェクト operator delete を free_aligned() で置換する。
+/// @details プラットフォームアライン確保を用いるアライン済み operator new 上書きと対になる。
+/// @param[in,out] ptr 解放するアライン済み領域へのポインタ、または nullptr。
 void operator delete(void* ptr, std::align_val_t) noexcept
 {
     free_aligned(ptr);
 }
 
-/// @brief Replaces global unsized aligned array operator delete[] using free_aligned().
-/// @details Pairs with aligned operator new[] overrides using platform aligned allocation.
-/// @param[in,out] ptr Pointer to aligned array storage to free, or nullptr.
+/// @brief グローバルなサイズなしアライン済み配列 operator delete[] を free_aligned() で置換する。
+/// @details プラットフォームアライン確保を用いるアライン済み operator new[] 上書きと対になる。
+/// @param[in,out] ptr 解放するアライン済み配列領域へのポインタ、または nullptr。
 void operator delete[](void* ptr, std::align_val_t) noexcept
 {
     free_aligned(ptr);
 }
 
-/// @brief Replaces global sized aligned single-object operator delete using free_aligned().
-/// @details Ignores size and alignment because the platform aligned allocator tracks block extents.
-/// @param[in,out] ptr Pointer to aligned storage to free, or nullptr.
+/// @brief グローバルなサイズ付きアライン済み単一オブジェクト operator delete を free_aligned() で置換する。
+/// @details プラットフォームのアライン済みアロケータがブロックサイズを追跡するため size と alignment は無視する。
+/// @param[in,out] ptr 解放するアライン済み領域へのポインタ、または nullptr。
 void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept
 {
     free_aligned(ptr);
 }
 
-/// @brief Replaces global sized aligned array operator delete[] using free_aligned().
-/// @details Ignores size and alignment because the platform aligned allocator tracks block extents.
-/// @param[in,out] ptr Pointer to aligned array storage to free, or nullptr.
+/// @brief グローバルなサイズ付きアライン済み配列 operator delete[] を free_aligned() で置換する。
+/// @details プラットフォームのアライン済みアロケータがブロックサイズを追跡するため size と alignment は無視する。
+/// @param[in,out] ptr 解放するアライン済み配列領域へのポインタ、または nullptr。
 void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept
 {
     free_aligned(ptr);
 }
 
-/// @brief Replaces global nothrow aligned single-object operator delete using free_aligned().
-/// @details Pairs with nothrow aligned operator new on constructor unwinds.
-/// @param[in,out] ptr Pointer to aligned storage to free, or nullptr.
+/// @brief グローバルな nothrow アライン済み単一オブジェクト operator delete を free_aligned() で置換する。
+/// @details コンストラクタ巻き戻し時の nothrow アライン済み operator new と対になる。
+/// @param[in,out] ptr 解放するアライン済み領域へのポインタ、または nullptr。
 void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept
 {
     free_aligned(ptr);
 }
 
-/// @brief Replaces global nothrow aligned array operator delete[] using free_aligned().
-/// @details Pairs with nothrow aligned operator new[] on constructor unwinds.
-/// @param[in,out] ptr Pointer to aligned array storage to free, or nullptr.
+/// @brief グローバルな nothrow アライン済み配列 operator delete[] を free_aligned() で置換する。
+/// @details コンストラクタ巻き戻し時の nothrow アライン済み operator new[] と対になる。
+/// @param[in,out] ptr 解放するアライン済み配列領域へのポインタ、または nullptr。
 void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept
 {
     free_aligned(ptr);
@@ -269,27 +269,27 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 namespace cxxgpr::test_support
 {
 
-    /// @brief Returns the thread-local cumulative count of tracked C++ heap allocations.
-    /// @details Reads the thread-local counter updated by all overridden global operator new functions.
-    /// @return Cumulative number of tracked allocations on the calling thread.
+    /// @brief 追跡対象の C++ ヒープ確保回数のスレッドローカル累積値を返す。
+    /// @details 上書きされたすべてのグローバル operator new 関数で更新されるスレッドローカルカウンタを読み取る。
+    /// @return 呼び出しスレッドでの追跡対象確保の累積回数。
     std::size_t thread_allocation_count() noexcept
     {
         return g_thread_alloc_count;
     }
 
-    /// @brief Observes a pointer via a volatile sink to inhibit dead-store elimination.
-    /// @details Writes ptr into a global volatile sink without reading or dereferencing the pointee.
-    /// @param[in] ptr Pointer to test data that must remain live.
+    /// @brief デッドストア除去を抑止するため volatile シンク経由でポインタを観測する。
+    /// @details 指し先を読み取ったり参照外ししたりせず、ptr をグローバル volatile シンクに書き込む。
+    /// @param[in] ptr 生存状態を維持すべきテストデータへのポインタ。
     void touch_for_test(const void* ptr) noexcept
     {
         g_escape_sink = ptr;
     }
 
-    /// @brief Snapshots thread_allocation_count().
-    /// @details Records baseline C++ allocation counters for the active scope.
-    /// @param[in] mode Allocation auditing mode.
-    /// @param[in] expectation Whether destruction asserts zero tracked allocations.
-    /// @param[in] loc Caller source location used for scope-exit failure diagnostics.
+    /// @brief thread_allocation_count() のスナップショットを取得する。
+    /// @details アクティブなスコープに対する基準 C++ 確保カウンタを記録する。
+    /// @param[in] mode 確保監査モード。
+    /// @param[in] expectation 破棄時に追跡対象確保がゼロであることを表明するかどうか。
+    /// @param[in] loc スコープ退出時の失敗診断に使用する呼び出し元のソース位置。
     NoAllocationScope::NoAllocationScope(
         AuditMode /*mode*/, AuditExpectation expectation, std::source_location loc
     ) noexcept :
@@ -299,8 +299,8 @@ namespace cxxgpr::test_support
     {
     }
 
-    /// @brief Asserts zero allocations when configured.
-    /// @details Preserves nesting invariants by restoring prev_eigen_allowed_ before reporting any GoogleTest failure.
+    /// @brief 設定されている場合に確保ゼロを表明する。
+    /// @details GoogleTest 失敗を報告する前に prev_eigen_allowed_ を復元し、入れ子不変条件を維持する。
     NoAllocationScope::~NoAllocationScope() noexcept
     {
         const std::size_t delta = g_thread_alloc_count - start_count_;
@@ -311,15 +311,15 @@ namespace cxxgpr::test_support
         }
     }
 
-    /// @brief Computes tracked C++ heap allocations performed on this thread since scope construction.
-    /// @details Subtracts start_count_ captured at scope entry from the current thread-local counter.
-    /// @return Number of tracked allocations executed within this scope on the calling thread.
+    /// @brief スコープ構築以降にこのスレッドで実行された追跡対象 C++ ヒープ確保回数を計算する。
+    /// @details 現在のスレッドローカルカウンタからスコープ開始時の start_count_ を差し引く。
+    /// @return このスコープ内で呼び出しスレッドが実行した追跡対象確保回数。
     std::size_t NoAllocationScope::delta_allocations() const noexcept
     {
         return g_thread_alloc_count - start_count_;
     }
 
-    /// @brief Snapshots cumulative bytes and resets the thread-local single-allocation maximum.
+    /// @brief 累積バイト数をスナップショットし、スレッドローカル単一確保最大値をリセットする。
     AllocationBytesScope::AllocationBytesScope() noexcept :
         start_bytes_(g_thread_alloc_bytes),
         prev_max_bytes_(g_thread_max_alloc_bytes)
@@ -327,21 +327,21 @@ namespace cxxgpr::test_support
         g_thread_max_alloc_bytes = 0U;
     }
 
-    /// @brief Restores the outer scope's peak single-allocation byte count on destruction.
+    /// @brief 破棄時に外側スコープの単一確保ピークバイト数を復元する。
     AllocationBytesScope::~AllocationBytesScope() noexcept
     {
         g_thread_max_alloc_bytes = std::max(prev_max_bytes_, g_thread_max_alloc_bytes);
     }
 
-    /// @brief Returns cumulative bytes requested via C++ heap allocations since scope construction.
-    /// @return Total allocated bytes on the calling thread since construction.
+    /// @brief スコープ構築以降に C++ ヒープ確保で要求された累積バイト数を返す。
+    /// @return 構築以降に呼び出しスレッドで確保された総バイト数。
     std::size_t AllocationBytesScope::delta_bytes() const noexcept
     {
         return g_thread_alloc_bytes - start_bytes_;
     }
 
-    /// @brief Returns the largest single C++ heap allocation requested during this scope.
-    /// @return Peak single allocation size in bytes on the calling thread.
+    /// @brief このスコープ中に要求された最大の単一 C++ ヒープ確保サイズを返す。
+    /// @return 呼び出しスレッドでの単一確保ピークサイズ（バイト）。
     std::size_t AllocationBytesScope::max_single_allocation_bytes() const noexcept
     {
         return g_thread_max_alloc_bytes;

@@ -1,36 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file predict_diagonal.hpp
-/// @brief Internal prediction entry point for fitted and borrowed factors.
+/// @brief 学習済みおよび借用因子向けの内部予測エントリポイント。
 #pragma once
 
 #include "cxxgpr/workspace/inference.hpp"
 
 #include "linalg/factor_validation.hpp"
 
-/// @brief Internal helpers for predicting with an owned Cholesky factor.
+/// @brief 所有コレスキー因子を用いた予測のための内部ヘルパー。
 namespace cxxgpr::detail
 {
-    /// @brief Computes posterior mean and diagonal predictive variance into out using pre-allocated buffers.
-    /// @details Calls compute_mean_and_v_into() to obtain mu_* and V = L^-1 * K_*, evaluates k(x*_j, x*_j)
-    /// into workspace.query_kss without heap allocation, and forms max(0, k_** - ||v_j||_2^2) (+ sigma_n^2).
-    /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
-    /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
-    /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
-    /// @param[in] l_factor Normal lower RFP Cholesky factor L of A = K + sigma_n^2 I (order n).
-    /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
-    /// @param[in] x_query Column-major m x d query feature matrix in storage precision.
-    /// @param[in] options Prediction configuration selecting latent or observation variance.
-    /// @param[in,out] workspace Reusable query-time prediction workspace grown on demand.
-    /// @param[in] validation Whether the model owns a verified factor.
-    /// @param[out] out Destination Prediction structure populated with length-m mean and variance vectors.
-    /// @return Empty expected on success, or GprError on invalid inputs, dimensions, or triangular solve failure.
-    /// @retval GprErrorCode::EmptyInput When x_train, x_query, l_factor, or alpha is empty.
-    /// @retval GprErrorCode::LengthMismatch When l_factor.order() != n or alpha.size() != n.
-    /// @retval GprErrorCode::DimensionMismatch When x_query.cols() != x_train.cols() or disagrees with ARD dims.
-    /// @retval GprErrorCode::NonFiniteInput When alpha or coordinates contain NaN or +/-Inf.
-    /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
-    /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
-    /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+    /// @brief 事前確保済みバッファを用いて事後平均および対角予測分散を out へ計算する。
+    /// @details compute_mean_and_v_into() を呼んで mu_* と V = L^-1 * K_* を得た後、ヒープ確保なしで
+    /// workspace.query_kss に k(x*_j, x*_j) を評価し、max(0, k_** - ||v_j||_2^2) (+ sigma_n^2) を求める。
+    /// @param[in] kernel Storage 精度のコンパイル済み実行層カーネル木。
+    /// @param[in] likelihood sigma_n^2 を提供する観測ガウスノイズ尤度。
+    /// @param[in] x_train Storage 精度の列優先 n x d 学習特徴量行列。
+    /// @param[in] l_factor A = K + sigma_n^2 I の normal 下三角 RFP コレスキー因子 L (次数 n)。
+    /// @param[in] alpha Refine 精度の事前求解済み重みベクトル A^-1 * y (長さ n)。
+    /// @param[in] x_query Storage 精度の列優先 m x d クエリ特徴量行列。
+    /// @param[in] options 潜在分散または観測分散を選択する予測設定。
+    /// @param[in,out] workspace 必要に応じて拡張される再利用可能クエリ予測ワークスペース。
+    /// @param[in] validation モデルが検証済み因子を所有しているかどうか。
+    /// @param[out] out 長さ m の平均および分散ベクトルが格納される出力先 Prediction 構造体。
+    /// @return 成功時は空の expected、不正入力・次元・三角求解失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x_train、x_query、l_factor、または alpha が空の場合。
+    /// @retval GprErrorCode::LengthMismatch l_factor.order() != n または alpha.size() != n の場合。
+    /// @retval GprErrorCode::DimensionMismatch x_query.cols() != x_train.cols() または ARD 次元と不一致の場合。
+    /// @retval GprErrorCode::NonFiniteInput alpha または座標に NaN または +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::SizeOverflow ワークスペースサイジングが std::size_t をオーバーフローする場合。
+    /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットがある場合。
+    /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         std::expected<void, GprError> predict_diagonal_into(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file hotpath_ratchet_test.cpp
-/// @brief Zero-allocation hot-path ratchet tests for RFP MLL, LeafCache, predict_into, and loo_predict_into.
+/// @brief RFP MLL、LeafCache、predict_into、loo_predict_into のゼロアロケーションホットパス・ラチェットテスト。
 
 #include "cxxgpr/gpr/distance_gpr.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
@@ -46,7 +46,7 @@ namespace
                 cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.9, 1.4}, cxxgpr::MaternNu::ThreeHalves).value()
             );
 
-        // 1. factor_and_mll zero-allocation after warmup (Cached & Uncached).
+        // 1. ウォームアップ後の factor_and_mll のゼロアロケーション検証（Cached および Uncached）。
         {
             const auto compiled = spec.compile<float>();
             const auto lik = cxxgpr::GaussianLikelihood::create(0.1).value();
@@ -61,7 +61,7 @@ namespace
             }
         }
 
-        // 2. FittedGpr::predict_into zero-allocation after warmup.
+        // 2. ウォームアップ後の FittedGpr::predict_into のゼロアロケーション検証。
         {
             const cxxgpr::MatrixRef<double> xr(x_train.data(), n, d, n);
             const cxxgpr::MatrixRef<double> qr(x_query.data(), m, d, m);
@@ -77,7 +77,7 @@ namespace
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
 
-        // 3. FittedDistanceGpr::predict_into zero-allocation after warmup.
+        // 3. ウォームアップ後の FittedDistanceGpr::predict_into のゼロアロケーション検証。
         {
             std::vector<double> d2_train(n * n, 0.0);
             std::vector<double> d2_cross(n * m, 0.0);

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file exp_simd.hpp
-/// @brief Internal AVX-512, AVX2+FMA, SSE2, and portable SIMD batch helpers for kernel evaluation.
-/// @details Provides contiguous column-slice primitives (`scale_set_slice`, `axpy_slice`, `set_scaled_sq_diff_slice`,
-/// `add_scaled_sq_diff_slice`, `set_dot_slice`, `add_dot_slice`, `exp_scaled_nonpos_in_place`, and
-/// `matern_s2_in_place`) using `FastApprox` (1-2 ULP Estrin)
-/// across AVX-512, AVX2+FMA, SSE2, and portable C++23 scalar fallbacks.
+/// @brief カーネル評価向けの内部AVX-512、AVX2+FMA、SSE2およびポータブルSIMDバッチヘルパー。
+/// @details AVX-512、AVX2+FMA、SSE2およびポータブルC++23スカラーフォールバックにわたり、`FastApprox`（1-2 ULP Estrin）を用いた
+/// 連続列スライスプリミティブ（`scale_set_slice`、`axpy_slice`、`set_scaled_sq_diff_slice`、
+/// `add_scaled_sq_diff_slice`、`set_dot_slice`、`add_dot_slice`、`exp_scaled_nonpos_in_place`、
+/// および `matern_s2_in_place`）を提供します。
 #pragma once
 
 #include "cxxgpr/kernel/exp.hpp"
@@ -24,17 +24,17 @@
 #    include <immintrin.h>
 #endif
 
-/// @brief Internal SIMD and batch kernel evaluation helpers.
+/// @brief 内部SIMDおよびバッチカーネル評価ヘルパー。
 namespace cxxgpr::detail
 {
 
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
 
-    /// @brief Computes `a * b + c` across 8 binary64 lanes using FMA when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Addend vector.
-    /// @return Lane-wise `a * b + c`.
+    /// @brief 有効時はFMAを用いて8本のbinary64レーンに対して `a * b + c` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 加数ベクトル。
+    /// @return レーンごとの `a * b + c`。
     [[nodiscard]] inline __m512d simd_fmadd_pd(__m512d a, __m512d b, __m512d c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -44,11 +44,11 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Computes `c - a * b` across 8 binary64 lanes using FMA when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Minuend vector.
-    /// @return Lane-wise `c - a * b`.
+    /// @brief 有効時はFMAを用いて8本のbinary64レーンに対して `c - a * b` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 被減数ベクトル。
+    /// @return レーンごとの `c - a * b`。
     [[nodiscard]] inline __m512d simd_fnmadd_pd(__m512d a, __m512d b, __m512d c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -58,11 +58,11 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Computes `a * b + c` across 16 binary32 lanes using FMA when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Addend vector.
-    /// @return Lane-wise `a * b + c`.
+    /// @brief 有効時はFMAを用いて16本のbinary32レーンに対して `a * b + c` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 加数ベクトル。
+    /// @return レーンごとの `a * b + c`。
     [[nodiscard]] inline __m512 simd_fmadd_ps(__m512 a, __m512 b, __m512 c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -72,11 +72,11 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Computes `c - a * b` across 16 binary32 lanes using FMA when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Minuend vector.
-    /// @return Lane-wise `c - a * b`.
+    /// @brief 有効時はFMAを用いて16本のbinary32レーンに対して `c - a * b` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 被減数ベクトル。
+    /// @return レーンごとの `c - a * b`。
     [[nodiscard]] inline __m512 simd_fnmadd_ps(__m512 a, __m512 b, __m512 c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -86,9 +86,9 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Evaluates full-accuracy degree-11 minimax `exp(x)` on eight non-positive binary64 lanes in AVX-512.
-    /// @param[in] vx_raw Eight packed non-positive binary64 exponents.
-    /// @return Eight packed binary64 exponentials matching `fast_exp_f64`.
+    /// @brief AVX-512において8本の非正binary64レーン上で高精度11次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw パックされた8本の非正binary64指数。
+    /// @return `fast_exp_f64` と一致するパックされた8本のbinary64指数値。
     [[nodiscard]] inline __m512d fast_exp_nonpos_avx512_f64(__m512d vx_raw) noexcept
     {
         const __m512d vmin_x = _mm512_set1_pd(-708.0);
@@ -126,9 +126,9 @@ namespace cxxgpr::detail
         return _mm512_maskz_mul_pd(vmask, vp, _mm512_castsi512_pd(vexp_bits));
     }
 
-    /// @brief Evaluates full-accuracy degree-6 minimax `exp(x)` on sixteen non-positive binary32 lanes in AVX-512.
-    /// @param[in] vx_raw Sixteen packed non-positive binary32 exponents.
-    /// @return Sixteen packed binary32 exponentials matching `fast_exp_f32`.
+    /// @brief AVX-512において16本の非正binary32レーン上で高精度6次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw パックされた16本の非正binary32指数。
+    /// @return `fast_exp_f32` と一致するパックされた16本のbinary32指数値。
     [[nodiscard]] inline __m512 fast_exp_nonpos_avx512_f32(__m512 vx_raw) noexcept
     {
         const __m512 vmin_x = _mm512_set1_ps(-87.0F);
@@ -166,11 +166,11 @@ namespace cxxgpr::detail
 
 #ifdef __AVX2__
 
-    /// @brief Computes `a * b + c` across 4 binary64 lanes using FMA3 when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Addend vector.
-    /// @return Lane-wise `a * b + c`.
+    /// @brief 有効時はFMA3を用いて4本のbinary64レーンに対して `a * b + c` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 加数ベクトル。
+    /// @return レーンごとの `a * b + c`。
     [[nodiscard]] inline __m256d simd_fmadd_pd(__m256d a, __m256d b, __m256d c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -180,11 +180,11 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Computes `c - a * b` across 4 binary64 lanes using FMA3 when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Minuend vector.
-    /// @return Lane-wise `c - a * b`.
+    /// @brief 有効時はFMA3を用いて4本のbinary64レーンに対して `c - a * b` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 被減数ベクトル。
+    /// @return レーンごとの `c - a * b`。
     [[nodiscard]] inline __m256d simd_fnmadd_pd(__m256d a, __m256d b, __m256d c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -194,11 +194,11 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Computes `a * b + c` across 8 binary32 lanes using FMA3 when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Addend vector.
-    /// @return Lane-wise `a * b + c`.
+    /// @brief 有効時はFMA3を用いて8本のbinary32レーンに対して `a * b + c` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 加数ベクトル。
+    /// @return レーンごとの `a * b + c`。
     [[nodiscard]] inline __m256 simd_fmadd_ps(__m256 a, __m256 b, __m256 c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -208,11 +208,11 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Computes `c - a * b` across 8 binary32 lanes using FMA3 when enabled.
-    /// @param[in] a First multiplicand vector.
-    /// @param[in] b Second multiplicand vector.
-    /// @param[in] c Minuend vector.
-    /// @return Lane-wise `c - a * b`.
+    /// @brief 有効時はFMA3を用いて8本のbinary32レーンに対して `c - a * b` を計算します。
+    /// @param[in] a 第1乗数ベクトル。
+    /// @param[in] b 第2乗数ベクトル。
+    /// @param[in] c 被減数ベクトル。
+    /// @return レーンごとの `c - a * b`。
     [[nodiscard]] inline __m256 simd_fnmadd_ps(__m256 a, __m256 b, __m256 c) noexcept
     {
 #    if defined(__FMA__) || defined(_MSC_VER)
@@ -222,9 +222,9 @@ namespace cxxgpr::detail
 #    endif
     }
 
-    /// @brief Evaluates full-accuracy degree-11 minimax `exp(x)` on four non-positive binary64 lanes in AVX2+FMA.
-    /// @param[in] vx_raw Four packed non-positive binary64 exponents.
-    /// @return Four packed binary64 exponentials matching `fast_exp_f64`.
+    /// @brief AVX2+FMAにおいて4本の非正binary64レーン上で高精度11次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw パックされた4本の非正binary64指数。
+    /// @return `fast_exp_f64` と一致するパックされた4本のbinary64指数値。
     [[nodiscard]] inline __m256d fast_exp_nonpos_avx2_f64(__m256d vx_raw) noexcept
     {
         const __m256d vmin_x = _mm256_set1_pd(-708.0);
@@ -262,11 +262,11 @@ namespace cxxgpr::detail
         return _mm256_and_pd(_mm256_mul_pd(vp, _mm256_castsi256_pd(vexp_bits)), vmask);
     }
 
-    /// @brief Evaluates full-accuracy degree-11 minimax `exp(x)` on two interleaved AVX2 binary64 vectors.
-    /// @param[in] vx_raw0 First packed non-positive binary64 exponent vector.
-    /// @param[in] vx_raw1 Second packed non-positive binary64 exponent vector.
-    /// @param[out] out0 Exponentials corresponding to `vx_raw0`.
-    /// @param[out] out1 Exponentials corresponding to `vx_raw1`.
+    /// @brief 2本のインターリーブされたAVX2 binary64ベクトル上で高精度11次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw0 第1のパックされた非正binary64指数ベクトル。
+    /// @param[in] vx_raw1 第2のパックされた非正binary64指数ベクトル。
+    /// @param[out] out0 `vx_raw0` に対応する指数値。
+    /// @param[out] out1 `vx_raw1` に対応する指数値。
     inline void fast_exp_nonpos_avx2_f64_x2(__m256d vx_raw0, __m256d vx_raw1, __m256d& out0, __m256d& out1) noexcept
     {
         const __m256d vmin_x = _mm256_set1_pd(-708.0);
@@ -338,9 +338,9 @@ namespace cxxgpr::detail
         out1 = _mm256_and_pd(_mm256_mul_pd(vp1, _mm256_castsi256_pd(vexp1)), vmask1);
     }
 
-    /// @brief Evaluates full-accuracy degree-6 minimax `exp(x)` on eight non-positive binary32 lanes in AVX2+FMA.
-    /// @param[in] vx_raw Eight packed non-positive binary32 exponents.
-    /// @return Eight packed binary32 exponentials matching `fast_exp_f32`.
+    /// @brief AVX2+FMAにおいて8本の非正binary32レーン上で高精度6次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw パックされた8本の非正binary32指数。
+    /// @return `fast_exp_f32` と一致するパックされた8本のbinary32指数値。
     [[nodiscard]] inline __m256 fast_exp_nonpos_avx2_f32(__m256 vx_raw) noexcept
     {
         const __m256 vmin_x = _mm256_set1_ps(-87.0F);
@@ -372,11 +372,11 @@ namespace cxxgpr::detail
         return _mm256_and_ps(_mm256_mul_ps(vp, _mm256_castsi256_ps(vexp_bits)), vmask);
     }
 
-    /// @brief Evaluates full-accuracy degree-6 minimax `exp(x)` on two interleaved AVX2 binary32 vectors.
-    /// @param[in] vx_raw0 First packed non-positive binary32 exponent vector.
-    /// @param[in] vx_raw1 Second packed non-positive binary32 exponent vector.
-    /// @param[out] out0 Exponentials corresponding to `vx_raw0`.
-    /// @param[out] out1 Exponentials corresponding to `vx_raw1`.
+    /// @brief 2本のインターリーブされたAVX2 binary32ベクトル上で高精度6次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw0 第1のパックされた非正binary32指数ベクトル。
+    /// @param[in] vx_raw1 第2のパックされた非正binary32指数ベクトル。
+    /// @param[out] out0 `vx_raw0` に対応する指数値。
+    /// @param[out] out1 `vx_raw1` に対応する指数値。
     inline void fast_exp_nonpos_avx2_f32_x2(__m256 vx_raw0, __m256 vx_raw1, __m256& out0, __m256& out1) noexcept
     {
         const __m256 vmin_x = _mm256_set1_ps(-87.0F);
@@ -438,9 +438,9 @@ namespace cxxgpr::detail
 
 #if defined(_M_X64) || defined(__x86_64__)
 
-    /// @brief Evaluates full-accuracy degree-11 minimax `exp(x)` on two non-positive binary64 lanes in SSE2.
-    /// @param[in] vx_raw Two packed non-positive binary64 exponents.
-    /// @return Two packed binary64 exponentials matching `fast_exp_f64`.
+    /// @brief SSE2において2本の非正binary64レーン上で高精度11次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw パックされた2本の非正binary64指数。
+    /// @return `fast_exp_f64` と一致するパックされた2本のbinary64指数値。
     [[nodiscard]] inline __m128d fast_exp_nonpos_sse2_f64(__m128d vx_raw) noexcept
     {
         const __m128d vmin_x = _mm_set1_pd(-708.0);
@@ -478,9 +478,9 @@ namespace cxxgpr::detail
         return _mm_and_pd(_mm_mul_pd(vp, _mm_castsi128_pd(vexp_bits)), vmask);
     }
 
-    /// @brief Evaluates full-accuracy degree-6 minimax `exp(x)` on four non-positive binary32 lanes in SSE2.
-    /// @param[in] vx_raw Four packed non-positive binary32 exponents.
-    /// @return Four packed binary32 exponentials matching `fast_exp_f32`.
+    /// @brief SSE2において4本の非正binary32レーン上で高精度6次ミニマックス近似 `exp(x)` を評価します。
+    /// @param[in] vx_raw パックされた4本の非正binary32指数。
+    /// @return `fast_exp_f32` と一致するパックされた4本のbinary32指数値。
     [[nodiscard]] inline __m128 fast_exp_nonpos_sse2_f32(__m128 vx_raw) noexcept
     {
         const __m128 vmin_x = _mm_set1_ps(-87.0F);
@@ -518,28 +518,28 @@ namespace cxxgpr::detail
 
 #endif
 
-    /// @brief Checks whether every binary64 entry in contiguous slice `ptr[0..len)` is finite.
-    /// @details Uses 4-way unrolled branchless SIMD exponent-mask checks (AVX-512 / AVX2 / SSE2) with IEEE 754
-    /// `std::isfinite` tail handling so normal, zero, and subnormal values pass while NaN and +/-Inf return false.
-    /// @param[in] ptr Pointer to the start of the contiguous binary64 slice (may be nullptr only when `len == 0`).
-    /// @param[in] len Number of contiguous elements to inspect.
-    /// @return True iff all elements in `ptr[0..len)` are finite.
+    /// @brief 連続スライス `ptr[0..len)` の全binary64要素が有限値かを検証します。
+    /// @details 4重展開ブランチレスSIMD指数マスク検証（AVX-512 / AVX2 / SSE2）とIEEE 754 `std::isfinite` の
+    /// 末尾処理を用い、正規化数・ゼロ・非正規化数を通過させ、NaNおよび+/-Infでは `false` を返します。
+    /// @param[in] ptr 連続binary64スライスの先頭ポインタ（`len == 0` の場合のみ `nullptr` を許容）。
+    /// @param[in] len 検査する連続要素数。
+    /// @return `ptr[0..len)` の全要素が有限である場合のみ `true`。
     [[nodiscard]] bool all_finite_slice(const double* ptr, std::size_t len) noexcept;
 
-    /// @brief Checks whether every binary32 entry in contiguous slice `ptr[0..len)` is finite.
-    /// @details Uses 4-way unrolled branchless SIMD exponent-mask checks (AVX-512 / AVX2 / SSE2) with IEEE 754
-    /// `std::isfinite` tail handling so normal, zero, and subnormal values pass while NaN and +/-Inf return false.
-    /// @param[in] ptr Pointer to the start of the contiguous binary32 slice (may be nullptr only when `len == 0`).
-    /// @param[in] len Number of contiguous elements to inspect.
-    /// @return True iff all elements in `ptr[0..len)` are finite.
+    /// @brief 連続スライス `ptr[0..len)` の全binary32要素が有限値かを検証します。
+    /// @details 4重展開ブランチレスSIMD指数マスク検証（AVX-512 / AVX2 / SSE2）とIEEE 754 `std::isfinite` の
+    /// 末尾処理を用い、正規化数・ゼロ・非正規化数を通過させ、NaNおよび+/-Infでは `false` を返します。
+    /// @param[in] ptr 連続binary32スライスの先頭ポインタ（`len == 0` の場合のみ `nullptr` を許容）。
+    /// @param[in] len 検査する連続要素数。
+    /// @return `ptr[0..len)` の全要素が有限である場合のみ `true`。
     [[nodiscard]] bool all_finite_slice(const float* ptr, std::size_t len) noexcept;
 
-    /// @brief Assigns `dst[k] = src[k] * weight` across a contiguous slice of length `len`.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[out] dst Output buffer of length at least `len`.
-    /// @param[in] src Input buffer of length at least `len`.
-    /// @param[in] weight Scalar multiplier applied to each entry.
-    /// @param[in] len Number of contiguous elements to process.
+    /// @brief 長さ `len` の連続スライスに対して `dst[k] = src[k] * weight` を代入します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[out] dst 長さ `len` 以上の出力バッファ。
+    /// @param[in] src 長さ `len` 以上の入力バッファ。
+    /// @param[in] weight 各要素に適用するスカラー乗数。
+    /// @param[in] len 処理する連続要素数。
     template <KernelScalarConcept T>
     inline void scale_set_slice(T* dst, const T* src, T weight, std::size_t len) noexcept
     {
@@ -616,12 +616,12 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates `dst[k] += src[k] * weight` across a contiguous slice of length `len`.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[in,out] dst Accumulator buffer of length at least `len`.
-    /// @param[in] src Summand buffer of length at least `len`.
-    /// @param[in] weight Scalar multiplier applied to `src`.
-    /// @param[in] len Number of contiguous elements to accumulate.
+    /// @brief 長さ `len` の連続スライスに対して `dst[k] += src[k] * weight` を累積加算します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] dst 長さ `len` 以上の累算バッファ。
+    /// @param[in] src 長さ `len` 以上の加数バッファ。
+    /// @param[in] weight `src` に適用するスカラー乗数。
+    /// @param[in] len 累積する連続要素数。
     template <KernelScalarConcept T> inline void axpy_slice(T* dst, const T* src, T weight, std::size_t len) noexcept
     {
         std::size_t k = 0U;
@@ -709,13 +709,13 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Assigns `dst[k] = (x[k] - x_ref)^2 * inv_ell2` along one contiguous feature column slice.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[out] dst Output buffer of length at least `len`.
-    /// @param[in] x Contiguous column slice of feature coordinates.
-    /// @param[in] x_ref Reference coordinate subtracted from each entry in `x`.
-    /// @param[in] inv_ell2 Non-negative scalar multiplier `1 / ell^2` (or `1` for unweighted squared distances).
-    /// @param[in] len Number of elements in the slice.
+    /// @brief 1本の連続特徴列スライスに沿って `dst[k] = (x[k] - x_ref)^2 * inv_ell2` を代入します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[out] dst 長さ `len` 以上の出力バッファ。
+    /// @param[in] x 特徴座標の連続列スライス。
+    /// @param[in] x_ref `x` の各要素から減算する基準座標。
+    /// @param[in] inv_ell2 非負のスカラー乗数 `1 / ell^2`（重みなし二乗距離の場合は `1`）。
+    /// @param[in] len スライス内の要素数。
     template <KernelScalarConcept T>
     inline void set_scaled_sq_diff_slice(T* dst, const T* x, T x_ref, T inv_ell2, std::size_t len) noexcept
     {
@@ -805,13 +805,13 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates `dst[k] += (x[k] - x_ref)^2 * inv_ell2` along one contiguous feature column slice.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[in,out] dst Accumulator buffer of length at least `len`.
-    /// @param[in] x Contiguous column slice of feature coordinates.
-    /// @param[in] x_ref Reference coordinate subtracted from each entry in `x`.
-    /// @param[in] inv_ell2 Non-negative scalar multiplier `1 / ell^2` (or `1` for unweighted squared distances).
-    /// @param[in] len Number of elements in the slice.
+    /// @brief 1本の連続特徴列スライスに沿って `dst[k] += (x[k] - x_ref)^2 * inv_ell2` を累積加算します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] dst 長さ `len` 以上の累算バッファ。
+    /// @param[in] x 特徴座標の連続列スライス。
+    /// @param[in] x_ref `x` の各要素から減算する基準座標。
+    /// @param[in] inv_ell2 非負のスカラー乗数 `1 / ell^2`（重みなし二乗距離の場合は `1`）。
+    /// @param[in] len スライス内の要素数。
     template <KernelScalarConcept T>
     inline void add_scaled_sq_diff_slice(T* dst, const T* x, T x_ref, T inv_ell2, std::size_t len) noexcept
     {
@@ -913,33 +913,33 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Assigns `dst[k] = x[k] * x_ref` for the initial feature dimension of a dot-product slice.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[out] dst Output buffer of length at least `len`.
-    /// @param[in] x Contiguous column slice of feature coordinates.
-    /// @param[in] x_ref Reference coordinate multiplied with each entry in `x`.
-    /// @param[in] len Number of elements in the slice.
+    /// @brief 内積スライスの初期特徴次元に対して `dst[k] = x[k] * x_ref` を代入します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[out] dst 長さ `len` 以上の出力バッファ。
+    /// @param[in] x 特徴座標の連続列スライス。
+    /// @param[in] x_ref `x` の各要素に乗算する基準座標。
+    /// @param[in] len スライス内の要素数。
     template <KernelScalarConcept T> inline void set_dot_slice(T* dst, const T* x, T x_ref, std::size_t len) noexcept
     {
         scale_set_slice(dst, x, x_ref, len);
     }
 
-    /// @brief Accumulates `dst[k] += x[k] * x_ref` for subsequent feature dimensions of a dot-product slice.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[in,out] dst Accumulator buffer of length at least `len`.
-    /// @param[in] x Contiguous column slice of feature coordinates.
-    /// @param[in] x_ref Reference coordinate multiplied with each entry in `x`.
-    /// @param[in] len Number of elements in the slice.
+    /// @brief 内積スライスの後続特徴次元に対して `dst[k] += x[k] * x_ref` を累積加算します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] dst 長さ `len` 以上の累算バッファ。
+    /// @param[in] x 特徴座標の連続列スライス。
+    /// @param[in] x_ref `x` の各要素に乗算する基準座標。
+    /// @param[in] len スライス内の要素数。
     template <KernelScalarConcept T> inline void add_dot_slice(T* dst, const T* x, T x_ref, std::size_t len) noexcept
     {
         axpy_slice(dst, x, x_ref, len);
     }
 
-    /// @brief Shared SIMD+scalar exponential kernel evaluating `out[k] = exp(neg_scale * max(out[k], 0))` in place.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[in,out] buf Buffer containing non-negative values overwritten with kernel exponentials.
-    /// @param[in] len Number of contiguous entries to transform.
-    /// @param[in] neg_scale Non-positive multiplier applied before exponentiation (e.g., `-0.5 / ell^2`).
+    /// @brief `out[k] = exp(neg_scale * max(out[k], 0))` をインプレースで評価する共有SIMD＋スカラー指数カーネル。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] buf カーネル指数値で上書きされる非負値格納バッファ。
+    /// @param[in] len 変換する連続要素数。
+    /// @param[in] neg_scale 指数変換前に適用する非正の乗数（例: `-0.5 / ell^2`）。
     template <KernelScalarConcept T>
     inline void exp_scaled_nonpos_in_place(T* buf, std::size_t len, T neg_scale) noexcept
     {
@@ -1073,12 +1073,12 @@ namespace cxxgpr::detail
     }
 
 
-    /// @brief Evaluates radial Matern correlation `k(u)` over a squared-distance slice in binary64.
-    /// @details Fuses hardware `sqrt`, 2x-unrolled SIMD `exp(-u)`, and polynomial multiplication in registers.
-    /// @param[in,out] buf Buffer containing non-negative `s^2` entries overwritten with Matern kernel values.
-    /// @param[in] len Number of contiguous elements in `buf`.
-    /// @param[in] scale_sq Positive Matern factor `2 * nu` (`1`, `3`, or `5`).
-    /// @param[in] nu Matern smoothness parameter (`OneHalf`, `ThreeHalves`, or `FiveHalves`).
+    /// @brief binary64で二乗距離スライスに対して動径Matern相関 `k(u)` を評価します。
+    /// @details ハードウェア `sqrt`、2倍展開SIMD `exp(-u)`、および多項式乗算をレジスタ上で融合実行します。
+    /// @param[in,out] buf Maternカーネル値で上書きされる非負の `s^2` 要素バッファ。
+    /// @param[in] len `buf` 内の連続要素数。
+    /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
+    /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
     inline void matern_s2_simd_f64(double* buf, std::size_t len, double scale_sq, MaternNu nu) noexcept
     {
         std::size_t k = 0U;
@@ -1288,12 +1288,12 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Evaluates radial Matern correlation `k(u)` over a squared-distance slice in binary32.
-    /// @details Fuses hardware `sqrt`, 2x-unrolled SIMD `exp(-u)`, and polynomial multiplication in registers.
-    /// @param[in,out] buf Buffer containing non-negative `s^2` entries overwritten with Matern kernel values.
-    /// @param[in] len Number of contiguous elements in `buf`.
-    /// @param[in] scale_sq Positive Matern factor `2 * nu` (`1`, `3`, or `5`).
-    /// @param[in] nu Matern smoothness parameter (`OneHalf`, `ThreeHalves`, or `FiveHalves`).
+    /// @brief binary32で二乗距離スライスに対して動径Matern相関 `k(u)` を評価します。
+    /// @details ハードウェア `sqrt`、2倍展開SIMD `exp(-u)`、および多項式乗算をレジスタ上で融合実行します。
+    /// @param[in,out] buf Maternカーネル値で上書きされる非負の `s^2` 要素バッファ。
+    /// @param[in] len `buf` 内の連続要素数。
+    /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
+    /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
     inline void matern_s2_simd_f32(float* buf, std::size_t len, float scale_sq, MaternNu nu) noexcept
     {
         std::size_t k = 0U;
@@ -1499,14 +1499,14 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Evaluates the radial Matern correlation `k(u)` over a squared-distance buffer `buf` in place.
-    /// @details Overwrites `buf[k]` (containing `s^2 >= 0`) with Matern `nu` evaluated at `u = sqrt(scale_sq * s^2)`,
-    /// using fused SIMD vector paths under 1-2 ULP `FastApprox`.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[in,out] buf Buffer containing non-negative `s^2` entries overwritten with Matern kernel values.
-    /// @param[in] len Number of contiguous elements in `buf`.
-    /// @param[in] scale_sq Positive Matern factor `2 * nu` (`1`, `3`, or `5`).
-    /// @param[in] nu Matern smoothness parameter (`OneHalf`, `ThreeHalves`, or `FiveHalves`).
+    /// @brief 二乗距離バッファ `buf` に対して動径Matern相関 `k(u)` をインプレースで評価します。
+    /// @details `s^2 >= 0` を保持する `buf[k]` を、1-2 ULP `FastApprox` 下の融合SIMDベクトル経路により
+    /// `u = sqrt(scale_sq * s^2)` で評価したMatern `nu` 値で上書きします。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] buf Maternカーネル値で上書きされる非負の `s^2` 要素バッファ。
+    /// @param[in] len `buf` 内の連続要素数。
+    /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
+    /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
     template <KernelScalarConcept T>
     inline void matern_s2_in_place(T* buf, std::size_t len, T scale_sq, MaternNu nu) noexcept
     {

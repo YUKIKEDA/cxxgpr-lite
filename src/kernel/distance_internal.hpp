@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_internal.hpp
-/// @brief Shared internal AST node definitions, store state, and friend builder declarations for distance kernels.
+/// @brief 距離カーネル用の共有内部 AST ノード定義、ストア状態、およびフレンドビルダー宣言。
 
 #pragma once
 
@@ -20,7 +20,7 @@ namespace cxxgpr
 {
     namespace detail
     {
-        /// @brief Computes the column-major packed lower-triangular index for symmetric entry `(row, col)`.
+        /// @brief 対称要素 `(row, col)` に対する列優先パック下三角インデックスを計算する。
         [[nodiscard]] inline constexpr std::size_t packed_lower_index(
             std::size_t n, std::size_t row, std::size_t col
         ) noexcept
@@ -31,61 +31,61 @@ namespace cxxgpr
         }
     }  // namespace detail
 
-    /// @brief Distance-kernel AST leaf bound to a `ScalarDistance` slot.
-    /// @details Couples an isotropic or custom `KernelLeaf` to the `SlotId` providing its scalar squared distances.
+    /// @brief `ScalarDistance` スロットに束縛された距離カーネル AST リーフ。
+    /// @details 等方性またはカスタムの `KernelLeaf` を、スカラー二乗距離を提供する `SlotId` に紐付ける。
     struct SuppliedScalarNode
     {
-        /// @brief Identifier of the bound `ScalarDistance` slot.
+        /// @brief 束縛された `ScalarDistance` スロットの識別子。
         SlotId slot;
-        /// @brief Built-in isotropic or custom kernel leaf definition.
+        /// @brief 組み込み等方性またはカスタムのカーネルリーフ定義。
         KernelLeaf leaf;
     };
 
-    /// @brief Distance-kernel AST leaf bound to an `ArdDistance` slot.
-    /// @details Couples an ARD `KernelLeaf` to its `SlotId` and validated feature dimensionality `dims`.
+    /// @brief `ArdDistance` スロットに束縛された距離カーネル AST リーフ。
+    /// @details ARD `KernelLeaf` をその `SlotId` および検証済み特徴次元数 `dims` に紐付ける。
     struct SuppliedArdNode
     {
-        /// @brief Identifier of the bound `ArdDistance` slot.
+        /// @brief 束縛された `ArdDistance` スロットの識別子。
         SlotId slot;
-        /// @brief Expected feature dimensionality of the supplied per-dimension distance blocks.
+        /// @brief 提供される次元ごとの距離ブロックに期待される特徴次元数。
         std::size_t dims = 0;
-        /// @brief ARD kernel leaf definition (`RbfArdKernel`, `MaternArdKernel`, or `RationalQuadraticArdKernel`).
+        /// @brief ARD カーネルリーフ定義（`RbfArdKernel`、`MaternArdKernel`、または `RationalQuadraticArdKernel`）。
         KernelLeaf leaf;
     };
 
-    /// @brief Distance-kernel AST leaf evaluated from point coordinates (or parameter-free `Constant`/`White`).
-    /// @details Appears directly in `DistanceOnly` for `ConstantKernel`/`WhiteKernel` and in `WithPoints` for any leaf
-    /// promoted from `KernelSpec`.
+    /// @brief 点座標から評価される距離カーネル AST リーフ（またはパラメータなしの `Constant`/`White`）。
+    /// @details `DistanceOnly` では `ConstantKernel`/`WhiteKernel` として直接現れ、`WithPoints` では
+    /// `KernelSpec` から昇格された任意のリーフとして現れる。
     struct CoordLeafNode
     {
-        /// @brief Kernel leaf definition.
+        /// @brief カーネルリーフ定義。
         KernelLeaf leaf;
     };
 
-    /// @brief Internal persistent AST node shared immutably by `DistanceKernel<Mode>`.
-    /// @details Holds either a supplied scalar/ARD leaf, a coordinate leaf, or a binary `Sum`/`Product` node.
-    /// @tparam Mode Distance kernel mode tag (`DistanceOnly` or `WithPoints`).
+    /// @brief `DistanceKernel<Mode>` により不変共有される内部永続 AST ノード。
+    /// @details 外部提供スカラー/ARD リーフ、座標リーフ、または二項 `Sum`/`Product` ノードのいずれかを保持する。
+    /// @tparam Mode 距離カーネルモードタグ（`DistanceOnly` または `WithPoints`）。
     template <DistanceModeConcept Mode> struct DistanceKernel<Mode>::InternalNode
     {
-        /// @brief Binary addition node combining `lhs + rhs`.
+        /// @brief `lhs + rhs` を結合する二項加算ノード。
         struct Sum
         {
-            /// @brief Left-hand summand subtree.
+            /// @brief 左辺の被加数部分木。
             mutable std::shared_ptr<const InternalNode> lhs;
-            /// @brief Right-hand summand subtree.
+            /// @brief 右辺の被加数部分木。
             mutable std::shared_ptr<const InternalNode> rhs;
         };
 
-        /// @brief Binary multiplication node combining `lhs * rhs`.
+        /// @brief `lhs * rhs` を結合する二項乗算ノード。
         struct Product
         {
-            /// @brief Left-hand factor subtree.
+            /// @brief 左辺の因数部分木。
             mutable std::shared_ptr<const InternalNode> lhs;
-            /// @brief Right-hand factor subtree.
+            /// @brief 右辺の因数部分木。
             mutable std::shared_ptr<const InternalNode> rhs;
         };
 
-        /// @brief Node payload variant holding a leaf or binary operator.
+        /// @brief リーフまたは二項演算子を保持するノードペイロード variant。
         std::variant<SuppliedScalarNode, SuppliedArdNode, CoordLeafNode, Sum, Product> data;
     };
 
@@ -93,40 +93,40 @@ namespace cxxgpr
 
     template <KernelScalarConcept T> struct CheckedDistanceStore<T>::Impl
     {
-        /// @brief Ordered slot descriptors of the `CompiledDistanceKernel` that built this store.
+        /// @brief このストアを構築した `CompiledDistanceKernel` の順序付きスロット記述子。
         std::vector<SlotDescriptor> kernel_slots;
-        /// @brief Row count of every stored distance block.
+        /// @brief 格納されている全距離ブロックの行数。
         std::size_t n_rows = 0;
-        /// @brief Column count of every stored distance block.
+        /// @brief 格納されている全距離ブロックの列数。
         std::size_t n_cols = 0;
-        /// @brief True for square training distance stores, false for rectangular cross stores.
+        /// @brief 正方の訓練距離ストアなら true、矩形クロスストアなら false。
         bool square = true;
-        // Per scalar slot: packed lower triangle n*(n+1)/2 when square, or dense n_rows*n_cols when cross.
-        /// @brief Packed lower-triangular (square) or dense (cross) scalar squared-distance storage indexed by `at`.
+        // スカラースロットごと：正方時は下三角パック n*(n+1)/2、クロス時は密配列 n_rows*n_cols。
+        /// @brief `at` で添字付けされた、下三角パック（正方）または密（クロス）のスカラー二乗距離ストレージ。
         std::vector<std::vector<T>> scalar_tables;
-        // Per ARD slot (when square): packed lower triangles m * per_dim + p.
-        // Per ARD slot (when cross): dims * n_rows * n_cols dense blocks.
-        /// @brief Feature dimensionality stored per ARD slot indexed by ARD slot `at`.
+        // ARD スロットごと（正方時）：下三角パック m * per_dim + p。
+        // ARD スロットごと（クロス時）：dims * n_rows * n_cols の密ブロック。
+        /// @brief ARD スロット `at` ごとに格納された特徴次元数。
         std::vector<std::size_t> ard_dims;
-        /// @brief Packed lower-triangular (square) or dense block (cross) ARD squared-distance arrays.
+        /// @brief 下三角パック（正方）または密ブロック（クロス）の ARD 二乗距離配列。
         std::vector<std::vector<T>> ard_data;
     };
 
 
 
-    /// @brief Internal friend coordinator bridging CheckedDistanceStore construction and CompiledDistanceKernel dispatch.
-    /// @details Store validation/packing methods are defined in distance_store.cpp; compiled-kernel dispatch methods
-    /// are defined in distance_compiled.cpp.
+    /// @brief CheckedDistanceStore の構築と CompiledDistanceKernel のディスパッチを橋渡しする内部フレンド調整クラス。
+    /// @details ストアの検証・パッキング手法は distance_store.cpp で、コンパイル済みカーネルのディスパッチ手法は
+    /// distance_compiled.cpp で定義される。
     struct DistanceStoreBuilder
     {
-        // --- Accessors into CompiledDistanceKernel<T>::Impl (defined in distance_compiled.cpp) ---
+        // --- CompiledDistanceKernel<T>::Impl へのアクセサ（distance_compiled.cpp で定義） ---
         template <KernelScalarConcept T>
         [[nodiscard]] static std::size_t kernel_num_scalar_slots(const CompiledDistanceKernel<T>& kernel) noexcept;
 
         template <KernelScalarConcept T>
         [[nodiscard]] static std::size_t kernel_num_ard_slots(const CompiledDistanceKernel<T>& kernel) noexcept;
 
-        // --- Store construction, validation, and promotion (defined in distance_store.cpp) ---
+        // --- ストアの構築・検証・昇格（distance_store.cpp で定義） ---
         [[nodiscard]] static std::size_t count_bindings(const DistanceSource& source, SlotId id) noexcept;
 
         template <KernelScalarConcept T>
@@ -190,7 +190,7 @@ namespace cxxgpr
             std::optional<CheckedDistanceStore<double>>& dst
         );
 
-        // --- CompiledDistanceKernel dispatch (defined in distance_compiled.cpp) ---
+        // --- CompiledDistanceKernel ディスパッチ（distance_compiled.cpp で定義） ---
         template <KernelScalarConcept T>
         [[nodiscard]] static std::expected<void, GprError> check_point_cols(
             const CompiledDistanceKernel<T>& kernel, std::size_t cols

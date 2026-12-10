@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file interval.cpp
-/// @brief Implementation of open Interval and BoundedParam validation helpers.
-/// @details Validates finiteness, endpoint ordering, open interior containment, and log transforms.
+/// @brief 開区間 Interval および BoundedParam 検証ヘルパーの実装。
+/// @details 有限性、端点順序、開区間内部への包含、および対数変換を検証する。
 
 #include "cxxgpr/core/interval.hpp"
 
@@ -11,15 +11,15 @@
 namespace cxxgpr
 {
 
-    /// @brief Builds a finite open interval requiring lo < hi and both endpoints finite.
-    /// @details Returns InvalidInterval with InvalidBounds when either endpoint is non-finite or lo >= hi.
-    /// @param[in] lo Exclusive lower bound.
-    /// @param[in] hi Exclusive upper bound.
-    /// @return Validated Interval, or GprError on invalid bounds.
-    /// @retval GprErrorCode::InvalidInterval When lo or hi is non-finite or lo >= hi.
+    /// @brief lo < hi かつ両端点が有限であることを要求する有限開区間を構築する。
+    /// @details いずれかの端点が非有限または lo >= hi の場合、InvalidBounds 付きの InvalidInterval を返す。
+    /// @param[in] lo 排他的下界。
+    /// @param[in] hi 排他的上界。
+    /// @return 検証済み Interval、または境界不正時の GprError。
+    /// @retval GprErrorCode::InvalidInterval lo または hi が非有限、あるいは lo >= hi の場合。
     std::expected<Interval, GprError> Interval::create(double lo, double hi)
     {
-        // Reject NaN, +/-Inf, empty intervals (lo == hi), and inverted bounds (lo > hi).
+        // NaN、+/-Inf、空区間 (lo == hi)、および逆転境界 (lo > hi) を拒否する。
         if (std::isfinite(lo) && std::isfinite(hi) && lo < hi)
         {
             return Interval{lo, hi};
@@ -27,15 +27,15 @@ namespace cxxgpr
         return std::unexpected(GprError::invalid_interval_bounds(lo, hi));
     }
 
-    /// @brief Builds a strictly positive finite open interval requiring 0 < lo < hi.
-    /// @details Enforces lo > 0.0 in addition to finiteness and strict endpoint ordering.
-    /// @param[in] lo Exclusive positive lower bound.
-    /// @param[in] hi Exclusive upper bound.
-    /// @return Validated strictly positive Interval, or GprError on invalid bounds.
-    /// @retval GprErrorCode::InvalidInterval When lo or hi is non-finite, lo <= 0, or lo >= hi.
+    /// @brief 0 < lo < hi を要求する狭義正の有限開区間を構築する。
+    /// @details 有限性と厳密な端点順序に加えて lo > 0.0 を強制する。
+    /// @param[in] lo 排他的な正の下界。
+    /// @param[in] hi 排他的上界。
+    /// @return 検証済みの狭義正 Interval、または境界不正時の GprError。
+    /// @retval GprErrorCode::InvalidInterval lo または hi が非有限、lo <= 0、あるいは lo >= hi の場合。
     std::expected<Interval, GprError> Interval::positive(double lo, double hi)
     {
-        // Positive intervals require strictly positive lower bounds so log(x) is finite inside (lo, hi).
+        // 正の区間では (lo, hi) 内で log(x) が有限となるよう、狭義正の下界を要求する。
         if (std::isfinite(lo) && std::isfinite(hi) && lo > 0.0 && lo < hi)
         {
             return Interval{lo, hi};
@@ -43,25 +43,25 @@ namespace cxxgpr
         return std::unexpected(GprError::invalid_interval_bounds(lo, hi));
     }
 
-    /// @brief Returns true if value is finite and strictly inside (lo, hi).
-    /// @details Tests open-interval bounds strictly (lo_ < value < hi_).
-    /// @param[in] value Scalar value to test.
-    /// @return True iff value is finite and strictly between lo_ and hi_.
+    /// @brief value が有限かつ開区間 (lo, hi) に厳密に含まれる場合に true を返す。
+    /// @details 開区間境界を厳密に判定する (lo_ < value < hi_)。
+    /// @param[in] value 判定対象のスカラー値。
+    /// @return value が有限かつ lo_ と hi_ の間に厳密に含まれる場合に限り true。
     bool Interval::contains(double value) const noexcept
     {
-        // Open interval excludes endpoints lo_ and hi_ as well as NaN/Inf.
+        // 開区間は端点 lo_・hi_ および NaN/Inf を除外する。
         return std::isfinite(value) && value > lo_ && value < hi_;
     }
 
-    /// @brief Builds a parameter strictly inside interval.
-    /// @details Rejects values outside the open interval with InvalidInterval (OutOfRange).
-    /// @param[in] value Candidate parameter value in user units.
-    /// @param[in] interval Bounding open interval.
-    /// @return Validated BoundedParam, or GprError when value is out of range.
-    /// @retval GprErrorCode::InvalidInterval When interval.contains(value) is false.
+    /// @brief interval 内に厳密に収まるパラメータを構築する。
+    /// @details 開区間外の値を InvalidInterval (OutOfRange) で拒否する。
+    /// @param[in] value ユーザー単位系での候補パラメータ値。
+    /// @param[in] interval 境界となる開区間。
+    /// @return 検証済み BoundedParam、または value が範囲外の場合は GprError。
+    /// @retval GprErrorCode::InvalidInterval interval.contains(value) が false の場合。
     std::expected<BoundedParam, GprError> BoundedParam::create(double value, Interval interval)
     {
-        // Validate strict interior membership before wrapping in BoundedParam.
+        // BoundedParam でラップする前に厳密な内部所属を検証する。
         if (interval.contains(value))
         {
             return BoundedParam{value, interval};
@@ -69,39 +69,39 @@ namespace cxxgpr
         return std::unexpected(GprError::invalid_interval_out_of_range(value, interval.lo(), interval.hi()));
     }
 
-    /// @brief Builds a parameter strictly inside Interval::default_positive().
-    /// @details Delegates to create() using Interval::default_positive().
-    /// @param[in] value Candidate positive parameter value in user units.
-    /// @return Validated BoundedParam, or GprError when outside default bounds.
-    /// @retval GprErrorCode::InvalidInterval When value is outside (1e-5, 1e5).
+    /// @brief Interval::default_positive() 内に厳密に収まるパラメータを構築する。
+    /// @details Interval::default_positive() を用いて create() に委譲する。
+    /// @param[in] value ユーザー単位系での候補正値パラメータ。
+    /// @return 検証済み BoundedParam、またはデフォルト境界外の場合は GprError。
+    /// @retval GprErrorCode::InvalidInterval value が (1e-5, 1e5) の範囲外の場合。
     std::expected<BoundedParam, GprError> BoundedParam::default_positive(double value)
     {
         return create(value, Interval::default_positive());
     }
 
-    /// @brief Returns log(value) for the optimizer's unconstrained log parameterization.
-    /// @details Computes std::log(value_) without re-checking bounds.
-    /// @return Natural logarithm of value_.
+    /// @brief 最適化器の無制約対数パラメータ化向けに log(value) を返す。
+    /// @details 境界の再検証を行わずに std::log(value_) を計算する。
+    /// @return value_ の自然対数。
     double BoundedParam::ln() const noexcept
     {
         return std::log(value_);
     }
 
-    /// @brief Rebuilds this parameter with a new value against the existing interval.
-    /// @details Validates value against interval_ without mutating *this.
-    /// @param[in] value Candidate replacement scalar value.
-    /// @return New BoundedParam with updated value, or GprError on range violation.
-    /// @retval GprErrorCode::InvalidInterval When value is outside interval_.
+    /// @brief 既存の区間に対して新しい値でこのパラメータを再構築する。
+    /// @details *this を変更せずに interval_ に対して value を検証する。
+    /// @param[in] value 置換候補のスカラー値。
+    /// @return 値が更新された新しい BoundedParam、または範囲違反時の GprError。
+    /// @retval GprErrorCode::InvalidInterval value が interval_ の範囲外の場合。
     std::expected<BoundedParam, GprError> BoundedParam::with_value(double value) const
     {
         return create(value, interval_);
     }
 
-    /// @brief Rebuilds this parameter with a new interval checking the current value remains inside.
-    /// @details Validates value_ against the replacement interval without mutating *this.
-    /// @param[in] interval Replacement bounding interval.
-    /// @return New BoundedParam with updated interval, or GprError if value_ falls outside.
-    /// @retval GprErrorCode::InvalidInterval When value_ is outside interval.
+    /// @brief 現在の値が内部に留まることを確認した上で、新しい区間でこのパラメータを再構築する。
+    /// @details *this を変更せずに置換区間に対して value_ を検証する。
+    /// @param[in] interval 置換用の境界区間。
+    /// @return 区間が更新された新しい BoundedParam、または value_ が範囲外の場合は GprError。
+    /// @retval GprErrorCode::InvalidInterval value_ が interval の範囲外の場合。
     std::expected<BoundedParam, GprError> BoundedParam::with_interval(Interval interval) const
     {
         return create(value_, interval);

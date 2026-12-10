@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: fit and apply input/target transforms, compose them, and use them inside a Gpr.
+// ハウツー: 入力／目的変数変換の学習・適用・合成を行い、Gpr 内で使用する。
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/transform/transform.hpp>
@@ -18,7 +18,7 @@ namespace
     constexpr std::size_t n_rows = 20;
     constexpr std::size_t n_cols = 2;
 
-    // Ground truth: a sine in the first feature plus a gentle trend in the second, on a large offset.
+    // 真の関数: 大きなオフセット上に、第 1 特徴量の正弦波と第 2 特徴量の緩やかな傾きを足したもの。
     double truth(double x0, double x1)
     {
         return 50.0 + 20.0 * std::sin(2.0 * pi * x0) + 0.005 * (x1 - 3000.0);
@@ -33,7 +33,7 @@ namespace
 int main()
 {
     // [data]
-    // Column-major training matrix: column 0 lives in [0, 1], column 1 in [1000, 5000].
+    // 列優先の学習行列: 列 0 は [0, 1]、列 1 は [1000, 5000] の範囲にある。
     std::vector<double> x(n_rows * n_cols);
     std::vector<double> y(n_rows);
     for (std::size_t i = 0; i < n_rows; ++i)
@@ -58,7 +58,7 @@ int main()
     std::cout << "column stds:  " << fitted->std()[0] << ", " << fitted->std()[1] << '\n';
 
     std::vector<double> z(x.size());
-    if (auto r = fitted->apply_into(x, n_rows, n_cols, z); !r)  // out of place, no allocation
+    if (auto r = fitted->apply_into(x, n_rows, n_cols, z); !r)  // 非インプレース、メモリ確保なし
     {
         std::cerr << r.error().message() << '\n';
         return 1;
@@ -67,7 +67,7 @@ int main()
 
     // [round-trip]
     std::vector<double> back = z;
-    if (auto r = fitted->inverse_apply(back, n_rows, n_cols); !r)  // in place
+    if (auto r = fitted->inverse_apply(back, n_rows, n_cols); !r)  // インプレース
     {
         std::cerr << r.error().message() << '\n';
         return 1;
@@ -91,7 +91,7 @@ int main()
     {
         return 1;
     }
-    // Column 0 is left alone, column 1 is mapped onto [-1, 1].
+    // 列 0 はそのまま残し、列 1 を [-1, 1] に写像する。
     cxxgpr::transform::ColumnwiseInput per_column;
     per_column.then(cxxgpr::transform::IdentityInput{}).then(*unit);
     auto per_column_fit = per_column.fit_typed(x, n_rows, n_cols);
@@ -110,7 +110,7 @@ int main()
     // [end]
 
     // [pipeline]
-    // Steps run in order when fitting and applying, and in reverse order when inverting.
+    // 学習および適用時は正順に実行され、逆変換時は逆順に実行される。
     cxxgpr::transform::Pipeline pipeline;
     pipeline.then(cxxgpr::transform::MinMaxInput{}).then(cxxgpr::transform::StandardizeInput{});
     auto pipeline_fit = pipeline.fit_typed(x, n_rows, n_cols);
@@ -130,7 +130,7 @@ int main()
     }
     std::cout << "target mean = " << target->mean() << ", std = " << target->std() << '\n';
 
-    // A model-space mean of 0.5 and variance of 0.04 map back to original units.
+    // モデル空間の平均 0.5、分散 0.04 を元の単位に戻す。
     std::array<double, 1> mean{0.5};
     std::array<double, 1> var{0.04};
     if (!target->inverse_transform_mean(mean) || !target->inverse_transform_variance(var))
@@ -138,7 +138,7 @@ int main()
         return 1;
     }
     std::cout << "original-scale mean = " << mean[0] << ", variance = " << var[0] << '\n';
-    // The mean is un-shifted and un-scaled; the variance is scaled by std^2 only.
+    // 平均はシフトとスケールを戻し、分散は std^2 倍のみを行う。
     if (!close(mean[0], 0.5 * target->std() + target->mean(), 1e-12)
         || !close(var[0], 0.04 * target->std() * target->std(), 1e-9))
     {
@@ -168,7 +168,7 @@ int main()
         return 1;
     }
 
-    // Queries are given in original units; the model standardizes them and un-standardizes the answer.
+    // クエリは元の単位で与えられ、モデルが標準化と逆標準化を行う。
     const std::array<double, 2> query{0.30, 3000.0};
     auto pred = model->predict(query, 1U, 2U);
     if (!pred)

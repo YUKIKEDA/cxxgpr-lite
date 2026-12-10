@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file inference.hpp
-/// @brief Workspace-backed posterior prediction, covariance, sampling, and LOO evaluation routines.
-/// @details Declares precision-parameterized Exact GPR inference functions over pre-factored lower
-/// Cholesky factors L, pre-solved weights alpha, and reusable QueryWorkspace buffers.
+/// @brief ワークスペースを利用した事後予測、共分散、サンプリング、および LOO 評価ルーチン。
+/// @details 事前分解済みの下三角コレスキー因子 L、事前計算済みの重み alpha、および再利用可能な
+/// QueryWorkspace バッファ上で動作する精度パラメータ化 Exact GPR 推論関数を宣言する。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -18,32 +18,32 @@
 #include <span>
 #include <vector>
 
-/// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのルート名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Computes posterior mean and diagonal predictive variance into out using pre-allocated buffers.
-    /// @details Evaluates cross-covariance K_* = k(X, X_*), forms posterior mean mu_* = K_*^T * alpha,
-    /// solves V = L^-1 * K_* in place, and evaluates diagonal variance max(0, k(x_*, x_*) - ||v||_2^2)
-    /// (+ sigma_n^2 when options.variance_kind == VarianceKind::Observation) with zero heap allocation
-    /// after workspace and output buffers are warmed up.
-    /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
-    /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
-    /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
-    /// @param[in] l_factor Normal lower RFP Cholesky factor L of A = K + sigma_n^2 I (order n).
-    /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
-    /// @param[in] x_query Column-major m x d query feature matrix in storage precision.
-    /// @param[in] options Prediction configuration selecting latent or observation variance.
-    /// @param[in,out] workspace Reusable query-time prediction workspace grown on demand.
-    /// @param[out] out Destination Prediction structure populated with length-m mean and variance vectors.
-    /// @return Empty expected on success, or GprError on invalid inputs, dimensions, or triangular solve failure.
-    /// @retval GprErrorCode::EmptyInput When x_train, x_query, l_factor, or alpha is empty.
-    /// @retval GprErrorCode::LengthMismatch When l_factor.order() != n or alpha.size() != n.
-    /// @retval GprErrorCode::DimensionMismatch When x_query.cols() != x_train.cols() or disagrees with ARD dims.
-    /// @retval GprErrorCode::NonFiniteInput When alpha or coordinates contain NaN or +/-Inf.
-    /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
-    /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
-    /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+    /// @brief 事前確保済みバッファを用いて事後平均および対角予測分散を out へ計算する。
+    /// @details 相互共分散 K_* = k(X, X_*) を評価し、事後平均 mu_* = K_*^T * alpha を計算、
+    /// V = L^-1 * K_* をインプレースで解き、対角分散 max(0, k(x_*, x_*) - ||v||_2^2)
+    /// （options.variance_kind == VarianceKind::Observation の場合は + sigma_n^2）を評価する。
+    /// ワークスペースおよび出力バッファのウォームアップ後はヒープ確保を行わない。
+    /// @param[in] kernel 格納精度のコンパイル済み実行層カーネルツリー。
+    /// @param[in] likelihood sigma_n^2 を提供する観測ガウスノイズ尤度。
+    /// @param[in] x_train 格納精度の列優先 n x d 学習特徴量行列。
+    /// @param[in] l_factor A = K + sigma_n^2 I の通常下三角 RFP コレスキー因子 L（次数 n）。
+    /// @param[in] alpha 改良精度で事前計算された重みベクトル A^-1 * y（長さ n）。
+    /// @param[in] x_query 格納精度の列優先 m x d クエリ特徴量行列。
+    /// @param[in] options 潜在分散または観測分散を選択する予測構成。
+    /// @param[in,out] workspace 必要に応じて拡張される再利用可能なクエリ時予測ワークスペース。
+    /// @param[out] out 長さ m の平均および分散ベクトルが書き込まれる出力 Prediction 構造体。
+    /// @return 成功時は空の expected、入力無効・次元不一致・三角方程式解法失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x_train、x_query、l_factor、または alpha が空の場合。
+    /// @retval GprErrorCode::LengthMismatch l_factor.order() != n または alpha.size() != n の場合。
+    /// @retval GprErrorCode::DimensionMismatch x_query.cols() != x_train.cols()、または ARD 次元と不一致の場合。
+    /// @retval GprErrorCode::NonFiniteInput alpha または座標に NaN あるいは +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::SizeOverflow ワークスペースのサイズ計算が std::size_t をオーバーフローする場合。
+    /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットが含まれる場合。
+    /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf になった場合。
         [[nodiscard]] std::expected<void, GprError> predict_into(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
@@ -56,24 +56,24 @@ namespace cxxgpr
         Prediction<double>& out
     );
 
-    /// @brief Computes posterior mean and diagonal predictive variance for query points x_query.
-    /// @details Allocates a fresh Prediction<double> result and delegates to predict_into().
-    /// @param[in] kernel Compiled execution-layer kernel tree in storage precision.
-    /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
-    /// @param[in] x_train Column-major n x d training feature matrix in storage precision.
-    /// @param[in] l_factor Normal lower RFP Cholesky factor L of A = K + sigma_n^2 I (order n).
-    /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
-    /// @param[in] x_query Column-major m x d query feature matrix in storage precision.
-    /// @param[in] options Prediction configuration selecting latent or observation variance.
-    /// @param[in,out] workspace Reusable query-time prediction workspace grown on demand.
-    /// @return Populated Prediction<double>, or GprError if predict_into() fails.
-    /// @retval GprErrorCode::EmptyInput When x_train, x_query, l_factor, or alpha is empty.
-    /// @retval GprErrorCode::LengthMismatch When l_factor.order() != n or alpha.size() != n.
-    /// @retval GprErrorCode::DimensionMismatch When x_query.cols() != x_train.cols() or disagrees with ARD dims.
-    /// @retval GprErrorCode::NonFiniteInput When alpha or coordinates contain NaN or +/-Inf.
-    /// @retval GprErrorCode::SizeOverflow When workspace sizing overflows std::size_t.
-    /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor has a non-positive diagonal pivot.
-    /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+    /// @brief クエリ点 x_query に対する事後平均および対角予測分散を計算する。
+    /// @details 新しい Prediction<double> 結果を確保し、predict_into() へ委譲する。
+    /// @param[in] kernel 格納精度のコンパイル済み実行層カーネルツリー。
+    /// @param[in] likelihood sigma_n^2 を提供する観測ガウスノイズ尤度。
+    /// @param[in] x_train 格納精度の列優先 n x d 学習特徴量行列。
+    /// @param[in] l_factor A = K + sigma_n^2 I の通常下三角 RFP コレスキー因子 L（次数 n）。
+    /// @param[in] alpha 改良精度で事前計算された重みベクトル A^-1 * y（長さ n）。
+    /// @param[in] x_query 格納精度の列優先 m x d クエリ特徴量行列。
+    /// @param[in] options 潜在分散または観測分散を選択する予測構成。
+    /// @param[in,out] workspace 必要に応じて拡張される再利用可能なクエリ時予測ワークスペース。
+    /// @return 計算済み Prediction<double>。predict_into() が失敗した場合は GprError。
+    /// @retval GprErrorCode::EmptyInput x_train、x_query、l_factor、または alpha が空の場合。
+    /// @retval GprErrorCode::LengthMismatch l_factor.order() != n または alpha.size() != n の場合。
+    /// @retval GprErrorCode::DimensionMismatch x_query.cols() != x_train.cols()、または ARD 次元と不一致の場合。
+    /// @retval GprErrorCode::NonFiniteInput alpha または座標に NaN あるいは +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::SizeOverflow ワークスペースのサイズ計算が std::size_t をオーバーフローする場合。
+    /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットが含まれる場合。
+    /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf になった場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
@@ -85,26 +85,26 @@ namespace cxxgpr
         QueryWorkspace& workspace
     );
 
-    /// @brief Computes closed-form Leave-One-Out predictive mean and variance (GPML §5.4.2) into out.
-    /// @details Computes diagonal precision entries q_ii = [A^-1]_ii = ||L^-1 e_i||_2^2 in double precision
-    /// over RFP storage, then evaluates mu_LOO,i = y_i - alpha_i / q_ii and
-    /// sigma^2_LOO,i = 1 / q_ii (subtracting sigma_n^2 and clamping at 0 for VarianceKind::Latent),
-    /// performing zero heap allocations when out already has capacity >= n.
-    /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
-    /// @param[in] l_factor Normal lower RFP Cholesky factor L of A = K + sigma_n^2 I (order n).
-    /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
-    /// @param[in] y_train Transformed training target vector y in refine precision (length n).
-    /// @param[in] options Prediction configuration selecting latent or observation LOO variance.
-    /// @param[in,out] scratch_rfp Caller-provided order-n mutable RFP workspace for L^-1 computation.
-    /// @param[in,out] scratch_diag Caller-provided length-n double span receiving [A^-1]_ii.
-    /// @param[out] out Destination Prediction structure populated with LOO means and variances.
-    /// @return Empty expected on success, or GprError on invalid inputs, buffers, or non-positive q_ii.
-    /// @retval GprErrorCode::EmptyInput When l_factor, alpha, or y_train is empty.
-    /// @retval GprErrorCode::LengthMismatch When alpha/y_train/scratch sizes disagree with l_factor.order().
-    /// @retval GprErrorCode::NonFiniteInput When alpha or y_train contains NaN or +/-Inf.
-    /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor is singular or yields q_ii <= 0.
-    /// @retval GprErrorCode::NonFiniteKernelValue When 1 / q_ii, the LOO mean, or the LOO variance overflows to
-    /// non-finite.
+    /// @brief 閉形式の Leave-One-Out 予測平均および分散（GPML §5.4.2）を out へ計算する。
+    /// @details RFP ストレージ上で倍精度により対角精度成分 q_ii = [A^-1]_ii = ||L^-1 e_i||_2^2 を計算し、
+    /// mu_LOO,i = y_i - alpha_i / q_ii および sigma^2_LOO,i = 1 / q_ii
+    /// （VarianceKind::Latent の場合は sigma_n^2 を減算し 0 でクランプ）を評価する。
+    /// out の容量が n 以上であればヒープ確保を行わない。
+    /// @param[in] likelihood sigma_n^2 を提供する観測ガウスノイズ尤度。
+    /// @param[in] l_factor A = K + sigma_n^2 I の通常下三角 RFP コレスキー因子 L（次数 n）。
+    /// @param[in] alpha 改良精度で事前計算された重みベクトル A^-1 * y（長さ n）。
+    /// @param[in] y_train 改良精度の変換済み学習目的変数ベクトル y（長さ n）。
+    /// @param[in] options 潜在または観測 LOO 分散を選択する予測構成。
+    /// @param[in,out] scratch_rfp L^-1 計算用に呼び出し元が提供する次数 n の変更可能 RFP ワークスペース。
+    /// @param[in,out] scratch_diag [A^-1]_ii を受け取る呼び出し元提供の長さ n の倍精度スパン。
+    /// @param[out] out LOO 平均および分散が書き込まれる出力 Prediction 構造体。
+    /// @return 成功時は空の expected、入力無効・バッファ不正・非正の q_ii の場合は GprError。
+    /// @retval GprErrorCode::EmptyInput l_factor、alpha、または y_train が空の場合。
+    /// @retval GprErrorCode::LengthMismatch alpha／y_train／scratch のサイズが l_factor.order() と一致しない場合。
+    /// @retval GprErrorCode::NonFiniteInput alpha または y_train に NaN あるいは +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor が特異であるか q_ii <= 0 を生じた場合。
+    /// @retval GprErrorCode::NonFiniteKernelValue 1 / q_ii、LOO 平均、または LOO 分散がオーバーフローして
+    /// 非有限になった場合。
         [[nodiscard]] std::expected<void, GprError> loo_predict_into(
         const GaussianLikelihood& likelihood,
         RfpRef<float> l_factor,
@@ -116,22 +116,22 @@ namespace cxxgpr
         Prediction<double>& out
     );
 
-    /// @brief Computes closed-form Leave-One-Out predictive mean and variance (GPML §5.4.2).
-    /// @details Allocates temporary order-n RFP and length-n double scratch buffers and delegates to
-    /// loo_predict_into().
-    /// @param[in] likelihood Observation Gaussian noise likelihood providing sigma_n^2.
-    /// @param[in] l_factor Normal lower RFP Cholesky factor L of A = K + sigma_n^2 I (order n).
-    /// @param[in] alpha Pre-solved weight vector A^-1 * y in refine precision (length n).
-    /// @param[in] y_train Transformed training target vector y in refine precision (length n).
-    /// @param[in] options Prediction configuration selecting latent or observation LOO variance.
-    /// @return Populated LOO Prediction<double>, or GprError on failure.
-    /// @retval GprErrorCode::EmptyInput When l_factor, alpha, or y_train is empty.
-    /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When alpha/y_train lengths disagree with l_factor.order().
-    /// @retval GprErrorCode::NonFiniteInput When alpha or y_train contains NaN or +/-Inf.
-    /// @retval GprErrorCode::NonPositiveDefiniteMatrix When l_factor is singular or yields q_ii <= 0.
-    /// @retval GprErrorCode::NonFiniteKernelValue When 1 / q_ii, the LOO mean, or the LOO variance overflows to
-    /// non-finite.
+    /// @brief 閉形式の Leave-One-Out 予測平均および分散（GPML §5.4.2）を計算する。
+    /// @details 一時的な次数 n の RFP バッファおよび長さ n の倍精度スクラッチバッファを確保し、
+    /// loo_predict_into() へ委譲する。
+    /// @param[in] likelihood sigma_n^2 を提供する観測ガウスノイズ尤度。
+    /// @param[in] l_factor A = K + sigma_n^2 I の通常下三角 RFP コレスキー因子 L（次数 n）。
+    /// @param[in] alpha 改良精度で事前計算された重みベクトル A^-1 * y（長さ n）。
+    /// @param[in] y_train 改良精度の変換済み学習目的変数ベクトル y（長さ n）。
+    /// @param[in] options 潜在または観測 LOO 分散を選択する予測構成。
+    /// @return 計算済み LOO Prediction<double>。失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput l_factor、alpha、または y_train が空の場合。
+    /// @retval GprErrorCode::SizeOverflow rfp_size(n) が std::size_t をオーバーフローする場合。
+    /// @retval GprErrorCode::LengthMismatch alpha／y_train の長さが l_factor.order() と一致しない場合。
+    /// @retval GprErrorCode::NonFiniteInput alpha または y_train に NaN あるいは +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor が特異であるか q_ii <= 0 を生じた場合。
+    /// @retval GprErrorCode::NonFiniteKernelValue 1 / q_ii、LOO 平均、または LOO 分散がオーバーフローして
+    /// 非有限になった場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict(
         const GaussianLikelihood& likelihood,
         RfpRef<float> l_factor,
@@ -140,13 +140,13 @@ namespace cxxgpr
         const PredictOptions& options
     );
 
-    /// @brief Computes closed-form Leave-One-Out predictive mean and variance using a double-precision RFP factor.
-    /// @param[in] likelihood Observation Gaussian noise likelihood.
-    /// @param[in] l_factor Lower-triangular double-precision RFP Cholesky factor.
-    /// @param[in] alpha Solution weight vector alpha = A^-1 * y in double precision.
-    /// @param[in] y_train Training target vector in double precision.
-    /// @param[in] options Prediction options selecting Latent or Observation variance.
-    /// @return Leave-one-out Prediction<double>, or GprError on invalid input.
+    /// @brief 倍精度 RFP 因子を用いて閉形式の Leave-One-Out 予測平均および分散を計算する。
+    /// @param[in] likelihood 観測ガウスノイズ尤度。
+    /// @param[in] l_factor 下三角の倍精度 RFP コレスキー因子。
+    /// @param[in] alpha 倍精度の解重みベクトル alpha = A^-1 * y。
+    /// @param[in] y_train 倍精度の学習目的変数ベクトル。
+    /// @param[in] options Latent または Observation 分散を選択する予測オプション。
+    /// @return Leave-One-Out Prediction<double>。入力無効時は GprError。
     [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict_f64(
         const GaussianLikelihood& likelihood,
         RfpRef<double> l_factor,

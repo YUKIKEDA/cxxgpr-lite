@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Matrix views, prediction structs, and checked arithmetic / validation helpers.
+// 行列ビュー、予測結果構造体、およびチェック付き算術／検証ヘルパー。
 #include <cxxgpr/core/checked.hpp>
 #include <cxxgpr/core/error.hpp>
 #include <cxxgpr/core/views.hpp>
@@ -29,9 +29,9 @@ int main()
     bool ok = true;
 
     // [layout]
-    // Row-major source data: one array per sample (3 samples, 2 features).
+    // 行優先の元データ: サンプルごとに 1 配列（3 サンプル、2 特徴量）。
     const std::vector<std::array<double, 2>> samples{{1.0, 10.0}, {2.0, 20.0}, {3.0, 30.0}};
-    // Column-major buffer: all values of feature 0, then all values of feature 1.
+    // 列優先バッファ: 特徴量 0 の全要素に続けて特徴量 1 の全要素を配置する。
     std::vector<double> column_major(samples.size() * 2U);
     for (std::size_t row = 0; row < samples.size(); ++row)
     {
@@ -40,7 +40,7 @@ int main()
             column_major[col * samples.size() + row] = samples[row][col];
         }
     }
-    // from_span checks that the buffer holds exactly samples.size() * 2 values before binding it.
+    // from_span は紐付け前にバッファがちょうど samples.size() * 2 要素を持つことを検証する。
     const auto x_view = cxxgpr::MatrixRef<double>::from_span(column_major, samples.size(), 2U);
     if (!x_view)
     {
@@ -55,7 +55,7 @@ int main()
     // [end]
 
     // [views]
-    // A 3 x 2 column-major matrix: column 0 is {1, 2, 3}, column 1 is {4, 5, 6}.
+    // 3 x 2 列優先行列: 列 0 が {1, 2, 3}、列 1 が {4, 5, 6}。
     std::array<double, 6> storage{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
     const auto a_view = cxxgpr::MatrixRef<double>::from_span(storage, 3U, 2U);
     if (!a_view)
@@ -69,19 +69,19 @@ int main()
               << '\n';
     std::cout << "column 1 has " << a.col(1).size() << " elements, first = " << a.col(1)[0] << '\n';
 
-    // A 2 x 2 sub-block (rows 1..2) of the same buffer: same column stride 3, so it is not contiguous.
+    // 同じバッファの 2 x 2 部分ブロック（行 1..2）: 列ストライドが 3 のままなので連続ではない。
     const cxxgpr::MatrixRef<double> block(storage.data() + 1, 2U, 2U, 3U);
     std::cout << "block(0, 0) = " << block(0, 0) << ", block(1, 1) = " << block(1, 1)
               << ", contiguous = " << block.is_contiguous() << '\n';
     ok = ok && a(2, 1) == 6.0 && block(0, 0) == 2.0 && block(1, 1) == 6.0 && !block.is_contiguous();
 
-    // A span shorter than rows * cols is rejected instead of being read past its end.
+    // rows * cols より短い span は末尾を越えて読まれないよう拒否される。
     const auto too_short = cxxgpr::MatrixRef<double>::from_span(std::span<const double>(storage).first(5), 3U, 2U);
     std::cout << "from_span(5 values, 3 x 2): " << (too_short ? "ok" : std::string(too_short.error().message()))
               << '\n';
     ok = ok && !too_short && too_short.error().code() == cxxgpr::GprErrorCode::LengthMismatch;
 
-    // A mutable view writes through; it converts implicitly to a read-only view.
+    // 変更可能ビューは書き込みを反映し、読み取り専用ビューへ暗黙変換できる。
     const auto m_view = cxxgpr::MatrixMut<double>::from_span(storage, 3U, 2U);
     if (!m_view)
     {
@@ -151,7 +151,7 @@ int main()
     cxxgpr::PredictiveCovariance<double> joint;
     joint.n_points = 2U;
     joint.mean = {0.5, 1.5};
-    joint.covariance = {0.04, 0.01, 0.01, 0.09};  // column-major 2 x 2: element (row, col) at col * 2 + row
+    joint.covariance = {0.04, 0.01, 0.01, 0.09};  // 列優先 2 x 2: 要素 (row, col) は col * 2 + row にある
     const cxxgpr::PredictOptions latent{.variance_kind = cxxgpr::VarianceKind::Latent};
     const cxxgpr::PredictOptions defaults;
     std::cout << "default options are Observation: "

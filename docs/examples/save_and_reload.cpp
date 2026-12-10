@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tutorial: save a fitted model to disk, load it back, and check that the predictions agree.
+// チュートリアル: 学習済みモデルをディスクに保存し、再読み込みして予測が一致することを確認する。
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/persist/persist.hpp>
@@ -13,7 +13,7 @@
 int main()
 {
     // [fit]
-    // Fit the same model as in the first tutorial.
+    // 最初のチュートリアルと同じモデルを学習する。
     const std::array<double, 8> x_train{0.0, 0.9, 1.8, 2.7, 3.6, 4.5, 5.4, 6.3};
     const std::array<double, 8> y_train{0.08, 0.83, 1.01, 0.33, -0.52, -1.07, -0.67, 0.12};
     const std::array<double, 3> x_query{1.35, 3.15, 5.85};
@@ -44,7 +44,7 @@ int main()
     // [end]
 
     // [save]
-    // A checkpoint is a directory holding config.json and model.safetensors.
+    // チェックポイントは config.json と model.safetensors を格納するディレクトリである。
     const std::filesystem::path dir = "sin_model";
     std::filesystem::remove_all(dir);
     if (auto saved = cxxgpr::persist::save_with_factor(*fitted, dir); !saved)

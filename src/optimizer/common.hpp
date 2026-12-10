@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file common.hpp
-/// @brief Deterministic multi-start restart driver for optimizers.
-/// @details Provides run_with_restarts() shared across FastSimulatedAnnealing and NelderMead implementations.
+/// @brief 最適化器向けの決定的マルチスタート再起動ドライバ。
+/// @details FastSimulatedAnnealing および NelderMead 実装間で共有される run_with_restarts() を提供する。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -17,32 +17,32 @@
 #include <span>
 #include <vector>
 
-/// @brief Internal helper utilities shared among cxxgpr optimizer implementations.
+/// @brief cxxgpr 最適化器実装間で共有される内部ヘルパーユーティリティ。
 namespace cxxgpr::optimizer::detail
 {
 
-    /// @brief Executes a single-start solver at initial_params plus deterministic log-uniform restarts.
-    /// @details Builds LogBounds from obj, validates initial_params against open bounds, runs
-    /// run_single(*bounds, initial_params), and if restarts.count > 0 samples restarts.count additional
-    /// interior log-uniform points via Xoshiro256PlusPlus(restarts.seed) and keeps the feasible start
-    /// with the lowest objective value.
-    /// @tparam RunSingleFn Callable with signature std::expected<OptimizerResult, GprError>(const LogBounds&,
-    /// std::span<const double>).
-    /// @param[in] obj Optimization objective supplying dimension and open parameter bounds.
-    /// @param[in] initial_params Caller-provided initial log-space parameter vector.
-    /// @param[in] restarts Multi-start restart count and deterministic Xoshiro256++ seed.
-    /// @param[in] run_single Per-start solver callback invoked for initial_params and each sampled restart.
-    /// @return Best OptimizerResult across all runs, or GprError if initial validation or all runs fail.
-    /// @retval GprErrorCode::EmptyInput When obj.dim() == 0 or initial_params is empty.
-    /// @retval GprErrorCode::LengthMismatch When initial_params.size() != obj.dim().
-    /// @retval GprErrorCode::NonFiniteInput When initial_params contains NaN or +/-Inf.
-    /// @retval GprErrorCode::InvalidInterval When objective intervals or initial_params violate open bounds.
+    /// @brief initial_params での単一スタート求解に加え、決定的な対数一様マルチスタートを実行する。
+    /// @details obj から LogBounds を構築し、開区間境界に対して initial_params を検証して
+    /// run_single(*bounds, initial_params) を実行する。restarts.count > 0 の場合は
+    /// Xoshiro256PlusPlus(restarts.seed) により restarts.count 個の追加内部対数一様点をサンプリングし、
+    /// 最小の目的関数値を達成した実行可能スタートを保持する。
+    /// @tparam RunSingleFn シグネチャ std::expected<OptimizerResult, GprError>(const LogBounds&,
+    /// std::span<const double>) を持つ呼び出し可能オブジェクト。
+    /// @param[in] obj 次元と開区間パラメータ境界を提供する最適化目的関数。
+    /// @param[in] initial_params 呼び出し元提供の初期対数空間パラメータベクトル。
+    /// @param[in] restarts マルチスタート再起動回数および決定的な Xoshiro256++ シード。
+    /// @param[in] run_single initial_params および各サンプリング再起動に対して呼ばれる単一スタート求解コールバック。
+    /// @return 全実行中で最良の OptimizerResult、または初期検証もしくは全実行が失敗した場合は GprError。
+    /// @retval GprErrorCode::EmptyInput obj.dim() == 0 または initial_params が空の場合。
+    /// @retval GprErrorCode::LengthMismatch initial_params.size() != obj.dim() の場合。
+    /// @retval GprErrorCode::NonFiniteInput initial_params に NaN または +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::InvalidInterval 目的関数区間または initial_params が開区間境界に違反する場合。
     template <typename RunSingleFn>
     [[nodiscard]] std::expected<OptimizerResult, GprError> run_with_restarts(
         const Objective& obj, std::span<const double> initial_params, RestartConfig restarts, RunSingleFn&& run_single
     )
     {
-        // Validate objective bounds and caller initial point before starting any optimization run.
+        // 最適化実行を開始する前に、目的関数境界と呼び出し元の初期点を検証する。
         auto bounds = LogBounds::from_objective(obj);
         if (!bounds.has_value())
         {
@@ -53,14 +53,14 @@ namespace cxxgpr::optimizer::detail
             return std::unexpected(std::move(valid).error());
         }
 
-        // Run from the caller-supplied starting point first and return directly if no restarts requested.
+        // まず呼び出し元提供の開始点から実行し、再起動が指定されていなければそのまま返す。
         std::expected<OptimizerResult, GprError> best = run_single(*bounds, initial_params);
         if (restarts.count == 0U)
         {
             return best;
         }
 
-        // Sample deterministic log-uniform restarts and retain the lowest finite objective found.
+        // 決定的な対数一様再起動点をサンプリングし、見つかった最小の有限目的関数値を保持する。
         Xoshiro256PlusPlus rng(restarts.seed);
         std::vector<double> start(bounds->dim());
         for (std::size_t r = 0; r < restarts.count; ++r)

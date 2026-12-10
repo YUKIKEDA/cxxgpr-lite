@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_gpr_test.cpp
-/// @brief Tests for DistanceGpr / FittedDistanceGpr (DistanceOnly & WithPoints) with RK and derivative-free optimizers.
+/// @brief RK および勾配不要最適化器を用いた DistanceGpr / FittedDistanceGpr（DistanceOnly および WithPoints）のテスト。
 
 #include "cxxgpr/gpr/distance_gpr.hpp"
 
@@ -65,7 +65,7 @@ namespace
         cxxgpr::DistanceSource cross_src;
         cross_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_cross.data(), n, m, n));
 
-        // Compare DistanceGpr::factor against coordinate Gpr::factor on identical Euclidean distances.
+        // 同一のユークリッド距離上で DistanceGpr::factor と座標版 Gpr::factor を比較する。
         auto dgpr_fixed =
             cxxgpr::DistanceGpr(dkernel).with_optimizer(cxxgpr::optimizer::Fixed{}).with_noise_variance(0.1).value();
         auto dfitted_fixed = dgpr_fixed.factor(train_src, y_train);
@@ -88,7 +88,7 @@ namespace
             EXPECT_NEAR(dpred->variance[j], ppred->variance[j], 1e-4);
         }
 
-        // LOO parity.
+        // LOO の一致検証。
         auto dloo = dfitted_fixed->loo_predict();
         auto ploo = pfitted_fixed->loo_predict();
         ASSERT_TRUE(dloo.has_value() && ploo.has_value());
@@ -98,7 +98,7 @@ namespace
             EXPECT_NEAR(dloo->variance[i], ploo->variance[i], 1e-4);
         }
 
-        // Zero-allocation predict_into after warmup.
+        // ウォームアップ後の predict_into のゼロアロケーション検証。
         cxxgpr::Prediction<double> out_buf;
         ASSERT_TRUE(dfitted_fixed->predict_into(cross_src, out_buf).has_value());
         {
@@ -107,7 +107,7 @@ namespace
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
 
-        // Optimize with NelderMead and FSA.
+        // NelderMead および FSA による最適化。
         auto dgpr_nm =
             cxxgpr::DistanceGpr(dkernel)
                 .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_restarts(2U, 7ULL).with_max_iterations(200U))
@@ -170,7 +170,7 @@ namespace
             EXPECT_GT(pred->variance[j], 0.0);
         }
 
-        // Negative controls: empty distance source (missing slot) and negative distance.
+        // 負の対照: 空の距離ソース（スロット欠落）および負の距離。
         cxxgpr::DistanceSource empty_src;
         EXPECT_EQ(trainer.factor(empty_src, x_ref, y_train).error().code(), cxxgpr::GprErrorCode::DistanceSlot);
 

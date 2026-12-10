@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-02, REQ-06, REQ-11, DES-01, DES-04
 /// @file likelihood_test.cpp
-/// @brief Unit tests for GaussianLikelihood parameter bounds, derivatives, and zero-allocation calls.
-/// @details Verifies construction from linear and log-noise variances, rejection of invalid and
-/// out-of-bounds noise parameters, atomic failure guarantees on set_params(), subnormal handling,
-/// analytical log-space gradients against central finite differences, and zero-allocation execution.
+/// @brief GaussianLikelihood のパラメータ境界、微分、およびゼロアロケーション呼び出しの単体テスト。
+/// @details 線形・対数ノイズ分散からの構築、不正および範囲外ノイズパラメータの拒否、set_params() の
+/// 原子的失敗保証、非正規化数の扱い、中心有限差分に対する解析的対数空間勾配、
+/// およびゼロアロケーション実行を検証する。
 
 #include "cxxgpr/core/likelihood.hpp"
 
@@ -20,9 +20,9 @@
 namespace
 {
 
-    /// @brief Verifies GaussianLikelihood construction from linear and log-noise variances.
-    /// @details Confirms noise_variance(), log_noise_variance(), default_positive() bounds,
-    /// num_params() == 1, and roundtrip equivalence with from_log_noise_variance().
+    /// @brief 線形ノイズ分散および対数ノイズ分散からの GaussianLikelihood 構築を検証する。
+    /// @details noise_variance()、log_noise_variance()、default_positive() 境界、num_params() == 1、
+    /// および from_log_noise_variance() との往復等価性を確認する。
     TEST(GaussianLikelihoodTest, ConstructAndInspectDefaultBounds)
     {
         const auto lik = cxxgpr::GaussianLikelihood::create(0.25);
@@ -32,18 +32,18 @@ namespace
         EXPECT_EQ(lik->bounds(), cxxgpr::Interval::default_positive());
         EXPECT_EQ(lik->num_params(), 1U);
 
-        // Constructing from log(0.25) must recover the identical noise variance.
+        // log(0.25) からの構築は同一のノイズ分散を復元する必要がある。
         const auto from_log = cxxgpr::GaussianLikelihood::from_log_noise_variance(std::log(0.25));
         ASSERT_TRUE(from_log.has_value());
         EXPECT_NEAR(from_log->noise_variance(), lik->noise_variance(), 1e-12);
     }
 
-    /// @brief Negative controls verifying invalid values and out-of-bounds noise fail appropriately.
-    /// @details Checks InvalidNoiseVariance for non-positive, non-finite, and exp-overflow/underflow
-    /// inputs, and InvalidInterval for finite positive values outside default bounds (1e-5, 1e5).
+    /// @brief 不正値および範囲外ノイズが適切に失敗することを検証する負の対照テスト。
+    /// @details 非正・非有限・exp オーバーフロー／アンダーフロー入力に対する InvalidNoiseVariance と、
+    /// 既定境界 (1e-5, 1e5) 外の正の有限値に対する InvalidInterval を確認する。
     TEST(GaussianLikelihoodTest, RejectsInvalidValuesAndOutOfBoundsValues)
     {
-        // Zero, negative, NaN, and +/-Inf fail positivity/finiteness checks before interval bounds.
+        // ゼロ、負値、NaN、+/-Inf は区間境界より先に正値性・有限性検査で失敗する。
         for (const double bad :
             {0.0, -0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
                 -std::numeric_limits<double>::infinity()})
@@ -53,7 +53,7 @@ namespace
             EXPECT_EQ(err.error().code(), cxxgpr::GprErrorCode::InvalidNoiseVariance);
         }
 
-        // Positive and finite, but outside the default open interval (1e-5, 1e5).
+        // 正かつ有限だが、既定の開区間 (1e-5, 1e5) の範囲外。
         for (const double out : {1e-5, 1e-6, 1e5, 1e6})
         {
             const auto err = cxxgpr::GaussianLikelihood::create(out);
@@ -61,7 +61,7 @@ namespace
             EXPECT_EQ(err.error().code(), cxxgpr::GprErrorCode::InvalidInterval);
         }
 
-        // Non-finite log variances or magnitudes that underflow/overflow exp() must fail cleanly.
+        // 非有限の対数分散、または exp() がアンダーフロー／オーバーフローする大きさの値は確実に失敗する必要がある。
         for (const double bad_log :
             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
                 -std::numeric_limits<double>::infinity(), 800.0, -800.0})
@@ -76,9 +76,9 @@ namespace
         EXPECT_EQ(log_out.error().code(), cxxgpr::GprErrorCode::InvalidInterval);
     }
 
-    /// @brief Verifies parameter get/set roundtrips, bounds updates, and atomic failure preservation.
-    /// @details Confirms with_bounds() rejects intervals excluding the current value, get_params() does
-    /// not mutate caller buffers on LengthMismatch, and failed set_params() calls leave state unchanged.
+    /// @brief パラメータ取得・設定の往復、境界更新、および原子的失敗保持を検証する。
+    /// @details with_bounds() が現在値を含まない区間を拒否すること、get_params() が LengthMismatch 時に
+    /// 呼び出し側バッファを書き換えないこと、失敗した set_params() が状態を不変に保つことを確認する。
     TEST(GaussianLikelihoodTest, ParameterRoundtripAndAtomicFailure)
     {
         const auto bounded_iv = cxxgpr::Interval::create(1e-3, 1.0);
@@ -90,7 +90,7 @@ namespace
         ASSERT_TRUE(lik.has_value());
         EXPECT_EQ(lik->bounds(), *bounded_iv);
 
-        // Current value outside new interval must fail cleanly.
+        // 現在値が新しい区間の外にある場合は確実に失敗する必要がある。
         const auto too_narrow = cxxgpr::Interval::create(1e-3, 0.25);
         ASSERT_TRUE(too_narrow.has_value());
         const auto bad_bounds = lik->with_bounds(*too_narrow);
@@ -101,7 +101,7 @@ namespace
         ASSERT_TRUE(lik->get_params(theta).has_value());
         EXPECT_NEAR(theta[0], std::log(0.5), 1e-12);
 
-        // Wrong-length output buffer must fail without overwriting caller sentinel values.
+        // 長さ不一致の出力バッファは呼び出し側の番兵値を上書きせずに失敗する必要がある。
         std::array<double, 2> wrong_out{42.0, 99.0};
         const auto get_err = lik->get_params(wrong_out);
         ASSERT_FALSE(get_err.has_value());
@@ -112,12 +112,12 @@ namespace
         ASSERT_TRUE(lik->bounds_into(bounds_out).has_value());
         EXPECT_EQ(bounds_out[0], *bounded_iv);
 
-        // Successful update.
+        // 成功する更新。
         const std::array<double, 1> next_theta{std::log(0.25)};
         ASSERT_TRUE(lik->set_params(next_theta).has_value());
         EXPECT_NEAR(lik->noise_variance(), 0.25, 1e-12);
 
-        // Failed updates must leave *lik unchanged.
+        // 失敗した更新は *lik を変更せずに残す必要がある。
         const std::array<double, 2> bad_len{0.0, 0.0};
         const auto err_len = lik->set_params(bad_len);
         ASSERT_FALSE(err_len.has_value());
@@ -137,9 +137,9 @@ namespace
         EXPECT_NEAR(lik->noise_variance(), 0.25, 1e-12);
     }
 
-    /// @brief Verifies positive IEEE 754 subnormal noise variances are permitted within widened bounds.
-    /// @details Sets log(sigma_n^2) = -740 within (0.0, 1.0), checks the resulting variance is positive,
-    /// finite, and subnormal, and confirms default bounds still reject it as out-of-range.
+    /// @brief 拡張された境界内で正の IEEE 754 非正規化数ノイズ分散が許容されることを検証する。
+    /// @details (0.0, 1.0) 内で log(sigma_n^2) = -740 を設定し、結果の分散が正・有限・非正規化数であることを
+    /// 確認し、既定境界では引き続き範囲外として拒否されることも確認する。
     TEST(GaussianLikelihoodTest, KeepsSubnormalNoiseInsideWidenedBounds)
     {
         const auto wide = cxxgpr::Interval::create(0.0, 1.0);
@@ -149,7 +149,7 @@ namespace
         auto lik = base->with_bounds(*wide);
         ASSERT_TRUE(lik.has_value());
 
-        // exp(-740) falls below DBL_MIN (~2.2e-308) into the positive IEEE 754 subnormal range.
+        // exp(-740) は DBL_MIN（約 2.2e-308）を下回り、正の IEEE 754 非正規化数範囲に入る。
         const std::array<double, 1> subnormal_theta{-740.0};
         ASSERT_TRUE(lik->set_params(subnormal_theta).has_value());
         const double noise = lik->noise_variance();
@@ -157,15 +157,15 @@ namespace
         EXPECT_TRUE(std::isfinite(noise));
         EXPECT_FALSE(std::isnormal(noise));
 
-        // Default bounds (1e-5, 1e5) reject the subnormal noise as out-of-range, not non-finite.
+        // 既定境界 (1e-5, 1e5) は非正規化数ノイズを非有限ではなく範囲外として拒否する。
         const auto rejected_default = cxxgpr::GaussianLikelihood::create(noise);
         ASSERT_FALSE(rejected_default.has_value());
         EXPECT_EQ(rejected_default.error().code(), cxxgpr::GprErrorCode::InvalidInterval);
     }
 
-    /// @brief Verifies diagonal noise addition and analytical log-variance derivative against finite diffs.
-    /// @details Checks add_noise_diag(), verifies d(sigma_n^2)/d(log(sigma_n^2)) == sigma_n^2 (and rejects
-    /// nonzero parameter indices), and validates against a central finite-difference oracle.
+    /// @brief 対角ノイズ加算および有限差分に対する解析的対数分散微分を検証する。
+    /// @details add_noise_diag()、d(sigma_n^2)/d(log(sigma_n^2)) == sigma_n^2（および非ゼロ添字の拒否）を
+    /// 確認し、中心有限差分オラクルに対して検証する。
     TEST(GaussianLikelihoodTest, AddNoiseDiagAndGradientMatchExactDerivativeAndFiniteDiff)
     {
         const double variance = 0.25;
@@ -178,20 +178,20 @@ namespace
         EXPECT_NEAR(diag[1], 2.25, 1e-12);
         EXPECT_NEAR(diag[2], 3.25, 1e-12);
 
-        // Since theta = log(sigma_n^2), dK/dtheta = sigma_n^2 I (not 2 * sigma_n I).
+        // theta = log(sigma_n^2) なので、dK/dtheta = sigma_n^2 I である（2 * sigma_n I ではない）。
         std::array<double, 2> grad{0.0, 0.0};
         ASSERT_TRUE(lik->noise_grad_diag(grad, 0).has_value());
         EXPECT_NEAR(grad[0], variance, 1e-12);
         EXPECT_NEAR(grad[1], variance, 1e-12);
         EXPECT_GT(std::abs(grad[0] - (2.0 * std::sqrt(variance))), 0.1);
 
-        // Non-zero parameter index must return IndexOutOfRange without modifying grad.
+        // 非ゼロのパラメータ添字は grad を変更せずに IndexOutOfRange を返す必要がある。
         const auto idx_err = lik->noise_grad_diag(grad, 1);
         ASSERT_FALSE(idx_err.has_value());
         EXPECT_EQ(idx_err.error().code(), cxxgpr::GprErrorCode::IndexOutOfRange);
         EXPECT_NEAR(grad[0], variance, 1e-12);
 
-        // Verify against central finite difference in log space.
+        // 対数空間での中心有限差分に対して検証する。
         const auto probe = cxxgpr::GaussianLikelihood::from_log_noise_variance(-1.5);
         ASSERT_TRUE(probe.has_value());
         const double theta = probe->log_noise_variance();
@@ -208,9 +208,9 @@ namespace
         EXPECT_NEAR(fd_check[0], probe->noise_variance(), 1e-12);
     }
 
-    /// @brief Verifies all GaussianLikelihood hot-path operations allocate zero heap memory.
-    /// @details Executes get_params, set_params, bounds_into, add_noise_diag, and noise_grad_diag
-    /// inside AuditMode::CppOnly NoAllocationScope and asserts zero allocation delta.
+    /// @brief GaussianLikelihood のすべてのホットパス操作がヒープメモリを一切確保しないことを検証する。
+    /// @details AuditMode::CppOnly の NoAllocationScope 内で get_params、set_params、bounds_into、
+    /// add_noise_diag、noise_grad_diag を実行し、確保増分ゼロを表明する。
     TEST(GaussianLikelihoodTest, HotPathOperationsAllocateZero)
     {
         auto lik = cxxgpr::GaussianLikelihood::create(0.2);
@@ -224,7 +224,7 @@ namespace
 
         std::size_t delta = 1;
         bool all_ok = false;
-        // Audit all parameter and diagonal operations in one scope without triggering GTest allocations.
+        // GTest のメモリ確保を起こさずに 1 つのスコープ内で全パラメータ・対角操作を監査する。
         {
             cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             const bool ok1 = lik->get_params(params).has_value();
@@ -242,9 +242,9 @@ namespace
         EXPECT_NEAR(grad[0], 0.3, 1e-12);
     }
 
-    /// @brief Verifies two-argument GaussianLikelihood::create constructs inside bounds disjoint from default.
-    /// @details Ensures noise variances outside Interval::default_positive() construct directly inside custom
-    /// positive bounds, and validates out-of-range vs non-positive/non-finite error discrimination.
+    /// @brief 2 引数 GaussianLikelihood::create が既定と互いに素な境界内で構築できることを検証する。
+    /// @details Interval::default_positive() 外のノイズ分散をカスタム正境界内で直接構築できることを保証し、
+    /// 範囲外エラーと非正／非有限エラーの区別を検証する。
     TEST(GaussianLikelihoodTest, ConstructWithinCustomBoundsDisjointFromDefault)
     {
         // Spec: DES-01, FMT-03

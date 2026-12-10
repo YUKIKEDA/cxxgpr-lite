@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_cache_test.cpp
-/// @brief Unit, parity, and zero-allocation tests for DistanceCache<T> with RFP evaluation.
+/// @brief RFP 評価を伴う DistanceCache<T> の単体・一致・ゼロアロケーションテスト。
 
 #include "cxxgpr/kernel/distance_cache.hpp"
 

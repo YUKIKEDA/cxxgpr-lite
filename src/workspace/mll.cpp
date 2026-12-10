@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file mll.cpp
-/// @brief Implementation and explicit instantiation of RFP negative marginal log-likelihood evaluation.
+/// @brief RFP 負の対数周辺尤度評価の実装および明示的実体化。
 
 #include "cxxgpr/workspace/mll.hpp"
 

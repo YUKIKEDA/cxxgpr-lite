@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file persist_distance.cpp
-/// @brief Saving and loading of supplied-distance models (FittedDistanceGpr and LoadedDistanceGpr).
-/// @details Writes the distance section of config.json and one lower-triangular packed tensor per distance slot
-/// next to the usual training data, and restores a model by rebuilding the kernel with freshly issued slots,
-/// re-validating the stored tables and either adopting the stored factor or factoring again.
+/// @brief 距離指定モデル（FittedDistanceGpr および LoadedDistanceGpr）の保存と読み込み。
+/// @details 通常の学習データに加えて config.json の distance セクションと各距離スロットにつき 1 つの
+/// 下三角パック済みテンソルを書き出し、新規発行スロットでカーネルを再構築し、
+/// 保存済みテーブルを再検証して保存済み因子を採用するか再分解することでモデルを復元する。
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/optimizer/optimizer.hpp"
@@ -35,35 +35,35 @@ namespace cxxgpr::persist
 
     namespace
     {
-        /// @brief Computes the length n (n + 1) / 2 of a packed lower triangle without overflowing.
-        /// @param[in] n Order of the symmetric matrix.
-        /// @return Packed length, or GprError when it does not fit in std::size_t.
-        /// @retval GprErrorCode::SizeOverflow When n (n + 1) / 2 exceeds std::size_t.
+        /// @brief オーバーフローせずにパック済み下三角の長さ n (n + 1) / 2 を計算する。
+        /// @param[in] n 対称行列の次数。
+        /// @return パック長。std::size_t に収まらない場合は GprError。
+        /// @retval GprErrorCode::SizeOverflow n (n + 1) / 2 が std::size_t を超える場合。
         [[nodiscard]] std::expected<std::size_t, GprError> checked_packed_length(std::size_t n)
         {
             if (n == std::numeric_limits<std::size_t>::max())
             {
                 return std::unexpected(GprError::size_overflow());
             }
-            // Halve the even factor first so that the product is exact whenever the result fits.
+            // 結果が収まる限り積が正確になるよう、偶数の因数を先に 2 で割る。
             return (n % 2U == 0U) ? checked_mul(n / 2U, n + 1U) : checked_mul(n, (n + 1U) / 2U);
         }
 
-        /// @brief Returns whether every element of a span is finite.
-        /// @tparam T Floating-point element type.
-        /// @param[in] s Span to scan.
-        /// @return True when no element is NaN or infinite.
+        /// @brief スパンの全要素が有限であるかを返す。
+        /// @tparam T 浮動小数点要素型。
+        /// @param[in] s 走査対象のスパン。
+        /// @return NaN または無限大の要素が 1 つもなければ true。
         template <typename T> [[nodiscard]] bool all_finite(std::span<const T> s) noexcept
         {
             return std::ranges::all_of(s, [](T v) { return std::isfinite(v); });
         }
 
-        /// @brief Reads a tensor of the given storage precision and widens it to double.
-        /// @param[in] st Mapped safetensors file.
-        /// @param[in] name Tensor name.
-        /// @param[in] shape Expected shape.
-        /// @param[in] as_double True to read an F64 tensor, false to read an F32 tensor.
-        /// @return Values as double, or GprError when the tensor is missing or has another shape or dtype.
+        /// @brief 指定された格納精度のテンソルを読み込み、double へ拡幅する。
+        /// @param[in] st マップ済みの safetensors ファイル。
+        /// @param[in] name テンソル名。
+        /// @param[in] shape 期待されるシェイプ。
+        /// @param[in] as_double F64 テンソルを読む場合は true、F32 テンソルを読む場合は false。
+        /// @return double 値列。テンソルが欠落しているかシェイプ／dtype が異なる場合は GprError。
         [[nodiscard]] std::expected<std::vector<double>, GprError> read_widened(
             const detail::MappedSafetensors& st,
             std::string_view name,
@@ -88,10 +88,10 @@ namespace cxxgpr::persist
             return std::vector<double>(sp->begin(), sp->end());
         }
 
-        /// @brief Expands a lower-triangular packed table into a full symmetric n x n matrix.
-        /// @param[in] packed Packed values, column by column, diagonal included.
-        /// @param[in] n Table order.
-        /// @param[out] full Destination of n * n values, column-major.
+        /// @brief 下三角パック済みテーブルを完全な対称 n x n 行列へ展開する。
+        /// @param[in] packed 対角成分を含む列ごとのパック済み値列。
+        /// @param[in] n テーブルの次数。
+        /// @param[out] full 列優先で格納される n * n 値の出力先。
         void unpack_symmetric(std::span<const double> packed, std::size_t n, double* full) noexcept
         {
             std::size_t pos = 0;
@@ -106,10 +106,10 @@ namespace cxxgpr::persist
             }
         }
 
-        /// @brief Converts a prediction to double.
-        /// @tparam T Source scalar.
-        /// @param[in] p Prediction in the model scalar.
-        /// @return Prediction in double.
+        /// @brief 予測結果を double へ変換する。
+        /// @tparam T 変換元スカラー型。
+        /// @param[in] p モデルスカラー型の予測結果。
+        /// @return double 型の予測結果。
         template <typename T> [[nodiscard]] Prediction<double> widen(const Prediction<T>& p)
         {
             Prediction<double> out;
@@ -119,10 +119,10 @@ namespace cxxgpr::persist
             return out;
         }
 
-        /// @brief Widens the value of an expected result to double, keeping errors.
-        /// @tparam T Source value type.
-        /// @param[in] r Result in the model scalar.
-        /// @return Result in double.
+        /// @brief エラーを保持したまま expected 結果の値を double へ拡幅する。
+        /// @tparam T 変換元値型。
+        /// @param[in] r モデルスカラー型の結果。
+        /// @return double 型の結果。
         template <typename T>
         [[nodiscard]] auto widen_result(std::expected<T, GprError> r) -> std::expected<decltype(widen(*r)), GprError>
         {
@@ -138,17 +138,17 @@ namespace cxxgpr::persist
     namespace detail
     {
 
-        /// @brief Validates and atomically writes the checkpoint of a supplied-distance model.
-        /// @details Checks the dimensions and the finiteness of every tensor, serializes config.json with the
-        /// distance section, packs the lower triangle of every distance table into a d2.<k> tensor, and writes both
-        /// files through staged temporary files.
-        /// @param[in] input Borrowed model description.
-        /// @param[in] dir Destination directory, created if needed.
-        /// @param[in] registry Unused; kept for symmetry with the coordinate model.
-        /// @return Empty expected on success, or GprError on validation, serialization, or I/O failure.
-        /// @retval GprErrorCode::EmptyInput When there is no training point, or the coordinates do not match the mode.
-        /// @retval GprErrorCode::NonFiniteInput When a persisted value is NaN or infinite.
-        /// @retval GprErrorCode::PersistFailed When serialization, directory creation or writing fails.
+        /// @brief 距離指定モデルのチェックポイントを検証しアトミックに書き出す。
+        /// @details 次元と全テンソルの有限性を検査し、distance セクション付きで config.json をシリアライズし、
+        /// 各距離テーブルの下三角を d2.<k> テンソルへパックして、
+        /// ステージング用一時ファイル経由で両ファイルを書き出す。
+        /// @param[in] input 借用したモデル記述。
+        /// @param[in] dir 必要に応じて作成される出力先ディレクトリ。
+        /// @param[in] registry 未使用（座標モデルとの対称性のため保持）。
+        /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput 学習点が存在しない、または座標がモードと一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput 永続化対象の値が NaN または無限大の場合。
+        /// @retval GprErrorCode::PersistFailed シリアライズ、ディレクトリ作成、または書き込みに失敗した場合。
         std::expected<void, GprError> save_distance_model_impl(
             const DistanceSaveInput& input,
             const std::filesystem::path& dir,
@@ -187,7 +187,7 @@ namespace cxxgpr::persist
                 return std::unexpected(std::move(cfg_str).error());
             }
 
-            // Pack the lower triangle of every distance table; the stored scalar selects the tensor dtype.
+            // 各距離テーブルの下三角をパックする。格納スカラー型によりテンソルの dtype が決まる。
             std::vector<std::vector<double>> packed_f64;
             std::vector<std::vector<float>> packed_f32;
             if (const auto* const* s64 = std::get_if<const CheckedDistanceStore<double>*>(&input.store))
@@ -289,42 +289,42 @@ namespace cxxgpr::persist
 
     }  // namespace detail
 
-    /// @brief Restored state of a supplied-distance model: the fitted model of the stored precision.
-    /// @tparam C Distance mode.
+    /// @brief 距離指定モデルの復元状態（保存精度における学習済みモデル）。
+    /// @tparam C 距離モード。
     template <DistanceModeConcept C> struct LoadedDistanceGpr<C>::Impl
     {
-        /// @brief Fitted model of the precision policy found in the checkpoint.
+        /// @brief チェックポイントに記録された精度ポリシーの学習済みモデル。
         using Model = std::variant<FittedDistanceGpr<optimizer::NelderMead, C>>;
-        /// @brief Fitted model of the stored precision.
+        /// @brief 保存精度の学習済みモデル。
         Model model;
-        /// @brief Number of training points.
+        /// @brief 学習点数。
         std::size_t n{0};
-        /// @brief Coordinate dimension.
+        /// @brief 座標次元数。
         std::size_t d{0};
-        /// @brief Whether the factor and weights came from the checkpoint.
+        /// @brief 因子と重みがチェックポイントから読み込まれたかどうか。
         bool has_factor{false};
-        /// @brief Whether the double factor views the memory-mapped checkpoint instead of an owned copy.
+        /// @brief 倍精度因子が所有コピーではなくメモリマップドチェックポイントを参照しているかどうか。
         bool has_mmap_factor{false};
-        /// @brief Optional optimizer configuration restored from config.json.
+        /// @brief config.json から復元された省略可能な最適化器設定。
         std::optional<detail::OptimizerVariant> optimizer;
-        /// @brief Compact JSON text of the persisted optimizer section for inspection/logging.
+        /// @brief 検査／ログ出力用の、永続化された最適化器セクションのコンパクトな JSON テキスト。
         std::optional<std::string> optimizer_config_json;
     };
 
     namespace
     {
 
-        /// @brief Builds the fitted model of precision policy P from a parsed checkpoint.
-        /// @tparam C Distance mode.
-        /// @param[in,out] cfg Parsed configuration; its transforms are moved into the model.
-        /// @param[in] kernel Rebuilt kernel carrying the fitted hyperparameters.
-        /// @param[in] source Distance tables unpacked from the checkpoint, bound to the slots of kernel.
-        /// @param[in] x_raw Raw training coordinates (empty for a DistanceOnly model).
-        /// @param[in] y_raw Raw training targets.
-        /// @param[in] st Mapped checkpoint tensors.
-        /// @param[in] keepalive Owner of the mapping, kept by a double factor that views it.
-        /// @param[out] out_is_mmap Optional flag set true when `l` stays memory-mapped directly from @p st.
-        /// @return The fitted model, or GprError when the stored factor or tables are unusable.
+        /// @brief パース済みチェックポイントから精度ポリシー P の学習済みモデルを構築する。
+        /// @tparam C 距離モード。
+        /// @param[in,out] cfg パース済み設定（変換はモデルへムーブされる）。
+        /// @param[in] kernel 学習済みハイパーパラメータを保持する再構築済みカーネル。
+        /// @param[in] source チェックポイントから展開され kernel のスロットへバインドされた距離テーブル群。
+        /// @param[in] x_raw 生の学習座標（DistanceOnly モデルでは空）。
+        /// @param[in] y_raw 生の学習ターゲット。
+        /// @param[in] st マップ済みのチェックポイントテンソル群。
+        /// @param[in] keepalive マッピングを参照する倍精度因子によって保持されるマッピング所有者。
+        /// @param[out] out_is_mmap `l` が @p st から直接メモリマップされたままの場合に true が設定される省略可能なフラグ。
+        /// @return 学習済みモデル。保存済み因子またはテーブルが使用不能な場合は GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<FittedDistanceGpr<optimizer::NelderMead, C>, GprError> build_fitted(
             detail::ParsedConfig& cfg,
@@ -411,7 +411,7 @@ namespace cxxgpr::persist
             }
             else
             {
-                // Without a stored factor, factor again at the stored hyperparameters (no optimization).
+                // 保存済み因子がない場合は、保存されたハイパーパラメータで再分解する（最適化は行わない）。
                 const cxxgpr::detail::DistanceTrainConfig<C> train_cfg{
                     .kernel = kernel,
                     .likelihood = likelihood,
@@ -441,18 +441,18 @@ namespace cxxgpr::persist
 
     }  // namespace
 
-    /// @brief Loads a supplied-distance checkpoint.
-    /// @details Parses config.json, rebuilds the kernel with freshly issued slots, validates and unpacks the stored
-    /// d2.<k> tables through the normal table validation, and restores the fitted model of the stored precision.
-    /// @tparam C Distance mode the caller expects.
-    /// @param[in] dir Directory holding config.json and model.safetensors.
-    /// @param[in] registry Registry that recreates custom kernels and transforms.
-    /// @return The loaded model, or GprError.
-    /// @retval GprErrorCode::PersistFailed When a file is unreadable or malformed, a tensor is missing, or the
-    /// checkpoint holds another kind of model.
-    /// @retval GprErrorCode::UnsupportedPersistVersion When the format version is not supported.
-    /// @retval GprErrorCode::InvalidDistance When a stored distance table is non-finite, negative or has a nonzero
-    /// diagonal.
+    /// @brief 距離指定チェックポイントを読み込む。
+    /// @details config.json をパースし、新規発行スロットでカーネルを再構築し、通常のテーブル検証を通じて
+    /// 保存済み d2.<k> テーブルを検証・展開して、保存精度の学習済みモデルを復元する。
+    /// @tparam C 呼び出し側が期待する距離モード。
+    /// @param[in] dir config.json と model.safetensors を格納するディレクトリ。
+    /// @param[in] registry カスタムカーネルおよび変換を再生成するレジストリ。
+    /// @return 読み込み済みモデル、または GprError。
+    /// @retval GprErrorCode::PersistFailed ファイルが読めない・不正である、テンソルが欠落している、または
+    /// チェックポイントが別種別のモデルを保持している場合。
+    /// @retval GprErrorCode::UnsupportedPersistVersion フォーマットバージョンがサポート対象外の場合。
+    /// @retval GprErrorCode::InvalidDistance 保存済み距離テーブルが非有限、負値、または
+    /// 非ゼロ対角成分を持つ場合。
     template <DistanceModeConcept C>
     std::expected<LoadedDistanceGpr<C>, GprError> LoadedDistanceGpr<C>::load(
         const std::filesystem::path& dir, const PersistRegistry& registry
@@ -510,9 +510,9 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(kernel).error());
         }
 
-        // Unpack every stored table into full symmetric matrices and bind them to the new slots.
+        // 保存されたすべてのテーブルを完全な対称行列へ展開し、新しいスロットへバインドする。
         const bool tables_f64 = false;
-        // n comes from config.json, so size arithmetic on it is checked before any allocation.
+        // n は config.json 由来のため、メモリ確保の前に n に関するサイズ演算を検査する。
         const auto packed_len_or = checked_packed_length(n);
         if (!packed_len_or.has_value())
         {
@@ -565,7 +565,7 @@ namespace cxxgpr::persist
             }
         }
 
-        // A double factor stored in the checkpoint is viewed through the mapping, which the payload keeps alive.
+        // チェックポイントに保存された倍精度因子はマッピング経由で参照し、ペイロードがマッピングを生かし続ける。
         const std::shared_ptr<const void> keepalive = *st;
         bool has_mmap_factor = false;
         std::optional<typename Impl::Model> model;
@@ -591,27 +591,27 @@ namespace cxxgpr::persist
         return LoadedDistanceGpr(std::move(impl));
     }
 
-    /// @brief Wraps a restored state.
-    /// @tparam C Distance mode.
-    /// @param[in] impl Restored state.
+    /// @brief 復元状態をラップする。
+    /// @tparam C 距離モード。
+    /// @param[in] impl 復元状態。
     template <DistanceModeConcept C>
     LoadedDistanceGpr<C>::LoadedDistanceGpr(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl))
     {
     }
 
-    /// @brief Copy-constructs a loaded model; the copy owns independent query buffers.
-    /// @tparam C Distance mode.
-    /// @param[in] other Model to copy.
+    /// @brief 読み込み済みモデルをコピー構築する（コピーは独立したクエリバッファを所有する）。
+    /// @tparam C 距離モード。
+    /// @param[in] other コピー元のモデル。
     template <DistanceModeConcept C>
     LoadedDistanceGpr<C>::LoadedDistanceGpr(const LoadedDistanceGpr& other) :
         impl_(std::make_unique<Impl>(*other.impl_))
     {
     }
 
-    /// @brief Copy-assigns a loaded model; the copy owns independent query buffers.
-    /// @tparam C Distance mode.
-    /// @param[in] other Model to copy.
-    /// @return This model.
+    /// @brief 読み込み済みモデルをコピー代入する（コピーは独立したクエリバッファを所有する）。
+    /// @tparam C 距離モード。
+    /// @param[in] other コピー元のモデル。
+    /// @return このモデル。
     template <DistanceModeConcept C>
     LoadedDistanceGpr<C>& LoadedDistanceGpr<C>::operator=(const LoadedDistanceGpr& other)
     {
@@ -622,117 +622,117 @@ namespace cxxgpr::persist
         return *this;
     }
 
-    /// @brief Move-constructs a loaded model.
-    /// @tparam C Distance mode.
-    /// @param[in] other Model to move from.
+    /// @brief 読み込み済みモデルをムーブ構築する。
+    /// @tparam C 距離モード。
+    /// @param[in] other ムーブ元のモデル。
     template <DistanceModeConcept C>
     LoadedDistanceGpr<C>::LoadedDistanceGpr(LoadedDistanceGpr&& other) noexcept = default;
 
-    /// @brief Move-assigns a loaded model.
-    /// @tparam C Distance mode.
-    /// @param[in] other Model to move from.
-    /// @return This model.
+    /// @brief 読み込み済みモデルをムーブ代入する。
+    /// @tparam C 距離モード。
+    /// @param[in] other ムーブ元のモデル。
+    /// @return このモデル。
     template <DistanceModeConcept C>
     LoadedDistanceGpr<C>& LoadedDistanceGpr<C>::operator=(LoadedDistanceGpr&& other) noexcept = default;
 
-    /// @brief Destroys the loaded model.
-    /// @tparam C Distance mode.
+    /// @brief 読み込み済みモデルを破棄する。
+    /// @tparam C 距離モード。
     template <DistanceModeConcept C> LoadedDistanceGpr<C>::~LoadedDistanceGpr() = default;
 
-    /// @brief Returns the number of training points.
-    /// @tparam C Distance mode.
-    /// @return Training point count.
+    /// @brief 学習点数を返す。
+    /// @tparam C 距離モード。
+    /// @return 学習点数。
     template <DistanceModeConcept C> std::size_t LoadedDistanceGpr<C>::n() const noexcept
     {
         return impl_->n;
     }
 
-    /// @brief Returns the coordinate dimension.
-    /// @tparam C Distance mode.
-    /// @return Coordinate dimension (0 for DistanceOnly).
+    /// @brief 座標次元数を返す。
+    /// @tparam C 距離モード。
+    /// @return 座標次元数（DistanceOnly の場合は 0）。
     template <DistanceModeConcept C> std::size_t LoadedDistanceGpr<C>::d() const noexcept
     {
         return impl_->d;
     }
-    /// @brief Returns whether the checkpoint held the factor and weights.
-    /// @tparam C Distance mode.
-    /// @return True when the factor was stored.
+    /// @brief チェックポイントに因子と重みが含まれていたかどうかを返す。
+    /// @tparam C 距離モード。
+    /// @return 因子が保存されていた場合は true。
     template <DistanceModeConcept C> bool LoadedDistanceGpr<C>::has_factor() const noexcept
     {
         return impl_->has_factor;
     }
 
-    /// @brief Returns whether the factor is read from a read-only memory map of the checkpoint.
-    /// @tparam C Distance mode.
-    /// @return True when the double factor views the mapped file.
+    /// @brief 因子がチェックポイントの読み取り専用メモリマップから読み込まれているかを返す。
+    /// @tparam C 距離モード。
+    /// @return 倍精度因子がマップ済みファイルを参照している場合は true。
     template <DistanceModeConcept C> bool LoadedDistanceGpr<C>::has_mmap_factor() const noexcept
     {
         return impl_->has_mmap_factor;
     }
 
-    /// @brief Returns the kernel with its freshly issued slots.
-    /// @tparam C Distance mode.
-    /// @return Kernel carrying the fitted hyperparameters.
+    /// @brief 新規発行スロットを持つカーネルを返す。
+    /// @tparam C 距離モード。
+    /// @return 学習済みハイパーパラメータを保持するカーネル。
     template <DistanceModeConcept C> const DistanceKernel<C>& LoadedDistanceGpr<C>::kernel() const
     {
         return std::visit([](const auto& m) -> const DistanceKernel<C>& { return m.kernel(); }, impl_->model);
     }
 
-    /// @brief Returns the likelihood with the fitted noise variance.
-    /// @tparam C Distance mode.
-    /// @return Gaussian likelihood.
+    /// @brief 学習済みノイズ分散を持つ尤度を返す。
+    /// @tparam C 距離モード。
+    /// @return ガウス尤度。
     template <DistanceModeConcept C> const GaussianLikelihood& LoadedDistanceGpr<C>::likelihood() const
     {
         return std::visit([](const auto& m) -> const GaussianLikelihood& { return m.likelihood(); }, impl_->model);
     }
 
-    /// @brief Returns true if the checkpoint recorded an optimizer configuration in config.json.
-    /// @tparam C Distance mode.
-    /// @return True when an optimizer section was present.
+    /// @brief チェックポイントの config.json に最適化器設定が記録されていた場合は true を返す。
+    /// @tparam C 距離モード。
+    /// @return optimizer セクションが存在していた場合は true。
     template <DistanceModeConcept C> bool LoadedDistanceGpr<C>::has_optimizer() const noexcept
     {
         return impl_->optimizer.has_value();
     }
 
-    /// @brief Returns the persisted optimizer kind when present in config.json.
-    /// @tparam C Distance mode.
-    /// @return PersistOptimizerKind tag, or std::nullopt when absent.
+    /// @brief config.json に最適化器種別が存在すれば返す。
+    /// @tparam C 距離モード。
+    /// @return PersistOptimizerKind タグ、存在しない場合は std::nullopt。
     template <DistanceModeConcept C>
     std::optional<PersistOptimizerKind> LoadedDistanceGpr<C>::optimizer_kind() const noexcept
     {
         return detail::optimizer_kind_opt(impl_->optimizer);
     }
 
-    /// @brief Returns the compact JSON serialization of the persisted optimizer section.
-    /// @tparam C Distance mode.
-    /// @return JSON text view, or std::nullopt when absent.
+    /// @brief 永続化された最適化器セクションのコンパクトな JSON シリアライズ文字列を返す。
+    /// @tparam C 距離モード。
+    /// @return JSON テキストビュー、存在しない場合は std::nullopt。
     template <DistanceModeConcept C>
     std::optional<std::string_view> LoadedDistanceGpr<C>::optimizer_config_json() const noexcept
     {
         return detail::optimizer_config_json_opt(impl_->optimizer_config_json);
     }
 
-    /// @brief Returns the persist_id of a persisted custom optimizer.
-    /// @tparam C Distance mode.
-    /// @return Identifier view when custom, or std::nullopt otherwise.
+    /// @brief 永続化されたカスタム最適化器の persist_id を返す。
+    /// @tparam C 距離モード。
+    /// @return カスタム最適化器の場合は識別子ビュー、それ以外は std::nullopt。
     template <DistanceModeConcept C>
     std::optional<std::string_view> LoadedDistanceGpr<C>::custom_optimizer_persist_id() const noexcept
     {
         return detail::custom_optimizer_persist_id_opt(impl_->optimizer);
     }
 
-    /// @brief Returns the serialized state string of a persisted custom optimizer.
-    /// @tparam C Distance mode.
-    /// @return State string view when custom, or std::nullopt otherwise.
+    /// @brief 永続化されたカスタム最適化器のシリアライズ済み状態文字列を返す。
+    /// @tparam C 距離モード。
+    /// @return カスタム最適化器の場合は状態文字列ビュー、それ以外は std::nullopt。
     template <DistanceModeConcept C>
     std::optional<std::string_view> LoadedDistanceGpr<C>::custom_optimizer_state_json() const noexcept
     {
         return detail::custom_optimizer_state_json_opt(impl_->optimizer);
     }
 
-    /// @brief Returns a pointer to the persisted optimizer descriptor, or nullptr when absent.
-    /// @tparam C Distance mode.
-    /// @return Non-owning pointer to OptimizerVariant or nullptr.
+    /// @brief 永続化された最適化器記述子へのポインタを返す（存在しない場合は nullptr）。
+    /// @tparam C 距離モード。
+    /// @return OptimizerVariant への非所有ポインタ、または nullptr。
     template <DistanceModeConcept C>
     const detail::OptimizerVariant* LoadedDistanceGpr<C>::saved_optimizer() const noexcept
     {
@@ -742,15 +742,15 @@ namespace cxxgpr::persist
     namespace
     {
 
-        /// @brief Refits a LoadedDistanceGpr<C> for its active precision variant using a resolved optimizer handle.
-        /// @tparam C Distance mode.
-        /// @tparam ImplT LoadedDistanceGpr<C>::Impl type.
-        /// @param[in] src Source LoadedDistanceGpr<C>::Impl.
-        /// @param[in] train Square training distance tables.
-        /// @param[in] x Optional training coordinates (populated for WithPoints).
-        /// @param[in] y New training targets.
-        /// @param[in] registry Registry for custom optimizers.
-        /// @return Fresh LoadedDistanceGpr<C>::Impl on success, or GprError.
+        /// @brief 解決済み最適化器ハンドルを用いて、有効な精度バリアントで LoadedDistanceGpr<C> を再学習する。
+        /// @tparam C 距離モード。
+        /// @tparam ImplT LoadedDistanceGpr<C>::Impl 型。
+        /// @param[in] src 元の LoadedDistanceGpr<C>::Impl。
+        /// @param[in] train 正方の学習距離テーブル群。
+        /// @param[in] x 省略可能な学習座標（WithPoints の場合に指定）。
+        /// @param[in] y 新しい学習ターゲット。
+        /// @param[in] registry カスタム最適化器用のレジストリ。
+        /// @return 成功時は新しい LoadedDistanceGpr<C>::Impl、失敗時は GprError。
         template <DistanceModeConcept C, typename ImplT>
         [[nodiscard]] std::expected<std::unique_ptr<ImplT>, GprError> refit_distance_impl(
             const ImplT& src,
@@ -823,14 +823,14 @@ namespace cxxgpr::persist
             );
         }
 
-        /// @brief Saves a LoadedDistanceGpr<C> with or without its factor tensors.
-        /// @tparam C Distance mode.
-        /// @tparam ImplT LoadedDistanceGpr<C>::Impl type.
-        /// @param[in] impl LoadedDistanceGpr<C>::Impl to persist.
-        /// @param[in] dir Destination directory.
-        /// @param[in] registry Extension registry.
-        /// @param[in] with_factor Whether to write L and alpha tensors.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 因子テンソルを含めるか除外して LoadedDistanceGpr<C> を保存する。
+        /// @tparam C 距離モード。
+        /// @tparam ImplT LoadedDistanceGpr<C>::Impl 型。
+        /// @param[in] impl 永続化対象の LoadedDistanceGpr<C>::Impl。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry 拡張レジストリ。
+        /// @param[in] with_factor L および alpha テンソルを書き出すかどうか。
+        /// @return 成功時は空の expected、失敗時は GprError。
         template <DistanceModeConcept C, typename ImplT>
         [[nodiscard]] std::expected<void, GprError> save_loaded_distance_impl(
             const ImplT& impl, const std::filesystem::path& dir, const PersistRegistry& registry, bool with_factor
@@ -882,12 +882,12 @@ namespace cxxgpr::persist
 
     }  // namespace
 
-    /// @brief Refits a DistanceOnly LoadedDistanceGpr using its persisted optimizer.
-    /// @tparam C Distance mode (DistanceOnly).
-    /// @param[in] train New training distance tables.
-    /// @param[in] y New training targets.
-    /// @param[in] registry Registry for custom optimizers.
-    /// @return Newly fitted LoadedDistanceGpr, or GprError leaving *this unchanged.
+    /// @brief 永続化された最適化器を用いて DistanceOnly の LoadedDistanceGpr を再学習する。
+    /// @tparam C 距離モード（DistanceOnly）。
+    /// @param[in] train 新しい学習距離テーブル群。
+    /// @param[in] y 新しい学習ターゲット。
+    /// @param[in] registry カスタム最適化器用のレジストリ。
+    /// @return 新しく学習された LoadedDistanceGpr。失敗時は *this を変更せず GprError を返す。
     template <DistanceModeConcept C>
     std::expected<LoadedDistanceGpr<C>, GprError> LoadedDistanceGpr<C>::refit(
         const DistanceSource& train, std::span<const double> y, const PersistRegistry& registry
@@ -902,13 +902,13 @@ namespace cxxgpr::persist
         return LoadedDistanceGpr<C>(std::move(*next));
     }
 
-    /// @brief Refits a WithPoints LoadedDistanceGpr using its persisted optimizer.
-    /// @tparam C Distance mode (WithPoints).
-    /// @param[in] train New training distance tables.
-    /// @param[in] x New training coordinates.
-    /// @param[in] y New training targets.
-    /// @param[in] registry Registry for custom optimizers.
-    /// @return Newly fitted LoadedDistanceGpr, or GprError leaving *this unchanged.
+    /// @brief 永続化された最適化器を用いて WithPoints の LoadedDistanceGpr を再学習する。
+    /// @tparam C 距離モード（WithPoints）。
+    /// @param[in] train 新しい学習距離テーブル群。
+    /// @param[in] x 新しい学習座標。
+    /// @param[in] y 新しい学習ターゲット。
+    /// @param[in] registry カスタム最適化器用のレジストリ。
+    /// @return 新しく学習された LoadedDistanceGpr。失敗時は *this を変更せず GprError を返す。
     template <DistanceModeConcept C>
     std::expected<LoadedDistanceGpr<C>, GprError> LoadedDistanceGpr<C>::refit(
         const DistanceSource& train, MatrixRef<double> x, std::span<const double> y, const PersistRegistry& registry
@@ -923,12 +923,12 @@ namespace cxxgpr::persist
         return LoadedDistanceGpr<C>(std::move(*next));
     }
 
-    /// @brief Saves a type-erased LoadedDistanceGpr without its factor.
-    /// @tparam C Distance mode.
-    /// @param[in] model Loaded or refitted supplied-distance model.
-    /// @param[in] dir Destination directory.
-    /// @param[in] registry Extension registry.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 型消去された LoadedDistanceGpr を因子なしで保存する。
+    /// @tparam C 距離モード。
+    /// @param[in] model 読み込み済みまたは再学習済みの距離指定モデル。
+    /// @param[in] dir 出力先ディレクトリ。
+    /// @param[in] registry 拡張レジストリ。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <DistanceModeConcept C>
     std::expected<void, GprError> save(
         const LoadedDistanceGpr<C>& model, const std::filesystem::path& dir, const PersistRegistry& registry
@@ -937,12 +937,12 @@ namespace cxxgpr::persist
         return save_loaded_distance_impl<C>(*model.impl_, dir, registry, false);
     }
 
-    /// @brief Saves a type-erased LoadedDistanceGpr together with its factor and weights.
-    /// @tparam C Distance mode.
-    /// @param[in] model Loaded or refitted supplied-distance model.
-    /// @param[in] dir Destination directory.
-    /// @param[in] registry Extension registry.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 型消去された LoadedDistanceGpr を因子および重みとともに保存する。
+    /// @tparam C 距離モード。
+    /// @param[in] model 読み込み済みまたは再学習済みの距離指定モデル。
+    /// @param[in] dir 出力先ディレクトリ。
+    /// @param[in] registry 拡張レジストリ。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <DistanceModeConcept C>
     std::expected<void, GprError> save_with_factor(
         const LoadedDistanceGpr<C>& model, const std::filesystem::path& dir, const PersistRegistry& registry
@@ -951,11 +951,11 @@ namespace cxxgpr::persist
         return save_loaded_distance_impl<C>(*model.impl_, dir, registry, true);
     }
 
-    /// @brief Predicts the mean and variance at the queries of a DistanceOnly model.
-    /// @tparam C Distance mode.
-    /// @param[in] cross Training-to-query tables bound to the slots of kernel().
-    /// @param[in] options Variance selection.
-    /// @return Prediction in double, or GprError.
+    /// @brief DistanceOnly モデルのクエリ点における平均と分散を予測する。
+    /// @tparam C 距離モード。
+    /// @param[in] cross kernel() のスロットへバインドされた学習点−クエリ点間距離テーブル群。
+    /// @param[in] options 分散の選択オプション。
+    /// @return double 型の予測結果、または GprError。
     template <DistanceModeConcept C>
     std::expected<Prediction<double>, GprError> LoadedDistanceGpr<C>::predict(
         const DistanceSource& cross, const PredictOptions& options
@@ -965,12 +965,12 @@ namespace cxxgpr::persist
         return std::visit([&](const auto& m) { return widen_result(m.predict(cross, options)); }, impl_->model);
     }
 
-    /// @brief Predicts the mean and variance at the queries of a WithPoints model.
-    /// @tparam C Distance mode.
-    /// @param[in] cross Training-to-query tables bound to the slots of kernel().
-    /// @param[in] xq Query coordinates, m x d.
-    /// @param[in] options Variance selection.
-    /// @return Prediction in double, or GprError.
+    /// @brief WithPoints モデルのクエリ点における平均と分散を予測する。
+    /// @tparam C 距離モード。
+    /// @param[in] cross kernel() のスロットへバインドされた学習点−クエリ点間距離テーブル群。
+    /// @param[in] xq クエリ座標（m x d）。
+    /// @param[in] options 分散の選択オプション。
+    /// @return double 型の予測結果、または GprError。
     template <DistanceModeConcept C>
     std::expected<Prediction<double>, GprError> LoadedDistanceGpr<C>::predict(
         const DistanceSource& cross, MatrixRef<double> xq, const PredictOptions& options
@@ -980,12 +980,12 @@ namespace cxxgpr::persist
         return std::visit([&](const auto& m) { return widen_result(m.predict(cross, xq, options)); }, impl_->model);
     }
 
-    /// @brief Predicts the mean and variance at float query coordinates of a WithPoints model.
-    /// @tparam C Distance mode.
-    /// @param[in] cross Training-to-query tables bound to the slots of kernel().
-    /// @param[in] xq Single-precision query coordinates, m x d.
-    /// @param[in] options Variance selection.
-    /// @return Prediction in double, or GprError.
+    /// @brief WithPoints モデルの float クエリ座標における平均と分散を予測する。
+    /// @tparam C 距離モード。
+    /// @param[in] cross kernel() のスロットへバインドされた学習点−クエリ点間距離テーブル群。
+    /// @param[in] xq 単精度クエリ座標（m x d）。
+    /// @param[in] options 分散の選択オプション。
+    /// @return double 型の予測結果、または GprError。
     template <DistanceModeConcept C>
     std::expected<Prediction<double>, GprError> LoadedDistanceGpr<C>::predict(
         const DistanceSource& cross, MatrixRef<float> xq, const PredictOptions& options
@@ -995,19 +995,19 @@ namespace cxxgpr::persist
         return std::visit([&](const auto& m) { return widen_result(m.predict(cross, xq, options)); }, impl_->model);
     }
 
-    /// @brief Computes leave-one-out predictions at the training points.
-    /// @tparam C Distance mode.
-    /// @param[in] options Variance selection.
-    /// @return Leave-one-out prediction in double, or GprError.
+    /// @brief 学習点における Leave-One-Out 予測を計算する。
+    /// @tparam C 距離モード。
+    /// @param[in] options 分散の選択オプション。
+    /// @return double 型の Leave-One-Out 予測結果、または GprError。
     template <DistanceModeConcept C>
     std::expected<Prediction<double>, GprError> LoadedDistanceGpr<C>::loo_predict(const PredictOptions& options) const
     {
         return std::visit([&](const auto& m) { return widen_result(m.loo_predict(options)); }, impl_->model);
     }
 
-    /// @brief Returns the shared fitted state for precision policy P.
-    /// @tparam C Distance mode.
-    /// @return Shared fitted state.
+    /// @brief 精度ポリシー P に対する共有学習済み状態を返す。
+    /// @tparam C 距離モード。
+    /// @return 共有学習済み状態。
     template <DistanceModeConcept C>
     std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> LoadedDistanceGpr<C>::fitted_payload() const
     {
@@ -1017,7 +1017,7 @@ namespace cxxgpr::persist
         {
             return shared;
         }
-        // The extracted model must not depend on the mapped file: copy the factor into owned storage.
+        // 抽出されたモデルはマップ済みファイルに依存してはならないため、因子を所有ストレージへコピーする。
         auto owned = std::make_shared<cxxgpr::detail::DistanceFittedPayload<C>>(*shared);
         if (shared->l_factor.is_mapped())
         {
@@ -1036,9 +1036,9 @@ namespace cxxgpr::persist
         return owned;
     }
 
-    /// @brief Returns a copy of the unfitted coordinate transform.
-    /// @tparam C Distance mode.
-    /// @return Cloned transform.
+    /// @brief 未学習座標変換のコピーを返す。
+    /// @tparam C 距離モード。
+    /// @return 複製された変換。
     template <DistanceModeConcept C>
     std::unique_ptr<transform::UnfittedInputTransform> LoadedDistanceGpr<C>::unfitted_input_clone() const
     {
@@ -1047,9 +1047,9 @@ namespace cxxgpr::persist
         }, impl_->model);
     }
 
-    /// @brief Returns a copy of the unfitted target transform.
-    /// @tparam C Distance mode.
-    /// @return Cloned transform.
+    /// @brief 未学習出力変換のコピーを返す。
+    /// @tparam C 距離モード。
+    /// @return 複製された変換。
     template <DistanceModeConcept C>
     std::unique_ptr<transform::UnfittedTargetTransform> LoadedDistanceGpr<C>::unfitted_target_clone() const
     {

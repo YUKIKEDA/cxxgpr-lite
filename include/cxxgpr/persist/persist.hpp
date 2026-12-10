@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file persist.hpp
-/// @brief Model persistence API for saving and loading Exact GPR checkpoints.
-/// @details Provides directory-based checkpoint serialization (config.json and model.safetensors),
-/// custom extension factory registration via PersistRegistry, zero-copy mmap loading of F64 Cholesky
-/// factors via LoadedGpr, and precision-checked extraction into typed FittedGpr models.
+/// @brief Exact GPR チェックポイントの保存および読み込みを行うモデル永続化 API。
+/// @details ディレクトリベースのチェックポイントシリアライズ（config.json および model.safetensors）、
+/// PersistRegistry によるカスタム拡張ファクトリ登録、LoadedGpr による F64 コレスキー因子のゼロコピー mmap 読み込み、
+/// および精度検証付きの型付き FittedGpr モデルへの抽出を提供する。
 
 #pragma once
 
@@ -35,226 +35,226 @@
 #include <variant>
 #include <vector>
 
-/// @defgroup cxxgpr_persist Model Persistence and Extension Registry
-/// @brief Directory-based serialization (`config.json` + `model.safetensors`) and mmap loading.
+/// @defgroup cxxgpr_persist モデル永続化と拡張レジストリ
+/// @brief ディレクトリベースのシリアライズ（`config.json` + `model.safetensors`）および mmap 読み込み。
 /// @{
 
-/// @brief Model serialization, deserialization, and custom extension registry APIs.
+/// @brief モデルのシリアライズ、デシリアライズ、およびカスタム拡張レジストリ API。
 namespace cxxgpr::persist
 {
 
-    /// @brief Persistence directory format version implemented by this release.
+    /// @brief 本リリースが実装する永続化ディレクトリフォーマットバージョン。
     inline constexpr std::uint32_t FORMAT_VERSION = 1U;
 
-    /// @brief Reserved persist_id prefix prohibited for user-defined kernels, transforms, and optimizers.
+    /// @brief ユーザー定義のカーネル、変換、および最適化器での使用が禁止されている予約済み persist_id プレフィックス。
     inline constexpr std::string_view RESERVED_PREFIX = "cxxgpr.";
 
-    /// @brief Discriminator identifying the optimizer kind stored in a persisted config.json.
+    /// @brief 永続化された config.json に格納されている最適化器種別を識別する判別子。
     enum class PersistOptimizerKind : std::uint8_t
     {
-        /// @brief Built-in Nelder-Mead simplex optimizer (optimizer::NelderMead).
+        /// @brief 組み込みの Nelder-Mead シンプレックス最適化器（optimizer::NelderMead）。
         NelderMead,
-        /// @brief Built-in Fast Simulated Annealing optimizer (optimizer::FastSimulatedAnnealing).
+        /// @brief 組み込みの Fast Simulated Annealing 最適化器（optimizer::FastSimulatedAnnealing）。
         FastSimulatedAnnealing,
-        /// @brief Built-in Fixed no-op optimizer (optimizer::Fixed).
+        /// @brief 組み込みの Fixed（無操作）最適化器（optimizer::Fixed）。
         Fixed,
-        /// @brief Caller-defined custom optimizer identified by persist_id and JSON state.
+        /// @brief persist_id および JSON 状態で識別される呼び出し側定義のカスタム最適化器。
         Custom,
     };
 
-    /// @brief Concept satisfied by caller-defined optimizers that opt into checkpoint persistence.
-    /// @details Mirrors the persist_id() and persist_state_json() contract used by custom kernels and transforms.
-    /// @tparam O Candidate optimizer type.
+    /// @brief チェックポイント永続化に対応する呼び出し側定義の最適化器が満たすコンセプト。
+    /// @details カスタムカーネルおよび変換で用いられる persist_id() および persist_state_json() 契約を反映する。
+    /// @tparam O 候補となる最適化器型。
     template <typename O>
     concept PersistableOptimizerConcept = requires(const O& opt) {
         { opt.persist_id() } -> std::convertible_to<std::string_view>;
         { opt.persist_state_json() } -> std::same_as<std::expected<std::string, GprError>>;
     };
 
-    /// @brief Factory callback reconstructing an UnfittedInputTransform from its serialized JSON state.
+    /// @brief シリアライズ済み JSON 状態から UnfittedInputTransform を再構築するファクトリコールバック。
     using UnfittedInputFactory = std::function<
         std::expected<std::unique_ptr<transform::UnfittedInputTransform>, GprError>(std::string_view state_json)>;
 
-    /// @brief Factory callback reconstructing a FittedInputTransform from its serialized JSON state.
+    /// @brief シリアライズ済み JSON 状態から FittedInputTransform を再構築するファクトリコールバック。
     using FittedInputFactory = std::function<
         std::expected<std::unique_ptr<transform::FittedInputTransform>, GprError>(std::string_view state_json)>;
 
-    /// @brief Factory callback reconstructing an UnfittedTargetTransform from its serialized JSON state.
+    /// @brief シリアライズ済み JSON 状態から UnfittedTargetTransform を再構築するファクトリコールバック。
     using UnfittedTargetFactory = std::function<
         std::expected<std::unique_ptr<transform::UnfittedTargetTransform>, GprError>(std::string_view state_json)>;
 
-    /// @brief Factory callback reconstructing a FittedTargetTransform from its serialized JSON state.
+    /// @brief シリアライズ済み JSON 状態から FittedTargetTransform を再構築するファクトリコールバック。
     using FittedTargetFactory = std::function<
         std::expected<std::unique_ptr<transform::FittedTargetTransform>, GprError>(std::string_view state_json)>;
 
-    /// @brief Type-erased runtime handle for a custom optimizer reconstructed via PersistRegistry.
+    /// @brief PersistRegistry 経由で再構築されたカスタム最適化器の型消去ランタイムハンドル。
     struct CustomOptimizerHandle
     {
-        /// @brief Optimization callback invoked against the MLL objective during LoadedGpr::refit().
+        /// @brief LoadedGpr::refit() 中に MLL 目的関数に対して呼び出される最適化コールバック。
         std::function<std::expected<optimizer::OptimizerResult, GprError>(
             optimizer::Objective&, std::span<const double>
         )>
             optimize;
-        /// @brief True when the optimizer uses incremental coordinate-change updates.
+        /// @brief 最適化器がインクリメンタル座標変更更新を使用する場合は true。
         bool uses_change_indices{false};
     };
 
-    /// @brief Factory callback reconstructing a CustomOptimizerHandle from its serialized JSON state.
+    /// @brief シリアライズ済み JSON 状態から CustomOptimizerHandle を再構築するファクトリコールバック。
     using CustomOptimizerFactory =
         std::function<std::expected<CustomOptimizerHandle, GprError>(std::string_view state_json)>;
 
-    /// @brief Validates a user-supplied persist_id against the empty, reserved prefix, and encoding rules.
-    /// @details Rejects empty strings, identifiers beginning with RESERVED_PREFIX ("cxxgpr."), and identifiers
-    /// that are not valid UTF-8 (config.json is UTF-8 JSON, so such an identifier could not be written into it).
-    /// @param[in] persist_id Candidate extension identifier string.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId) when invalid.
-    /// @retval GprErrorCode::PersistFailed When persist_id is empty, uses the reserved prefix, or is not valid
-    /// UTF-8.
+    /// @brief ユーザー提供の persist_id を空文字・予約プレフィックス・エンコーディング規則に対して検証する。
+    /// @details 空文字列、RESERVED_PREFIX（"cxxgpr."）で始まる識別子、および有効な UTF-8 でない識別子を
+    /// 拒否する（config.json は UTF-8 JSON のため、無効な UTF-8 識別子は書き込めない）。
+    /// @param[in] persist_id 候補となる拡張識別子文字列。
+    /// @return 成功時は空の expected、不正な場合は PersistFailed(InvalidPersistId)。
+    /// @retval GprErrorCode::PersistFailed persist_id が空、予約プレフィックスを使用、または有効な UTF-8 でない
+    /// 場合。
     [[nodiscard]] std::expected<void, GprError> validate_persist_id(std::string_view persist_id);
 
-    /// @brief Registry mapping user-defined persist_id strings to deserialization factories across 5
-    /// extension categories.
-    /// @details Enables saving and loading custom optimizers as well as unfitted and fitted input/target
-    /// transforms without coupling persistence internals to user types.
+    /// @brief ユーザー定義の persist_id 文字列を 5 つの拡張カテゴリのデシリアライズファクトリへ
+    /// 対応付けるレジストリ。
+    /// @details 永続化内部実装をユーザー型と結合させることなく、カスタム最適化器および未学習・学習済みの
+    /// 入力/目的変数変換の保存と読み込みを可能にする。
     class PersistRegistry
     {
     public:
-        /// @brief Registers a custom unfitted input transform factory under persist_id.
-        /// @details Rejects invalid or already registered identifiers before inserting into unfitted_inputs_.
-        /// @param[in] persist_id Unique user extension identifier outside the reserved prefix.
-        /// @param[in] factory Deserialization callback accepting serialized state JSON.
-        /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on validation/duplicate failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is invalid or already registered.
+        /// @brief カスタム未学習入力変換ファクトリを persist_id の下に登録する。
+        /// @details unfitted_inputs_ へ挿入する前に不正な識別子や登録済み識別子を拒否する。
+        /// @param[in] persist_id 予約プレフィックス外の一意なユーザー拡張識別子。
+        /// @param[in] factory シリアライズ済み状態 JSON を受け取るデシリアライズコールバック。
+        /// @return 成功時は空の expected、検証または重複失敗時は PersistFailed(InvalidPersistId)。
+        /// @retval GprErrorCode::PersistFailed persist_id が不正または既に登録済みの場合。
         [[nodiscard]] std::expected<void, GprError> register_unfitted_input(
             std::string persist_id, UnfittedInputFactory factory
         );
 
-        /// @brief Registers a custom fitted input transform factory under persist_id.
-        /// @details Rejects invalid or already registered identifiers before inserting into fitted_inputs_.
-        /// @param[in] persist_id Unique user extension identifier outside the reserved prefix.
-        /// @param[in] factory Deserialization callback accepting serialized state JSON.
-        /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on validation/duplicate failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is invalid or already registered.
+        /// @brief カスタム学習済み入力変換ファクトリを persist_id の下に登録する。
+        /// @details fitted_inputs_ へ挿入する前に不正な識別子や登録済み識別子を拒否する。
+        /// @param[in] persist_id 予約プレフィックス外の一意なユーザー拡張識別子。
+        /// @param[in] factory シリアライズ済み状態 JSON を受け取るデシリアライズコールバック。
+        /// @return 成功時は空の expected、検証または重複失敗時は PersistFailed(InvalidPersistId)。
+        /// @retval GprErrorCode::PersistFailed persist_id が不正または既に登録済みの場合。
         [[nodiscard]] std::expected<void, GprError> register_fitted_input(
             std::string persist_id, FittedInputFactory factory
         );
 
-        /// @brief Registers a custom unfitted target transform factory under persist_id.
-        /// @details Rejects invalid or already registered identifiers before inserting into unfitted_targets_.
-        /// @param[in] persist_id Unique user extension identifier outside the reserved prefix.
-        /// @param[in] factory Deserialization callback accepting serialized state JSON.
-        /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on validation/duplicate failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is invalid or already registered.
+        /// @brief カスタム未学習目的変数変換ファクトリを persist_id の下に登録する。
+        /// @details unfitted_targets_ へ挿入する前に不正な識別子や登録済み識別子を拒否する。
+        /// @param[in] persist_id 予約プレフィックス外の一意なユーザー拡張識別子。
+        /// @param[in] factory シリアライズ済み状態 JSON を受け取るデシリアライズコールバック。
+        /// @return 成功時は空の expected、検証または重複失敗時は PersistFailed(InvalidPersistId)。
+        /// @retval GprErrorCode::PersistFailed persist_id が不正または既に登録済みの場合。
         [[nodiscard]] std::expected<void, GprError> register_unfitted_target(
             std::string persist_id, UnfittedTargetFactory factory
         );
 
-        /// @brief Registers a custom fitted target transform factory under persist_id.
-        /// @details Rejects invalid or already registered identifiers before inserting into fitted_targets_.
-        /// @param[in] persist_id Unique user extension identifier outside the reserved prefix.
-        /// @param[in] factory Deserialization callback accepting serialized state JSON.
-        /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on validation/duplicate failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is invalid or already registered.
+        /// @brief カスタム学習済み目的変数変換ファクトリを persist_id の下に登録する。
+        /// @details fitted_targets_ へ挿入する前に不正な識別子や登録済み識別子を拒否する。
+        /// @param[in] persist_id 予約プレフィックス外の一意なユーザー拡張識別子。
+        /// @param[in] factory シリアライズ済み状態 JSON を受け取るデシリアライズコールバック。
+        /// @return 成功時は空の expected、検証または重複失敗時は PersistFailed(InvalidPersistId)。
+        /// @retval GprErrorCode::PersistFailed persist_id が不正または既に登録済みの場合。
         [[nodiscard]] std::expected<void, GprError> register_fitted_target(
             std::string persist_id, FittedTargetFactory factory
         );
 
-        /// @brief Registers a custom optimizer factory under persist_id for type-erased LoadedGpr::refit().
-        /// @details Rejects invalid or already registered identifiers before inserting into optimizers_.
-        /// @param[in] persist_id Unique user extension identifier outside the reserved prefix.
-        /// @param[in] factory Deserialization callback returning a CustomOptimizerHandle from JSON state.
-        /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on validation/duplicate failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is invalid or already registered.
+        /// @brief 型消去された LoadedGpr::refit() 向けにカスタム最適化器ファクトリを persist_id の下に登録する。
+        /// @details optimizers_ へ挿入する前に不正な識別子や登録済み識別子を拒否する。
+        /// @param[in] persist_id 予約プレフィックス外の一意なユーザー拡張識別子。
+        /// @param[in] factory JSON 状態から CustomOptimizerHandle を返すデシリアライズコールバック。
+        /// @return 成功時は空の expected、検証または重複失敗時は PersistFailed(InvalidPersistId)。
+        /// @retval GprErrorCode::PersistFailed persist_id が不正または既に登録済みの場合。
         [[nodiscard]] std::expected<void, GprError> register_optimizer(
             std::string persist_id, CustomOptimizerFactory factory
         );
 
-        /// @brief Looks up and invokes a registered custom unfitted input transform factory by persist_id.
-        /// @details Returns PersistFailed(UnregisteredId) if no matching factory is registered.
-        /// @param[in] persist_id Identifier read from persisted config.json.
-        /// @param[in] state_json Serialized JSON state string passed to the factory.
-        /// @return Reconstructed UnfittedInputTransform pointer or GprError on failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is unregistered or factory validation fails.
+        /// @brief persist_id により登録済みのカスタム未学習入力変換ファクトリを検索して呼び出す。
+        /// @details 一致するファクトリが未登録の場合は PersistFailed(UnregisteredId) を返す。
+        /// @param[in] persist_id 永続化された config.json から読み取った識別子。
+        /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+        /// @return 再構築された UnfittedInputTransform ポインタ、または失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed persist_id が未登録またはファクトリ検証に失敗した場合。
         [[nodiscard]] std::expected<std::unique_ptr<transform::UnfittedInputTransform>, GprError> create_unfitted_input(
             std::string_view persist_id, std::string_view state_json
         ) const;
 
-        /// @brief Looks up and invokes a registered custom fitted input transform factory by persist_id.
-        /// @details Returns PersistFailed(UnregisteredId) if no matching factory is registered.
-        /// @param[in] persist_id Identifier read from persisted config.json.
-        /// @param[in] state_json Serialized JSON state string passed to the factory.
-        /// @return Reconstructed FittedInputTransform pointer or GprError on failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is unregistered or factory validation fails.
+        /// @brief persist_id により登録済みのカスタム学習済み入力変換ファクトリを検索して呼び出す。
+        /// @details 一致するファクトリが未登録の場合は PersistFailed(UnregisteredId) を返す。
+        /// @param[in] persist_id 永続化された config.json から読み取った識別子。
+        /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+        /// @return 再構築された FittedInputTransform ポインタ、または失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed persist_id が未登録またはファクトリ検証に失敗した場合。
         [[nodiscard]] std::expected<std::unique_ptr<transform::FittedInputTransform>, GprError> create_fitted_input(
             std::string_view persist_id, std::string_view state_json
         ) const;
 
-        /// @brief Looks up and invokes a registered custom unfitted target transform factory by persist_id.
-        /// @details Returns PersistFailed(UnregisteredId) if no matching factory is registered.
-        /// @param[in] persist_id Identifier read from persisted config.json.
-        /// @param[in] state_json Serialized JSON state string passed to the factory.
-        /// @return Reconstructed UnfittedTargetTransform pointer or GprError on failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is unregistered or factory validation fails.
+        /// @brief persist_id により登録済みのカスタム未学習目的変数変換ファクトリを検索して呼び出す。
+        /// @details 一致するファクトリが未登録の場合は PersistFailed(UnregisteredId) を返す。
+        /// @param[in] persist_id 永続化された config.json から読み取った識別子。
+        /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+        /// @return 再構築された UnfittedTargetTransform ポインタ、または失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed persist_id が未登録またはファクトリ検証に失敗した場合。
         [[nodiscard]] std::expected<std::unique_ptr<transform::UnfittedTargetTransform>, GprError>
             create_unfitted_target(std::string_view persist_id, std::string_view state_json) const;
 
-        /// @brief Looks up and invokes a registered custom fitted target transform factory by persist_id.
-        /// @details Returns PersistFailed(UnregisteredId) if no matching factory is registered.
-        /// @param[in] persist_id Identifier read from persisted config.json.
-        /// @param[in] state_json Serialized JSON state string passed to the factory.
-        /// @return Reconstructed FittedTargetTransform pointer or GprError on failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is unregistered or factory validation fails.
+        /// @brief persist_id により登録済みのカスタム学習済み目的変数変換ファクトリを検索して呼び出す。
+        /// @details 一致するファクトリが未登録の場合は PersistFailed(UnregisteredId) を返す。
+        /// @param[in] persist_id 永続化された config.json から読み取った識別子。
+        /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+        /// @return 再構築された FittedTargetTransform ポインタ、または失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed persist_id が未登録またはファクトリ検証に失敗した場合。
         [[nodiscard]] std::expected<std::unique_ptr<transform::FittedTargetTransform>, GprError> create_fitted_target(
             std::string_view persist_id, std::string_view state_json
         ) const;
 
-        /// @brief Looks up and invokes a registered custom optimizer factory by persist_id.
-        /// @details Returns PersistFailed(UnregisteredId) if no matching optimizer factory is registered.
-        /// @param[in] persist_id Identifier read from persisted config.json.
-        /// @param[in] state_json Serialized JSON state string passed to the factory.
-        /// @return Reconstructed CustomOptimizerHandle or GprError on missing registration or factory failure.
-        /// @retval GprErrorCode::PersistFailed When persist_id is unregistered or factory validation fails.
+        /// @brief persist_id により登録済みのカスタム最適化器ファクトリを検索して呼び出す。
+        /// @details 一致する最適化器ファクトリが未登録の場合は PersistFailed(UnregisteredId) を返す。
+        /// @param[in] persist_id 永続化された config.json から読み取った識別子。
+        /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+        /// @return 再構築された CustomOptimizerHandle、または未登録・ファクトリ失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed persist_id が未登録またはファクトリ検証に失敗した場合。
         [[nodiscard]] std::expected<CustomOptimizerHandle, GprError> create_optimizer(
             std::string_view persist_id, std::string_view state_json
         ) const;
 
     private:
-        /// @brief Registered custom kernel leaf factories keyed by persist_id.
-        /// @brief Registered custom unfitted input transform factories keyed by persist_id.
+        /// @brief persist_id をキーとする登録済みカスタムカーネルリーフファクトリ。
+        /// @brief persist_id をキーとする登録済みカスタム未学習入力変換ファクトリ。
         std::unordered_map<std::string, UnfittedInputFactory> unfitted_inputs_;
-        /// @brief Registered custom fitted input transform factories keyed by persist_id.
+        /// @brief persist_id をキーとする登録済みカスタム学習済み入力変換ファクトリ。
         std::unordered_map<std::string, FittedInputFactory> fitted_inputs_;
-        /// @brief Registered custom unfitted target transform factories keyed by persist_id.
+        /// @brief persist_id をキーとする登録済みカスタム未学習目的変数変換ファクトリ。
         std::unordered_map<std::string, UnfittedTargetFactory> unfitted_targets_;
-        /// @brief Registered custom fitted target transform factories keyed by persist_id.
+        /// @brief persist_id をキーとする登録済みカスタム学習済み目的変数変換ファクトリ。
         std::unordered_map<std::string, FittedTargetFactory> fitted_targets_;
-        /// @brief Registered custom optimizer factories keyed by persist_id.
+        /// @brief persist_id をキーとする登録済みカスタム最適化器ファクトリ。
         std::unordered_map<std::string, CustomOptimizerFactory> optimizers_;
     };
 
-    /// @brief Internal persistence helpers for optimizer descriptors.
+    /// @brief 最適化器記述子用の内部永続化ヘルパ。
     namespace detail
     {
 
-        /// @brief Serialized identifier and state payload of a caller-defined custom optimizer.
+        /// @brief 呼び出し側定義のカスタム最適化器のシリアライズ済み識別子および状態ペイロード。
         struct CustomOptimizerDesc
         {
-            /// @brief Validated extension identifier stored in config.json.
+            /// @brief config.json に格納される検証済み拡張識別子。
             std::string persist_id;
-            /// @brief Serialized JSON state string returned by persist_state_json() or decoded from config.json.
+            /// @brief persist_state_json() から返された、または config.json からデコードされたシリアライズ済み JSON 状態文字列。
             std::string state_json;
         };
 
-        /// @brief Type-safe variant describing either a built-in optimizer configuration or a custom optimizer.
+        /// @brief 組み込み最適化器設定またはカスタム最適化器のいずれかを記述する型安全な variant。
         using OptimizerVariant = std::variant<
             optimizer::NelderMead,
             optimizer::FastSimulatedAnnealing,
             optimizer::Fixed,
             CustomOptimizerDesc>;
 
-        /// @brief Maps an OptimizerVariant to its public PersistOptimizerKind discriminator.
-        /// @param[in] opt Persisted optimizer descriptor.
-        /// @return Corresponding PersistOptimizerKind tag.
+        /// @brief OptimizerVariant を公開の PersistOptimizerKind 判別子へ対応付ける。
+        /// @param[in] opt 永続化された最適化器記述子。
+        /// @return 対応する PersistOptimizerKind タグ。
         [[nodiscard]] inline PersistOptimizerKind optimizer_kind_of(const OptimizerVariant& opt) noexcept
         {
             if (std::holds_alternative<optimizer::NelderMead>(opt))
@@ -272,17 +272,17 @@ namespace cxxgpr::persist
             return PersistOptimizerKind::Custom;
         }
 
-        /// @brief Concept matching one of the five built-in cxxgpr optimizer types.
-        /// @tparam O Candidate optimizer type.
+        /// @brief 組み込みの cxxgpr 最適化器型のいずれかに一致するコンセプト。
+        /// @tparam O 候補となる最適化器型。
         template <typename O>
         concept BuiltinOptimizerConcept = std::same_as<O, optimizer::NelderMead>
             || std::same_as<O, optimizer::FastSimulatedAnnealing> || std::same_as<O, optimizer::Fixed>;
 
-        /// @brief Builds an OptimizerVariant from a concrete built-in or persistable custom optimizer.
-        /// @tparam O Concrete optimizer type held by the fitted model.
-        /// @param[in] optimizer Optimizer instance to describe for persistence.
-        /// @return OptimizerVariant on success, or PersistFailed when a custom optimizer is not persistable.
-        /// @retval GprErrorCode::PersistFailed When a custom optimizer lacks a valid persist_id or state serializer.
+        /// @brief 具象の組み込みまたは永続化可能カスタム最適化器から OptimizerVariant を構築する。
+        /// @tparam O 学習済みモデルが保持する具象最適化器型。
+        /// @param[in] optimizer 永続化用に記述する最適化器インスタンス。
+        /// @return 成功時は OptimizerVariant、カスタム最適化器が永続化不可の場合は PersistFailed。
+        /// @retval GprErrorCode::PersistFailed カスタム最適化器が有効な persist_id または状態シリアライザを欠く場合。
         template <typename O>
         [[nodiscard]] std::expected<OptimizerVariant, GprError> make_optimizer_save_desc(const O& optimizer)
         {
@@ -324,11 +324,11 @@ namespace cxxgpr::persist
             }
         }
 
-        /// @brief Extracts a built-in optimizer of type O from a persisted OptimizerVariant pointer.
-        /// @tparam O Requested built-in optimizer type.
-        /// @param[in] opt Pointer to stored OptimizerVariant, or null if absent.
-        /// @return Restored optimizer O, or PersistFailed(WrongModel) when absent or mismatched.
-        /// @retval GprErrorCode::PersistFailed When no optimizer was saved or the saved kind does not match O.
+        /// @brief 永続化された OptimizerVariant ポインタから型 O の組み込み最適化器を抽出する。
+        /// @tparam O 要求された組み込み最適化器型。
+        /// @param[in] opt 格納済み OptimizerVariant へのポインタ、または未保存時は null。
+        /// @return 復元された最適化器 O、未保存または不一致時は PersistFailed(WrongModel)。
+        /// @retval GprErrorCode::PersistFailed 最適化器が保存されていない、または保存された種別が O と一致しない場合。
         template <BuiltinOptimizerConcept O>
         [[nodiscard]] std::expected<O, GprError> restore_builtin_optimizer(const OptimizerVariant* opt)
         {
@@ -354,139 +354,139 @@ namespace cxxgpr::persist
 
     }  // namespace detail
 
-    /// @brief Type-erased Exact GPR model loaded from disk (fixed mixed precision: float RFP Cholesky + double refinement),
-    /// supporting zero-copy read-only mmap for F64 Cholesky factors and precision-agnostic prediction.
-    /// @details Holds immutable checkpoint state via std::shared_ptr<const Impl> so copies share mapped
-    /// factor backing storage while remaining ready for double-promoted inference or typed extraction.
+    /// @brief ディスクから読み込まれた型消去 Exact GPR モデル（固定混合精度: float RFP コレスキー + double 反復改良）。
+    /// F64 コレスキー因子のゼロコピー読み取り専用 mmap および精度非依存の予測をサポートする。
+    /// @details 不変なチェックポイント状態を std::shared_ptr<const Impl> で保持するため、コピーはマップされた
+    /// 因子バッキングストレージを共有しつつ、倍精度昇格推論や型付き抽出にそのまま使用できる。
     class LoadedGpr
     {
     public:
-        /// @brief Loads and validates a persisted Exact GPR directory (config.json + model.safetensors).
-        /// @details Parses configuration, memory-maps model.safetensors, validates tensor shapes and
-        /// finiteness, and either binds or reconstructs the Cholesky factor depending on has_factor.
-        /// @param[in] dir Directory containing config.json and model.safetensors.
-        /// @param[in] registry Optional custom extension registry for custom kernels and transforms.
-        /// @return Validated LoadedGpr handle or GprError on I/O, schema, version, or factor failure.
-        /// @retval GprErrorCode::PersistFailed When directory files, JSON, tensors, or registry lookup fail.
-        /// @retval GprErrorCode::UnsupportedPersistVersion When artifact format_version is unsupported.
-        /// @retval GprErrorCode::CholeskyFailed When factor reconstruction fails when has_factor is false.
+        /// @brief 永続化された Exact GPR ディレクトリ（config.json + model.safetensors）を読み込み検証する。
+        /// @details 設定をパースし、model.safetensors をメモリマップし、テンソル形状と有限性を検証したうえで、
+        /// has_factor に応じてコレスキー因子をバインドまたは再構築する。
+        /// @param[in] dir config.json と model.safetensors を含むディレクトリ。
+        /// @param[in] registry カスタムカーネルおよび変換用の任意カスタム拡張レジストリ。
+        /// @return 検証済みの LoadedGpr ハンドル、または I/O・スキーマ・バージョン・因子失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed ディレクトリファイル、JSON、テンソル、またはレジストリ検索に失敗した場合。
+        /// @retval GprErrorCode::UnsupportedPersistVersion アーティファクトの format_version が未サポートの場合。
+        /// @retval GprErrorCode::CholeskyFailed has_factor が false のときに因子再構築に失敗した場合。
         [[nodiscard]] static std::expected<LoadedGpr, GprError> load(
             const std::filesystem::path& dir, const PersistRegistry& registry = {}
         );
 
-        /// @brief Copy-constructs a LoadedGpr sharing the immutable internal checkpoint implementation.
-        /// @details Increments the shared ownership handle without copying mapped tensors.
+        /// @brief 不変の内部チェックポイント実装を共有して LoadedGpr をコピー構築する。
+        /// @details マップ済みテンソルをコピーせずに共有所有ハンドルをインクリメントする。
         LoadedGpr(const LoadedGpr&) = default;
 
-        /// @brief Copy-assigns a LoadedGpr sharing the immutable internal checkpoint implementation.
-        /// @details Increments the shared ownership handle without copying mapped tensors.
-        /// @return Reference to this LoadedGpr.
+        /// @brief 不変の内部チェックポイント実装を共有して LoadedGpr をコピー代入する。
+        /// @details マップ済みテンソルをコピーせずに共有所有ハンドルをインクリメントする。
+        /// @return この LoadedGpr への参照。
         LoadedGpr& operator=(const LoadedGpr&) = default;
 
-        /// @brief Move-constructs a LoadedGpr transferring shared checkpoint ownership.
-        /// @details Transfers the std::shared_ptr<const Impl> without releasing mapped buffers.
+        /// @brief 共有チェックポイント所有権を移転して LoadedGpr をムーブ構築する。
+        /// @details マップ済みバッファを解放せずに std::shared_ptr<const Impl> を移転する。
         LoadedGpr(LoadedGpr&&) noexcept = default;
 
-        /// @brief Move-assigns a LoadedGpr transferring shared checkpoint ownership.
-        /// @details Transfers the std::shared_ptr<const Impl> without releasing mapped buffers.
-        /// @return Reference to this LoadedGpr.
+        /// @brief 共有チェックポイント所有権を移転して LoadedGpr をムーブ代入する。
+        /// @details マップ済みバッファを解放せずに std::shared_ptr<const Impl> を移転する。
+        /// @return この LoadedGpr への参照。
         LoadedGpr& operator=(LoadedGpr&&) noexcept = default;
 
-        /// @brief Destroys this LoadedGpr handle, releasing mapped resources when the last reference drops.
+        /// @brief この LoadedGpr ハンドルを破棄し、最後の参照が消えたときにマップ済みリソースを解放する。
         ~LoadedGpr();
 
-        /// @brief Returns the number of training samples n.
-        /// @return Training sample count n.
+        /// @brief 学習サンプル数 n を返す。
+        /// @return 学習サンプル数 n。
         [[nodiscard]] std::size_t n() const noexcept;
 
-        /// @brief Returns the number of training features d.
-        /// @return Training feature dimension d.
+        /// @brief 学習特徴量次元数 d を返す。
+        /// @return 学習特徴量次元数 d。
         [[nodiscard]] std::size_t d() const noexcept;
-        /// @brief Returns true if the model was loaded from a directory with has_factor == true.
-        /// @return True when precomputed L and alpha tensors were loaded from model.safetensors.
+        /// @brief モデルが has_factor == true のディレクトリから読み込まれた場合に true を返す。
+        /// @return 事前計算済みの L および alpha テンソルが model.safetensors から読み込まれた場合は true。
         [[nodiscard]] bool has_factor() const noexcept;
 
-        /// @brief Returns true if the F64 Cholesky factor l is backed directly by a read-only mmap view.
-        /// @return True when an F64 factor (double-precision fallback) is memory-mapped.
+        /// @brief F64 コレスキー因子 l が読み取り専用 mmap ビューによって直接裏付けられている場合に true を返す。
+        /// @return F64 因子（倍精度フォールバック）がメモリマップされている場合は true。
         [[nodiscard]] bool has_mmap_factor() const noexcept;
 
-        /// @brief Returns the restored kernel specification.
-        /// @return Constant reference to the deserialized KernelSpec.
+        /// @brief 復元されたカーネル仕様を返す。
+        /// @return デシリアライズされた KernelSpec への定数参照。
         [[nodiscard]] const KernelSpec& kernel_spec() const noexcept;
 
-        /// @brief Returns the restored Gaussian observation noise likelihood.
-        /// @return Constant reference to the deserialized GaussianLikelihood.
+        /// @brief 復元されたガウス観測ノイズ尤度を返す。
+        /// @return デシリアライズされた GaussianLikelihood への定数参照。
         [[nodiscard]] const GaussianLikelihood& likelihood() const noexcept;
 
-        /// @brief Returns true if the checkpoint recorded an optimizer configuration in config.json.
-        /// @return True when an optimizer section was present; false for legacy checkpoints without one.
+        /// @brief チェックポイントの config.json に最適化器設定が記録されている場合に true を返す。
+        /// @return optimizer セクションが存在した場合は true、存在しない旧形式チェックポイントでは false。
         [[nodiscard]] bool has_optimizer() const noexcept;
 
-        /// @brief Returns the persisted optimizer kind when present in config.json.
-        /// @return PersistOptimizerKind tag, or std::nullopt if no optimizer was stored.
+        /// @brief config.json に存在する永続化最適化器種別を返す。
+        /// @return PersistOptimizerKind タグ、または最適化器が保存されていない場合は std::nullopt。
         [[nodiscard]] std::optional<PersistOptimizerKind> optimizer_kind() const noexcept;
 
-        /// @brief Returns the compact JSON serialization of the persisted optimizer section for logging/auditing.
-        /// @return View of the JSON text for any persisted optimizer kind, or std::nullopt when absent.
+        /// @brief ログ出力・監査用に永続化された optimizer セクションのコンパクト JSON シリアライズを返す。
+        /// @return 任意の永続化最適化器種別に対する JSON テキストビュー、または未保存時は std::nullopt。
         [[nodiscard]] std::optional<std::string_view> optimizer_config_json() const noexcept;
 
-        /// @brief Returns the persist_id of a persisted custom optimizer.
-        /// @return Identifier view when optimizer_kind() == PersistOptimizerKind::Custom, or std::nullopt otherwise.
+        /// @brief 永続化されたカスタム最適化器の persist_id を返す。
+        /// @return optimizer_kind() == PersistOptimizerKind::Custom の場合は識別子ビュー、それ以外は std::nullopt。
         [[nodiscard]] std::optional<std::string_view> custom_optimizer_persist_id() const noexcept;
 
-        /// @brief Returns the serialized state string of a persisted custom optimizer.
-        /// @return State string view when optimizer_kind() == PersistOptimizerKind::Custom, or std::nullopt otherwise.
+        /// @brief 永続化されたカスタム最適化器のシリアライズ済み状態文字列を返す。
+        /// @return optimizer_kind() == PersistOptimizerKind::Custom の場合は状態文字列ビュー、それ以外は std::nullopt。
         [[nodiscard]] std::optional<std::string_view> custom_optimizer_state_json() const noexcept;
 
-        /// @brief Restores a built-in optimizer configuration recorded in config.json.
-        /// @tparam O Built-in optimizer type expected in the checkpoint.
-        /// @return Restored optimizer O, or PersistFailed(WrongModel) if absent or of a different kind.
-        /// @retval GprErrorCode::PersistFailed When no optimizer was persisted or its kind does not match O.
+        /// @brief config.json に記録された組み込み最適化器設定を復元する。
+        /// @tparam O チェックポイント内に期待される組み込み最適化器型。
+        /// @return 復元された最適化器 O、未保存または別種別の場合は PersistFailed(WrongModel)。
+        /// @retval GprErrorCode::PersistFailed 最適化器が永続化されていない、または種別が O と一致しない場合。
         template <detail::BuiltinOptimizerConcept O> [[nodiscard]] std::expected<O, GprError> restore_optimizer() const
         {
             return detail::restore_builtin_optimizer<O>(saved_optimizer());
         }
 
-        /// @brief Computes posterior mean and diagonal variance promoted to double precision.
-        /// @details Validates xs, applies the restored input transform, evaluates posterior moments under
-        /// the persisted precision policy, and applies the inverse target transform on the original scale.
-        /// @param[in] xs Column-major query feature matrix (m x d).
-        /// @param[in] options Optional prediction controls (e.g., noiseless vs noisy variance).
-        /// @return Double-precision Prediction on the original target scale, or GprError on failure.
-        /// @retval GprErrorCode::EmptyInput When xs is empty or null.
-        /// @retval GprErrorCode::DimensionMismatch When xs.cols() != d().
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+        /// @brief 倍精度へ昇格された事後平均および対角分散を計算する。
+        /// @details xs を検証し、復元された入力変換を適用し、永続化された精度ポリシーの下で事後モーメントを評価し、
+        /// 元のスケールへ目的変数逆変換を適用する。
+        /// @param[in] xs 列優先クエリ特徴量行列（m x d）。
+        /// @param[in] options 任意の予測制御（ノイズなし対ノイズあり分散など）。
+        /// @return 元の目的変数スケールでの倍精度 Prediction、または失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
+        /// @retval GprErrorCode::DimensionMismatch xs.cols() != d() の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs が NaN または Inf を含む場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             MatrixRef<double> xs, const PredictOptions& options = {}
         ) const;
 
-        /// @brief Computes posterior mean and diagonal variance promoted to double precision on float queries.
-        /// @param[in] xs Column-major single-precision query feature matrix (m x d).
-        /// @param[in] options Optional prediction controls.
-        /// @return Double-precision Prediction on the original target scale, or GprError on failure.
-        /// @retval GprErrorCode::EmptyInput When xs is empty or null.
-        /// @retval GprErrorCode::DimensionMismatch When xs.cols() != d().
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+        /// @brief float クエリに対して倍精度へ昇格された事後平均および対角分散を計算する。
+        /// @param[in] xs 列優先単精度クエリ特徴量行列（m x d）。
+        /// @param[in] options 任意の予測制御。
+        /// @return 元の目的変数スケールでの倍精度 Prediction、または失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
+        /// @retval GprErrorCode::DimensionMismatch xs.cols() != d() の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs が NaN または Inf を含む場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             MatrixRef<float> xs, const PredictOptions& options = {}
         ) const;
 
-        /// @brief Computes posterior mean and diagonal variance from a raw column-major span.
-        /// @details Checks the length of xs against n_rows * n_cols, wraps it as a MatrixRef<double> with leading
-        /// dimension n_rows, and delegates to predict().
-        /// @param[in] xs Contiguous column-major query data of length n_rows * n_cols.
-        /// @param[in] n_rows Number of query points m.
-        /// @param[in] n_cols Number of features per query point (must match d()).
-        /// @param[in] options Optional prediction controls.
-        /// @return Double-precision Prediction on the original target scale, or GprError on failure.
-        /// @retval GprErrorCode::EmptyInput When xs is empty, or n_rows or n_cols is zero.
-        /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When xs.size() != n_rows * n_cols.
-        /// @retval GprErrorCode::DimensionMismatch When n_cols != d().
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+        /// @brief 生の列優先スパンから事後平均および対角分散を計算する。
+        /// @details xs の長さを n_rows * n_cols と照合し、先頭次元 n_rows の MatrixRef<double> としてラップして
+        /// predict() に委譲する。
+        /// @param[in] xs 長さ n_rows * n_cols の連続列優先クエリデータ。
+        /// @param[in] n_rows クエリ点数 m。
+        /// @param[in] n_cols クエリ点あたりの特徴量数（d() と一致する必要がある）。
+        /// @param[in] options 任意の予測制御。
+        /// @return 元の目的変数スケールでの倍精度 Prediction、または失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空、または n_rows もしくは n_cols が 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch xs.size() != n_rows * n_cols の場合。
+        /// @retval GprErrorCode::DimensionMismatch n_cols != d() の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs が NaN または Inf を含む場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             std::span<const double> xs, std::size_t n_rows, std::size_t n_cols, const PredictOptions& options = {}
         ) const
@@ -499,18 +499,18 @@ namespace cxxgpr::persist
             return predict(*view, options);
         }
 
-        /// @brief Computes posterior mean and diagonal variance from a raw single-precision span.
-        /// @param[in] xs Contiguous column-major float query data of length n_rows * n_cols.
-        /// @param[in] n_rows Number of query points m.
-        /// @param[in] n_cols Number of features per query point (must match d()).
-        /// @param[in] options Optional prediction controls.
-        /// @return Double-precision Prediction on the original target scale, or GprError on failure.
-        /// @retval GprErrorCode::EmptyInput When xs is empty, or n_rows or n_cols is zero.
-        /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When xs.size() != n_rows * n_cols.
-        /// @retval GprErrorCode::DimensionMismatch When n_cols != d().
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+        /// @brief 生の単精度スパンから事後平均および対角分散を計算する。
+        /// @param[in] xs 長さ n_rows * n_cols の連続列優先 float クエリデータ。
+        /// @param[in] n_rows クエリ点数 m。
+        /// @param[in] n_cols クエリ点あたりの特徴量数（d() と一致する必要がある）。
+        /// @param[in] options 任意の予測制御。
+        /// @return 元の目的変数スケールでの倍精度 Prediction、または失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空、または n_rows もしくは n_cols が 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch xs.size() != n_rows * n_cols の場合。
+        /// @retval GprErrorCode::DimensionMismatch n_cols != d() の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs が NaN または Inf を含む場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             std::span<const float> xs, std::size_t n_rows, std::size_t n_cols, const PredictOptions& options = {}
         ) const
@@ -523,62 +523,62 @@ namespace cxxgpr::persist
             return predict(*view, options);
         }
 
-        /// @brief Computes posterior mean and diagonal variance into out (double-promoted).
-        /// @details Reuses internal query scratch buffers and writes results into out on the original scale.
-        /// @param[in] xs Column-major query feature matrix (m x d).
-        /// @param[out] out Destination prediction struct populated on success.
-        /// @param[in] options Optional prediction controls.
-        /// @return Empty expected on success, or GprError on validation or numerical failure.
-        /// @retval GprErrorCode::EmptyInput When xs is empty or null.
-        /// @retval GprErrorCode::DimensionMismatch When xs.cols() != d().
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+        /// @brief 事後平均および対角分散を計算して out へ書き込む（倍精度昇格）。
+        /// @details 内部クエリスクラッチバッファを再利用し、元のスケールで結果を out へ書き込む。
+        /// @param[in] xs 列優先クエリ特徴量行列（m x d）。
+        /// @param[out] out 成功時に結果が格納される出力先予測構造体。
+        /// @param[in] options 任意の予測制御。
+        /// @return 成功時は空の expected、検証または数値エラー時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
+        /// @retval GprErrorCode::DimensionMismatch xs.cols() != d() の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs が NaN または Inf を含む場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         [[nodiscard]] std::expected<void, GprError> predict_into(
             MatrixRef<double> xs, Prediction<double>& out, const PredictOptions& options = {}
         ) const;
 
-        /// @brief Computes posterior mean and diagonal variance into out for single-precision query features.
-        /// @param[in] xs Column-major float query feature matrix (m x d).
-        /// @param[out] out Destination prediction struct populated on success.
-        /// @param[in] options Optional prediction controls.
-        /// @return Empty expected on success, or GprError on validation or numerical failure.
-        /// @retval GprErrorCode::EmptyInput When xs is empty or null.
-        /// @retval GprErrorCode::DimensionMismatch When xs.cols() != d().
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf.
+        /// @brief 単精度クエリ特徴量に対して事後平均および対角分散を計算し out へ書き込む。
+        /// @param[in] xs 列優先 float クエリ特徴量行列（m x d）。
+        /// @param[out] out 成功時に結果が格納される出力先予測構造体。
+        /// @param[in] options 任意の予測制御。
+        /// @return 成功時は空の expected、検証または数値エラー時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
+        /// @retval GprErrorCode::DimensionMismatch xs.cols() != d() の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs が NaN または Inf を含む場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
         [[nodiscard]] std::expected<void, GprError> predict_into(
             MatrixRef<float> xs, Prediction<double>& out, const PredictOptions& options = {}
         ) const;
 
-        /// @brief Computes closed-form Leave-One-Out prediction on the original target scale
-        /// (double-promoted).
-        /// @details Uses cached training Cholesky factor L and weights alpha to compute analytical LOO
-        /// moments before applying inverse target transforms.
-        /// @param[in] options Optional prediction controls.
-        /// @return Double-precision LOO Prediction on the original target scale, or GprError on failure.
-        /// @retval GprErrorCode::NonFiniteKernelValue When inverse target transform encounters non-finite outputs.
+        /// @brief 元の目的変数スケールでの閉形式 Leave-One-Out 予測を計算する
+        /// （倍精度昇格）。
+        /// @details キャッシュ済みの学習コレスキー因子 L と重み alpha を用いて解析的 LOO モーメントを計算し、
+        /// 目的変数逆変換を適用する。
+        /// @param[in] options 任意の予測制御。
+        /// @return 元の目的変数スケールでの倍精度 LOO Prediction、または失敗時は GprError。
+        /// @retval GprErrorCode::NonFiniteKernelValue 目的変数逆変換が非有限出力に遭遇した場合。
         [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict(const PredictOptions& options = {}) const;
 
-        /// @brief Refits this model on new training data using the persisted precision policy and optimizer.
-        /// @details Resolves the persisted optimizer lazily (built-in optimizers directly, or custom optimizers via
-        /// registry), warm-starts from the current hyperparameters, and returns a new LoadedGpr leaving *this
-        /// unchanged on both success and failure.
-        /// @param[in] x Column-major training feature matrix (n x d).
-        /// @param[in] y Training target vector (length n).
-        /// @param[in] registry Registry supplying factories for custom optimizers when optimizer_kind() == Custom.
-        /// @return Newly fitted LoadedGpr, or GprError on validation, missing/unregistered optimizer, or fit failure.
-        /// @retval GprErrorCode::PersistFailed When no optimizer was stored or a custom optimizer is unregistered.
+        /// @brief 永続化された精度ポリシーと最適化器を用いて新しい学習データ上でこのモデルを再学習する。
+        /// @details 永続化された最適化器を遅延解決し（組み込み最適化器は直接、カスタム最適化器は registry 経由）、
+        /// 現在のハイパーパラメータからウォームスタートして新しい LoadedGpr を返す。成功・失敗いずれの場合も
+        /// *this は変更しない。
+        /// @param[in] x 列優先学習特徴量行列（n x d）。
+        /// @param[in] y 学習目的変数ベクタ（長さ n）。
+        /// @param[in] registry optimizer_kind() == Custom のときにカスタム最適化器ファクトリを提供するレジストリ。
+        /// @return 新たに学習された LoadedGpr、または検証失敗・最適化器未保存/未登録・学習失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed 最適化器が保存されていない、またはカスタム最適化器が未登録の場合。
         [[nodiscard]] std::expected<LoadedGpr, GprError> refit(
             MatrixRef<double> x, std::span<const double> y, const PersistRegistry& registry = {}
         ) const;
 
-        /// @brief Refits this model on a raw column-major double span using the persisted precision and optimizer.
-        /// @param[in] x Contiguous column-major training data of length n_rows * n_cols.
-        /// @param[in] n_rows Number of training samples n.
-        /// @param[in] n_cols Number of features d.
-        /// @param[in] y Training target vector (length n_rows).
-        /// @param[in] registry Registry supplying factories for custom optimizers when optimizer_kind() == Custom.
-        /// @return Newly fitted LoadedGpr, or GprError on failure.
+        /// @brief 永続化された精度と最適化器を用いて生の列優先倍精度スパン上でこのモデルを再学習する。
+        /// @param[in] x 長さ n_rows * n_cols の連続列優先学習データ。
+        /// @param[in] n_rows 学習サンプル数 n。
+        /// @param[in] n_cols 特徴量数 d。
+        /// @param[in] y 学習目的変数ベクタ（長さ n_rows）。
+        /// @param[in] registry optimizer_kind() == Custom のときにカスタム最適化器ファクトリを提供するレジストリ。
+        /// @return 新たに学習された LoadedGpr、または失敗時は GprError。
         [[nodiscard]] std::expected<LoadedGpr, GprError> refit(
             std::span<const double> x,
             std::size_t n_rows,
@@ -595,23 +595,23 @@ namespace cxxgpr::persist
             return refit(*view, y, registry);
         }
 
-        /// @brief Extracts a typed FittedGpr<O> using the supplied optimizer
-        /// precision_kind(); returns PersistFailed(WrongModel) on precision mismatch.
-        /// @details Copies restored tensors into an independent FittedPayload paired with cloned
-        /// unfitted/fitted transforms so the resulting FittedGpr is completely decoupled from mmap lifetimes.
-        /// @tparam O Optimizer type associated with the returned FittedGpr for refit/into_trainer.
-        /// @param[in] optimizer Optimizer instance stored on the extracted FittedGpr.
-        /// @return Typed FittedGpr on success, or
-        /// PersistFailed(WrongModel) on mismatch.
-        /// @retval GprErrorCode::PersistFailed When P::persist_kind() != precision_kind().
+        /// @brief 指定された最適化器を用いて型付き FittedGpr<O> を抽出する
+        /// （精度不一致時は PersistFailed(WrongModel) を返す）。
+        /// @details 結果の FittedGpr が mmap の寿命から完全に独立するよう、復元されたテンソルを独立した FittedPayload へ
+        /// コピーし、クローンされた未学習・学習済み変換と対にする。
+        /// @tparam O 返却される FittedGpr に refit / into_trainer 用として関連付ける最適化器型。
+        /// @param[in] optimizer 抽出された FittedGpr に格納される最適化器インスタンス。
+        /// @return 成功時は型付き FittedGpr、または
+        /// 不一致時は PersistFailed(WrongModel)。
+        /// @retval GprErrorCode::PersistFailed P::persist_kind() != precision_kind() の場合。
         template <typename O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> into_fitted(O optimizer = O{}) const;
 
-        /// @brief Extracts a typed FittedGpr<O> using the built-in optimizer stored in config.json.
-        /// @details Restores optimizer O from the persisted optimizer configuration before delegating to into_fitted().
-        /// @tparam O Built-in optimizer type matching the checkpoint's persisted optimizer.
-        /// @return Typed FittedGpr with the restored optimizer, or PersistFailed(WrongModel) on mismatch.
-        /// @retval GprErrorCode::PersistFailed When precision or persisted optimizer does not match <O, P>.
+        /// @brief config.json に格納された組み込み最適化器を用いて型付き FittedGpr<O> を抽出する。
+        /// @details into_fitted() へ委譲する前に永続化された最適化器設定から最適化器 O を復元する。
+        /// @tparam O チェックポイントの永続化最適化器に一致する組み込み最適化器型。
+        /// @return 復元された最適化器を持つ型付き FittedGpr、または不一致時は PersistFailed(WrongModel)。
+        /// @retval GprErrorCode::PersistFailed 精度または永続化最適化器が <O, P> と一致しない場合。
         template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> into_fitted_saved() const
         {
@@ -624,42 +624,42 @@ namespace cxxgpr::persist
         }
 
     private:
-        /// @brief Returns a non-owning pointer to the persisted optimizer descriptor, or null when absent.
-        /// @return Pointer to stored OptimizerVariant or nullptr.
+        /// @brief 永続化された最適化器記述子への非所有ポインタを返す（未保存時は null）。
+        /// @return 格納された OptimizerVariant へのポインタ、または nullptr。
         [[nodiscard]] const detail::OptimizerVariant* saved_optimizer() const noexcept;
-        /// @brief Opaque pimpl holding checkpoint configuration, mapped safetensors, and typed state.
+        /// @brief チェックポイント設定、マップ済み safetensors、および型付き状態を保持する不透明 pimpl。
         struct Impl;
 
-        /// @brief Private constructor wrapping a validated shared checkpoint implementation.
-        /// @param[in] impl Shared immutable checkpoint payload.
+        /// @brief 検証済み共有チェックポイント実装をラップする非公開コンストラクタ。
+        /// @param[in] impl 共有不変チェックポイントペイロード。
         explicit LoadedGpr(std::shared_ptr<const Impl> impl) noexcept : impl_(std::move(impl)) {}
 
-        /// @brief Materializes an owned FittedPayload and clones unfitted transforms from impl_.
-        /// @param[out] out_unfitted_in Output pointer populated with cloned unfitted input transform.
-        /// @param[out] out_unfitted_tgt Output pointer populated with cloned unfitted target transform.
-        /// @return Owned FittedPayload or GprError on extraction failure.
+        /// @brief impl_ から所有 FittedPayload を実体化し、未学習変換をクローンする。
+        /// @param[out] out_unfitted_in クローンされた未学習入力変換が格納される出力ポインタ。
+        /// @param[out] out_unfitted_tgt クローンされた未学習目的変数変換が格納される出力ポインタ。
+        /// @return 所有 FittedPayload、または抽出失敗時は GprError。
                 [[nodiscard]] std::expected<cxxgpr::detail::FittedPayload, GprError> extract_payload(
             std::unique_ptr<transform::UnfittedInputTransform>& out_unfitted_in,
             std::unique_ptr<transform::UnfittedTargetTransform>& out_unfitted_tgt
         ) const;
 
-        /// @brief Shared immutable checkpoint state loaded from disk.
+        /// @brief ディスクから読み込まれた共有不変チェックポイント状態。
         std::shared_ptr<const Impl> impl_;
 
         /// @cond CXXGPR_DETAIL
-        /// @brief Grants save(const LoadedGpr&) access to internal checkpoint state.
-        /// @param[in] model Loaded model to persist.
-        /// @param[in] dir Target directory.
-        /// @param[in] registry Custom extension registry.
-        /// @return Empty expected on success, or GprError.
+        /// @brief save(const LoadedGpr&) に内部チェックポイント状態へのアクセスを許可する。
+        /// @param[in] model 永続化する読み込み済みモデル。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry カスタム拡張レジストリ。
+        /// @return 成功時は空の expected、または GprError。
         friend std::expected<void, GprError> save(
             const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry
         );
-        /// @brief Grants save_with_factor(const LoadedGpr&) access to internal checkpoint state.
-        /// @param[in] model Loaded model to persist.
-        /// @param[in] dir Target directory.
-        /// @param[in] registry Custom extension registry.
-        /// @return Empty expected on success, or GprError.
+        /// @brief save_with_factor(const LoadedGpr&) に内部チェックポイント状態へのアクセスを許可する。
+        /// @param[in] model 永続化する読み込み済みモデル。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry カスタム拡張レジストリ。
+        /// @return 成功時は空の expected、または GprError。
         friend std::expected<void, GprError> save_with_factor(
             const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry
         );
@@ -667,15 +667,15 @@ namespace cxxgpr::persist
     };
 
     /// @cond CXXGPR_OUT_OF_CLASS_DEFINITION
-    /// @brief Out-of-class definition of LoadedGpr::into_fitted(); the declaration carries the public docs.
-    /// @tparam O Optimizer type attached to the returned FittedGpr.
-    /// @param[in] optimizer Optimizer configuration forwarded to the returned FittedGpr.
-    /// @return Typed FittedGpr, or GprError on precision mismatch.
-    /// @retval GprErrorCode::PersistFailed When P::persist_kind() does not match precision_kind().
+    /// @brief LoadedGpr::into_fitted() のクラス外定義。公開ドキュメントは宣言側に記載されている。
+    /// @tparam O 返却される FittedGpr に付与する最適化器型。
+    /// @param[in] optimizer 返却される FittedGpr へ転送される最適化器設定。
+    /// @return 型付き FittedGpr、または精度不一致時は GprError。
+    /// @retval GprErrorCode::PersistFailed P::persist_kind() が precision_kind() と一致しない場合。
     template <typename O>
     std::expected<FittedGpr<O>, GprError> LoadedGpr::into_fitted(O optimizer) const
     {
-        // Extract owned copies of tensors and transforms so FittedGpr outlives any mmap backing.
+        // FittedGpr が mmap バッキングより長生きするよう、テンソルおよび変換の所有コピーを抽出する。
         std::unique_ptr<transform::UnfittedInputTransform> unfitted_in;
         std::unique_ptr<transform::UnfittedTargetTransform> unfitted_tgt;
         auto payload = extract_payload(unfitted_in, unfitted_tgt);
@@ -690,74 +690,74 @@ namespace cxxgpr::persist
 
     /// @endcond
 
-    /// @brief Internal persistence helpers bridging typed FittedGpr accessors to disk writers.
+    /// @brief 型付き FittedGpr アクセサをディスクライターへ橋渡しする内部永続化ヘルパ。
     namespace detail
     {
 
-        /// @brief Type-erased view of all configuration and tensor spans required to save a model.
-        /// @details Avoids template bloat in persist.cpp by borrowing raw data spans and factor/alpha spans
-        /// selected according to the caller's precision policy.
+        /// @brief モデル保存に必要なすべての設定およびテンソルスパンの型消去ビュー。
+        /// @details 呼び出し側の精度ポリシーに従って選択された生データスパンおよび因子/alpha スパンを借用することで、
+        /// persist.cpp のテンプレート肥大化を防ぐ。
         struct SaveInput
         {
-            /// @brief Number of training samples n.
+            /// @brief 学習サンプル数 n。
             std::size_t n_train{0};
-            /// @brief Number of training feature dimensions d.
+            /// @brief 学習特徴量次元数 d。
             std::size_t n_features{0};
-            /// @brief True when l and alpha tensors are persisted alongside raw training data.
+            /// @brief 生の学習データと併せて l および alpha テンソルが永続化される場合は true。
             bool has_factor{false};
-            /// @brief Fitted kernel specification to serialize into config.json.
+            /// @brief config.json へシリアライズする学習済みカーネル仕様。
             const KernelSpec& kernel_spec;
-            /// @brief Fitted Gaussian observation noise likelihood to serialize.
+            /// @brief シリアライズする学習済みガウス観測ノイズ尤度。
             const GaussianLikelihood& likelihood;
-            /// @brief Unfitted input transform configuration retained for refit/into_trainer.
+            /// @brief refit / into_trainer 用に保持される未学習入力変換設定。
             const transform::UnfittedInputTransform& unfitted_input;
-            /// @brief Fitted input transform state applied to training/query coordinates.
+            /// @brief 学習・クエリ座標へ適用される学習済み入力変換状態。
             const transform::FittedInputTransform& fitted_input;
-            /// @brief Unfitted target transform configuration retained for refit/into_trainer.
+            /// @brief refit / into_trainer 用に保持される未学習目的変数変換設定。
             const transform::UnfittedTargetTransform& unfitted_target;
-            /// @brief Fitted target transform state used for inverse scaling.
+            /// @brief 逆スケーリングに使用される学習済み目的変数変換状態。
             const transform::FittedTargetTransform& fitted_target;
-            /// @brief Raw column-major training features in double precision (n * d).
+            /// @brief 倍精度の生の列優先学習特徴量（n * d）。
             std::span<const double> x_raw;
-            /// @brief Raw training targets in double precision (n).
+            /// @brief 倍精度の生の学習目的変数（n）。
             std::span<const double> y_raw;
-            /// @brief Double-precision Cholesky factor L span (empty unless Storage == double and has_factor).
+            /// @brief 倍精度コレスキー因子 L スパン（Storage == double かつ has_factor でない限り空）。
             std::span<const double> l_f64;
-            /// @brief Single-precision Cholesky factor L span (empty unless Storage == float and has_factor).
+            /// @brief 単精度コレスキー因子 L スパン（Storage == float かつ has_factor でない限り空）。
             std::span<const float> l_f32;
-            /// @brief Double-precision prediction weight vector alpha span (empty unless Refine == double).
+            /// @brief 倍精度予測重みベクタ alpha スパン（Refine == double でない限り空）。
             std::span<const double> alpha_f64;
-            /// @brief Single-precision prediction weight vector alpha span (empty unless Refine == float).
+            /// @brief 単精度予測重みベクタ alpha スパン（Refine == float でない限り空）。
             std::span<const float> alpha_f32;
-            /// @brief Optional optimizer descriptor serialized under top-level "optimizer" in config.json.
+            /// @brief config.json のトップレベル "optimizer" 配下にシリアライズされる任意の最適化器記述子。
             const OptimizerVariant* optimizer{nullptr};
         };
 
-        /// @brief Validates inputs and writes config.json and model.safetensors atomically into dir.
-        /// @details Stages temporary files inside dir and atomically renames them into place on success.
-        /// @param[in] input Borrowed model configuration and raw/factor tensor spans.
-        /// @param[in] dir Destination directory path created if absent.
-        /// @param[in] registry Custom extension registry (currently unused during save; reserved for symmetry).
-        /// @return Empty expected on success, or GprError on validation, serialization, or I/O failure.
-        /// @retval GprErrorCode::EmptyInput When n_train or n_features is zero.
-        /// @retval GprErrorCode::NonFiniteInput When any persisted tensor entry is non-finite.
-        /// @retval GprErrorCode::PersistFailed When serialization, directory creation, writing, or rename fails.
+        /// @brief 入力を検証し、config.json と model.safetensors を dir へアトミックに書き込む。
+        /// @details dir 内に一時ファイルをステージングし、成功時に所定の位置へアトミックにリネームする。
+        /// @param[in] input 借用されたモデル設定および生データ/因子テンソルスパン。
+        /// @param[in] dir 出力先ディレクトリパス（存在しない場合は作成される）。
+        /// @param[in] registry カスタム拡張レジストリ（保存時は現在未使用、対称性のために予約）。
+        /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput n_train または n_features が 0 の場合。
+        /// @retval GprErrorCode::NonFiniteInput 永続化対象テンソルのいずれかの要素が非有限の場合。
+        /// @retval GprErrorCode::PersistFailed シリアライズ、ディレクトリ作成、書き込み、またはリネームに失敗した場合。
         [[nodiscard]] std::expected<void, GprError> save_model_impl(
             const SaveInput& input, const std::filesystem::path& dir, const PersistRegistry& registry
         );
 
     }  // namespace detail
 
-    /// @brief Atomically persists a fitted model without factor tensors (has_factor = false).
-    /// @details Serializes configuration, transforms, and raw (x, y) data so LoadedGpr reconstructs the
-    /// Cholesky factor upon loading, trading load time for smaller disk footprint.
-    /// @tparam O Optimizer type held by model.
-    /// @tparam K Kernel specification type (KernelSpec).
-    /// @param[in] model Fitted GPR model to persist.
-    /// @param[in] dir Target checkpoint directory path.
-    /// @param[in] registry Optional custom extension registry.
-    /// @return Empty expected on success, or GprError on non-persistable components or I/O failure.
-    /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or I/O fails.
+    /// @brief 因子テンソルを含めずに学習済みモデルをアトミックに永続化する（has_factor = false）。
+    /// @details 設定、変換、および生の (x, y) データをシリアライズし、ディスク容量を削減する代わりに
+    /// 読み込み時に LoadedGpr がコレスキー因子を再構築する。
+    /// @tparam O model が保持する最適化器型。
+    /// @tparam K カーネル仕様型（KernelSpec）。
+    /// @param[in] model 永続化する学習済み GPR モデル。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] registry 任意のカスタム拡張レジストリ。
+    /// @return 成功時は空の expected、永続化不可コンポーネントまたは I/O 失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタムカーネル/変換が永続化不可、または I/O に失敗した場合。
     template <typename O>
     [[nodiscard]] std::expected<void, GprError> save(
         const FittedGpr<O>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
@@ -789,16 +789,16 @@ namespace cxxgpr::persist
         return detail::save_model_impl(input, dir, registry);
     }
 
-    /// @brief Atomically persists a fitted model including factor L and alpha tensors (has_factor = true).
-    /// @details Persists raw data alongside L (F64 or F32) and alpha (F64 or F32) matching precision policy P
-    /// so LoadedGpr can map F64 factors directly with zero-copy mmap.
-    /// @tparam O Optimizer type held by model.
-    /// @tparam K Kernel specification type (KernelSpec).
-    /// @param[in] model Fitted GPR model to persist.
-    /// @param[in] dir Target checkpoint directory path.
-    /// @param[in] registry Optional custom extension registry.
-    /// @return Empty expected on success, or GprError on non-persistable components or I/O failure.
-    /// @retval GprErrorCode::PersistFailed When custom kernels/transforms are non-persistable or I/O fails.
+    /// @brief 因子 L および alpha テンソルを含めて学習済みモデルをアトミックに永続化する（has_factor = true）。
+    /// @details LoadedGpr が F64 因子をゼロコピー mmap で直接マップできるよう、生データと併せて精度ポリシー P に
+    /// 一致する L（F64 または F32）および alpha（F64 または F32）を永続化する。
+    /// @tparam O model が保持する最適化器型。
+    /// @tparam K カーネル仕様型（KernelSpec）。
+    /// @param[in] model 永続化する学習済み GPR モデル。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] registry 任意のカスタム拡張レジストリ。
+    /// @return 成功時は空の expected、永続化不可コンポーネントまたは I/O 失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタムカーネル/変換が永続化不可、または I/O に失敗した場合。
     template <typename O>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
         const FittedGpr<O>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
@@ -810,7 +810,7 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(opt_desc).error());
         }
         const std::size_t n = model.n_train();
-        // Bind the RFP Cholesky factor span (F64 when the double-precision RFP fallback retained L_f64).
+        // RFP コレスキー因子スパンをバインドする（倍精度 RFP フォールバックが L_f64 を保持している場合は F64）。
         std::span<const double> l_f64;
         std::span<const float> l_f32;
         if (model.uses_f64_factor())
@@ -844,36 +844,36 @@ namespace cxxgpr::persist
         return detail::save_model_impl(input, dir, registry);
     }
 
-    /// @brief Atomically persists a type-erased LoadedGpr without factor tensors (has_factor = false).
-    /// @param[in] model Loaded or refitted LoadedGpr to persist.
-    /// @param[in] dir Target checkpoint directory path.
-    /// @param[in] registry Optional custom extension registry.
-    /// @return Empty expected on success, or GprError on serialization or I/O failure.
+    /// @brief 因子テンソルを含めずに型消去された LoadedGpr をアトミックに永続化する（has_factor = false）。
+    /// @param[in] model 永続化する読み込み済みまたは再学習済みの LoadedGpr。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] registry 任意のカスタム拡張レジストリ。
+    /// @return 成功時は空の expected、シリアライズまたは I/O 失敗時は GprError。
     [[nodiscard]] std::expected<void, GprError> save(
         const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     );
 
-    /// @brief Atomically persists a type-erased LoadedGpr including its factor L and weights alpha.
-    /// @param[in] model Loaded or refitted LoadedGpr to persist.
-    /// @param[in] dir Target checkpoint directory path.
-    /// @param[in] registry Optional custom extension registry.
-    /// @return Empty expected on success, or GprError on serialization or I/O failure.
+    /// @brief 因子 L および重み alpha を含めて型消去された LoadedGpr をアトミックに永続化する。
+    /// @param[in] model 永続化する読み込み済みまたは再学習済みの LoadedGpr。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] registry 任意のカスタム拡張レジストリ。
+    /// @return 成功時は空の expected、シリアライズまたは I/O 失敗時は GprError。
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
         const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     );
 
-    /// @brief Library-internal helpers of the supplied-distance persistence.
+    /// @brief 外部提供距離モデル永続化用のライブラリ内部ヘルパ。
     namespace detail
     {
 
-        /// @brief Library-internal bridge giving the persistence layer access to the state of a FittedDistanceGpr.
+        /// @brief 永続化レイヤへ FittedDistanceGpr の状態へのアクセスを提供するライブラリ内部ブリッジ。
         struct DistanceModelAccess
         {
-            /// @brief Returns the immutable fitted state of a model.
-            /// @tparam O Optimizer type.
-            /// @tparam C Distance mode.
-            /// @param[in] model Fitted model.
-            /// @return Shared fitted state.
+            /// @brief モデルの不変な学習済み状態を返す。
+            /// @tparam O 最適化器型。
+            /// @tparam C 距離モード。
+            /// @param[in] model 学習済みモデル。
+            /// @return 共有された学習済み状態。
             template <typename O, DistanceModeConcept C>
             [[nodiscard]] static const std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>>& payload(
                 const FittedDistanceGpr<O, C>& model
@@ -882,11 +882,11 @@ namespace cxxgpr::persist
                 return model.payload_;
             }
 
-            /// @brief Returns the unfitted coordinate transform of a model.
-            /// @tparam O Optimizer type.
-            /// @tparam C Distance mode.
-            /// @param[in] model Fitted model.
-            /// @return Unfitted input transform (identity for a DistanceOnly model).
+            /// @brief モデルの未学習座標変換を返す。
+            /// @tparam O 最適化器型。
+            /// @tparam C 距離モード。
+            /// @param[in] model 学習済みモデル。
+            /// @return 未学習入力変換（DistanceOnly モデルでは恒等変換）。
             template <typename O, DistanceModeConcept C>
             [[nodiscard]] static const transform::UnfittedInputTransform& unfitted_input(
                 const FittedDistanceGpr<O, C>& model
@@ -895,11 +895,11 @@ namespace cxxgpr::persist
                 return *model.input_transform_;
             }
 
-            /// @brief Returns the unfitted target transform of a model.
-            /// @tparam O Optimizer type.
-            /// @tparam C Distance mode.
-            /// @param[in] model Fitted model.
-            /// @return Unfitted target transform.
+            /// @brief モデルの未学習目的変数変換を返す。
+            /// @tparam O 最適化器型。
+            /// @tparam C 距離モード。
+            /// @param[in] model 学習済みモデル。
+            /// @return 未学習目的変数変換。
             template <typename O, DistanceModeConcept C>
             [[nodiscard]] static const transform::UnfittedTargetTransform& unfitted_target(
                 const FittedDistanceGpr<O, C>& model
@@ -908,14 +908,14 @@ namespace cxxgpr::persist
                 return *model.target_transform_;
             }
 
-            /// @brief Builds a fitted model from restored parts.
-            /// @tparam O Optimizer type.
-            /// @tparam C Distance mode.
-            /// @param[in] payload Restored fitted state.
-            /// @param[in] optimizer Optimizer kept for refit and into_trainer.
-            /// @param[in] input_transform Unfitted coordinate transform.
-            /// @param[in] target_transform Unfitted target transform.
-            /// @return The fitted model.
+            /// @brief 復元された各部品から学習済みモデルを構築する。
+            /// @tparam O 最適化器型。
+            /// @tparam C 距離モード。
+            /// @param[in] payload 復元された学習済み状態。
+            /// @param[in] optimizer refit および into_trainer 用に保持される最適化器。
+            /// @param[in] input_transform 未学習座標変換。
+            /// @param[in] target_transform 未学習目的変数変換。
+            /// @return 学習済みモデル。
             template <typename O, DistanceModeConcept C>
             [[nodiscard]] static FittedDistanceGpr<O, C> make(
                 std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> payload,
@@ -931,63 +931,63 @@ namespace cxxgpr::persist
             }
         };
 
-        /// @brief Borrowed description of a supplied-distance model to persist.
+        /// @brief 永続化対象となる外部提供距離モデルの借用記述。
         struct DistanceSaveInput
         {
-            /// @brief Number of training points.
+            /// @brief 学習点数。
             std::size_t n_train{0};
-            /// @brief Coordinate dimension (0 for a DistanceOnly model).
+            /// @brief 座標次元数（DistanceOnly モデルでは 0）。
             std::size_t n_features{0};
-            /// @brief Whether the factor and weights are written.
+            /// @brief 因子および重みを書き込むかどうか。
             bool has_factor{false};
-            /// @brief Exponential mode.
-            /// @brief Kernel of the model (its mode selects DistanceOnly or WithPoints).
+            /// @brief 指数評価モード。
+            /// @brief モデルのカーネル（そのモードにより DistanceOnly または WithPoints が決まる）。
             std::variant<const DistanceKernel<DistanceOnly>*, const DistanceKernel<WithPoints>*> kernel;
-            /// @brief Validated training tables (the scalar selects the stored precision).
+            /// @brief 検証済み学習テーブル（スカラ型により格納精度が決まる）。
             std::variant<const CheckedDistanceStore<double>*, const CheckedDistanceStore<float>*> store;
-            /// @brief Likelihood with the fitted noise variance.
+            /// @brief 学習済みノイズ分散を持つ尤度。
             const GaussianLikelihood& likelihood;
-            /// @brief Unfitted coordinate transform.
+            /// @brief 未学習座標変換。
             const transform::UnfittedInputTransform& unfitted_input;
-            /// @brief Fitted coordinate transform, or null for a DistanceOnly model.
+            /// @brief 学習済み座標変換（DistanceOnly モデルでは null）。
             const transform::FittedInputTransform* fitted_input;
-            /// @brief Unfitted target transform.
+            /// @brief 未学習目的変数変換。
             const transform::UnfittedTargetTransform& unfitted_target;
-            /// @brief Fitted target transform.
+            /// @brief 学習済み目的変数変換。
             const transform::FittedTargetTransform& fitted_target;
-            /// @brief Raw training coordinates (empty for DistanceOnly).
+            /// @brief 生の学習座標（DistanceOnly では空）。
             std::span<const double> x_raw;
-            /// @brief Raw training targets.
+            /// @brief 生の学習目的変数。
             std::span<const double> y_raw;
-            /// @brief Cholesky factor in double (empty unless double storage with a factor).
+            /// @brief double のコレスキー因子（因子付きの double 格納でない限り空）。
             std::span<const double> l_f64;
-            /// @brief Cholesky factor in float (empty unless float storage with a factor).
+            /// @brief float のコレスキー因子（因子付きの float 格納でない限り空）。
             std::span<const float> l_f32;
-            /// @brief Weights in double (empty unless double refinement with a factor).
+            /// @brief double の重み（因子付きの double 反復改良でない限り空）。
             std::span<const double> alpha_f64;
-            /// @brief Weights in float (empty unless float refinement with a factor).
+            /// @brief float の重み（因子付きの float 反復改良でない限り空）。
             std::span<const float> alpha_f32;
-            /// @brief Optional optimizer descriptor serialized under top-level "optimizer" in config.json.
+            /// @brief config.json のトップレベル "optimizer" 配下にシリアライズされる任意の最適化器記述子。
             const OptimizerVariant* optimizer{nullptr};
         };
 
-        /// @brief Validates and atomically writes the checkpoint of a supplied-distance model.
-        /// @param[in] input Borrowed model description.
-        /// @param[in] dir Destination directory.
-        /// @param[in] registry Registry of custom kernels and transforms.
-        /// @return Empty expected on success, or GprError on validation, serialization or I/O failure.
+        /// @brief 外部提供距離モデルのチェックポイントを検証し、アトミックに書き込む。
+        /// @param[in] input 借用されたモデル記述。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry カスタムカーネルおよび変換のレジストリ。
+        /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> save_distance_model_impl(
             const DistanceSaveInput& input, const std::filesystem::path& dir, const PersistRegistry& registry
         );
 
-        /// @brief Builds the borrowed description of a fitted supplied-distance model and writes it.
-        /// @tparam O Optimizer type.
-        /// @tparam C Distance mode.
-        /// @param[in] model Fitted model.
-        /// @param[in] dir Destination directory.
-        /// @param[in] registry Registry of custom kernels and transforms.
-        /// @param[in] with_factor Whether the factor and weights are written.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 学習済み外部提供距離モデルの借用記述を構築して書き込む。
+        /// @tparam O 最適化器型。
+        /// @tparam C 距離モード。
+        /// @param[in] model 学習済みモデル。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry カスタムカーネルおよび変換のレジストリ。
+        /// @param[in] with_factor 因子および重みを書き込むかどうか。
+        /// @return 成功時は空の expected、または GprError。
         template <typename O, DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> save_distance_model(
             const FittedDistanceGpr<O, C>& model,
@@ -1051,15 +1051,15 @@ namespace cxxgpr::persist
 
     }  // namespace detail
 
-    /// @brief Saves a supplied-distance model without its factor.
-    /// @details Writes config.json and model.safetensors atomically. The factor is recomputed on load.
-    /// @tparam O Optimizer type.
-    /// @tparam C Distance mode.
-    /// @param[in] model Fitted supplied-distance model.
-    /// @param[in] dir Destination directory, created if needed.
-    /// @param[in] registry Registry that names custom kernels and transforms.
-    /// @return Empty expected on success, or GprError.
-    /// @retval GprErrorCode::PersistFailed When a custom component is not persistable or writing fails.
+    /// @brief 因子を含めずに外部提供距離モデルを保存する。
+    /// @details config.json と model.safetensors をアトミックに書き込む。因子は読み込み時に再計算される。
+    /// @tparam O 最適化器型。
+    /// @tparam C 距離モード。
+    /// @param[in] model 学習済み外部提供距離モデル。
+    /// @param[in] dir 出力先ディレクトリ（必要に応じて作成される）。
+    /// @param[in] registry カスタムカーネルおよび変換を指定するレジストリ。
+    /// @return 成功時は空の expected、または GprError。
+    /// @retval GprErrorCode::PersistFailed カスタムコンポーネントが永続化不可、または書き込みに失敗した場合。
     template <typename O, DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save(
         const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
@@ -1068,15 +1068,15 @@ namespace cxxgpr::persist
         return detail::save_distance_model(model, dir, registry, false);
     }
 
-    /// @brief Saves a supplied-distance model together with its factor and weights.
-    /// @details Loading such a checkpoint restores the exact fitted state, so predictions are bit-identical.
-    /// @tparam O Optimizer type.
-    /// @tparam C Distance mode.
-    /// @param[in] model Fitted supplied-distance model.
-    /// @param[in] dir Destination directory, created if needed.
-    /// @param[in] registry Registry that names custom kernels and transforms.
-    /// @return Empty expected on success, or GprError.
-    /// @retval GprErrorCode::PersistFailed When a custom component is not persistable or writing fails.
+    /// @brief 因子および重みを含めて外部提供距離モデルを保存する。
+    /// @details このチェックポイントを読み込むと厳密な学習済み状態が復元されるため、予測はビット単位で一致する。
+    /// @tparam O 最適化器型。
+    /// @tparam C 距離モード。
+    /// @param[in] model 学習済み外部提供距離モデル。
+    /// @param[in] dir 出力先ディレクトリ（必要に応じて作成される）。
+    /// @param[in] registry カスタムカーネルおよび変換を指定するレジストリ。
+    /// @return 成功時は空の expected、または GprError。
+    /// @retval GprErrorCode::PersistFailed カスタムコンポーネントが永続化不可、または書き込みに失敗した場合。
     template <typename O, DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
         const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
@@ -1085,153 +1085,153 @@ namespace cxxgpr::persist
         return detail::save_distance_model(model, dir, registry, true);
     }
 
-    /// @brief A supplied-distance model restored from disk.
-    /// @details Holds the fitted state of one of the four precision policies. The loaded kernel owns freshly issued
-    /// slots: take them from kernel().slots() to bind the query tables. Copies own independent query buffers.
-    /// @tparam C Distance mode the checkpoint was saved with.
+    /// @brief ディスクから復元された外部提供距離モデル。
+    /// @details 4 つの精度ポリシーのいずれかの学習済み状態を保持する。読み込まれたカーネルは新規発行された
+    /// スロットを所有するため、kernel().slots() から取得してクエリテーブルをバインドする。コピーは独立したクエリバッファを所有する。
+    /// @tparam C チェックポイント保存時の距離モード。
     template <DistanceModeConcept C> class LoadedDistanceGpr
     {
     public:
-        /// @brief Loads a supplied-distance checkpoint.
-        /// @param[in] dir Directory holding config.json and model.safetensors.
-        /// @param[in] registry Registry that recreates custom kernels and transforms.
-        /// @return The loaded model, or GprError.
-        /// @retval GprErrorCode::PersistFailed When the files are unreadable, malformed, or hold another kind of model.
-        /// @retval GprErrorCode::UnsupportedPersistVersion When the format version is not supported.
-        /// @retval GprErrorCode::InvalidDistance When a stored distance table is invalid.
+        /// @brief 外部提供距離チェックポイントを読み込む。
+        /// @param[in] dir config.json と model.safetensors を保持するディレクトリ。
+        /// @param[in] registry カスタムカーネルおよび変換を再生成するレジストリ。
+        /// @return 読み込まれたモデル、または GprError。
+        /// @retval GprErrorCode::PersistFailed ファイルが読み取り不可・形式不正、または別種別のモデルを保持している場合。
+        /// @retval GprErrorCode::UnsupportedPersistVersion フォーマットバージョンが未サポートの場合。
+        /// @retval GprErrorCode::InvalidDistance 格納されている距離テーブルが不正な場合。
         [[nodiscard]] static std::expected<LoadedDistanceGpr, GprError> load(
             const std::filesystem::path& dir, const PersistRegistry& registry = {}
         );
 
-        /// @brief Copy-constructs a loaded model with independent query buffers.
-        /// @param[in] other Model to copy.
+        /// @brief 独立したクエリバッファを持つ読み込み済みモデルをコピー構築する。
+        /// @param[in] other コピー元のモデル。
         LoadedDistanceGpr(const LoadedDistanceGpr& other);
 
-        /// @brief Copy-assigns a loaded model with independent query buffers.
-        /// @param[in] other Model to copy.
-        /// @return This model.
+        /// @brief 独立したクエリバッファを持つ読み込み済みモデルをコピー代入する。
+        /// @param[in] other コピー元のモデル。
+        /// @return このモデルへの参照。
         LoadedDistanceGpr& operator=(const LoadedDistanceGpr& other);
 
-        /// @brief Move-constructs a loaded model.
-        /// @param[in] other Model to move from.
+        /// @brief 読み込み済みモデルをムーブ構築する。
+        /// @param[in] other ムーブ元のモデル。
         LoadedDistanceGpr(LoadedDistanceGpr&& other) noexcept;
 
-        /// @brief Move-assigns a loaded model.
-        /// @param[in] other Model to move from.
-        /// @return This model.
+        /// @brief 読み込み済みモデルをムーブ代入する。
+        /// @param[in] other ムーブ元のモデル。
+        /// @return このモデルへの参照。
         LoadedDistanceGpr& operator=(LoadedDistanceGpr&& other) noexcept;
 
-        /// @brief Destroys the loaded model.
+        /// @brief 読み込み済みモデルを破棄する。
         ~LoadedDistanceGpr();
 
-        /// @brief Returns the number of training points.
-        /// @return Training point count.
+        /// @brief 学習点数を返す。
+        /// @return 学習点数。
         [[nodiscard]] std::size_t n() const noexcept;
 
-        /// @brief Returns the coordinate dimension (0 for a DistanceOnly model).
-        /// @return Coordinate dimension.
+        /// @brief 座標次元数を返す（DistanceOnly モデルでは 0）。
+        /// @return 座標次元数。
         [[nodiscard]] std::size_t d() const noexcept;
-        /// @brief Returns whether the checkpoint held the factor and weights.
-        /// @return True when the factor was stored and not recomputed.
+        /// @brief チェックポイントが因子と重みを保持していたかどうかを返す。
+        /// @return 因子が保存されており再計算されなかった場合は true。
         [[nodiscard]] bool has_factor() const noexcept;
 
-        /// @brief Returns whether the Cholesky factor is read directly from a read-only memory map of the file.
-        /// @details True when an F64 factor (double-precision fallback) was loaded via
-        /// save_with_factor(). The file must not be rewritten in place while this object or a copy exists;
-        /// replacing it through save() is safe. into_fitted() copies the factor so it does not depend on the file.
-        /// @return True when the factor is memory-mapped, false when it is owned.
+        /// @brief コレスキー因子がファイルの読み取り専用メモリマップから直接読み取られているかどうかを返す。
+        /// @details F64 因子（倍精度フォールバック）が save_with_factor() 経由で読み込まれた場合に true となる。
+        /// 本オブジェクトまたはそのコピーが存在する間はファイルをインプレースで書き換えてはならない。
+        /// save() による置換は安全である。into_fitted() は因子をコピーするためファイルに依存しない。
+        /// @return 因子がメモリマップされている場合は true、所有されている場合は false。
         [[nodiscard]] bool has_mmap_factor() const noexcept;
 
-        /// @brief Returns the kernel with its freshly issued slots.
-        /// @return Kernel carrying the fitted hyperparameters.
+        /// @brief 新規発行されたスロットを持つカーネルを返す。
+        /// @return 学習済みハイパーパラメータを保持するカーネル。
         [[nodiscard]] const DistanceKernel<C>& kernel() const;
 
-        /// @brief Returns the likelihood with the fitted noise variance.
-        /// @return Gaussian likelihood.
+        /// @brief 学習済みノイズ分散を持つ尤度を返す。
+        /// @return ガウス尤度。
         [[nodiscard]] const GaussianLikelihood& likelihood() const;
 
-        /// @brief Returns true if the checkpoint recorded an optimizer configuration in config.json.
-        /// @return True when an optimizer section was present; false for legacy checkpoints without one.
+        /// @brief チェックポイントの config.json に最適化器設定が記録されている場合に true を返す。
+        /// @return optimizer セクションが存在した場合は true、存在しない旧形式チェックポイントでは false。
         [[nodiscard]] bool has_optimizer() const noexcept;
 
-        /// @brief Returns the persisted optimizer kind when present in config.json.
-        /// @return PersistOptimizerKind tag, or std::nullopt if no optimizer was stored.
+        /// @brief config.json に存在する永続化最適化器種別を返す。
+        /// @return PersistOptimizerKind タグ、または最適化器が保存されていない場合は std::nullopt。
         [[nodiscard]] std::optional<PersistOptimizerKind> optimizer_kind() const noexcept;
 
-        /// @brief Returns the compact JSON serialization of the persisted optimizer section for logging/auditing.
-        /// @return View of the JSON text for any persisted optimizer kind, or std::nullopt when absent.
+        /// @brief ログ出力・監査用に永続化された optimizer セクションのコンパクト JSON シリアライズを返す。
+        /// @return 任意の永続化最適化器種別に対する JSON テキストビュー、または未保存時は std::nullopt。
         [[nodiscard]] std::optional<std::string_view> optimizer_config_json() const noexcept;
 
-        /// @brief Returns the persist_id of a persisted custom optimizer.
-        /// @return Identifier view when optimizer_kind() == PersistOptimizerKind::Custom, or std::nullopt otherwise.
+        /// @brief 永続化されたカスタム最適化器の persist_id を返す。
+        /// @return optimizer_kind() == PersistOptimizerKind::Custom の場合は識別子ビュー、それ以外は std::nullopt。
         [[nodiscard]] std::optional<std::string_view> custom_optimizer_persist_id() const noexcept;
 
-        /// @brief Returns the serialized state string of a persisted custom optimizer.
-        /// @return State string view when optimizer_kind() == PersistOptimizerKind::Custom, or std::nullopt otherwise.
+        /// @brief 永続化されたカスタム最適化器のシリアライズ済み状態文字列を返す。
+        /// @return optimizer_kind() == PersistOptimizerKind::Custom の場合は状態文字列ビュー、それ以外は std::nullopt。
         [[nodiscard]] std::optional<std::string_view> custom_optimizer_state_json() const noexcept;
 
-        /// @brief Restores a built-in optimizer configuration recorded in config.json.
-        /// @tparam O Built-in optimizer type expected in the checkpoint.
-        /// @return Restored optimizer O, or PersistFailed(WrongModel) if absent or of a different kind.
-        /// @retval GprErrorCode::PersistFailed When no optimizer was persisted or its kind does not match O.
+        /// @brief config.json に記録された組み込み最適化器設定を復元する。
+        /// @tparam O チェックポイント内に期待される組み込み最適化器型。
+        /// @return 復元された最適化器 O、未保存または別種別の場合は PersistFailed(WrongModel)。
+        /// @retval GprErrorCode::PersistFailed 最適化器が永続化されていない、または種別が O と一致しない場合。
         template <detail::BuiltinOptimizerConcept O> [[nodiscard]] std::expected<O, GprError> restore_optimizer() const
         {
             return detail::restore_builtin_optimizer<O>(saved_optimizer());
         }
 
-        /// @brief Predicts the mean and variance at the queries of a DistanceOnly model.
-        /// @param[in] cross Training-to-query tables bound to the slots of kernel().
-        /// @param[in] options Variance selection.
-        /// @return Prediction in double, or GprError.
+        /// @brief DistanceOnly モデルのクエリにおける平均および分散を予測する。
+        /// @param[in] cross kernel() のスロットにバインドされた学習点・クエリ点間テーブル。
+        /// @param[in] options 分散選択オプション。
+        /// @return double の Prediction、または GprError。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             const DistanceSource& cross, const PredictOptions& options = {}
         ) const
             requires std::same_as<C, DistanceOnly>;
 
-        /// @brief Predicts the mean and variance at the queries of a WithPoints model.
-        /// @param[in] cross Training-to-query tables bound to the slots of kernel().
-        /// @param[in] xq Query coordinates, m x d.
-        /// @param[in] options Variance selection.
-        /// @return Prediction in double, or GprError.
+        /// @brief WithPoints モデルのクエリにおける平均および分散を予測する。
+        /// @param[in] cross kernel() のスロットにバインドされた学習点・クエリ点間テーブル。
+        /// @param[in] xq クエリ座標（m x d）。
+        /// @param[in] options 分散選択オプション。
+        /// @return double の Prediction、または GprError。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             const DistanceSource& cross, MatrixRef<double> xq, const PredictOptions& options = {}
         ) const
             requires std::same_as<C, WithPoints>;
 
-        /// @brief Predicts the mean and variance at float query coordinates of a WithPoints model.
-        /// @param[in] cross Training-to-query tables bound to the slots of kernel().
-        /// @param[in] xq Single-precision query coordinates, m x d.
-        /// @param[in] options Variance selection.
-        /// @return Prediction in double, or GprError.
+        /// @brief WithPoints モデルの単精度クエリ座標における平均および分散を予測する。
+        /// @param[in] cross kernel() のスロットにバインドされた学習点・クエリ点間テーブル。
+        /// @param[in] xq 単精度クエリ座標（m x d）。
+        /// @param[in] options 分散選択オプション。
+        /// @return double の Prediction、または GprError。
         [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
             const DistanceSource& cross, MatrixRef<float> xq, const PredictOptions& options = {}
         ) const
             requires std::same_as<C, WithPoints>;
 
-        /// @brief Computes leave-one-out predictions at the training points.
-        /// @param[in] options Variance selection.
-        /// @return Leave-one-out prediction in double, or GprError.
+        /// @brief 学習点における Leave-One-Out 予測を計算する。
+        /// @param[in] options 分散選択オプション。
+        /// @return double の Leave-One-Out 予測、または GprError。
         [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict(const PredictOptions& options = {}) const;
 
-        /// @brief Refits a DistanceOnly model on new training distance tables using the persisted optimizer.
-        /// @details Resolves the persisted optimizer lazily and leaves *this unchanged on both success and failure.
-        /// @param[in] train Square training distance tables bound to the slots of kernel().
-        /// @param[in] y New training targets.
-        /// @param[in] registry Registry supplying factories for custom optimizers when optimizer_kind() == Custom.
-        /// @return Newly fitted LoadedDistanceGpr, or GprError on failure.
+        /// @brief 永続化された最適化器を用いて新しい学習距離テーブル上で DistanceOnly モデルを再学習する。
+        /// @details 永続化された最適化器を遅延解決し、成功・失敗いずれの場合も *this は変更しない。
+        /// @param[in] train kernel() のスロットにバインドされた正方学習距離テーブル。
+        /// @param[in] y 新しい学習目的変数。
+        /// @param[in] registry optimizer_kind() == Custom のときにカスタム最適化器ファクトリを提供するレジストリ。
+        /// @return 新たに学習された LoadedDistanceGpr、または失敗時は GprError。
         [[nodiscard]] std::expected<LoadedDistanceGpr, GprError> refit(
             const DistanceSource& train, std::span<const double> y, const PersistRegistry& registry = {}
         ) const
             requires std::same_as<C, DistanceOnly>;
 
-        /// @brief Refits a WithPoints model on new training distance tables and coordinates using the persisted
-        /// optimizer.
-        /// @details Resolves the persisted optimizer lazily and leaves *this unchanged on both success and failure.
-        /// @param[in] train Square training distance tables bound to the slots of kernel().
-        /// @param[in] x New training coordinates (n x d).
-        /// @param[in] y New training targets.
-        /// @param[in] registry Registry supplying factories for custom optimizers when optimizer_kind() == Custom.
-        /// @return Newly fitted LoadedDistanceGpr, or GprError on failure.
+        /// @brief 永続化された最適化器を用いて新しい学習距離テーブルおよび座標上で WithPoints モデルを
+        /// 再学習する。
+        /// @details 永続化された最適化器を遅延解決し、成功・失敗いずれの場合も *this は変更しない。
+        /// @param[in] train kernel() のスロットにバインドされた正方学習距離テーブル。
+        /// @param[in] x 新しい学習座標（n x d）。
+        /// @param[in] y 新しい学習目的変数。
+        /// @param[in] registry optimizer_kind() == Custom のときにカスタム最適化器ファクトリを提供するレジストリ。
+        /// @return 新たに学習された LoadedDistanceGpr、または失敗時は GprError。
         [[nodiscard]] std::expected<LoadedDistanceGpr, GprError> refit(
             const DistanceSource& train,
             MatrixRef<double> x,
@@ -1240,11 +1240,11 @@ namespace cxxgpr::persist
         ) const
             requires std::same_as<C, WithPoints>;
 
-        /// @brief Extracts a typed FittedDistanceGpr that shares the restored state.
-        /// @tparam O Optimizer type kept for refit and into_trainer.
-        /// @param[in] optimizer Optimizer to keep.
-        /// @return The fitted model, or GprError when P does not match the stored precision.
-        /// @retval GprErrorCode::PersistFailed When the requested precision policy differs from the stored one.
+        /// @brief 復元された状態を共有する型付き FittedDistanceGpr を抽出する。
+        /// @tparam O refit および into_trainer 用に保持される最適化器型。
+        /// @param[in] optimizer 保持する最適化器。
+        /// @return 学習済みモデル、または P が格納精度と一致しない場合は GprError。
+        /// @retval GprErrorCode::PersistFailed 要求された精度ポリシーが格納されたものと異なる場合。
         template <typename O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> into_fitted(O optimizer = O{}) const
         {
@@ -1253,10 +1253,10 @@ namespace cxxgpr::persist
             );
         }
 
-        /// @brief Extracts a typed FittedDistanceGpr using the built-in optimizer stored in config.json.
-        /// @tparam O Built-in optimizer type matching the checkpoint's persisted optimizer.
-        /// @return Typed FittedDistanceGpr with the restored optimizer, or PersistFailed(WrongModel) on mismatch.
-        /// @retval GprErrorCode::PersistFailed When precision or persisted optimizer does not match <O, P>.
+        /// @brief config.json に格納された組み込み最適化器を用いて型付き FittedDistanceGpr を抽出する。
+        /// @tparam O チェックポイントの永続化最適化器に一致する組み込み最適化器型。
+        /// @return 復元された最適化器を持つ型付き FittedDistanceGpr、または不一致時は PersistFailed(WrongModel)。
+        /// @retval GprErrorCode::PersistFailed 精度または永続化最適化器が <O, P> と一致しない場合。
         template <detail::BuiltinOptimizerConcept O = optimizer::NelderMead>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> into_fitted_saved() const
         {
@@ -1269,48 +1269,48 @@ namespace cxxgpr::persist
         }
 
     private:
-        /// @brief Returns a non-owning pointer to the persisted optimizer descriptor, or null when absent.
-        /// @return Pointer to stored OptimizerVariant or nullptr.
+        /// @brief 永続化された最適化器記述子への非所有ポインタを返す（未保存時は null）。
+        /// @return 格納された OptimizerVariant へのポインタ、または nullptr。
         [[nodiscard]] const detail::OptimizerVariant* saved_optimizer() const noexcept;
-        /// @brief Pimpl state holding the fitted model of the stored precision.
+        /// @brief 格納精度の学習済みモデルを保持する Pimpl 状態。
         struct Impl;
 
-        /// @brief Wraps a restored state.
-        /// @param[in] impl Restored state.
+        /// @brief 復元された状態をラップする。
+        /// @param[in] impl 復元された状態。
         explicit LoadedDistanceGpr(std::unique_ptr<Impl> impl) noexcept;
 
-        /// @brief Returns the shared fitted state for precision policy P.
-        /// @return Shared fitted state.
+        /// @brief 精度ポリシー P に対する共有学習済み状態を返す。
+        /// @return 共有された学習済み状態。
                 [[nodiscard]] std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> fitted_payload() const;
 
-        /// @brief Returns a copy of the unfitted coordinate transform.
-        /// @return Cloned transform.
+        /// @brief 未学習座標変換のコピーを返す。
+        /// @return クローンされた変換。
         [[nodiscard]] std::unique_ptr<transform::UnfittedInputTransform> unfitted_input_clone() const;
 
-        /// @brief Returns a copy of the unfitted target transform.
-        /// @return Cloned transform.
+        /// @brief 未学習目的変数変換のコピーを返す。
+        /// @return クローンされた変換。
         [[nodiscard]] std::unique_ptr<transform::UnfittedTargetTransform> unfitted_target_clone() const;
 
-        /// @brief Owning pointer to the restored state.
+        /// @brief 復元された状態への所有ポインタ。
         std::unique_ptr<Impl> impl_;
 
         /// @cond CXXGPR_DETAIL
-        /// @brief Grants save(const LoadedDistanceGpr&) access to internal checkpoint state.
-        /// @tparam M Distance mode.
-        /// @param[in] model Loaded model to persist.
-        /// @param[in] dir Target directory.
-        /// @param[in] registry Custom extension registry.
-        /// @return Empty expected on success, or GprError.
+        /// @brief save(const LoadedDistanceGpr&) に内部チェックポイント状態へのアクセスを許可する。
+        /// @tparam M 距離モード。
+        /// @param[in] model 永続化する読み込み済みモデル。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry カスタム拡張レジストリ。
+        /// @return 成功時は空の expected、または GprError。
         template <DistanceModeConcept M>
         friend std::expected<void, GprError> save(
             const LoadedDistanceGpr<M>& model, const std::filesystem::path& dir, const PersistRegistry& registry
         );
-        /// @brief Grants save_with_factor(const LoadedDistanceGpr&) access to internal checkpoint state.
-        /// @tparam M Distance mode.
-        /// @param[in] model Loaded model to persist.
-        /// @param[in] dir Target directory.
-        /// @param[in] registry Custom extension registry.
-        /// @return Empty expected on success, or GprError.
+        /// @brief save_with_factor(const LoadedDistanceGpr&) に内部チェックポイント状態へのアクセスを許可する。
+        /// @tparam M 距離モード。
+        /// @param[in] model 永続化する読み込み済みモデル。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] registry カスタム拡張レジストリ。
+        /// @return 成功時は空の expected、または GprError。
         template <DistanceModeConcept M>
         friend std::expected<void, GprError> save_with_factor(
             const LoadedDistanceGpr<M>& model, const std::filesystem::path& dir, const PersistRegistry& registry
@@ -1318,23 +1318,23 @@ namespace cxxgpr::persist
         /// @endcond
     };
 
-    /// @brief Saves a type-erased LoadedDistanceGpr without its factor.
-    /// @tparam C Distance mode.
-    /// @param[in] model Loaded or refitted supplied-distance model.
-    /// @param[in] dir Destination directory.
-    /// @param[in] registry Optional custom extension registry.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 因子を含めずに型消去された LoadedDistanceGpr を保存する。
+    /// @tparam C 距離モード。
+    /// @param[in] model 読み込み済みまたは再学習済みの外部提供距離モデル。
+    /// @param[in] dir 出力先ディレクトリ。
+    /// @param[in] registry 任意のカスタム拡張レジストリ。
+    /// @return 成功時は空の expected、または GprError。
     template <DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save(
         const LoadedDistanceGpr<C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
     );
 
-    /// @brief Saves a type-erased LoadedDistanceGpr together with its factor and weights.
-    /// @tparam C Distance mode.
-    /// @param[in] model Loaded or refitted supplied-distance model.
-    /// @param[in] dir Destination directory.
-    /// @param[in] registry Optional custom extension registry.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 因子および重みを含めて型消去された LoadedDistanceGpr を保存する。
+    /// @tparam C 距離モード。
+    /// @param[in] model 読み込み済みまたは再学習済みの外部提供距離モデル。
+    /// @param[in] dir 出力先ディレクトリ。
+    /// @param[in] registry 任意のカスタム拡張レジストリ。
+    /// @return 成功時は空の expected、または GprError。
     template <DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
         const LoadedDistanceGpr<C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}

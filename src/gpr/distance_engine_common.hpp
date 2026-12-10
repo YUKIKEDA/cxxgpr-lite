@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_engine_common.hpp
-/// @brief Shared internal helpers for supplied-distance training and prediction engines.
+/// @brief 呼び出し元提供距離に基づく学習・予測エンジン向けの共通内部ヘルパー。
 
 #pragma once
 
@@ -18,15 +18,15 @@
 
 namespace cxxgpr::detail
 {
-    /// @brief Copies a double or float matrix view into a double vector, rejecting non-finite entries.
-    /// @details Resizes @p out without shrinking previously reserved capacity so query staging allocates nothing
-    /// once warmed up.
-    /// @param[in] x_var Source double or float column-major view.
-    /// @param[out] out Destination vector resized to rows * cols.
-    /// @return Empty expected on success, or GprError.
-    /// @retval GprErrorCode::EmptyInput When x is empty.
-    /// @retval GprErrorCode::SizeOverflow When rows * cols overflows std::size_t.
-    /// @retval GprErrorCode::NonFiniteInput When x contains NaN or Inf.
+    /// @brief double または float の行列ビューを double ベクトルへコピーし、非有限要素を拒否する。
+    /// @details 事前に確保済みの容量を縮小せずに @p out をリサイズするため、ウォームアップ後の
+    /// クエリステージングではメモリ確保が発生しない。
+    /// @param[in] x_var 元の double または float 列優先ビュー。
+    /// @param[out] out rows * cols にリサイズされる出力先ベクトル。
+    /// @return 成功時は空の expected、失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x が空の場合。
+    /// @retval GprErrorCode::SizeOverflow rows * cols が std::size_t をオーバーフローする場合。
+    /// @retval GprErrorCode::NonFiniteInput x に NaN または Inf が含まれる場合。
     [[nodiscard]] inline std::expected<void, GprError> copy_distance_points(detail::PointMatrixRef x_var, std::vector<double>& out)
     {
         return std::visit(

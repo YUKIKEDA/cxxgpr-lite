@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Workspace-level building blocks: RFP factor, marginal likelihood, incremental
-// Gram updates and posterior inference, all on caller-owned buffers.
+// ワークスペース層の構成要素: RFP 因子、周辺尤度、増分グラム更新、
+// および事後推論をすべて呼び出し側所有バッファ上で実行する。
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/workspace/workspace.hpp>
@@ -18,9 +18,9 @@
 namespace
 {
 
-    constexpr std::size_t n = 30;  // training points
-    constexpr std::size_t m = 5;   // query points
-    constexpr std::size_t p = 3;   // hyperparameters: log c, log length-scale, log noise variance
+    constexpr std::size_t n = 30;  // 学習点
+    constexpr std::size_t m = 5;   // クエリ点
+    constexpr std::size_t p = 3;   // ハイパーパラメータ: log c、log 長さスケール、log ノイズ分散
 
     int fail(const char* what, const cxxgpr::GprError& error)
     {
@@ -35,7 +35,7 @@ int main()
     using namespace cxxgpr;
     std::cout << std::setprecision(6);
 
-    // Noisy samples of sin(2x) on [0, 3]; the generator is deterministic on every platform.
+    // [0, 3] 上の sin(2x) のノイズ付きサンプル。乱数生成器は全プラットフォームで決定論的である。
     Xoshiro256PlusPlus rng(7);
     std::vector<double> x(n);
     std::vector<double> y(n);
@@ -67,7 +67,7 @@ int main()
     }
     std::cout << "negative log marginal likelihood = " << *nll << '\n';
 
-    // Recompute the same number from the RFP factor and weights the call left in the buffers.
+    // 呼び出しがバッファに残した RFP 因子と重みから同じ値を再計算する。
     const std::span<const float> alpha_f = std::span<const float>(buffers->core.rhs).first(n);
     double quad = 0.0;
     double half_logdet = 0.0;
@@ -132,7 +132,7 @@ int main()
     }
     std::cout << "leaves cached: " << cache.num_leaves() << ", primed: " << cache.is_primed() << '\n';
 
-    // Move only the length-scale (parameter index 1). Only the leaf that owns it is recomputed.
+    // 長さスケール（パラメータ番号 1）のみを動かす。それを所有する葉だけが再計算される。
     theta[1] = std::log(1.2);
     if (!kernel.set_params(std::span<const double>(theta).first(2)))
     {
@@ -157,7 +157,7 @@ int main()
     }
     std::cout << "incremental Gram vs full evaluation, max difference = " << gram_diff << '\n';
 
-    // An undeclared change is rejected: parameter 0 moves although only index 1 is announced.
+    // 未宣言の変更は拒否される: インデックス 1 のみを宣言しているのにパラメータ 0 が動いている。
     auto cheat = theta;
     cheat[0] += 0.5;
     const auto rejected = cache.prepare_step(cheat, only_length_scale, kernel, p);
@@ -167,7 +167,7 @@ int main()
     {
         return 1;
     }
-    // Restore the original hyperparameters for the prediction below.
+    // 以下の予測のために元のハイパーパラメータを復元する。
     theta[1] = std::log(0.8);
     if (!kernel.set_params(std::span<const double>(theta).first(2)))
     {
@@ -207,7 +207,7 @@ int main()
     std::cout << "query workspace capacity: n = " << query.train_n << ", m = " << query.query_m
               << ", d = " << query.dims << '\n';
 
-    // The same numbers come out of the high-level model with identical hyperparameters.
+    // 同じハイパーパラメータの高水準モデルからも同じ値が得られる。
     auto model = Gpr<optimizer::Fixed>(spec).with_noise_variance(0.01);
     if (!model)
     {
@@ -237,7 +237,7 @@ int main()
         return 1;
     }
 
-    // Leave-one-out predictions need only the factor, the weights and the targets.
+    // 1 個抜き予測（LOO）には因子、重み、目的変数のみが必要である。
     const std::span<const double> y_span(y);
     auto loo = loo_predict(likelihood, buffers->core.k_ref(), std::span<const double>(alpha_d), y_span, PredictOptions{});
     if (!loo)

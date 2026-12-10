@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: write a custom input transform (a logarithmic map) and use it in a pipeline inside a Gpr.
+// ハウツー: カスタム入力変換（対数写像）を作成し、Gpr 内のパイプラインで使用する。
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/transform/transform.hpp>
@@ -19,7 +19,7 @@ namespace
     using cxxgpr::transform::FittedInputTransform;
     using cxxgpr::transform::UnfittedInputTransform;
 
-    // Shared validation: non-empty, tightly packed, expected width, strictly positive finite entries.
+    // 共通の検証: 非空、密に格納されていること、期待される列数、厳密に正の有限要素であること。
     std::expected<void, GprError> check_positive(
         std::span<const double> x, std::size_t n_rows, std::size_t n_cols, std::size_t expected_cols
     )
@@ -51,7 +51,7 @@ namespace
     }
 
     // [fitted]
-    // The fitted half: applies z = log(x) and inverts with x = exp(z). It only remembers the column count.
+    // 学習済み側: z = log(x) を適用し、x = exp(z) で逆変換する。列数のみを保持する。
     class FittedLogInput final : public FittedInputTransform
     {
     public:
@@ -105,7 +105,7 @@ namespace
     // [end]
 
     // [unfitted]
-    // The unfitted half: validates the training matrix and produces the fitted transform.
+    // 未学習側: 学習行列を検証し、学習済み変換を生成する。
     class LogInput final : public UnfittedInputTransform
     {
     public:
@@ -127,7 +127,7 @@ namespace
 
 int main()
 {
-    // Inputs span four decades; the function is smooth in log(x), not in x.
+    // 入力は 4 桁にわたる。関数は x ではなく log(x) に関して滑らかである。
     const std::size_t n = 25;
     std::vector<double> x(n);
     std::vector<double> y(n);
@@ -139,7 +139,7 @@ int main()
     }
 
     // [use]
-    // Log first, then standardize the logged feature.
+    // まず対数変換し、次に対数変換後の特徴量を標準化する。
     cxxgpr::transform::Pipeline features;
     features.then(LogInput{}).then(cxxgpr::transform::StandardizeInput{});
 
@@ -180,7 +180,7 @@ int main()
         ok = ok && err < 0.05;
     }
 
-    // A non-positive query is rejected by the transform, not silently mapped to NaN.
+    // 非正のクエリは暗黙に NaN に変換されるのではなく、変換側で拒否される。
     const std::array<double, 1> bad{-1.0};
     auto rejected = model->predict(bad, 1U, 1U);
     std::cout << "negative query rejected: " << (!rejected ? "yes" : "no") << '\n';

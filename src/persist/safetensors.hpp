@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file safetensors.hpp
-/// @brief Internal memory-mapped Safetensors reader and aligned binary writer.
-/// @details Provides OS-backed read-only file mapping (CreateFileMappingW on Windows, mmap on POSIX),
-/// Safetensors header parsing with 8-byte alignment and bounds checks, zero-copy F64/F32 tensor views,
-/// and aligned Safetensors file serialization.
+/// @brief 内部メモリマップド Safetensors リーダーおよびアライメント済みバイナリライター。
+/// @details OS バックエンドによる読み取り専用ファイルマッピング（Windows では CreateFileMappingW、POSIX では mmap）、
+/// 8 バイトアライメントと境界検査を伴う Safetensors ヘッダパース、ゼロコピー F64/F32 テンソルビュー、
+/// およびアライメント済み Safetensors ファイルシリアライズを提供する。
 
 #pragma once
 
@@ -21,184 +21,184 @@
 #include <unordered_map>
 #include <vector>
 
-/// @brief Internal persistence helpers for Exact GPR serialization and loading.
+/// @brief Exact GPR のシリアライズおよび読み込み用の内部永続化ヘルパー。
 namespace cxxgpr::persist::detail
 {
 
-    /// @brief Floating-point tensor element types supported in model.safetensors.
-    /// @details Restricted to little-endian IEEE 754 binary64 (F64) and binary32 (F32).
+    /// @brief model.safetensors でサポートされる浮動小数点テンソル要素型。
+    /// @details リトルエンディアンの IEEE 754 binary64 (F64) および binary32 (F32) に限定される。
     enum class TensorDtype : std::uint8_t
     {
-        /// @brief 64-bit IEEE 754 floating-point tensor ("F64").
+        /// @brief 64 ビット IEEE 754 浮動小数点テンソル（"F64"）。
         F64,
-        /// @brief 32-bit IEEE 754 floating-point tensor ("F32").
+        /// @brief 32 ビット IEEE 754 浮動小数点テンソル（"F32"）。
         F32,
     };
 
-    /// @brief Non-owning tensor slice descriptor passed to write_safetensors_file().
-    /// @details Describes tensor name, scalar dtype, shape dimensions, and raw little-endian bytes.
+    /// @brief write_safetensors_file() に渡す非所有のテンソルスライス記述子。
+    /// @details テンソル名、スカラー dtype、シェイプ次元、および生のリトルエンディアンバイト列を記述する。
     struct TensorWriteView
     {
-        /// @brief Tensor key name stored in the Safetensors JSON header.
+        /// @brief Safetensors JSON ヘッダに格納されるテンソルキー名。
         std::string_view name;
-        /// @brief Element scalar type (F64 or F32).
+        /// @brief 要素スカラー型（F64 または F32）。
         TensorDtype dtype{TensorDtype::F64};
-        /// @brief Dimension extents of the tensor.
+        /// @brief テンソルの各次元サイズ。
         std::vector<std::size_t> shape;
-        /// @brief Contiguous raw little-endian tensor bytes matching shape and dtype.
+        /// @brief shape と dtype に一致する連続した生のリトルエンディアンテンソルバイト列。
         std::span<const std::byte> bytes;
     };
 
-    /// @brief Parsed metadata record for a single tensor inside a mapped Safetensors file.
-    /// @details Stores validated dtype, shape, relative byte offset from data_base_offset_, and byte length.
+    /// @brief マップされた Safetensors ファイル内の単一テンソルに対するパース済みメタデータレコード。
+    /// @details 検証済みの dtype、shape、data_base_offset_ からの相対バイトオフセット、およびバイト長を保持する。
     struct TensorRecord
     {
-        /// @brief Validated element scalar type.
+        /// @brief 検証済みの要素スカラー型。
         TensorDtype dtype{TensorDtype::F64};
-        /// @brief Validated dimension extents.
+        /// @brief 検証済みの各次元サイズ。
         std::vector<std::size_t> shape;
-        /// @brief Byte offset relative to the start of the Safetensors data section.
+        /// @brief Safetensors データセクション先頭からの相対バイトオフセット。
         std::size_t byte_offset{0};
-        /// @brief Exact byte length verified against shape element product and dtype size.
+        /// @brief shape の要素積と dtype サイズに対して検証された正確なバイト長。
         std::size_t byte_length{0};
     };
 
-    /// @brief RAII wrapper owning a read-only memory-mapped file region.
-    /// @details Uses CreateFileW/CreateFileMappingW/MapViewOfFile on Windows and open/mmap on POSIX.
+    /// @brief 読み取り専用メモリマップドファイル領域を所有する RAII ラッパー。
+    /// @details Windows では CreateFileW/CreateFileMappingW/MapViewOfFile、POSIX では open/mmap を使用する。
     class MappedFile
     {
     public:
-        /// @brief Constructs an empty, unmapped MappedFile.
+        /// @brief 空の未マップ MappedFile を構築する。
         MappedFile() noexcept = default;
 
-        /// @brief Deleted copy constructor because OS mapping handles have unique ownership.
+        /// @brief OS マッピングハンドルは排他所有のためコピーコンストラクタは削除。
         MappedFile(const MappedFile&) = delete;
 
-        /// @brief Deleted copy assignment because OS mapping handles have unique ownership.
-        /// @return Reference to this MappedFile.
+        /// @brief OS マッピングハンドルは排他所有のためコピー代入演算子は削除。
+        /// @return この MappedFile への参照。
         MappedFile& operator=(const MappedFile&) = delete;
 
-        /// @brief Move-constructs a MappedFile by transferring OS mapping ownership.
-        /// @param[in] other Source MappedFile whose handles are reset to null/invalid.
+        /// @brief OS マッピング所有権を移譲して MappedFile をムーブ構築する。
+        /// @param[in] other ハンドルが null／無効状態へリセットされる移動元の MappedFile。
         MappedFile(MappedFile&& other) noexcept;
 
-        /// @brief Move-assigns a MappedFile after closing any currently held mapping.
-        /// @param[in] other Source MappedFile whose handles are reset to null/invalid.
-        /// @return Reference to this MappedFile.
+        /// @brief 現在保持しているマッピングを閉じた後に MappedFile をムーブ代入する。
+        /// @param[in] other ハンドルが null／無効状態へリセットされる移動元の MappedFile。
+        /// @return この MappedFile への参照。
         MappedFile& operator=(MappedFile&& other) noexcept;
 
-        /// @brief Unmaps the file view and closes all underlying OS file and mapping handles.
+        /// @brief ファイルビューをアンマップし、下層の OS ファイルおよびマッピングハンドルをすべて閉じる。
         ~MappedFile();
 
-        /// @brief Opens path and maps its entire contents read-only into virtual memory.
-        /// @details Requires the file to be at least 8 bytes long so the Safetensors header prefix fits.
-        /// @param[in] path Filesystem path to the Safetensors binary file.
-        /// @return MappedFile owning the read-only mapping, or a PersistFailed error on I/O or size failure.
-        /// @retval GprErrorCode::PersistFailed When opening, statting, or memory-mapping the file fails.
+        /// @brief path を開き、ファイル全体を読み取り専用で仮想メモリへマップする。
+        /// @details Safetensors ヘッダプレフィックスが収まるよう、ファイルサイズは 8 バイト以上を要求する。
+        /// @param[in] path Safetensors バイナリファイルのファイルシステムパス。
+        /// @return 読み取り専用マッピングを所有する MappedFile。I/O またはサイズエラー時は PersistFailed エラー。
+        /// @retval GprErrorCode::PersistFailed ファイルのオープン、stat、またはメモリマップに失敗した場合。
         [[nodiscard]] static std::expected<MappedFile, GprError> open_read(const std::filesystem::path& path);
 
-        /// @brief Returns a pointer to the first byte of the read-only mapped region.
-        /// @return Pointer to mapped bytes, or nullptr when unmapped.
+        /// @brief 読み取り専用マップ領域の先頭バイトへのポインタを返す。
+        /// @return マップされたバイト列へのポインタ。未マップ時は nullptr。
         [[nodiscard]] const std::byte* data() const noexcept { return data_; }
 
-        /// @brief Returns the total mapped byte count.
-        /// @return File size in bytes, or 0 when unmapped.
+        /// @brief マップされた総バイト数を返す。
+        /// @return ファイルサイズ（バイト）。未マップ時は 0。
         [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
     private:
-        /// @brief Releases any active memory mapping and closes OS file descriptors or handles.
+        /// @brief 有効なメモリマッピングを解放し、OS ファイル記述子またはハンドルを閉じる。
         void close() noexcept;
 
-        /// @brief Base pointer to the read-only mapped memory view.
+        /// @brief 読み取り専用マップメモリビューのベースポインタ。
         const std::byte* data_{nullptr};
-        /// @brief Total mapped file size in bytes.
+        /// @brief マップされた総ファイルサイズ（バイト）。
         std::size_t size_{0};
 #ifdef _WIN32
-        /// @brief Native Win32 file HANDLE opened for shared read access.
+        /// @brief 共有読み取りアクセスで開かれたネイティブ Win32 ファイル HANDLE。
         void* file_handle_{nullptr};
-        /// @brief Native Win32 read-only file mapping HANDLE.
+        /// @brief ネイティブ Win32 読み取り専用ファイルマッピング HANDLE。
         void* mapping_handle_{nullptr};
 #else
-        /// @brief POSIX file descriptor opened read-only.
+        /// @brief 読み取り専用で開かれた POSIX ファイル記述子。
         int fd_{-1};
 #endif
     };
 
-    /// @brief Validated read-only Safetensors archive providing aligned, finite tensor views.
-    /// @details Holds a MappedFile alive via std::shared_ptr so callers can retain zero-copy F64 spans
-    /// safely for the lifetime of LoadedGpr.
+    /// @brief アライメント済みかつ有限なテンソルビューを提供する検証済み読み取り専用 Safetensors アーカイブ。
+    /// @details 呼び出し側が LoadedGpr の生存期間中にゼロコピー F64 スパンを安全に保持できるよう、
+    /// std::shared_ptr 経由で MappedFile を生存させ続ける。
     class MappedSafetensors
     {
     public:
-        /// @brief Constructs an empty MappedSafetensors container for factory initialization.
+        /// @brief ファクトリ初期化用の空の MappedSafetensors コンテナを構築する。
         MappedSafetensors() = default;
 
-        /// @brief Maps and validates a Safetensors file header and tensor index table.
-        /// @details Checks the 8-byte header size prefix, 8-byte alignment of data_base_offset_, JSON depth
-        /// limits, tensor shapes (with overflow checking), and non-overlapping bounds inside the file.
-        /// @param[in] path Filesystem path to model.safetensors.
-        /// @return Shared handle to the validated MappedSafetensors archive, or GprError on failure.
-        /// @retval GprErrorCode::PersistFailed When file mapping, JSON parsing, alignment, or bounds fail.
-        /// @retval GprErrorCode::SizeOverflow When tensor shape element multiplication overflows std::size_t.
+        /// @brief Safetensors ファイルのヘッダとテンソルインデックステーブルをマップおよび検証する。
+        /// @details 8 バイトヘッダサイズプレフィックス、data_base_offset_ の 8 バイトアライメント、JSON 深度上限、
+        /// テンソルシェイプ（オーバーフロー検査付き）、およびファイル内の非重複境界を検査する。
+        /// @param[in] path model.safetensors のファイルシステムパス。
+        /// @return 検証済み MappedSafetensors アーカイブへの共有ハンドル。失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed ファイルマッピング、JSON パース、アライメント、または境界検査に失敗した場合。
+        /// @retval GprErrorCode::SizeOverflow テンソルシェイプの要素積が std::size_t をオーバーフローした場合。
         [[nodiscard]] static std::expected<std::shared_ptr<const MappedSafetensors>, GprError> open(
             const std::filesystem::path& path
         );
 
-        /// @brief Returns the validated pairing identifier from `__metadata__["cxxgpr.save_id"]`, if present.
-        /// @return Optional 32-lowercase-hex-digit identifier stored in the header metadata.
+        /// @brief `__metadata__["cxxgpr.save_id"]` に検証済みのペアリング識別子が存在すれば返す。
+        /// @return ヘッダメタデータに格納された省略可能な 32 文字の小文字 16 進識別子。
         [[nodiscard]] const std::optional<std::string>& save_id() const noexcept { return save_id_; }
 
-        /// @brief Returns true if a tensor named name exists in the parsed header index.
-        /// @param[in] name Tensor key name to look up.
-        /// @return True when name is present in records_.
+        /// @brief パース済みのヘッダインデックスに name という名前のテンソルが存在すれば true を返す。
+        /// @param[in] name 検索するテンソルキー名。
+        /// @return records_ に name が存在する場合は true。
         [[nodiscard]] bool contains(std::string_view name) const;
 
-        /// @brief Returns the declared dtype of tensor @p name if present in the parsed header index.
-        /// @param[in] name Tensor key name to look up.
-        /// @return Stored TensorDtype if found, or std::nullopt when absent.
+        /// @brief パース済みのヘッダインデックスにテンソル @p name が存在する場合、その宣言済み dtype を返す。
+        /// @param[in] name 検索するテンソルキー名。
+        /// @return 見つかった場合は格納済みの TensorDtype、存在しない場合は std::nullopt。
         [[nodiscard]] std::optional<TensorDtype> dtype_of(std::string_view name) const;
 
-        /// @brief Returns a zero-copy F64 span into the mapped file after validating shape, alignment, and finiteness.
-        /// @details Verifies tensor presence, TensorDtype::F64, exact shape equality, 8-byte pointer alignment,
-        /// and finiteness of every stored double element.
-        /// @param[in] name Tensor key name to retrieve.
-        /// @param[in] expected_shape Expected tensor dimension extents.
-        /// @return Read-only span of double values backed directly by the memory mapping, or GprError.
-        /// @retval GprErrorCode::PersistFailed When tensor is missing, mismatched, misaligned, or non-finite.
+        /// @brief シェイプ・アライメント・有限性を検証したうえで、マップ済みファイルへのゼロコピー F64 スパンを返す。
+        /// @details テンソルの存在、TensorDtype::F64、完全なシェイプ一致、8 バイトポインタアライメント、
+        /// および格納されたすべての double 要素の有限性を検証する。
+        /// @param[in] name 取得するテンソルキー名。
+        /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
+        /// @return メモリマッピングに直接裏付けられた double 値の読み取り専用スパン、または GprError。
+        /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または非有限値を含む場合。
         [[nodiscard]] std::expected<std::span<const double>, GprError> read_f64(
             std::string_view name, std::span<const std::size_t> expected_shape
         ) const;
 
-        /// @brief Returns a zero-copy F32 span into the mapped file after validating shape, alignment, and finiteness.
-        /// @details Verifies tensor presence, TensorDtype::F32, exact shape equality, 4-byte pointer alignment,
-        /// and finiteness of every stored float element.
-        /// @param[in] name Tensor key name to retrieve.
-        /// @param[in] expected_shape Expected tensor dimension extents.
-        /// @return Read-only span of float values backed directly by the memory mapping, or GprError.
-        /// @retval GprErrorCode::PersistFailed When tensor is missing, mismatched, misaligned, or non-finite.
+        /// @brief シェイプ・アライメント・有限性を検証したうえで、マップ済みファイルへのゼロコピー F32 スパンを返す。
+        /// @details テンソルの存在、TensorDtype::F32、完全なシェイプ一致、4 バイトポインタアライメント、
+        /// および格納されたすべての float 要素の有限性を検証する。
+        /// @param[in] name 取得するテンソルキー名。
+        /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
+        /// @return メモリマッピングに直接裏付けられた float 値の読み取り専用スパン、または GprError。
+        /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または非有限値を含む場合。
         [[nodiscard]] std::expected<std::span<const float>, GprError> read_f32(
             std::string_view name, std::span<const std::size_t> expected_shape
         ) const;
 
     private:
-        /// @brief Underlying read-only memory-mapped file keeping all tensor spans valid.
+        /// @brief すべてのテンソルスパンを有効に保ち続ける下層の読み取り専用メモリマップドファイル。
         MappedFile file_;
-        /// @brief Byte offset where tensor binary payloads begin (8 + padded header length).
+        /// @brief テンソルのバイナリペイロードが開始するバイトオフセット（8 + パディング済みヘッダ長）。
         std::size_t data_base_offset_{0};
-        /// @brief Map from tensor name to validated TensorRecord metadata.
+        /// @brief テンソル名から検証済み TensorRecord メタデータへのマップ。
         std::unordered_map<std::string, TensorRecord> records_;
-        /// @brief Optional pairing identifier parsed from `__metadata__["cxxgpr.save_id"]`.
+        /// @brief `__metadata__["cxxgpr.save_id"]` からパースされた省略可能なペアリング識別子。
         std::optional<std::string> save_id_;
     };
 
-    /// @brief Writes a Safetensors file with an 8-byte aligned JSON header and 8-byte aligned tensor payloads.
-    /// @details Pads the JSON header with ASCII spaces and inter-tensor gaps with zero bytes so every
-    /// stored tensor begins on an 8-byte boundary suitable for zero-copy mmap access.
-    /// @param[in] path Destination path (typically a temporary staging file before atomic rename).
-    /// @param[in] tensors Sequence of tensor descriptors and raw byte spans to serialize.
-    /// @param[in] save_id Optional pairing identifier written under `__metadata__["cxxgpr.save_id"]`.
-    /// @return Empty expected on success, or PersistFailed(Io) on stream write failure.
-    /// @retval GprErrorCode::PersistFailed When opening or writing the Safetensors file fails.
+    /// @brief 8 バイトアライメントされた JSON ヘッダと 8 バイトアライメントされたテンソルペイロードで Safetensors ファイルを書き出す。
+    /// @details ゼロコピー mmap アクセスに適するよう、格納されるすべてのテンソルが 8 バイト境界から開始されるように
+    /// JSON ヘッダを ASCII スペースでパディングし、テンソル間の隙間をゼロバイトで埋める。
+    /// @param[in] path 出力先パス（通常はアトミックリネーム前の一時ステージングファイル）。
+    /// @param[in] tensors シリアライズ対象のテンソル記述子と生バイトスパンの列。
+    /// @param[in] save_id `__metadata__["cxxgpr.save_id"]` に書き込む省略可能なペアリング識別子。
+    /// @return 成功時は空の expected、ストリーム書き込み失敗時は PersistFailed(Io)。
+    /// @retval GprErrorCode::PersistFailed Safetensors ファイルのオープンまたは書き込みに失敗した場合。
     [[nodiscard]] std::expected<void, GprError> write_safetensors_file(
         const std::filesystem::path& path,
         std::span<const TensorWriteView> tensors,

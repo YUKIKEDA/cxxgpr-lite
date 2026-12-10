@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_cache.hpp
-/// @brief Incremental per-leaf Gram cache and optimizer change-index traits.
-/// @details Defines OptimizerHasChangeIndicesConcept, OptimizerTraits, require_change_indices(), and
-/// LeafCache<T> for validating bit-exact parameter change masks and recomputing only dirty leaves
-/// during single-coordinate optimization proposals such as FastSimulatedAnnealing.
+/// @brief リーフごとの増分グラム行列キャッシュおよび最適化器変更インデックストレイト。
+/// @details FastSimulatedAnnealing などの単一座標最適化提案において、ビット厳密なパラメータ変更マスクを検証し
+/// ダーティなリーフのみを再計算するための OptimizerHasChangeIndicesConcept、OptimizerTraits、
+/// require_change_indices()、および LeafCache<T> を定義する。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -18,91 +18,91 @@
 #include <span>
 #include <vector>
 
-/// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのルート名前空間。
 namespace cxxgpr
 {
-    /// @brief Internal implementation helpers for incremental leaf caching.
+    /// @brief 増分リーフキャッシュ用の内部実装ヘルパ。
     namespace detail
     {
-        /// @brief Library-private policy-driven leaf-cache state machine shared across engines.
+        /// @brief エンジン間で共有されるライブラリ非公開のポリシー駆動リーフキャッシュ状態機械。
         struct LeafCacheOps;
     }
 
-    /// @brief Concept matching optimizer types that expose a static boolean uses_change_indices member.
-    /// @details Enables compile-time dispatch for incremental single-coordinate objective evaluation.
-    /// @tparam O Candidate optimizer type to inspect.
+    /// @brief 静的ブールメンバ uses_change_indices を公開する最適化器型に一致するコンセプト。
+    /// @details 増分単一座標目的関数評価のコンパイル時ディスパッチを可能にする。
+    /// @tparam O 検査対象の候補最適化器型。
     template <typename O>
     concept OptimizerHasChangeIndicesConcept = requires {
         { O::uses_change_indices } -> std::convertible_to<bool>;
     };
 
-    /// @brief Traits describing incremental coordinate-step support for an optimizer type.
-    /// @details Defaults uses_change_indices to false for optimizers that update all parameters simultaneously.
-    /// @tparam O Optimizer type queried by model objectives.
+    /// @brief 最適化器型の増分座標ステップ対応を表すトレイト。
+    /// @details 全パラメータを同時に更新する最適化器では既定で uses_change_indices が false となる。
+    /// @tparam O モデル目的関数が問い合わせる最適化器型。
     template <typename O> struct OptimizerTraits
     {
-        /// @brief True when the optimizer supplies changed parameter indices at each evaluation step.
+        /// @brief 最適化器が各評価ステップで変更されたパラメータインデックスを提供する場合に true。
         static constexpr bool uses_change_indices = false;
     };
 
-    /// @brief Specialization for optimizers that declare static constexpr bool uses_change_indices.
-    /// @details Forwards O::uses_change_indices to enable incremental leaf-Gram caching when true.
-    /// @tparam O Optimizer type satisfying OptimizerHasChangeIndicesConcept.
+    /// @brief static constexpr bool uses_change_indices を宣言する最適化器向けの特殊化。
+    /// @details true の場合に増分リーフグラムキャッシュを有効化するため O::uses_change_indices を転送する。
+    /// @tparam O OptimizerHasChangeIndicesConcept を満たす最適化器型。
     template <OptimizerHasChangeIndicesConcept O> struct OptimizerTraits<O>
     {
-        /// @brief Mirrors O::uses_change_indices for incremental leaf cache dispatch.
+        /// @brief 増分リーフキャッシュディスパッチ向けに O::uses_change_indices を反映する。
         static constexpr bool uses_change_indices = static_cast<bool>(O::uses_change_indices);
     };
 
-    /// @brief Convenience variable template reading OptimizerTraits<O>::uses_change_indices.
-    /// @details Evaluates to true when optimizer O supports incremental value_at_changes() updates.
-    /// @tparam O Optimizer type queried at compile time.
+    /// @brief OptimizerTraits<O>::uses_change_indices を読み取る利便変数テンプレート。
+    /// @details 最適化器 O が増分 value_at_changes() 更新をサポートする場合に true へ評価される。
+    /// @tparam O コンパイル時に問い合わせる最適化器型。
     template <typename O>
     inline constexpr bool optimizer_uses_change_indices_v = OptimizerTraits<O>::uses_change_indices;
 
-    /// @brief Validates a non-empty, in-bounds, duplicate-free span of changed parameter indices.
-    /// @details Rejects empty spans, indices >= n_params, and repeated indices before incremental leaf lookup.
-    /// @param[in] indices Span of zero-based parameter indices claimed to have changed.
-    /// @param[in] n_params Total number of objective parameters (kernel + likelihood).
-    /// @return Empty expected on success, or GprError if indices are empty, out of range, or duplicated.
-    /// @retval GprErrorCode::IndexOutOfRange When indices is empty, any index >= n_params, or duplicates exist.
+    /// @brief 空でなく範囲内で重複のない変更パラメータインデックススパンを検証する。
+    /// @details 増分リーフルックアップ前に空スパン、n_params 以上のインデックス、および重複インデックスを拒否する。
+    /// @param[in] indices 変更されたと申告された 0 始まりパラメータインデックスのスパン。
+    /// @param[in] n_params 目的関数の総パラメータ数（カーネル + 尤度）。
+    /// @return 成功時は空の expected、空・範囲外・重複時は GprError。
+    /// @retval GprErrorCode::IndexOutOfRange indices が空、いずれかが n_params 以上、または重複がある場合。
     [[nodiscard]] std::expected<void, GprError> require_change_indices(
         std::span<const std::size_t> indices, std::size_t n_params
     );
 
-    /// @brief Per-leaf Gram matrix cache supporting bit-exact change-index validation and incremental updates.
-    /// @details Stores one n x n column-major Gram matrix per compiled kernel leaf, verifies via std::bit_cast
-    /// that no parameter outside change_indices was modified since the last recorded step, recomputes only
-    /// leaves owning changed kernel parameters, and combines all leaf Grams into the composite Gram matrix.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
+    /// @brief ビット厳密な変更インデックス検証と増分更新をサポートするリーフごとのグラム行列キャッシュ。
+    /// @details コンパイル済みカーネルリーフごとに n x n 列優先グラム行列を保持し、前回記録ステップ以降に
+    /// change_indices 以外のパラメータが変更されていないことを std::bit_cast で検証する。
+    /// 変更されたカーネルパラメータを所有するリーフのみを再計算し、全リーフグラムを合成グラム行列へ結合する。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
     template <KernelScalarConcept T> class LeafCache
     {
     public:
-        /// @brief Constructs an empty, unprimed leaf cache.
-        /// @details Allocates no heap memory until resize() or evaluate_incremental() is called.
+        /// @brief 空かつ未プライム状態のリーフキャッシュを構築する。
+        /// @details resize() または evaluate_incremental() が呼ばれるまでヒープメモリを確保しない。
         LeafCache() noexcept = default;
 
-        /// @brief Sizes internal storage for `n_leaves` normal lower RFP leaf matrices of order `n`.
-        /// @details Preserves capacity and primed state whenever layout, shape, and ARD capacities already suffice.
-        /// @param[in] n_leaves Number of compiled kernel leaves.
-        /// @param[in] n Matrix order (number of training samples).
-        /// @param[in] ard_dims_per_leaf Optional per-leaf ARD dimension counts (`0` for non-ARD leaves).
-        /// @return Empty expected on success or GprError on overflow or metadata length mismatch.
+        /// @brief 次数 `n` の通常下三角 RFP リーフ行列 `n_leaves` 個分の内部ストレージサイズを設定する。
+        /// @details レイアウト、形状、および ARD 容量が既に十分であれば容量とプライム状態を維持する。
+        /// @param[in] n_leaves コンパイル済みカーネルリーフ数。
+        /// @param[in] n 行列次数（学習サンプル数）。
+        /// @param[in] ard_dims_per_leaf リーフごとの任意の ARD 次元数（非 ARD リーフは `0`）。
+        /// @return 成功時は空の expected、オーバーフローまたはメタデータ長さ不一致時は GprError。
         [[nodiscard]] std::expected<void, GprError> resize_rfp(
             std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf = {}
         );
 
-        /// @brief Validates params against change_indices using bit-exact comparison and marks dirty leaves.
-        /// @details Verifies params.size() == total_params and validates change_indices; if primed, checks
-        /// every coordinate via bit_cast equality against last_params_ so undeclared changes fail cleanly,
-        /// then flags only leaves owning indices in [0, kernel.num_params()).
-        /// @param[in] params Candidate full log-space parameter vector (kernel parameters + noise parameter).
-        /// @param[in] change_indices Non-empty duplicate-free span of parameter indices modified since last step.
-        /// @param[in] kernel Compiled kernel tree mapping parameter indices to owning leaf indices.
-        /// @param[in] total_params Expected full parameter count (kernel.num_params() + 1).
-        /// @return Empty expected on success, or GprError on length mismatch or undeclared parameter changes.
-        /// @retval GprErrorCode::LengthMismatch When params.size() != total_params.
-        /// @retval GprErrorCode::IndexOutOfRange When change_indices is invalid or an unlisted parameter changed.
+        /// @brief ビット厳密比較を用いて change_indices に対して params を検証し、ダーティリーフをマークする。
+        /// @details params.size() == total_params と change_indices を検証し、プライム済みなら全座標を
+        /// last_params_ と bit_cast 比較して未申告の変更を確実に失敗させたうえで、
+        /// [0, kernel.num_params()) 内のインデックスを所有するリーフのみをフラグ付けする。
+        /// @param[in] params 候補となる全対数空間パラメータベクトル（カーネルパラメータ + ノイズパラメータ）。
+        /// @param[in] change_indices 前回ステップから変更されたパラメータインデックスの非空・重複なしスパン。
+        /// @param[in] kernel パラメータインデックスを所有リーフインデックスへ対応付けるコンパイル済みカーネルツリー。
+        /// @param[in] total_params 期待される総パラメータ数（kernel.num_params() + 1）。
+        /// @return 成功時は空の expected、長さ不一致または未申告のパラメータ変更時は GprError。
+        /// @retval GprErrorCode::LengthMismatch params.size() != total_params の場合。
+        /// @retval GprErrorCode::IndexOutOfRange change_indices が無効、またはリスト外のパラメータが変更された場合。
         [[nodiscard]] std::expected<void, GprError> prepare_step(
             std::span<const double> params,
             std::span<const std::size_t> change_indices,
@@ -110,34 +110,34 @@ namespace cxxgpr
             std::size_t total_params
         );
 
-        /// @brief Marks every leaf as dirty so the next evaluation recomputes all leaf Gram matrices.
-        /// @details Leaves primed_ state intact; use invalidate() when baseline parameter state is stale.
+        /// @brief すべてのリーフをダーティとしてマークし、次回評価で全リーフグラム行列を再計算させる。
+        /// @details primed_ 状態は維持する。ベースラインパラメータ状態が古い場合は invalidate() を使用すること。
         void mark_all_dirty() noexcept;
 
-        /// @brief Invalidates the primed state and marks all leaves dirty without releasing allocated storage.
-        /// @details Called automatically if leaf evaluation or tree combination fails mid-step.
+        /// @brief 確保済みストレージを解放せずプライム状態を無効化し、すべてのリーフをダーティにする。
+        /// @details ステップ途中でリーフ評価またはツリー結合が失敗した場合に自動的に呼び出される。
         void invalidate() noexcept;
 
-        /// @brief Records params as the baseline parameter vector for subsequent bit-exact change checks.
-        /// @details Copies params into last_params_ and marks the cache primed.
-        /// @param[in] params Full log-space parameter vector matching the current cached leaf Grams.
-        /// @return Empty expected on completion.
+        /// @brief 後続のビット厳密変更検査のため、params をベースラインパラメータベクトルとして記録する。
+        /// @details params を last_params_ へコピーし、キャッシュをプライム済みにする。
+        /// @param[in] params 現在キャッシュされているリーフグラム群と一致する全対数空間パラメータベクトル。
+        /// @return 完了時に空の expected。
         [[nodiscard]] std::expected<void, GprError> record(std::span<const double> params);
 
-        /// @brief Recomputes only dirty leaves and combines all leaf RFP Grams into `out` without heap allocation.
-        /// @details Sizes internal RFP storage if needed, validates parameters against `change_indices`, updates
-        /// dirty leaves incrementally in RFP order, and combines them into normal lower RFP output `out`.
-        /// @param[in] kernel Compiled execution-layer kernel tree.
-        /// @param[in] x Column-major n x d training coordinate matrix.
-        /// @param[in] dist_cache Optional precomputed DistanceCache pointer, or nullptr.
-        /// @param[in] params Candidate full log-space parameter vector of length `total_params`.
-        /// @param[in] change_indices Non-empty duplicate-free span of changed parameter indices.
-        /// @param[in] total_params Expected length of `params`.
-        /// @param[out] out Normal lower RFP destination composite Gram matrix of order `n`.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view of order `n`.
-        /// @param[in,out] nested Pre-allocated RFP nested buffer pool.
-        /// @param[in] commit_immediately True to commit baseline immediately; false for non-destructive trials.
-        /// @return Empty expected on success or GprError on validation, evaluation, or combine failure.
+        /// @brief ダーティなリーフのみを再計算し、全リーフ RFP グラムをヒープ確保なしで `out` へ結合する。
+        /// @details 必要に応じて内部 RFP ストレージを確保し、`change_indices` に対してパラメータを検証、
+        /// ダーティリーフを RFP 順で増分更新して通常下三角 RFP 出力 `out` へ結合する。
+        /// @param[in] kernel コンパイル済み実行層カーネルツリー。
+        /// @param[in] x 列優先 n x d 学習座標行列。
+        /// @param[in] dist_cache 任意の事前計算済み DistanceCache ポインタ、または nullptr。
+        /// @param[in] params 長さ `total_params` の候補全対数空間パラメータベクトル。
+        /// @param[in] change_indices 変更されたパラメータインデックスの非空・重複なしスパン。
+        /// @param[in] total_params `params` の期待される長さ。
+        /// @param[out] out 次数 `n` の出力先通常下三角 RFP 合成グラム行列。
+        /// @param[in,out] scratch エイリアシングしない次数 `n` の RFP スクラッチビュー。
+        /// @param[in,out] nested 事前確保済み RFP ネストバッファプール。
+        /// @param[in] commit_immediately 即座にベースラインを確定する場合は true、非破壊試行の場合は false。
+        /// @return 成功時は空の expected、検証・評価・結合失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> evaluate_incremental(
             const CompiledKernel<T>& kernel,
             MatrixRef<T> x,
@@ -151,15 +151,15 @@ namespace cxxgpr
             bool commit_immediately = true
         );
 
-        /// @brief Evaluates all leaf RFP Grams and primes ARD $s^2$ baselines from a full baseline parameter vector.
-        /// @param[in] kernel Compiled execution-layer kernel tree.
-        /// @param[in] x Column-major n x d training coordinate matrix.
-        /// @param[in] dist_cache Optional precomputed DistanceCache pointer, or nullptr.
-        /// @param[in] params Full baseline parameter vector matching `kernel`.
-        /// @param[out] out Normal lower RFP destination composite Gram matrix of order `n`.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view of order `n`.
-        /// @param[in,out] nested Pre-allocated RFP nested buffer pool.
-        /// @return Empty expected on success or GprError on evaluation or combine failure.
+        /// @brief 完全なベースラインパラメータベクトルから全リーフ RFP グラムを評価し、ARD $s^2$ ベースラインをプライムする。
+        /// @param[in] kernel コンパイル済み実行層カーネルツリー。
+        /// @param[in] x 列優先 n x d 学習座標行列。
+        /// @param[in] dist_cache 任意の事前計算済み DistanceCache ポインタ、または nullptr。
+        /// @param[in] params `kernel` に一致する完全なベースラインパラメータベクトル。
+        /// @param[out] out 次数 `n` の出力先通常下三角 RFP 合成グラム行列。
+        /// @param[in,out] scratch エイリアシングしない次数 `n` の RFP スクラッチビュー。
+        /// @param[in,out] nested 事前確保済み RFP ネストバッファプール。
+        /// @return 成功時は空の expected、評価または結合失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> prime(
             const CompiledKernel<T>& kernel,
             MatrixRef<T> x,
@@ -170,98 +170,98 @@ namespace cxxgpr
             NestedBuffers<T>& nested
         );
 
-        /// @brief Commits or discards the pending non-destructive trial staged by evaluate_incremental().
-        /// @details When accepted is true, commits accepted ARD $s^2$ updates in $O(n^2)$ per changed dim (or rebuilds
-        /// cleanly on step saturation) and advances the baseline parameters; when accepted is false, discards in $O(1)$ while
-        /// marking only overwritten leaf Grams stale without mutating the accepted ARD $s^2$ baseline.
-        /// @param[in] accepted True if the pending trial became the accepted state; false to discard it.
-        /// @param[in] kernel Compiled kernel currently configured with the pending candidate parameters.
-        /// @param[in] x Column-major n x d training coordinate matrix.
-        /// @param[in] dist_cache Optional precomputed DistanceCache pointer, or nullptr for uncached evaluation.
-        /// @return Empty expected on success or GprError if ARD baseline commit validation fails.
+        /// @brief evaluate_incremental() によりステージされた保留中の非破壊試行を確定または破棄する。
+        /// @details accepted が true の場合、受容された ARD $s^2$ 更新を変更次元あたり $O(n^2)$ で確定（ステップ飽和時は
+        /// クリーンに再構築）してベースラインパラメータを進める。accepted が false の場合、受容済み ARD $s^2$ ベースラインを
+        /// 変更せずに上書きされたリーフグラムのみを古い状態としてマークし $O(1)$ で破棄する。
+        /// @param[in] accepted 保留中の試行が受容状態になった場合は true、破棄する場合は false。
+        /// @param[in] kernel 保留中の候補パラメータが現在設定されているコンパイル済みカーネル。
+        /// @param[in] x 列優先 n x d 学習座標行列。
+        /// @param[in] dist_cache 任意の事前計算済み DistanceCache ポインタ。キャッシュなし評価時は nullptr。
+        /// @return 成功時は空の expected、ARD ベースライン確定時の検証失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> commit_candidate(
             bool accepted, const CompiledKernel<T>& kernel, MatrixRef<T> x, const DistanceCache<T>* dist_cache
         );
 
-        /// @brief Returns true when the cached leaf Grams match the recorded parameter vector.
-        /// @details False before the first record() call or after invalidate() or resize().
-        /// @return True if primed against the recorded baseline parameters.
+        /// @brief キャッシュされたリーフグラム群が記録済みパラメータベクトルと一致している場合に true を返す。
+        /// @details 最初の record() 呼び出し前、または invalidate()／resize() の後は false。
+        /// @return 記録済みベースラインパラメータに対してプライム済みであれば true。
         [[nodiscard]] bool is_primed() const noexcept { return primed_; }
 
-        /// @brief Returns true if leaf_idx is marked dirty and needs recomputation.
-        /// @details Returns false when leaf_idx >= num_leaves().
-        /// @param[in] leaf_idx Zero-based leaf index.
-        /// @return True if dirty_[leaf_idx] is non-zero.
+        /// @brief leaf_idx がダーティとしてマークされ再計算が必要な場合に true を返す。
+        /// @details leaf_idx >= num_leaves() の場合は false を返す。
+        /// @param[in] leaf_idx 0 始まりのリーフインデックス。
+        /// @return dirty_[leaf_idx] が非ゼロであれば true。
         [[nodiscard]] bool is_leaf_dirty(std::size_t leaf_idx) const noexcept;
 
-        /// @brief Returns the number of cached leaves.
-        /// @details Matches CompiledKernel::num_leaves() after resize() or evaluate_incremental().
-        /// @return Cached leaf count.
+        /// @brief キャッシュされているリーフ数を返す。
+        /// @details resize() または evaluate_incremental() 後は CompiledKernel::num_leaves() と一致する。
+        /// @return キャッシュ済みリーフ数。
         [[nodiscard]] std::size_t num_leaves() const noexcept { return n_leaves_; }
 
-        /// @brief Returns the matrix order n of each cached leaf Gram matrix.
-        /// @details Zero before the first resize() or evaluate_incremental() call.
-        /// @return Square Gram matrix order n.
+        /// @brief キャッシュされている各リーフグラム行列の次数 n を返す。
+        /// @details 最初の resize() または evaluate_incremental() 呼び出し前は 0。
+        /// @return 正方グラム行列の次数 n。
         [[nodiscard]] std::size_t order() const noexcept { return order_; }
 
 
-        /// @brief Returns a mutable normal lower RFP view of the cached Gram matrix for `leaf_idx`.
-        /// @details Returns an empty `RfpMut<T>` when `leaf_idx >= num_leaves()` or the cache is not in RFP mode.
-        /// @param[in] leaf_idx Zero-based leaf index in `[0, num_leaves())`.
-        /// @return Mutable RFP view of `leaf_idx` storage.
+        /// @brief `leaf_idx` に対するキャッシュ済みグラム行列の変更可能な通常下三角 RFP ビューを返す。
+        /// @details `leaf_idx >= num_leaves()` またはキャッシュが RFP モードでない場合は空の `RfpMut<T>` を返す。
+        /// @param[in] leaf_idx `[0, num_leaves())` の範囲の 0 始まりリーフインデックス。
+        /// @return `leaf_idx` ストレージの変更可能 RFP ビュー。
         [[nodiscard]] RfpMut<T> leaf_gram_rfp_mut(std::size_t leaf_idx) noexcept;
 
-        /// @brief Returns an immutable normal lower RFP view of the cached Gram matrix for `leaf_idx`.
-        /// @details Returns an empty `RfpRef<T>` when `leaf_idx >= num_leaves()` or the cache is not in RFP mode.
-        /// @param[in] leaf_idx Zero-based leaf index in `[0, num_leaves())`.
-        /// @return Immutable RFP view of `leaf_idx` storage.
+        /// @brief `leaf_idx` に対するキャッシュ済みグラム行列の読み取り専用通常下三角 RFP ビューを返す。
+        /// @details `leaf_idx >= num_leaves()` またはキャッシュが RFP モードでない場合は空の `RfpRef<T>` を返す。
+        /// @param[in] leaf_idx `[0, num_leaves())` の範囲の 0 始まりリーフインデックス。
+        /// @return `leaf_idx` ストレージの読み取り専用 RFP ビュー。
         [[nodiscard]] RfpRef<T> leaf_gram_rfp(std::size_t leaf_idx) const noexcept;
 
     private:
         friend struct detail::LeafCacheOps;
-        /// @brief Default per-leaf lengthscale snapshot capacity when caller uses 2-arg resize without ARD dims.
+        /// @brief 呼び出し元が ARD 次元なしの 2 引数 resize を使用した際の既定のリーフあたり長さスケールスナップショット容量。
         static constexpr std::size_t k_default_ls_cap_ = 64U;
-        /// @brief Sentinel indicating a leaf does not own an ARD $s^2$ cache slot.
+        /// @brief リーフが ARD $s^2$ キャッシュスロットを所有しないことを示す番兵値。
         static constexpr std::size_t k_no_s2_slot_ = ~std::size_t{0};
-        /// @brief Number of cached leaf Gram slots.
+        /// @brief キャッシュされるリーフグラムスロット数。
         std::size_t n_leaves_ = 0;
-        /// @brief Square matrix order n for each cached leaf Gram slot.
+        /// @brief 各キャッシュ済みリーフグラムスロットの正方行列次数 n。
         std::size_t order_ = 0;
-        /// @brief Number of packed lower-triangular entries per ARD leaf (`order_ * (order_ + 1) / 2`).
+        /// @brief ARD リーフあたりのパックド下三角要素数（`order_ * (order_ + 1) / 2`）。
         std::size_t ard_per_dim_ = 0;
-        /// @brief Contiguous normal lower RFP storage for all n_leaves_ leaf Gram matrices.
+        /// @brief 全 n_leaves_ 個のリーフグラム行列用の連続な通常下三角 RFP ストレージ。
         std::vector<T> storage_;
-        /// @brief Pre-built immutable RfpRef views into each leaf slice of storage_.
+        /// @brief storage_ の各リーフスライスを指す事前構築済み読み取り専用 RfpRef ビュー。
         std::vector<RfpRef<T>> rfp_views_;
-        /// @brief Per-leaf dirty flags (1 = needs recomputation, 0 = clean).
+        /// @brief リーフごとのダーティフラグ（1 = 再計算必要、0 = クリーン）。
         std::vector<std::uint8_t> dirty_;
-        /// @brief Baseline accepted log-space parameters corresponding to the accepted baseline.
+        /// @brief 受容済みベースラインに対応するベースライン受容対数空間パラメータ。
         std::vector<double> last_params_;
-        /// @brief Last evaluated parameter vector (committed or trial) for bit-exact change-index checks.
+        /// @brief ビット厳密変更インデックス検査用の前回評価済みパラメータベクトル（確定済みまたは試行）。
         std::vector<double> last_eval_params_;
-        /// @brief Trial candidate parameters awaiting commit_candidate().
+        /// @brief commit_candidate() 待ちの試行候補パラメータ。
         std::vector<double> pending_params_;
-        /// @brief Per-leaf flags indicating Gram slots touched by an uncommitted trial.
+        /// @brief 未確定の試行によって変更されたグラムスロットを示すリーフごとのフラグ。
         std::vector<std::uint8_t> trial_modified_;
-        /// @brief Per-leaf flags indicating Gram slots overwritten by a rejected trial.
+        /// @brief 棄却された試行によって上書きされたグラムスロットを示すリーフごとのフラグ。
         std::vector<std::uint8_t> stale_after_reject_;
-        /// @brief Pre-allocated packed lower-triangular ARD s^2 cache sized O(n^2) per ARD leaf.
+        /// @brief ARD リーフあたり O(n^2) サイズの事前確保済みパックド下三角 ARD s^2 キャッシュ。
         std::vector<T> ard_s2_storage_;
-        /// @brief Starting index into `ard_s2_storage_` per leaf, or `k_no_s2_slot_` for non-ARD leaves.
+        /// @brief リーフごとの `ard_s2_storage_` 開始インデックス（非 ARD リーフでは `k_no_s2_slot_`）。
         std::vector<std::size_t> ard_s2_offsets_;
-        /// @brief Pre-allocated lengthscale snapshots packed dynamically across leaves (`O(d)` total).
+        /// @brief リーフ間で動的にパックされた事前確保済み長さスケールスナップショット（合計 `O(d)`）。
         std::vector<double> ard_prev_ls_;
-        /// @brief Starting index into `ard_prev_ls_` per leaf.
+        /// @brief リーフごとの `ard_prev_ls_` 開始インデックス。
         std::vector<std::size_t> ard_ls_offsets_;
-        /// @brief Allocated double capacity inside `ard_prev_ls_` per leaf.
+        /// @brief リーフごとの `ard_prev_ls_` 内に確保された倍精度容量。
         std::vector<std::size_t> ard_ls_capacities_;
-        /// @brief Per-leaf validity flags for `ard_s2_storage_` (1 = valid, 0 = rebuild required).
+        /// @brief `ard_s2_storage_` のリーフごとの有効性フラグ（1 = 有効、0 = 再構築必要）。
         std::vector<std::uint8_t> ard_s2_valid_;
-        /// @brief Per-leaf counters of consecutive incremental delta updates since the last full rebuild.
+        /// @brief 前回の完全再構築以降に連続して実行された増分デルタ更新回数のリーフごとのカウンタ。
         std::vector<std::size_t> ard_inc_steps_;
-        /// @brief True once at least one accepted baseline has been recorded.
+        /// @brief 少なくとも 1 つの受容済みベースラインが記録されると true。
         bool primed_ = false;
-        /// @brief True when a non-destructive trial evaluation is awaiting commit_candidate().
+        /// @brief 非破壊試行評価が commit_candidate() 待ちの場合に true。
         bool has_pending_ = false;
     };
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file rfp.cpp
-/// @brief Implementations and explicit instantiations of normal lower RFP linear algebra routines.
-/// @details Implements dense <-> RFP conversion, Cholesky factorization, triangular solves,
-/// LOO diagonal inversion, RFP SYMV, and float-to-double promoted residuals.
+/// @brief normal 下三角 RFP 線形代数ルーチンの実装および明示的実体化。
+/// @details 密 <-> RFP 変換、コレスキー分解、三角求解、
+/// LOO 対角逆行列計算、RFP SYMV、および float から double への昇格残差を実装する。
 
 #include "linalg/rfp.hpp"
 
@@ -96,10 +96,10 @@ namespace cxxgpr::linalg::rfp
             return MatrixRef<T>(mat.data(), mat.rows(), mat.cols(), mat.col_stride());
         }
 
-        /// @brief Validates non-emptiness and RFP scalar count overflow on an RFP view.
-        /// @tparam ViewT `RfpView<T>` or `RfpMut<T>`.
-        /// @param[in] view RFP matrix view to validate.
-        /// @return `rfp_size(order)` on success, or `EmptyInput` / `SizeOverflow`.
+        /// @brief RFP ビューの非空性と RFP スカラー数オーバーフローを検証する。
+        /// @tparam ViewT `RfpView<T>` または `RfpMut<T>`。
+        /// @param[in] view 検証対象の RFP 行列ビュー。
+        /// @return 成功時は `rfp_size(order)`、失敗時は `EmptyInput` / `SizeOverflow`。
         template <typename ViewT> [[nodiscard]] std::expected<std::size_t, GprError> validate_rfp_view(ViewT view)
         {
             if (view.is_empty())
@@ -109,10 +109,10 @@ namespace cxxgpr::linalg::rfp
             return checked_rfp_size(view.order());
         }
 
-        /// @brief Validates all diagonal entries `L_ii` of an RFP Cholesky factor are finite and strictly positive.
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in] l Read-only RFP factor view of non-zero order.
-        /// @return Empty expected on success, or `NonPositiveDefiniteMatrix` on non-positive/non-finite pivot.
+        /// @brief RFP コレスキー因子の全対角要素 `L_ii` が有限かつ狭義正であることを検証する。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 非ゼロ次数の読み取り専用 RFP 因子ビュー。
+        /// @return 成功時は空の expected、非正または非有限ピボット時は `NonPositiveDefiniteMatrix`。
         template <KernelScalarConcept T> [[nodiscard]] std::expected<void, GprError> require_positive_diag(RfpView<T> l)
         {
             const auto blk = rfp_blocks(l);
@@ -135,12 +135,12 @@ namespace cxxgpr::linalg::rfp
             return {};
         }
 
-        /// @brief Validates an RFP Cholesky factor view (`validate_rfp_view`, optional `rfp_require_finite`, and
-        /// `require_positive_diag`).
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in] l Read-only RFP factor view.
-        /// @param[in] validation Whether full-buffer finiteness check is requested.
-        /// @return Empty expected on success, or `GprError`.
+        /// @brief RFP コレスキー因子ビューを検証する (`validate_rfp_view`、オプションの `rfp_require_finite`、および
+        /// `require_positive_diag`)。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 読み取り専用 RFP 因子ビュー。
+        /// @param[in] validation バッファ全体の有限性検査を要求するかどうか。
+        /// @return 成功時は空の expected、失敗時は `GprError`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_rfp_factor(
             RfpView<T> l, linalg::detail::FactorValidation validation
@@ -161,12 +161,12 @@ namespace cxxgpr::linalg::rfp
             return {};
         }
 
-        /// @brief Validates both RFP factor `l` and dense right-hand side `rhs` prior to in-place solve.
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in] l Read-only RFP factor view.
-        /// @param[in] rhs Mutable dense right-hand side matrix view.
-        /// @param[in] validation Whether factor finiteness scan is required.
-        /// @return Empty expected on success, or `GprError`.
+        /// @brief インプレース求解の前に RFP 因子 `l` と密右辺行列 `rhs` の双方を検証する。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 読み取り専用 RFP 因子ビュー。
+        /// @param[in] rhs 可変の密右辺行列ビュー。
+        /// @param[in] validation 因子の有限性走査が必要かどうか。
+        /// @return 成功時は空の expected、失敗時は `GprError`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_rfp_solve_matrix(
             RfpView<T> l, MatrixMut<T> rhs, linalg::detail::FactorValidation validation
@@ -189,12 +189,12 @@ namespace cxxgpr::linalg::rfp
             return require_matrix_finite(as_ref(rhs));
         }
 
-        /// @brief Validates both RFP factor `l` and vector right-hand side `rhs` prior to in-place solve.
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in] l Read-only RFP factor view.
-        /// @param[in] rhs Mutable right-hand side span.
-        /// @param[in] validation Whether factor finiteness scan is required.
-        /// @return Empty expected on success, or `GprError`.
+        /// @brief インプレース求解の前に RFP 因子 `l` と右辺ベクトル `rhs` の双方を検証する。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 読み取り専用 RFP 因子ビュー。
+        /// @param[in] rhs 可変の右辺スパン。
+        /// @param[in] validation 因子の有限性走査が必要かどうか。
+        /// @return 成功時は空の expected、失敗時は `GprError`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_rfp_solve_vec(
             RfpView<T> l, std::span<T> rhs, linalg::detail::FactorValidation validation
@@ -215,19 +215,19 @@ namespace cxxgpr::linalg::rfp
             return require_span_finite(std::span<const T>(rhs));
         }
 
-        /// @brief Executes raw in-place RFP Cholesky decomposition (`DPFTRF` / `SPFTRF` equivalent).
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in,out] a Validated RFP matrix overwritten in place with `L`.
-        /// @return Zero on success, 1-based failing column index on non-SPD failure, or `size_t::max()` on overflow.
+        /// @brief 生のインプレース RFP コレスキー分解 (`DPFTRF` / `SPFTRF` 相当) を実行する。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in,out] a インプレースで `L` に上書きされる検証済み RFP 行列。
+        /// @return 成功時は 0、非 SPD 失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
         template <KernelScalarConcept T> [[nodiscard]] std::size_t run_rfp_cholesky_raw(RfpMut<T> a) noexcept
         {
             return cxxgpr::detail::blas_rfp_cholesky_in_place(a.order(), a.data());
         }
 
-        /// @brief Raw forward solve `L * rhs = b` on validated RFP `L` and matrix `rhs`.
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in] l Read-only RFP Cholesky factor.
-        /// @param[in,out] rhs Matrix updated in place.
+        /// @brief 検証済み RFP `L` と行列 `rhs` に対する生の前進代入 `L * rhs = b`。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 読み取り専用 RFP コレスキー因子。
+        /// @param[in,out] rhs インプレースで更新される行列。
         template <KernelScalarConcept T> void run_rfp_solve_lower_matrix(RfpView<T> l, MatrixMut<T> rhs) noexcept
         {
             const auto blk = rfp_blocks(l);
@@ -256,10 +256,10 @@ namespace cxxgpr::linalg::rfp
             }
         }
 
-        /// @brief Raw backward solve `L^T * rhs = b` on validated RFP `L` and matrix `rhs`.
-        /// @tparam T Scalar type (`double` or `float`).
-        /// @param[in] l Read-only RFP Cholesky factor.
-        /// @param[in,out] rhs Matrix updated in place.
+        /// @brief 検証済み RFP `L` と行列 `rhs` に対する生の後退代入 `L^T * rhs = b`。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 読み取り専用 RFP コレスキー因子。
+        /// @param[in,out] rhs インプレースで更新される行列。
         template <KernelScalarConcept T>
         void run_rfp_solve_lower_transpose_matrix(RfpView<T> l, MatrixMut<T> rhs) noexcept
         {
@@ -293,31 +293,31 @@ namespace cxxgpr::linalg::rfp
 
 
 
-        /// @brief Computes promoted `residual` and `row_abs_scratch` for row block `[r0, min(r0 + 4, n1))` in A11/A21.
-        /// @tparam BlocksT Split RFP block pointer struct type.
-        /// @param[in] blk Split RFP block pointers over `a_f32`.
-        /// @param[in] n Matrix order (`n1 + k`).
-        /// @param[in] r0 Starting row index in `[0, n1)`.
-        /// @param[in] alpha Double iterate vector of length `n`.
-        /// @param[in] y Double RHS target vector of length `n`.
-        /// @param[out] residual Output binary64 residual vector of length `n`.
-        /// @param[out] row_abs_scratch Output binary64 row l1 norm scratch of length `n`.
+        /// @brief A11/A21 の行ブロック `[r0, min(r0 + 4, n1))` に対して昇格 `residual` と `row_abs_scratch` を計算する。
+        /// @tparam BlocksT 分割 RFP ブロックポインタ構造体型。
+        /// @param[in] blk `a_f32` 上の分割 RFP ブロックポインタ。
+        /// @param[in] n 行列次数 (`n1 + k`)。
+        /// @param[in] r0 `[0, n1)` 内の開始行インデックス。
+        /// @param[in] alpha 長さ `n` の倍精度反復ベクトル。
+        /// @param[in] y 長さ `n` の倍精度右辺目的変数ベクトル。
+        /// @param[out] residual 長さ `n` の出力 binary64 残差ベクトル。
+        /// @param[out] row_abs_scratch 長さ `n` の出力 binary64 行 l1 ノルムスクラッチ。
 
-        /// @brief Computes promoted `residual` and `row_abs_scratch` for row block `[r2_0, min(r2_0 + 4, k))` in T22.
-        /// @tparam BlocksT Split RFP block pointer struct type.
-        /// @param[in] blk Split RFP block pointers over `a_f32`.
-        /// @param[in] r2_0 Starting row offset inside `T22` (`[0, k)`).
-        /// @param[in] alpha Double iterate vector of length `n`.
-        /// @param[in] y Double RHS target vector of length `n`.
-        /// @param[out] residual Output binary64 residual vector of length `n`.
-        /// @param[out] row_abs_scratch Output binary64 row l1 norm scratch of length `n`.
+        /// @brief T22 の行ブロック `[r2_0, min(r2_0 + 4, k))` に対して昇格 `residual` と `row_abs_scratch` を計算する。
+        /// @tparam BlocksT 分割 RFP ブロックポインタ構造体型。
+        /// @param[in] blk `a_f32` 上の分割 RFP ブロックポインタ。
+        /// @param[in] r2_0 `T22` 内の開始行オフセット (`[0, k)`)。
+        /// @param[in] alpha 長さ `n` の倍精度反復ベクトル。
+        /// @param[in] y 長さ `n` の倍精度右辺目的変数ベクトル。
+        /// @param[out] residual 長さ `n` の出力 binary64 残差ベクトル。
+        /// @param[out] row_abs_scratch 長さ `n` の出力 binary64 行 l1 ノルムスクラッチ。
 
     }  // namespace
 
-    /// @brief Validates that every scalar in an RFP buffer is finite (`!isnan && !isinf`).
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] a Read-only RFP view.
-    /// @return Empty expected on success, or `NonFiniteInput` / `EmptyInput` / `SizeOverflow`.
+    /// @brief RFP バッファ内のすべてのスカラーが有限 (`!isnan && !isinf`) であることを検証する。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] a 読み取り専用 RFP ビュー。
+    /// @return 成功時は空の expected、失敗時は `NonFiniteInput` / `EmptyInput` / `SizeOverflow`。
     template <KernelScalarConcept T> std::expected<void, GprError> rfp_require_finite(RfpView<T> a)
     {
         const auto sz = validate_rfp_view(a);
@@ -358,11 +358,11 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Copies all packed scalars between two matching-order RFP views (no-op when aliasing).
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] src Source RFP view.
-    /// @param[out] dst Destination RFP view.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief 次数が一致する 2 つの RFP ビュー間で全パックスカラーをコピーする (エイリアス時は無操作)。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] src コピー元 RFP ビュー。
+    /// @param[out] dst コピー先 RFP ビュー。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T> std::expected<void, GprError> rfp_copy(RfpView<T> src, RfpMut<T> dst)
     {
         const auto s_ok = validate_rfp_view(src);
@@ -405,11 +405,11 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Adds a finite scalar shift `delta` to every diagonal entry of an RFP matrix in place.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in,out] a Mutable RFP matrix view.
-    /// @param[in] delta Finite scalar shift added to diagonal entries.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief RFP 行列の全対角要素に有限スカラーシフト `delta` をインプレースで加算する。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in,out] a 可変 RFP 行列ビュー。
+    /// @param[in] delta 対角要素に加算される有限スカラーシフト。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T> std::expected<void, GprError> rfp_add_to_diag(RfpMut<T> a, T delta)
     {
         if (const auto sz = validate_rfp_view(a); !sz.has_value())
@@ -432,11 +432,11 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Computes `log det(L L^T) = 2 * sum_i log(L_ii)` from an RFP factor using Neumaier summation.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in] validation Whether full-buffer finiteness check is required.
-    /// @return Log-determinant value on success, or `GprError`.
+    /// @brief Neumaier 総和を用いて RFP 因子から `log det(L L^T) = 2 * sum_i log(L_ii)` を計算する。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[in] validation バッファ全体の有限性検査が必要かどうか。
+    /// @return 成功時は対数行列式値、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<double, GprError> rfp_log_det_from_l(RfpView<T> l, linalg::detail::FactorValidation validation)
     {
@@ -454,7 +454,7 @@ namespace cxxgpr::linalg::rfp
         const auto blk = rfp_blocks(l);
         double sum = 0.0;
         double comp = 0.0;
-        // Compensate rounding loss when summing large log-diagonal vectors.
+        // 大規模な対数対角ベクトルの総和における丸め誤差損失を補償する。
         auto neumaier_add = [&](double term) noexcept
         {
             const double t = sum + term;
@@ -489,10 +489,10 @@ namespace cxxgpr::linalg::rfp
         return sum + comp;
     }
 
-    /// @brief Attempts non-throwing in-place RFP Cholesky factorization without modifying `GprError` on SPD failure.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in,out] a Mutable RFP matrix overwritten with `L` on success.
-    /// @return True if SPD and factored, false if non-SPD or non-positive diagonal, or `GprError` on invalid input.
+    /// @brief 非 SPD 失敗時に `GprError` を生成せず、例外非送出のインプレース RFP コレスキー分解を試行する。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in,out] a 成功時に `L` で上書きされる可変 RFP 行列。
+    /// @return SPD で分解成功なら true、非 SPD または非正対角なら false、不正入力時は `GprError`。
     template <KernelScalarConcept T> std::expected<bool, GprError> rfp_try_cholesky_in_place(RfpMut<T> a)
     {
         if (const auto sz = validate_rfp_view(a); !sz.has_value())
@@ -528,11 +528,11 @@ namespace cxxgpr::linalg::rfp
         return true;
     }
 
-    /// @brief Factors an RFP matrix in place and fails with `CholeskyFailed` if not strictly positive definite.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in,out] a Mutable RFP matrix overwritten with `L` on success.
-    /// @param[in] stage Context stage attached to error diagnostics.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief RFP 行列をインプレースで分解し、狭義正定値でない場合は `CholeskyFailed` で失敗する。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in,out] a 成功時に `L` で上書きされる可変 RFP 行列。
+    /// @param[in] stage エラー診断に付与されるコンテキストステージ。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> rfp_cholesky_in_place(RfpMut<T> a, CholeskyStage stage)
     {
@@ -550,12 +550,12 @@ namespace cxxgpr::linalg::rfp
 
 
 
-    /// @brief Solves `L * X = B` in place for a dense right-hand side matrix `B` and RFP Cholesky factor `L`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Mutable dense matrix overwritten with `L^{-1} * rhs`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief 密右辺行列 `B` と RFP コレスキー因子 `L` に対してインプレースで `L * X = B` を解く。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[in,out] rhs `L^{-1} * rhs` で上書きされる可変密行列。
+    /// @param[in] validation 因子検証モード。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> rfp_solve_lower_in_place(
         RfpView<T> l, MatrixMut<T> rhs, linalg::detail::FactorValidation validation
@@ -569,12 +569,12 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Vector overload of `rfp_solve_lower_in_place`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Contiguous vector overwritten with `L^{-1} * rhs`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief `rfp_solve_lower_in_place` のベクトルオーバーロード。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[in,out] rhs `L^{-1} * rhs` で上書きされる連続ベクトル。
+    /// @param[in] validation 因子検証モード。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> rfp_solve_lower_in_place(
         RfpView<T> l, std::span<T> rhs, linalg::detail::FactorValidation validation
@@ -588,12 +588,12 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Solves `(L L^T) * X = B` in place for a dense right-hand side matrix `B` and RFP Cholesky factor `L`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Mutable dense matrix overwritten with `(L L^T)^{-1} * rhs`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief 密右辺行列 `B` と RFP コレスキー因子 `L` に対してインプレースで `(L L^T) * X = B` を解く。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[in,out] rhs `(L L^T)^{-1} * rhs` で上書きされる可変密行列。
+    /// @param[in] validation 因子検証モード。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> rfp_solve_llt_in_place(
         RfpView<T> l, MatrixMut<T> rhs, linalg::detail::FactorValidation validation
@@ -608,12 +608,12 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Vector overload of `rfp_solve_llt_in_place`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in,out] rhs Contiguous vector overwritten with `(L L^T)^{-1} * rhs`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief `rfp_solve_llt_in_place` のベクトルオーバーロード。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[in,out] rhs `(L L^T)^{-1} * rhs` で上書きされる連続ベクトル。
+    /// @param[in] validation 因子検証モード。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> rfp_solve_llt_in_place(
         RfpView<T> l, std::span<T> rhs, linalg::detail::FactorValidation validation
@@ -629,13 +629,13 @@ namespace cxxgpr::linalg::rfp
         return {};
     }
 
-    /// @brief Validates inputs shared by `rfp_compute_w` overloads and returns matrix order `n`.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[in] alpha Solved weight vector `A^{-1} y`.
-    /// @param[out] w_out Output RFP matrix view receiving symmetric `W`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Order `n` on success, or `GprError`.
+    /// @brief `rfp_compute_w` オーバーロード間で共有される入力を検証し、行列次数 `n` を返す。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[in] alpha 求解済み重みベクトル `A^{-1} y`。
+    /// @param[out] w_out 対称行列 `W` を受け取る出力 RFP 行列ビュー。
+    /// @param[in] validation 因子検証モード。
+    /// @return 成功時は次数 `n`、失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<std::size_t, GprError> validate_rfp_w_inputs(
         RfpView<T> l, std::span<const T> alpha, RfpMut<T> w_out, linalg::detail::FactorValidation validation
@@ -671,13 +671,13 @@ namespace cxxgpr::linalg::rfp
 
 
 
-    /// @brief Computes diagonal entries `diag((L L^T)^{-1})` in binary64 using only an RFP scratch buffer.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @param[in] l Read-only RFP Cholesky factor view.
-    /// @param[out] z_rfp_scratch Same-order RFP scratch buffer overwritten with `L^{-1}`.
-    /// @param[out] out_diag Output binary64 span receiving `[(A^{-1})_ii]` of length `n`.
-    /// @param[in] validation Factor validation mode.
-    /// @return Empty expected on success, or `GprError`.
+    /// @brief RFP スクラッチバッファのみを用い、binary64 で対角成分 `diag((L L^T)^{-1})` を計算する。
+    /// @tparam T スカラー型 (`double` または `float`)。
+    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
+    /// @param[out] z_rfp_scratch `L^{-1}` で上書きされる同次数の RFP スクラッチバッファ。
+    /// @param[out] out_diag 長さ `n` の `[(A^{-1})_ii]` を受け取る出力 binary64 スパン。
+    /// @param[in] validation 因子検証モード。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> rfp_inv_diag_from_l(
         RfpView<T> l, RfpMut<T> z_rfp_scratch, std::span<double> out_diag, linalg::detail::FactorValidation validation

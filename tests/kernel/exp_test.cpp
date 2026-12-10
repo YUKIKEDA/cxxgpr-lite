@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file exp_test.cpp
-/// @brief Unit and property tests for FastApprox exponential evaluation, Matern overflow, and SIMD finiteness.
+/// @brief FastApprox 指数評価、Matern オーバーフロー、SIMD 有限性の単体・性質テスト。
 
 #include "cxxgpr/kernel/exp.hpp"
 #include "cxxgpr/core/checked.hpp"
@@ -76,7 +76,7 @@ namespace
 
         for (const auto nu : {cxxgpr::MaternNu::OneHalf, cxxgpr::MaternNu::ThreeHalves, cxxgpr::MaternNu::FiveHalves})
         {
-            // Double precision via DistanceKernel with d^2 = 1e300.
+            // d^2 = 1e300 の DistanceKernel による倍精度評価。
             {
                 cxxgpr::ScalarDistance sdist;
                 auto dk = sdist.matern(cxxgpr::MaternKernel::create(1e-4, nu).value());
@@ -112,7 +112,7 @@ namespace
                 }
             }
 
-            // Single precision via DistanceKernel with d^2 = 1e36.
+            // d^2 = 1e36 の DistanceKernel による単精度評価。
             {
                 cxxgpr::ScalarDistance sdist;
                 auto dk = sdist.matern(cxxgpr::MaternKernel::create(1e-4, nu).value());
@@ -148,7 +148,7 @@ namespace
                 }
             }
 
-            // Single precision point coordinates with ~1e20F separation.
+            // 約 1e20F 離れた単精度点座標。
             {
                 auto spec = cxxgpr::KernelSpec(cxxgpr::MaternKernel::create(1e-4, nu).value());
                 auto compiled = spec.compile<float>();

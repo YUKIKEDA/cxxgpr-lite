@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_predict.cpp
-/// @brief Prediction, LOO-CV, and persistence assembly for Gaussian processes on caller-supplied distances.
+/// @brief 呼び出し元提供距離に対するガウス過程の予測、LOO-CV、および永続化復元処理。
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/distance_gpr.hpp"
@@ -32,26 +32,26 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief Shapes of the tables of a query whose structure, lengths and dimensions were checked.
+        /// @brief 構造・長さ・次元が検証済みのクエリにおける各テーブルの形状。
         struct QueryShapes
         {
-            /// @brief Shape of the cross tables (n_train x m).
+            /// @brief 交差テーブルの形状 (n_train x m)。
             detail::DistanceTableShape cross;
-            /// @brief Shape of the query-to-query tables (m x m), when the call takes them.
+            /// @brief クエリ間テーブルの形状 (m x m、呼び出しがこれらを受け取る場合)。
             detail::DistanceTableShape query;
         };
 
-        /// @brief Runs the shape phases of query validation without reading any table value or coordinate.
-        /// @details Order: EmptyInput for missing or empty query points (WithPoints); the structure of the cross
-        /// tables and then of the query-to-query tables; LengthMismatch for cross rows against the training size,
-        /// for query point rows and for the query-to-query order against the query count; DimensionMismatch for ARD
-        /// table counts and for the query point columns against the training features.
-        /// @tparam C Distance mode.
-        /// @param[in] payload Fitted state.
-        /// @param[in] cross Cross tables (n_train x m).
-        /// @param[in] query Query-to-query tables (m x m), or nullptr for a call that does not take them.
-        /// @param[in] xq Optional query coordinates (WithPoints).
-        /// @return Table shapes, or the first violated GprError.
+        /// @brief テーブル値や座標を読み取らずに、クエリ検証の形状フェーズを実行する。
+        /// @details 順序: 未指定または空のクエリ点に対する EmptyInput (WithPoints)、交差テーブルと
+        /// クエリ間テーブルの構造チェック、学習サイズに対する交差行数・クエリ点数に対するクエリ点行数および
+        /// クエリ間次数の LengthMismatch、ARD テーブル数および学習特徴量に対するクエリ点列数の
+        /// DimensionMismatch。
+        /// @tparam C 距離モード。
+        /// @param[in] payload 学習済み状態。
+        /// @param[in] cross 交差テーブル (n_train x m)。
+        /// @param[in] query クエリ間テーブル (m x m)、受け取らない呼び出しでは nullptr。
+        /// @param[in] xq オプションのクエリ座標 (WithPoints)。
+        /// @return テーブル形状、または最初に違反した GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<QueryShapes, GprError> check_query_shapes(
             const detail::DistanceFittedPayload<C>& payload,
@@ -161,14 +161,14 @@ namespace cxxgpr
             return shapes;
         }
 
-        /// @brief Checks the finiteness of the query coordinates and stages them, transformed, in the scratch.
-        /// @details Called after check_query_shapes(); reuses the grow-only coordinate buffers of @p scratch.
-        /// @tparam C Distance mode.
-        /// @param[in] payload Fitted state.
-        /// @param[in,out] scratch Query buffers receiving the staged coordinates.
-        /// @param[in] xq Query coordinates (required for WithPoints).
-        /// @param[in] m Number of query points defined by the cross tables.
-        /// @return Staged coordinates (std::nullopt for DistanceOnly), or GprError.
+        /// @brief クエリ座標の有限性を検証し、変換後の値をスクラッチ領域にステージングする。
+        /// @details check_query_shapes() の後に呼び出され、@p scratch の拡張専用座標バッファを再利用する。
+        /// @tparam C 距離モード。
+        /// @param[in] payload 学習済み状態。
+        /// @param[in,out] scratch ステージング済み座標を受け取るクエリバッファ。
+        /// @param[in] xq クエリ座標 (WithPoints では必須)。
+        /// @param[in] m 交差テーブルによって定まるクエリ点数。
+        /// @return ステージング済み座標 (DistanceOnly では std::nullopt)、または GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<std::optional<MatrixRef<float>>, GprError> stage_queries(
             const detail::DistanceFittedPayload<C>& payload,
@@ -211,12 +211,12 @@ namespace cxxgpr
             }
         }
 
-        /// @brief Applies the inverse target transform to a mean vector through the double staging buffer.
-        /// @tparam Refine Output scalar type.
-        /// @param[in] tf Fitted target transform.
-        /// @param[in,out] values Values transformed in place.
-        /// @param[in,out] tmp Double staging buffer.
-        /// @return Empty expected on success, or GprError.
+        /// @brief double ステージングバッファを介して平均ベクトルへ目的変数逆変換を適用する。
+        /// @tparam Refine 出力スカラー型。
+        /// @param[in] tf 学習済み目的変数変換。
+        /// @param[in,out] values インプレースで変換される値。
+        /// @param[in,out] tmp double ステージングバッファ。
+        /// @return 成功時は空の expected、失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> inverse_mean(
             const transform::FittedTargetTransform& tf, std::span<double> values, std::vector<double>& tmp
         )
@@ -225,11 +225,11 @@ namespace cxxgpr
             return tf.inverse_transform_mean(values);
         }
 
-        /// @brief Applies the inverse target transform to variances in place.
-        /// @param[in] tf Fitted target transform.
-        /// @param[in,out] values Variances transformed in place.
-        /// @param[in,out] tmp Unused staging buffer retained for caller symmetry.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 分散へ目的変数逆変換をインプレースで適用する。
+        /// @param[in] tf 学習済み目的変数変換。
+        /// @param[in,out] values インプレースで変換される分散。
+        /// @param[in,out] tmp 呼び出し元の対称性のために保持された未使用ステージングバッファ。
+        /// @return 成功時は空の expected、失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> inverse_variance(
             const transform::FittedTargetTransform& tf, std::span<double> values, std::vector<double>& tmp
         )
@@ -238,13 +238,13 @@ namespace cxxgpr
             return tf.inverse_transform_variance(values);
         }
 
-        /// @brief Builds or promotes the double-precision cross distance store into `scratch.cross_store64`.
-        /// @tparam Storage Caller storage scalar type (`double` or `float`).
-        /// @param[in] compiled64 Double-precision compiled distance kernel.
-        /// @param[in] cross Caller cross distance table source or pre-validated store.
-        /// @param[in] cross_shape Matrix shape `(n_train, m_query)` of the cross supply.
-        /// @param[in,out] scratch Reusable query scratch buffers holding `cross_store64`.
-        /// @return Pointer to active `CheckedDistanceStore<double>` on success, or `GprError`.
+        /// @brief 倍精度交差距離ストアを構築または昇格して `scratch.cross_store64` に格納する。
+        /// @tparam Storage 呼び出し元の格納スカラー型 (`double` または `float`)。
+        /// @param[in] compiled64 倍精度コンパイル済み距離カーネル。
+        /// @param[in] cross 呼び出し元の交差距離テーブルソースまたは事前検証済みストア。
+        /// @param[in] cross_shape 交差供給の行列形状 `(n_train, m_query)`。
+        /// @param[in,out] scratch `cross_store64` を保持する再利用可能なクエリ用スクラッチバッファ。
+        /// @return 成功時は有効な `CheckedDistanceStore<double>` へのポインタ、失敗時は `GprError`。
         template <typename Storage>
         [[nodiscard]] std::expected<const CheckedDistanceStore<double>*, GprError> build_cross_store64(
             const CompiledDistanceKernel<double>& compiled64,
@@ -264,17 +264,17 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Validates the cross table values, computes K(X, X*), the posterior mean and V = L^-1 K(X, X*).
-        /// @details Called after check_query_shapes() and stage_queries(). The cross store and the dense buffers
-        /// of @p scratch grow monotonically; only the active n x m views are passed to the size-checked routines.
-        /// @tparam C Distance mode.
-        /// @param[in] payload Fitted state.
-        /// @param[in,out] scratch Query buffers; k_star holds V on success.
-        /// @param[in] cross Rectangular n x m tables or pre-validated cross store.
-        /// @param[in] cross_shape Shape returned by check_query_shapes().
-        /// @param[in] xq_staged Staged query coordinates (WithPoints).
-        /// @param[out] mean_t Posterior mean on the transformed scale, length m.
-        /// @return Empty expected, or GprError.
+        /// @brief 交差テーブル値を検証し、K(X, X*)、事後平均、および V = L^-1 K(X, X*) を計算する。
+        /// @details check_query_shapes() および stage_queries() の後に呼び出される。@p scratch の交差ストアと密バッファは
+        /// 単調増加し、サイズ検査付きルーチンには有効な n x m ビューのみを渡す。
+        /// @tparam C 距離モード。
+        /// @param[in] payload 学習済み状態。
+        /// @param[in,out] scratch クエリバッファ。成功時 k_star が V を保持する。
+        /// @param[in] cross 矩形 n x m テーブルまたは事前検証済み交差ストア。
+        /// @param[in] cross_shape check_query_shapes() が返した形状。
+        /// @param[in] xq_staged ステージング済みクエリ座標 (WithPoints)。
+        /// @param[out] mean_t 変換後スケールでの長さ m の事後平均。
+        /// @return 成功時は空の expected、失敗時は GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> cross_and_solve(
             const detail::DistanceFittedPayload<C>& payload,
@@ -341,7 +341,7 @@ namespace cxxgpr
                 return std::unexpected(std::move(ap).error());
             }
 
-            // Mean on the transformed scale: K*^T alpha in double precision (width-32 blocked K*).
+            // 変換後スケールでの平均: 倍精度での K*^T alpha (幅 32 ブロック化 K*)。
             mean_t.resize(m);
             {
                 if (payload.compiled64)
@@ -450,15 +450,15 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Computes exact double prediction using retained L_f64 RFP without building float cross stores.
-        /// @tparam C Distance mode (`DistanceOnly` or `WithPoints`).
-        /// @param[in] payload Fitted distance model payload carrying retained `l_factor_f64`.
-        /// @param[in,out] scratch Query scratch buffers reused across calls.
-        /// @param[in] cross Cross distance source or pre-validated store.
-        /// @param[in] cross_shape Matrix shape `(n_train, m_query)` of the cross supply.
-        /// @param[in] options Optional prediction variance controls.
-        /// @param[out] out Destination prediction struct populated on the original target scale.
-        /// @return Empty expected on success, or `GprError` on failure.
+        /// @brief float 交差ストアを構築せず、保持された L_f64 RFP を用いて厳密な倍精度予測を計算する。
+        /// @tparam C 距離モード (`DistanceOnly` または `WithPoints`)。
+        /// @param[in] payload 保持された `l_factor_f64` を持つ学習済み距離モデルペイロード。
+        /// @param[in,out] scratch 呼び出し間で再利用されるクエリ用スクラッチバッファ。
+        /// @param[in] cross 交差距離ソースまたは事前検証済みストア。
+        /// @param[in] cross_shape 交差供給の行列形状 `(n_train, m_query)`。
+        /// @param[in] options オプションの予測分散制御。
+        /// @param[out] out 元の目的変数スケールで格納される出力先予測構造体。
+        /// @return 成功時は空の expected、失敗時は `GprError`。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> predict_distance_f64_fallback_into(
             const detail::DistanceFittedPayload<C>& payload,
@@ -549,15 +549,15 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Computes exact double posterior covariance using retained L_f64 RFP without target inverse scaling.
-        /// @tparam C Distance mode (`DistanceOnly` or `WithPoints`).
-        /// @param[in] payload Fitted distance model payload carrying retained `l_factor_f64`.
-        /// @param[in,out] scratch Query scratch buffers reused across calls.
-        /// @param[in] cross Cross distance source or pre-validated store.
-        /// @param[in] query Query-to-query distance source or pre-validated store.
-        /// @param[in] shapes Validated query shapes.
-        /// @param[in] options Optional prediction controls.
-        /// @return Posterior covariance in transformed target units, or `GprError`.
+        /// @brief 目的変数逆スケーリングなしで、保持された L_f64 RFP を用いて厳密な倍精度事後共分散を計算する。
+        /// @tparam C 距離モード (`DistanceOnly` または `WithPoints`)。
+        /// @param[in] payload 保持された `l_factor_f64` を持つ学習済み距離モデルペイロード。
+        /// @param[in,out] scratch 呼び出し間で再利用されるクエリ用スクラッチバッファ。
+        /// @param[in] cross 交差距離ソースまたは事前検証済みストア。
+        /// @param[in] query クエリ間距離ソースまたは事前検証済みストア。
+        /// @param[in] shapes 検証済みのクエリ形状。
+        /// @param[in] options オプションの予測制御。
+        /// @return 変換後目的変数単位での事後共分散、または `GprError`。
     }  // namespace
 
     template <DistanceModeConcept C>
@@ -574,7 +574,7 @@ namespace cxxgpr
         using Refine = double;
         const std::size_t n = payload.n_train;
 
-        // Shapes of every input first, then the coordinates, then the table values (see check_query_shapes()).
+        // 最初に全入力の形状、次に座標、最後にテーブル値を検証する (check_query_shapes() を参照)。
         auto shapes = check_query_shapes<C>(payload, cross, std::nullopt, xq);
         if (!shapes.has_value())
         {
@@ -596,7 +596,7 @@ namespace cxxgpr
             return solved;
         }
 
-        // Prior variances k(x*, x*) at zero distance, with grow-only scratch.
+        // 拡張専用スクラッチを用いた、距離ゼロでの事前分散 k(x*, x*)。
         if (scratch.k_ss.size() < m)
         {
             scratch.k_ss.resize(m);
@@ -622,11 +622,11 @@ namespace cxxgpr
             const auto j = static_cast<std::size_t>(col);
             const Storage* v_col = scratch.k_star.data() + (j * n);
             const auto sq = detail::dot_accum<Refine>(v_col, v_col, n);
-            // Store the unclamped latent variance; it is checked and clamped below.
+            // クランプ前の潜在分散を格納する。下で検査およびクランプを行う。
             out.variance[j] = static_cast<Refine>(scratch.k_ss[j]) - sq;
         }
-        // Reject a non-finite latent variance before clamping: max(0, NaN) and max(0, -Inf) would both silently
-        // become 0. Then clamp rounding-induced negatives to 0 and add the observation noise.
+        // クランプ前に非有限の潜在分散を拒否する: max(0, NaN) と max(0, -Inf) はいずれも暗黙に
+        // 0 となってしまうため。その後、丸め誤差による負値を 0 にクランプして観測ノイズを加算する。
         for (std::size_t j = 0; j < m; ++j)
         {
             const Refine latent = out.variance[j];
@@ -645,15 +645,15 @@ namespace cxxgpr
         return inverse_variance(*payload.target_transform, std::span<Refine>(out.variance), scratch.var_tmp);
     }
 
-    /// @brief Predicts the full posterior covariance at query points from supplied distances.
-    /// @tparam C Distance mode.
-    /// @param[in] payload Fitted state.
-    /// @param[in,out] scratch Reusable query buffers.
-    /// @param[in] cross Cross squared distances between training and query points.
-    /// @param[in] query Squared distances among the query points.
-    /// @param[in] xq Optional query points (with-points mode).
-    /// @param[in] options Prediction options.
-    /// @return Predictive covariance, or GprError.
+    /// @brief 提供距離からクエリ点における完全な事後共分散を予測する。
+    /// @tparam C 距離モード。
+    /// @param[in] payload 学習済み状態。
+    /// @param[in,out] scratch 再利用可能なクエリバッファ。
+    /// @param[in] cross 学習点とクエリ点間の交差二乗距離。
+    /// @param[in] query クエリ点間の二乗距離。
+    /// @param[in] xq オプションのクエリ点 (with-points モード)。
+    /// @param[in] options 予測オプション。
+    /// @return 予測共分散、または GprError。
     template <DistanceModeConcept C>
     std::expected<Prediction<double>, GprError> detail::loo_distance(
         const DistanceFittedPayload<C>& payload, const PredictOptions& options
@@ -665,25 +665,25 @@ namespace cxxgpr
         );
     }
 
-    /// @brief Assembles the fitted payload of a supplied-distance model from stored parts, without optimizing.
-    /// @details Checks the stored factor and weights, validates the distance tables once, applies the fitted
-    /// transforms, and derives the marginal likelihood and the trivial optimizer trajectory from the stored parts.
-    /// @tparam C Distance mode.
-    /// @param[in] kernel Kernel carrying the fitted hyperparameters.
-    /// @param[in] likelihood Likelihood carrying the fitted noise variance.
-    /// @param[in] kernel_exp Exponential mode of the kernel evaluation.
-    /// @param[in] train Square training distance tables bound to the kernel slots.
-    /// @param[in] x_raw Raw training coordinates, column-major n x n_features (WithPoints only).
-    /// @param[in] n_features Coordinate dimension (0 for DistanceOnly).
-    /// @param[in] y_raw Raw training targets.
-    /// @param[in] input_transform Fitted coordinate transform (WithPoints only).
-    /// @param[in] target_transform Fitted target transform.
-    /// @param[in] l_factor Lower Cholesky factor in normal lower RFP storage (rfp_size(n) scalars).
-    /// @param[in] alpha Weights in the transformed target space.
-    /// @param[in] l_keepalive Owner of a read-only mapping behind l_factor; non-null makes a double factor a view.
-    /// @return Fitted payload, or GprError describing the first failing check.
-    /// @retval GprErrorCode::PersistFailed When the factor or the weights are not usable.
-    /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
+    /// @brief 最適化を行わず、保存済みパーツから提供距離モデルの学習済みペイロードを組み立てる。
+    /// @details 保存された因子と重みを検査し、距離テーブルを一度検証して学習済み変換を適用した上で、
+    /// 保存済みパーツから周辺尤度と自明な最適化軌跡を導出する。
+    /// @tparam C 距離モード。
+    /// @param[in] kernel 学習済みハイパーパラメータを保持するカーネル。
+    /// @param[in] likelihood 学習済みノイズ分散を保持する尤度。
+    /// @param[in] kernel_exp カーネル評価の指数計算モード。
+    /// @param[in] train カーネルスロットに束縛された正方学習距離テーブル。
+    /// @param[in] x_raw 生の学習座標、列優先 n x n_features (WithPoints のみ)。
+    /// @param[in] n_features 座標次元 (DistanceOnly では 0)。
+    /// @param[in] y_raw 生の学習目的変数。
+    /// @param[in] input_transform 学習済み座標変換 (WithPoints のみ)。
+    /// @param[in] target_transform 学習済み目的変数変換。
+    /// @param[in] l_factor normal 下三角 RFP 格納形式での下三角コレスキー因子 (rfp_size(n) スカラー)。
+    /// @param[in] alpha 変換後目的変数空間での重み。
+    /// @param[in] l_keepalive l_factor 背後の読み取り専用マッピングの所有者。非 null の場合 double 因子をビューにする。
+    /// @return 学習済みペイロード、または最初に失敗した検査を表す GprError。
+    /// @retval GprErrorCode::PersistFailed 因子または重みが使用不可能な場合。
+    /// @retval GprErrorCode::InvalidDistance テーブルが無効な場合。
     template <DistanceModeConcept C>
     std::expected<detail::DistanceFittedPayload<C>, GprError> detail::assemble_distance_payload(
         const DistanceKernel<C>& kernel,
@@ -884,7 +884,7 @@ namespace cxxgpr
         return payload;
     }
 
-    // Explicit instantiations of the supplied-distance engine for every precision policy and kernel mode.
+    // すべての精度ポリシーおよびカーネルモードに対する提供距離エンジンの明示的実体化。
 
 
     template std::expected<void, GprError> detail::

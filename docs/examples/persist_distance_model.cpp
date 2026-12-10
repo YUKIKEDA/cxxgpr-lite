@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: save a model trained on supplied squared distances, load it back, and bind new tables to the loaded kernel.
+// ハウツー: 外部供給の二乗距離で学習したモデルを保存・読み込みし、読み込んだカーネルに新しいテーブルを紐付ける。
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -13,7 +13,7 @@
 
 namespace
 {
-    // Squared arc length between two angles on the unit circle.
+    // 単位円上の 2 つの角度間の二乗弧長。
     double squared_arc(double a, double b)
     {
         const double two_pi = 2.0 * std::numbers::pi;
@@ -22,7 +22,7 @@ namespace
         return diff * diff;
     }
 
-    // Column-major table of squared arc lengths between two sets of angles.
+    // 2 組の角度間の二乗弧長の列優先テーブル。
     std::vector<double> arc_table(const std::vector<double>& rows, const std::vector<double>& cols)
     {
         std::vector<double> table(rows.size() * cols.size());
@@ -80,7 +80,7 @@ int main()
     }
 
     // [save]
-    // The checkpoint holds the training distances (one packed table per slot), the targets, and optionally the factor.
+    // チェックポイントは学習距離（スロットごとにパック済みテーブル 1 つ）、目的変数、および任意の因子を保持する。
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "cxxgpr_example_distance_model";
     if (auto saved = cxxgpr::persist::save_with_factor(*model, dir); !saved)
     {
@@ -90,7 +90,7 @@ int main()
     // [end]
 
     // [load]
-    // The mode must match the one the model was saved with: DistanceOnly here.
+    // モードは保存時と一致する必要がある（ここでは DistanceOnly）。
     auto loaded = cxxgpr::persist::LoadedDistanceGpr<cxxgpr::DistanceOnly>::load(dir);
     if (!loaded)
     {
@@ -100,7 +100,7 @@ int main()
     // [end]
 
     // [bind]
-    // Loading issues fresh slots. Take them from the loaded kernel to bind the query tables.
+    // 読み込み時に新しいスロットが発行される。クエリテーブルを紐付けるには読み込んだカーネルから取得する。
     const auto slots = loaded->kernel().slots();
     cxxgpr::DistanceSource loaded_cross;
     loaded_cross.bind_scalar(slots[0].id, cxxgpr::MatrixRef<double>(cross_table.data(), n, m));
@@ -112,10 +112,10 @@ int main()
         return 1;
     }
 
-    // The slot used before saving belongs to another kernel and is refused.
+    // 保存前に使っていたスロットは別のカーネルに属するため拒否される。
     const auto stale = loaded->predict(cross);
     // [wrong-loader]
-    // A with-points loader refuses a distance-only checkpoint.
+    // 座標付きローダーは距離専用チェックポイントを拒否する。
     const auto wrong = cxxgpr::persist::LoadedDistanceGpr<cxxgpr::WithPoints>::load(dir);
     // [end]
 

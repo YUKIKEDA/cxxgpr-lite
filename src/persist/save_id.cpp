@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file save_id.cpp
-/// @brief FIPS 180-4 SHA-256 implementation and pairing identifier helpers.
-/// @details Computes deterministic 128-bit truncated SHA-256 pairing identifiers from checkpoint content
-/// without external cryptographic dependencies.
+/// @brief FIPS 180-4 SHA-256 実装およびペアリング識別子ヘルパー。
+/// @details 外部の暗号ライブラリに依存せず、チェックポイントの内容から決定論的な
+/// 128 ビット切り詰め SHA-256 ペアリング識別子を計算する。
 
 #include "persist/save_id.hpp"
 
@@ -24,15 +24,15 @@ namespace cxxgpr::persist::detail
     namespace
     {
 
-        /// @brief Standalone FIPS 180-4 SHA-256 incremental hasher.
+        /// @brief スタンドアロンな FIPS 180-4 SHA-256 インクリメンタルハッシャー。
         class Sha256 final
         {
         public:
-            /// @brief Initializes the SHA-256 state with standard IV constants.
+            /// @brief SHA-256 状態を標準の初期値（IV）定数で初期化する。
             Sha256() noexcept = default;
 
-            /// @brief Absorbs a raw byte span into the SHA-256 state.
-            /// @param[in] data Bytes to hash.
+            /// @brief 生バイトスパンを SHA-256 状態へ取り込む。
+            /// @param[in] data ハッシュ対象のバイト列。
             void update(std::span<const std::uint8_t> data) noexcept
             {
                 const std::size_t n = data.size();
@@ -63,8 +63,8 @@ namespace cxxgpr::persist::detail
                 }
             }
 
-            /// @brief Absorbs a 64-bit unsigned integer encoded in little-endian byte order.
-            /// @param[in] value Integer value to encode and hash.
+            /// @brief リトルエンディアンでエンコードされた 64 ビット符号なし整数を SHA-256 状態へ取り込む。
+            /// @param[in] value エンコードしてハッシュ化する整数値。
             void update_le64(std::uint64_t value) noexcept
             {
                 std::array<std::uint8_t, 8> le{};
@@ -75,15 +75,15 @@ namespace cxxgpr::persist::detail
                 update(le);
             }
 
-            /// @brief Absorbs an arbitrary byte-convertible view into the SHA-256 state.
-            /// @param[in] text Character sequence to hash.
+            /// @brief 任意のバイト変換可能ビューを SHA-256 状態へ取り込む。
+            /// @param[in] text ハッシュ対象の文字列。
             void update_str(std::string_view text) noexcept
             {
                 update(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
             }
 
-            /// @brief Absorbs an arbitrary std::byte span into the SHA-256 state.
-            /// @param[in] bytes Raw byte span to hash.
+            /// @brief 任意の std::byte スパンを SHA-256 状態へ取り込む。
+            /// @param[in] bytes ハッシュ対象の生バイトスパン。
             void update_bytes(std::span<const std::byte> bytes) noexcept
             {
                 update(
@@ -91,8 +91,8 @@ namespace cxxgpr::persist::detail
                 );
             }
 
-            /// @brief Finalizes padding and returns the 32-byte SHA-256 digest.
-            /// @return Completed 256-bit digest in big-endian byte order.
+            /// @brief パディングを完了し、32 バイトの SHA-256 ダイジェストを返す。
+            /// @return ビッグエンディアン形式の 256 ビットダイジェスト。
             [[nodiscard]] std::array<std::uint8_t, 32> finish() noexcept
             {
                 const std::uint64_t bit_len = total_bytes_ * 8ULL;
@@ -125,8 +125,8 @@ namespace cxxgpr::persist::detail
             }
 
         private:
-            /// @brief Compresses one 64-byte message block into the SHA-256 state.
-            /// @param[in] block Pointer to 64 contiguous input bytes.
+            /// @brief 64 バイトのメッセージブロック 1 つを SHA-256 状態へ圧縮する。
+            /// @param[in] block 連続する 64 入力バイトへのポインタ。
             void compress(const std::uint8_t* block) noexcept
             {
                 static constexpr std::array<std::uint32_t, 64> k_round{
@@ -249,7 +249,7 @@ namespace cxxgpr::persist::detail
                 state_[7] += h;
             }
 
-            /// @brief Working 256-bit hash state initialized to FIPS 180-4 SHA-256 initial values.
+            /// @brief FIPS 180-4 SHA-256 初期値で初期化される作業用 256 ビットハッシュ状態。
             std::array<std::uint32_t, 8> state_{
                 0x6a09e667U,
                 0xbb67ae85U,
@@ -260,19 +260,19 @@ namespace cxxgpr::persist::detail
                 0x1f83d9abU,
                 0x5be0cd19U,
             };
-            /// @brief Partial 64-byte input block buffer.
+            /// @brief 64 バイト未満の部分入力ブロック用バッファ。
             std::array<std::uint8_t, 64> buffer_{};
-            /// @brief Number of buffered bytes currently held in buffer_.
+            /// @brief 現在 buffer_ に保持されているバッファ済みバイト数。
             std::size_t buffer_len_{0U};
-            /// @brief Total number of input bytes absorbed so far.
+            /// @brief これまでに取り込んだ入力バイトの総数。
             std::uint64_t total_bytes_{0ULL};
         };
 
     }  // namespace
 
-    /// @brief Returns true if text is a valid 32-lowercase-hex-digit pairing identifier.
-    /// @param[in] text Candidate identifier string.
-    /// @return True iff text has length 32 and every character is in `[0-9a-f]`.
+    /// @brief text が有効な 32 文字の小文字 16 進ペアリング識別子であれば true を返す。
+    /// @param[in] text 候補の識別子文字列。
+    /// @return text の長さが 32 であり、かつすべての文字が `[0-9a-f]` に含まれる場合のみ true。
     bool is_valid_save_id(std::string_view text) noexcept
     {
         if (text.size() != 32U)
@@ -284,17 +284,17 @@ namespace cxxgpr::persist::detail
         });
     }
 
-    /// @brief Computes the pairing identifier for a checkpoint from config.json (without save_id) and tensors.
-    /// @details Hashes the domain tag `cxxgpr.save_id.v1\0`, length-prefixed config JSON bytes, and length-prefixed
-    /// tensor descriptors and raw payloads in storage offset order using SHA-256, returning the first 16 bytes
-    /// as 32 lowercase hexadecimal digits.
-    /// @param[in] config_json_without_id Serialized config.json bytes without the `save_id` top-level key.
-    /// @param[in] tensors Ordered tensor descriptors and raw payloads in model.safetensors offset order.
-    /// @return 32-character lowercase hexadecimal pairing identifier.
+    /// @brief config.json（save_id 除く）とテンソル群からチェックポイントのペアリング識別子を計算する。
+    /// @details ドメインタグ `cxxgpr.save_id.v1\0`、長さプレフィックス付き config JSON バイト列、および
+    /// 格納オフセット順の長さプレフィックス付きテンソル記述子と生ペイロードを SHA-256 でハッシュ化し、
+    /// 先頭 16 バイトを 32 文字の小文字 16 進数として返す。
+    /// @param[in] config_json_without_id トップレベルキー `save_id` を含まないシリアライズ済み config.json バイト列。
+    /// @param[in] tensors model.safetensors のオフセット順に並んだテンソル記述子と生ペイロード。
+    /// @return 32 文字の小文字 16 進ペアリング識別子。
     std::string compute_save_id(std::string_view config_json_without_id, std::span<const TensorWriteView> tensors)
     {
         Sha256 hasher;
-        // 1. 17 ASCII bytes `cxxgpr.save_id.v1` followed by one 0x00 byte.
+        // 1. 17 バイトの ASCII `cxxgpr.save_id.v1` に続いて 0x00 バイトを 1 バイト。
         static constexpr std::array<std::uint8_t, 18> k_domain{
             'c',
             'x',
@@ -317,11 +317,11 @@ namespace cxxgpr::persist::detail
         };
         hasher.update(k_domain);
 
-        // 2. le64(|C|) and the bytes C (config.json without save_id).
+        // 2. le64(|C|) とバイト列 C（save_id を除いた config.json）。
         hasher.update_le64(static_cast<std::uint64_t>(config_json_without_id.size()));
         hasher.update_str(config_json_without_id);
 
-        // 3. le64(k) and each tensor descriptor + raw payload in offset order.
+        // 3. le64(k) とオフセット順の各テンソル記述子および生ペイロード。
         hasher.update_le64(static_cast<std::uint64_t>(tensors.size()));
         for (const auto& t : tensors)
         {
@@ -370,13 +370,13 @@ namespace cxxgpr::persist::detail
         return out;
     }
 
-    /// @brief Verifies that config.json and model.safetensors pairing identifiers agree on load.
-    /// @details Succeeds when both identifiers are absent (legacy checkpoints) or both are present and equal.
-    /// Rejects mismatched or one-sided identifiers with PersistFailed(Tensor).
-    /// @param[in] config_id Optional validated `save_id` read from config.json.
-    /// @param[in] tensor_id Optional validated `cxxgpr.save_id` read from model.safetensors `__metadata__`.
-    /// @return Empty expected on agreement, or PersistFailed(Tensor) when files come from different saves.
-    /// @retval GprErrorCode::PersistFailed When pairing identifiers differ or only one file carries an identifier.
+    /// @brief 読み込み時に config.json と model.safetensors のペアリング識別子が一致することを検証する。
+    /// @details 両方の識別子が欠落している場合（レガシーチェックポイント）または両方が存在して一致する場合に成功する。
+    /// 不一致または片側のみ存在する識別子は PersistFailed(Tensor) として拒否する。
+    /// @param[in] config_id config.json から読み込んだ検証済みの省略可能な `save_id`。
+    /// @param[in] tensor_id model.safetensors の `__metadata__` から読み込んだ検証済みの省略可能な `cxxgpr.save_id`。
+    /// @return 一致した場合は空の expected、異なる保存処理由来のファイルであれば PersistFailed(Tensor)。
+    /// @retval GprErrorCode::PersistFailed ペアリング識別子が異なるか、片方のファイルのみが識別子を持つ場合。
     std::expected<void, GprError> check_save_id_pairing(
         const std::optional<std::string>& config_id, const std::optional<std::string>& tensor_id
     )

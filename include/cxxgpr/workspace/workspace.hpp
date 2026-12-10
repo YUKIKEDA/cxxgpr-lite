@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file workspace.hpp
-/// @brief Umbrella header aggregating all public Exact GPR workspace headers.
-/// @details Includes buffer containers (buffers.hpp), posterior inference and LOO predictors
-/// (inference.hpp), incremental per-leaf Gram cache (leaf_cache.hpp), and marginal likelihood /
-/// derivative evaluators (mll.hpp).
+/// @brief すべての公開 Exact GPR ワークスペースヘッダを集約するアンブレラヘッダ。
+/// @details バッファコンテナ（buffers.hpp）、事後推論および LOO 予測器（inference.hpp）、
+/// リーフごとの増分グラムキャッシュ（leaf_cache.hpp）、および周辺尤度／微分評価器
+/// （mll.hpp）をインクルードする。
 #pragma once
 
 #include "cxxgpr/workspace/buffers.hpp"

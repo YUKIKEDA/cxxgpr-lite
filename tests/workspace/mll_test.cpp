@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file mll_test.cpp
-/// @brief Unit and property tests for RFP value-only MLL evaluation and FitBuffers policies.
+/// @brief RFP 値専用 MLL 評価および FitBuffers ポリシーの単体・性質テスト。
 
 #include "cxxgpr/workspace/workspace.hpp"
 
@@ -82,7 +82,7 @@ namespace
         ASSERT_TRUE(mll_uncached.has_value());
         EXPECT_NEAR(*mll_cached, *mll_uncached, 1e-5);
 
-        // Repeat call must allocate zero heap memory and return identical value.
+        // 再呼び出しはヒープメモリを一切確保せず同一の値を返す必要がある。
         {
             const cxxgpr::test_support::NoAllocationScope audit;
             const auto mll_again = cxxgpr::factor_and_mll(compiled, lik, x, y, *bufs_cached);
@@ -91,7 +91,7 @@ namespace
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
 
-        // Verify formula: 0.5 * (y^T * alpha + 2 * sum(log(L_ii)) + n * log(2 * pi)).
+        // 公式を検証する: 0.5 * (y^T * alpha + 2 * sum(log(L_ii)) + n * log(2 * pi))。
         const auto l_ref = bufs_cached->core.k_ref();
         double log_det = 0.0;
         double y_dot_alpha = 0.0;
@@ -151,7 +151,7 @@ namespace
         EXPECT_EQ(std::bit_cast<std::uint64_t>(m4), std::bit_cast<std::uint64_t>(m4_rep));
         EXPECT_NEAR(m1, m4, 1e-4 * std::max(1.0, std::abs(m1)));
 
-        // Negative controls.
+        // 負の対照。
         auto bufs = cxxgpr::FitBuffers::create(n, true).value();
         std::vector<float> bad_y(n - 1U, 0.0F);
         EXPECT_EQ(cxxgpr::factor_and_mll(compiled, lik, x, bad_y, bufs).error().code(), cxxgpr::GprErrorCode::LengthMismatch);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file path_matrix_test.cpp
-/// @brief End-to-end integration matrix across optimizers, FitPolicies, transforms, and persistence.
+/// @brief 最適化器、FitPolicy、変換、永続化を横断するエンドツーエンド結合マトリクステスト。
 
 #include "cxxgpr/gpr/distance_gpr.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
@@ -42,7 +42,7 @@ namespace
                 ))
             + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(0.05).value());
 
-            // Fixed
+            // Fixed（固定パラメータ）
             {
                 auto fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec)
                                   .with_noise_variance(0.08)
@@ -53,7 +53,7 @@ namespace
                 auto l = fitted->loo_predict();
                 ASSERT_TRUE(p.has_value() && l.has_value());
             }
-            // NelderMead + transforms
+            // NelderMead + 変換
             {
                 auto fitted = cxxgpr::Gpr(spec)
                                   .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U))

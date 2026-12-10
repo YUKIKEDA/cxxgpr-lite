@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file span_shape_contract.hpp
-/// @brief Shared negative controls for public overloads taking a raw column-major span plus dimensions.
-/// @details Drives one overload through every way a span can disagree with n_rows * n_cols and checks the
-/// returned error code, so each overload is held to the same shape contract and validation order.
+/// @brief 生の列優先スパンと次元を受け取る公開オーバーロード向けの共通負の対照テスト。
+/// @details スパンが n_rows * n_cols と食い違うあらゆるケースで 1 つのオーバーロードを実行し返却エラーコードを
+/// 検査することで、各オーバーロードが同じ形状契約と検証順序を守ることを保証する。
 
 #pragma once
 
@@ -17,14 +17,14 @@
 #include <span>
 #include <vector>
 
-/// @brief Test support utilities shared by the span-overload negative controls.
+/// @brief スパンオーバーロードの負の対照テストで共有されるテスト支援ユーティリティ。
 namespace cxxgpr::test_support
 {
 
-    /// @brief Reduces an expected result to its error code, or nullopt on success.
-    /// @tparam T Success value type of the result.
-    /// @param[in] result Result returned by the overload under test.
-    /// @return Error code of a failed result, or std::nullopt when the call succeeded.
+    /// @brief expected 結果をエラーコードへ縮約し、成功時は nullopt を返す。
+    /// @tparam T 結果の成功値型。
+    /// @param[in] result テスト対象オーバーロードが返した結果。
+    /// @return 失敗結果のエラーコード、または呼び出し成功時は std::nullopt。
     template <typename T>
     [[nodiscard]] std::optional<GprErrorCode> error_code_of(const std::expected<T, GprError>& result)
     {
@@ -35,17 +35,17 @@ namespace cxxgpr::test_support
         return result.error().code();
     }
 
-    /// @brief Checks one span overload against the shape contract EmptyInput -> SizeOverflow -> LengthMismatch.
-    /// @details Covers a short span, a long span, an overflowing dimension product, an empty span with a null
-    /// pointer, an empty span with a non-null pointer and non-zero dimensions, and a non-empty span with a zero
-    /// dimension, plus the inputs where two violations hold at once. The non-null empty span points one past the
-    /// end of a heap block, so an implementation that dereferences it is caught by AddressSanitizer. The valid
-    /// shape must succeed before and after the rejected calls.
-    /// @tparam Call Callable (std::span<const double>, std::size_t, std::size_t) -> std::optional<GprErrorCode>.
-    /// @param[in] call Adapter invoking the overload under test and reducing the result with error_code_of().
-    /// @param[in] valid Column-major data of exactly n_rows * n_cols finite values accepted by the overload.
-    /// @param[in] n_rows Row count matching valid (at least 1).
-    /// @param[in] n_cols Column count matching valid (at least 1).
+    /// @brief 1 つのスパンオーバーロードを形状契約 EmptyInput -> SizeOverflow -> LengthMismatch に対して検証する。
+    /// @details 短いスパン、長いスパン、次元積のオーバーフロー、ヌルポインタの空スパン、非ヌルポインタかつ非ゼロ次元の
+    /// 空スパン、ゼロ次元を持つ非空スパン、さらに 2 つの違反が同時に成立する入力を網羅する。非ヌル空スパンは
+    /// ヒープブロック末尾の 1 つ先を指すため、参照外しする実装は AddressSanitizer で捕捉される。
+    /// 有効な形状は拒否呼び出しの前後で成功しなければならない。
+    ///
+    /// @tparam Call 呼び出し可能型 (std::span<const double>, std::size_t, std::size_t) -> std::optional<GprErrorCode>。
+    /// @param[in] call テスト対象オーバーロードを呼び出し error_code_of() で結果を縮約するアダプタ。
+    /// @param[in] valid オーバーロードが受理する、ちょうど n_rows * n_cols 個の有限値からなる列優先データ。
+    /// @param[in] n_rows valid に一致する行数（1 以上）。
+    /// @param[in] n_cols valid に一致する列数（1 以上）。
     template <typename Call>
     void expect_span_shape_contract(
         const Call& call, std::span<const double> valid, std::size_t n_rows, std::size_t n_cols
@@ -60,7 +60,7 @@ namespace cxxgpr::test_support
         padded.push_back(valid.front());
         const std::span<const double> too_long(padded);
         const std::span<const double> too_short = valid.first(valid.size() - 1U);
-        // Size 0 with a non-null pointer one past the end of an exactly sized heap block.
+        // ぴったり確保したヒープブロック末尾の 1 つ先を指す非ヌルポインタ、サイズ 0。
         const std::vector<double> block(valid.begin(), valid.end());
         const std::span<const double> empty_non_null = std::span<const double>(block).last(0U);
         ASSERT_NE(empty_non_null.data(), nullptr);
@@ -78,7 +78,7 @@ namespace cxxgpr::test_support
         EXPECT_EQ(call(valid, 0U, n_cols), Code{GprErrorCode::EmptyInput}) << "non-empty span, zero n_rows";
         EXPECT_EQ(call(valid, n_rows, 0U), Code{GprErrorCode::EmptyInput}) << "non-empty span, zero n_cols";
 
-        // Two violations at once: the earlier one in the validation order is reported.
+        // 2 つの違反が同時に存在する場合、検証順序で先にある方が報告される。
         EXPECT_EQ(call(empty_non_null, huge, 2U), Code{GprErrorCode::EmptyInput}) << "empty before overflow";
         EXPECT_EQ(call(valid, 0U, huge), Code{GprErrorCode::EmptyInput}) << "zero dimension before overflow";
         EXPECT_EQ(call(too_short, huge, 2U), Code{GprErrorCode::SizeOverflow}) << "overflow before length mismatch";

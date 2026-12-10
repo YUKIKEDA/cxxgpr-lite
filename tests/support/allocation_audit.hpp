@@ -1,136 +1,136 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file allocation_audit.hpp
-/// @brief Thread-local heap allocation auditing utilities for zero-allocation hot-path tests.
-/// @details Provides a thread-local allocation counter backed by global operator new overrides and an
-/// RAII scope guard that tracks C++ heap allocations.
+/// @brief ゼロアロケーションホットパステスト用のスレッドローカルヒープ確保監査ユーティリティ。
+/// @details グローバル operator new 上書きに基づくスレッドローカル確保カウンタと、
+/// C++ ヒープ確保を追跡する RAII スコープガードを提供する。
 
 #pragma once
 
 #include <cstddef>
 #include <source_location>
 
-/// @brief Test support utilities for allocation auditing and compiler dead-store barriers.
+/// @brief 確保監査およびコンパイラのデッドストア障壁用のテスト支援ユーティリティ。
 namespace cxxgpr::test_support
 {
 
-    /// @brief Selects which heap allocation mechanisms are audited within NoAllocationScope.
-    /// @details Selects the allocation auditing scope mode.
+    /// @brief NoAllocationScope 内でどのヒープ確保機構を監査するかを選択する。
+    /// @details 確保監査スコープのモードを選択する。
     enum class AuditMode
     {
-        /// @brief Tracks global C++ operator new allocations without modifying Eigen runtime malloc state.
+        /// @brief Eigen のランタイム malloc 状態を変更せず、グローバル C++ operator new の確保を追跡する。
         CppOnly,
     };
 
-    /// @brief Controls whether NoAllocationScope asserts zero heap allocations on scope exit.
+    /// @brief NoAllocationScope がスコープ退出時にヒープ確保ゼロを表明するかどうかを制御する。
     enum class AuditExpectation
     {
-        /// @brief Reports a GoogleTest non-fatal failure on destruction if delta_allocations() != 0.
+        /// @brief 破棄時に delta_allocations() != 0 であれば GoogleTest の非致命的失敗を報告する。
         AssertZeroOnExit,
-        /// @brief Leaves allocation count verification to explicit caller assertions (for negative tests).
+        /// @brief 確保回数の検証を呼び出し側の明示的なアサーションに委ねる（負のテスト用）。
         Manual,
     };
 
-    /// @brief Returns the thread-local cumulative count of tracked C++ heap allocations.
-    /// @details Counts every invocation of the overridden global operator new functions on the calling thread.
-    /// @return Cumulative number of tracked C++ heap allocations on the current thread.
+    /// @brief 追跡対象の C++ ヒープ確保回数のスレッドローカル累積値を返す。
+    /// @details 呼び出しスレッドにおける上書き済みグローバル operator new 関数のすべての呼び出しを数える。
+    /// @return 現在スレッドでの追跡対象 C++ ヒープ確保の累積回数。
     [[nodiscard]] std::size_t thread_allocation_count() noexcept;
 
-    /// @brief Observes a pointer via a volatile sink to prevent dead-store elimination in tests.
-    /// @details Forces the compiler to materialize computed buffers before measuring allocation deltas.
-    /// @param[in] ptr Pointer to test data whose computation must not be eliminated as dead code.
+    /// @brief テストでのデッドストア除去を防ぐため volatile シンク経由でポインタを観測する。
+    /// @details 確保増分を計測する前に計算済みバッファをコンパイラに実体化させる。
+    /// @param[in] ptr デッドコードとして除去されてはならないテストデータへのポインタ。
     void touch_for_test(const void* ptr) noexcept;
 
-    /// @brief RAII scope tracking C++ heap allocations.
-    /// @details Snapshots the thread-local allocation counter on entry and optionally disables Eigen's
-    /// internal runtime malloc flag until destruction restores the previous state.
+    /// @brief C++ ヒープ確保を追跡する RAII スコープ。
+    /// @details 開始時にスレッドローカル確保カウンタをスナップショットし、必要に応じて破棄時に元の状態へ
+    /// 戻すまで Eigen 内部のランタイム malloc フラグを無効化する。
     class NoAllocationScope final
     {
     public:
-        /// @brief Enters an allocation audit scope and snapshots the current thread allocation count.
-        /// @details Tracks C++ operator new/delete allocations until destruction.
-        /// @param[in] mode Allocation auditing mode.
-        /// @param[in] expectation Whether destruction asserts zero tracked allocations.
-        /// @param[in] loc Source location reported if AssertZeroOnExit detects allocations.
+        /// @brief 確保監査スコープに入り、現在のスレッド確保回数をスナップショットする。
+        /// @details 破棄されるまで C++ operator new/delete の確保を追跡する。
+        /// @param[in] mode 確保監査モード。
+        /// @param[in] expectation 破棄時に追跡対象確保がゼロであることを表明するかどうか。
+        /// @param[in] loc AssertZeroOnExit が確保を検出した際に報告するソース位置。
         explicit NoAllocationScope(
             AuditMode mode = AuditMode::CppOnly,
             AuditExpectation expectation = AuditExpectation::AssertZeroOnExit,
             std::source_location loc = std::source_location::current()
         ) noexcept;
 
-        /// @brief Exits the allocation audit scope, checks expectations.
-        /// @details Verifies zero allocation delta when AssertZeroOnExit is active.
+        /// @brief 確保監査スコープを終了し、期待条件を検査する。
+        /// @details AssertZeroOnExit が有効な場合に確保増分ゼロを検証する。
         ~NoAllocationScope() noexcept;
 
-        /// @brief Deleted copy constructor because an RAII audit guard owns a scoped state transition.
-        /// @details Scope guards are non-copyable.
+        /// @brief RAII 監査ガードはスコープ付き状態遷移を所有するためコピーコンストラクタを削除。
+        /// @details スコープガードはコピー不可である。
         NoAllocationScope(const NoAllocationScope&) = delete;
 
-        /// @brief Deleted copy assignment operator to preserve single-scope lifetime semantics.
-        /// @details Scope guards cannot be copy-assigned after entering an audit region.
-        /// @return Reference to *this (deleted).
+        /// @brief 単一スコープ生存期間セマンティクスを保つためコピー代入演算子を削除。
+        /// @details 監査領域に入った後のスコープガードはコピー代入できない。
+        /// @return *this への参照（削除済み）。
         NoAllocationScope& operator=(const NoAllocationScope&) = delete;
 
-        /// @brief Deleted move constructor because an RAII audit guard cannot transfer scoped ownership.
-        /// @details Prevents out-of-order destruction across nested audit scopes.
+        /// @brief RAII 監査ガードはスコープ所有権を移譲できないためムーブコンストラクタを削除。
+        /// @details 入れ子監査スコープ間で順序外の破棄が起きるのを防ぐ。
         NoAllocationScope(NoAllocationScope&&) = delete;
 
-        /// @brief Deleted move assignment operator to preserve single-scope lifetime semantics.
-        /// @details Scope guards cannot be move-assigned after entering an audit region.
-        /// @return Reference to *this (deleted).
+        /// @brief 単一スコープ生存期間セマンティクスを保つためムーブ代入演算子を削除。
+        /// @details 監査領域に入った後のスコープガードはムーブ代入できない。
+        /// @return *this への参照（削除済み）。
         NoAllocationScope& operator=(NoAllocationScope&&) = delete;
 
-        /// @brief Returns the number of tracked C++ heap allocations since entering this scope.
-        /// @details Computes the difference between the current thread allocation count and start_count_.
-        /// @return Tracked C++ heap allocations executed on the calling thread since construction.
+        /// @brief このスコープに入ってから実行された追跡対象 C++ ヒープ確保回数を返す。
+        /// @details 現在のスレッド確保回数と start_count_ の差を計算する。
+        /// @return 構築以降に呼び出しスレッドで実行された追跡対象 C++ ヒープ確保回数。
         [[nodiscard]] std::size_t delta_allocations() const noexcept;
 
     private:
-        /// @brief Thread-local allocation counter snapshot captured at scope entry.
+        /// @brief スコープ開始時に取得したスレッドローカル確保カウンタのスナップショット。
         std::size_t start_count_;
-        /// @brief Scope-exit assertion policy.
+        /// @brief スコープ退出時のアサーションポリシー。
         AuditExpectation expectation_;
-        /// @brief Caller source location used for scope-exit failure diagnostics.
+        /// @brief スコープ退出時の失敗診断に使用する呼び出し元のソース位置。
         std::source_location loc_;
     };
 
-    /// @brief RAII scope tracking cumulative allocated bytes and peak single allocation size on the current thread.
-    /// @details Snapshots cumulative allocation bytes and isolates the thread-local single-allocation peak across
-    /// its lifetime, restoring outer scope maxima on destruction.
+    /// @brief 現在スレッドでの累積確保バイト数と単一確保ピークサイズを追跡する RAII スコープ。
+    /// @details 累積確保バイト数をスナップショットし、生存期間中のスレッドローカル単一確保ピークを分離し、
+    /// 破棄時に外側スコープの最大値を復元する。
     class AllocationBytesScope final
     {
     public:
-        /// @brief Begins tracking cumulative and peak single-allocation byte counts on the calling thread.
+        /// @brief 呼び出しスレッドでの累積および単一確保ピークバイト数の追跡を開始する。
         AllocationBytesScope() noexcept;
 
-        /// @brief Restores the enclosing scope's single-allocation peak on destruction.
+        /// @brief 破棄時に外側スコープの単一確保ピークを復元する。
         ~AllocationBytesScope() noexcept;
 
-        /// @brief Deleted copy constructor because an RAII byte scope owns a scoped peak transition.
+        /// @brief RAII バイトスコープはスコープ付きピーク遷移を所有するためコピーコンストラクタを削除。
         AllocationBytesScope(const AllocationBytesScope&) = delete;
 
-        /// @brief Deleted copy assignment operator to preserve single-scope lifetime semantics.
-        /// @return Reference to *this (deleted).
+        /// @brief 単一スコープ生存期間セマンティクスを保つためコピー代入演算子を削除。
+        /// @return *this への参照（削除済み）。
         AllocationBytesScope& operator=(const AllocationBytesScope&) = delete;
 
-        /// @brief Deleted move constructor because an RAII byte scope cannot transfer scoped ownership.
+        /// @brief RAII バイトスコープはスコープ所有権を移譲できないためムーブコンストラクタを削除。
         AllocationBytesScope(AllocationBytesScope&&) = delete;
 
-        /// @brief Deleted move assignment operator to preserve single-scope lifetime semantics.
-        /// @return Reference to *this (deleted).
+        /// @brief 単一スコープ生存期間セマンティクスを保つためムーブ代入演算子を削除。
+        /// @return *this への参照（削除済み）。
         AllocationBytesScope& operator=(AllocationBytesScope&&) = delete;
 
-        /// @brief Returns cumulative bytes requested via C++ heap allocations since entering this scope.
-        /// @return Total allocated byte count on the calling thread during this scope.
+        /// @brief このスコープに入ってから C++ ヒープ確保で要求された累積バイト数を返す。
+        /// @return このスコープ中に呼び出しスレッドで確保された総バイト数。
         [[nodiscard]] std::size_t delta_bytes() const noexcept;
 
-        /// @brief Returns the largest single C++ heap allocation requested while this scope is active.
-        /// @return Peak single allocation size in bytes on the calling thread during this scope.
+        /// @brief このスコープが有効な間に要求された最大の単一 C++ ヒープ確保サイズを返す。
+        /// @return このスコープ中に呼び出しスレッドで発生した単一確保ピークサイズ（バイト）。
         [[nodiscard]] std::size_t max_single_allocation_bytes() const noexcept;
 
     private:
-        /// @brief Cumulative allocated byte snapshot captured on scope entry.
+        /// @brief スコープ開始時に取得した累積確保バイト数のスナップショット。
         std::size_t start_bytes_;
-        /// @brief Enclosing scope's peak single-allocation size restored on exit.
+        /// @brief 退出時に復元される外側スコープの単一確保ピークサイズ。
         std::size_t prev_max_bytes_;
     };
 

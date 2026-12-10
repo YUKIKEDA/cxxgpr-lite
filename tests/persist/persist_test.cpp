@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file persist_test.cpp
-/// @brief Persistence round-trip, refit, into_fitted_saved, and negative tests for FittedGpr / LoadedGpr.
+/// @brief FittedGpr / LoadedGpr の永続化往復、再学習、into_fitted_saved、および負の対照テスト。
 
 #include "cxxgpr/persist/persist.hpp"
 
@@ -90,7 +90,7 @@ namespace
             EXPECT_NEAR(load_pred->variance[j], orig_pred->variance[j], 1e-10);
         }
 
-        // Zero-alloc predict_into after warmup.
+        // ウォームアップ後の predict_into のゼロアロケーション検証。
         cxxgpr::Prediction<double> out_buf;
         ASSERT_TRUE(loaded->predict_into(xq_ref, out_buf).has_value());
         {
@@ -99,7 +99,7 @@ namespace
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
 
-        // LOO parity.
+        // LOO の一致検証。
         auto orig_loo = fitted->loo_predict();
         auto load_loo = loaded->loo_predict();
         ASSERT_TRUE(orig_loo.has_value() && load_loo.has_value());
@@ -109,7 +109,7 @@ namespace
             EXPECT_NEAR(load_loo->variance[i], orig_loo->variance[i], 1e-10);
         }
 
-        // Refit loaded model and re-save.
+        // 読み込んだモデルを再学習して再保存する。
         std::vector<double> y_train2 = y_train;
         y_train2[0] += 0.5;
         auto refitted = loaded->refit(x_ref, y_train2);
@@ -117,7 +117,7 @@ namespace
         TempDir dir2("persist_resave");
         ASSERT_TRUE(cxxgpr::persist::save(*refitted, dir2.path).has_value());
 
-        // Restore strongly-typed FittedGpr via into_fitted_saved.
+        // into_fitted_saved で強く型付けされた FittedGpr を復元する。
         auto typed = loaded->into_fitted_saved<cxxgpr::optimizer::NelderMead>();
         ASSERT_TRUE(typed.has_value()) << typed.error().message();
         auto typed_pred = typed->predict(xq_ref);
@@ -144,7 +144,7 @@ namespace
         ASSERT_TRUE(fitted.has_value());
         ASSERT_TRUE(cxxgpr::persist::save(*fitted, dir.path).has_value());
 
-        // Corrupt factor_kind in config.json to an unsupported value.
+        // config.json の factor_kind を未対応の値に破損させる。
         const auto cfg_path = dir.path / "config.json";
         std::string content;
         {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_params.cpp
-/// @brief Leaf parameter metadata, atomic parameter updates, bounds, and diagonal kernel evaluation.
+/// @brief リーフパラメータのメタデータ、アトミックなパラメータ更新、境界取得、および対角カーネル評価。
 
 #include "kernel/leaf_eval_common.hpp"
 
@@ -8,11 +8,11 @@ namespace cxxgpr::detail
 {
     using namespace leaf_eval_internal;
 
-    /// @brief Classifies the input coordinate mode required by a single kernel leaf.
-    /// @details Returns `Either` for `ConstantKernel`/`WhiteKernel`, `Points` for ARD and `LinearKernel` leaves, and
-    /// `Dist` for isotropic distance-dependent leaves.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @return `CoordMode` classifying the leaf's input dependency.
+    /// @brief 単一のカーネルリーフが必要とする入力座標モードを分類します。
+    /// @details `ConstantKernel`/`WhiteKernel` には `Either`、ARDおよび `LinearKernel` リーフには `Points`、
+    /// 等方性距離依存リーフには `Dist` を返します。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @return リーフの入力依存性を分類する `CoordMode`。
     CoordMode leaf_coord_mode(const KernelLeaf& leaf) noexcept
     {
         if (std::holds_alternative<ConstantKernel>(leaf) || std::holds_alternative<WhiteKernel>(leaf))
@@ -27,11 +27,11 @@ namespace cxxgpr::detail
         return CoordMode::Dist;
     }
 
-    /// @brief Returns the number of log-space hyperparameters owned by a kernel leaf.
-    /// @details Returns `dims` for RBF/Matern ARD, `dims + 1` for RQ ARD, `2` for Periodic and isotropic RQ,
-    /// and `1` for remaining built-in scalar leaves.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @return Hyperparameter count for `leaf`.
+    /// @brief カーネルリーフが所有する対数空間ハイパーパラメータ数を返します。
+    /// @details RBF/Matern ARDには `dims`、RQ ARDには `dims + 1`、Periodicおよび等方性RQには `2`、
+    /// その他の組み込みスカラーリーフには `1` を返します。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @return `leaf` のハイパーパラメータ数。
     std::size_t leaf_num_params(const KernelLeaf& leaf) noexcept
     {
         if (const auto* k = std::get_if<RbfArdKernel>(&leaf))
@@ -57,36 +57,36 @@ namespace cxxgpr::detail
         return 1U;
     }
 
-    /// @brief Copies a leaf's log-space hyperparameters into `out`.
-    /// @details Dispatches to `get_params` of the underlying leaf variant.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[out] out Destination span of length `leaf_num_params(leaf)`.
-    /// @return Empty expected on success, or length mismatch error.
-    /// @retval GprErrorCode::LengthMismatch If `out.size()` differs from `leaf_num_params(leaf)`.
+    /// @brief リーフの対数空間ハイパーパラメータを `out` にコピーします。
+    /// @details 基底リーフバリアントの `get_params` にディスパッチします。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[out] out 長さ `leaf_num_params(leaf)` の出力先スパン。
+    /// @return 成功時は空の `expected`、長さ不一致時はエラー。
+    /// @retval GprErrorCode::LengthMismatch `out.size()` が `leaf_num_params(leaf)` と異なる場合。
     std::expected<void, GprError> leaf_get_params(const KernelLeaf& leaf, std::span<double> out)
     {
         return std::visit([out](const auto& k) { return k.get_params(out); }, leaf);
     }
 
-    /// @brief Updates a leaf's hyperparameters from log-space `params`.
-    /// @details Dispatches to `set_params` of the underlying leaf variant; leaves `leaf` unchanged on error.
-    /// @param[in,out] leaf Kernel leaf variant to update.
-    /// @param[in] params Log-space parameter span of length `leaf_num_params(leaf)`.
-    /// @return Empty expected on success, or length/finitedness/bounds error.
-    /// @retval GprErrorCode::LengthMismatch If `params.size()` differs from `leaf_num_params(leaf)`.
-    /// @retval GprErrorCode::InvalidHyperparameter If any value lies outside its open parameter interval.
+    /// @brief 対数空間 `params` からリーフのハイパーパラメータを更新します。
+    /// @details 基底リーフバリアントの `set_params` にディスパッチし、エラー時は `leaf` を変更せずに保持します。
+    /// @param[in,out] leaf 更新対象のカーネルリーフバリアント。
+    /// @param[in] params 長さ `leaf_num_params(leaf)` の対数空間パラメータスパン。
+    /// @return 成功時は空の `expected`、長さ・有限性・境界違反時はエラー。
+    /// @retval GprErrorCode::LengthMismatch `params.size()` が `leaf_num_params(leaf)` と異なる場合。
+    /// @retval GprErrorCode::InvalidHyperparameter いずれかの値がパラメータの開区間外にある場合。
     std::expected<void, GprError> leaf_set_params(KernelLeaf& leaf, std::span<const double> params)
     {
         return std::visit([params](auto& k) { return k.set_params(params); }, leaf);
     }
 
-    /// @brief Internal friend accessor reading ARD leaf lengthscales into preallocated buffers without allocating.
+    /// @brief ヒープ確保なしでARDリーフの長さスケールを事前確保済みバッファへ読み込む内部フレンドアクセサ。
     struct ArdLengthscaleAccess
     {
-        /// @brief Copies bounded lengthscale values from an ARD leaf into out while reusing its capacity.
-        /// @tparam ArdLeaf RbfArdKernel, MaternArdKernel, or RationalQuadraticArdKernel.
-        /// @param[in] leaf ARD kernel leaf.
-        /// @param[out] out Destination vector resized to the number of dimensions.
+        /// @brief 容量を再利用しつつARDリーフの有界長さスケール値を `out` にコピーします。
+        /// @tparam ArdLeaf `RbfArdKernel`、`MaternArdKernel`、または `RationalQuadraticArdKernel`。
+        /// @param[in] leaf ARDカーネルリーフ。
+        /// @param[out] out 次元数にリサイズされる出力先ベクタ。
         template <typename ArdLeaf> static void fill(const ArdLeaf& leaf, std::vector<double>& out)
         {
             const std::size_t dims = leaf.lengthscales_.size();
@@ -97,11 +97,11 @@ namespace cxxgpr::detail
             }
         }
 
-        /// @brief Validates log-space lengthscale parameters against an ARD leaf's bounds without allocating.
-        /// @tparam ArdLeaf RbfArdKernel, MaternArdKernel, or RationalQuadraticArdKernel.
-        /// @param[in] leaf ARD kernel leaf.
-        /// @param[in] params Leading dims log-space lengthscale parameters.
-        /// @return Empty expected if valid, or NonFiniteInput / InvalidInterval.
+        /// @brief ヒープ確保なしでARDリーフの境界に対して対数空間長さスケールパラメータを検証します。
+        /// @tparam ArdLeaf `RbfArdKernel`、`MaternArdKernel`、または `RationalQuadraticArdKernel`。
+        /// @param[in] leaf ARDカーネルリーフ。
+        /// @param[in] params 先頭 `dims` 個の対数空間長さスケールパラメータ。
+        /// @return 有効であれば空の `expected`、それ以外は `NonFiniteInput` または `InvalidInterval`。
         template <typename ArdLeaf>
         [[nodiscard]] static std::expected<void, GprError> validate_lengthscales(
             const ArdLeaf& leaf, std::span<const double> params
@@ -125,10 +125,10 @@ namespace cxxgpr::detail
 
     namespace
     {
-        /// @brief Validates a single unconstrained log-space parameter against an open interval.
-        /// @param[in] log_val Unconstrained log-space parameter value.
-        /// @param[in] iv Open bounding interval in user units.
-        /// @return Empty expected if finite and inside iv after exponentiation, or GprError.
+        /// @brief 単一の無制約対数空間パラメータを開区間に対して検証します。
+        /// @param[in] log_val 無制約の対数空間パラメータ値。
+        /// @param[in] iv ユーザー単位での開境界区間。
+        /// @return 有限かつ指数変換後に `iv` 内に収まれば空の `expected`、それ以外は `GprError`。
         [[nodiscard]] std::expected<void, GprError> validate_log_param(double log_val, const Interval& iv)
         {
             if (!std::isfinite(log_val))
@@ -142,10 +142,10 @@ namespace cxxgpr::detail
             return {};
         }
 
-        /// @brief Validates all log-space parameters of a built-in kernel leaf without mutating or allocating.
-        /// @param[in] leaf Kernel leaf variant to validate against.
-        /// @param[in] params Log-space parameter slice for leaf.
-        /// @return Empty expected if all parameters are valid, or GprError.
+        /// @brief 組み込みカーネルリーフの全対数空間パラメータを変更・メモリ確保なしで検証します。
+        /// @param[in] leaf 検証対象のカーネルリーフバリアント。
+        /// @param[in] params `leaf` 用の対数空間パラメータスライス。
+        /// @return すべてのパラメータが有効であれば空の `expected`、それ以外は `GprError`。
         [[nodiscard]] std::expected<void, GprError> validate_builtin_leaf_params(
             const KernelLeaf& leaf, std::span<const double> params
         )
@@ -198,9 +198,9 @@ namespace cxxgpr::detail
         }
     }  // namespace
 
-    /// @brief Populates per-leaf cached ARD lengthscale vectors in place without reallocating existing capacities.
-    /// @param[in] leaves Compiled kernel leaf vector.
-    /// @param[in,out] cached_ls Per-leaf lengthscale snapshot vectors resized to leaves.size().
+    /// @brief 既存容量を再確保せずにリーフごとのARD長さスケールキャッシュベクタをインプレースで設定します。
+    /// @param[in] leaves コンパイル済みカーネルリーフベクタ。
+    /// @param[in,out] cached_ls `leaves.size()` にリサイズされるリーフごとの長さスケールスナップショットベクタ。
     void refresh_cached_ls_entries(std::span<const KernelLeaf> leaves, std::vector<std::vector<double>>& cached_ls)
     {
         cached_ls.resize(leaves.size());
@@ -225,11 +225,11 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Atomically updates all leaf hyperparameters in leaves from log-space params without hot-path allocations.
-    /// @param[in,out] leaves Compiled kernel leaf vector to update.
-    /// @param[in] params Log-space parameter span of length expected_params.
-    /// @param[in] expected_params Expected flattened parameter count across leaves.
-    /// @return Empty expected on success, or GprError leaving leaves unchanged.
+    /// @brief ホットパスでのメモリ確保なしに対数空間 `params` から `leaves` 内の全リーフハイパーパラメータをアトミックに更新します。
+    /// @param[in,out] leaves 更新対象のコンパイル済みカーネルリーフベクタ。
+    /// @param[in] params 長さ `expected_params` の対数空間パラメータスパン。
+    /// @param[in] expected_params `leaves` 全体で期待される平坦化パラメータ数。
+    /// @return 成功時は空の `expected`、エラー時は `leaves` を変更せず `GprError` を返します。
     std::expected<void, GprError> set_leaves_params_atomic(
         std::vector<KernelLeaf>& leaves, std::span<const double> params, std::size_t expected_params
     )
@@ -239,7 +239,7 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(cnt).error());
         }
 
-        // Validate all built-in leaves first so errors preserve all leaves without allocating a staging vector.
+        // ステージングベクタを確保せずにエラー時に全リーフを保持できるよう、先に全組み込みリーフを検証します。
         std::size_t offset = 0;
         for (const auto& leaf : leaves)
         {
@@ -263,12 +263,12 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Copies a leaf's open hyperparameter intervals into `out`.
-    /// @details Dispatches to `bounds_into` of the underlying leaf variant.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[out] out Destination span of intervals of length `leaf_num_params(leaf)`.
-    /// @return Empty expected on success, or length mismatch error.
-    /// @retval GprErrorCode::LengthMismatch If `out.size()` differs from `leaf_num_params(leaf)`.
+    /// @brief リーフのハイパーパラメータ開区間を `out` にコピーします。
+    /// @details 基底リーフバリアントの `bounds_into` にディスパッチします。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[out] out 長さ `leaf_num_params(leaf)` の区間出力先スパン。
+    /// @return 成功時は空の `expected`、長さ不一致時はエラー。
+    /// @retval GprErrorCode::LengthMismatch `out.size()` が `leaf_num_params(leaf)` と異なる場合。
     std::expected<void, GprError> leaf_bounds_into(const KernelLeaf& leaf, std::span<Interval> out)
     {
         return std::visit([out](const auto& k) { return k.bounds_into(out); }, leaf);
@@ -277,20 +277,20 @@ namespace cxxgpr::detail
 
 
 
-    /// @brief Evaluates a rectangular cross-covariance matrix for `leaf` from squared distances.
-    /// @details Public wrapper around `eval_leaf_cross_dist`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[in] dist Input rectangular squared-distance matrix.
-    /// @param[out] out Output cross-covariance matrix.
-    /// @param[in] validate_entries When true, checks that all entries of `dist` are finite.
+    /// @brief 二乗距離から `leaf` の矩形相互共分散行列を評価します。
+    /// @details `eval_leaf_cross_dist` の公開ラッパーです。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[in] dist 入力の矩形二乗距離行列。
+    /// @param[out] out 出力の相互共分散行列。
+    /// @param[in] validate_entries `true` の場合、`dist` の全要素が有限であることを検証します。
 
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_fill_diag(
         const KernelLeaf& leaf, MatrixRef<T> x, std::span<T> out, std::span<const double> cached_ls
     )
     {
-        // Validate input coordinates and diagonal vector length before dispatching.
+        // ディスパッチ前に入力座標と対角ベクタ長を検証します。
         if (auto v = validate_points(x); !v.has_value())
         {
             return v;
@@ -326,7 +326,7 @@ namespace cxxgpr::detail
             }
             else if constexpr (std::is_same_v<LeafT, LinearKernel>)
             {
-                // Diagonal of LinearKernel equals variance * ||x_row||_2^2.
+                // LinearKernel の対角成分は variance * ||x_row||_2^2 に等しい。
                 const T var = static_cast<T>(k.variance());
                 for (std::size_t row = 0; row < x.rows(); ++row)
                 {
@@ -336,7 +336,7 @@ namespace cxxgpr::detail
             }
             else
             {
-                // Stationary unit-amplitude isotropic leaves always equal 1 at zero distance.
+                // 単位振幅の定常等方性リーフは距離0で常に1となる。
                 std::fill(out.begin(), out.end(), T{1});
                 return {};
             }

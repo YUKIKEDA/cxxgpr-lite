@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file optimizer_test.cpp
-/// @brief Unit, property, and negative tests for LogBounds, Fixed, NelderMead, and FastSimulatedAnnealing.
+/// @brief LogBounds、Fixed、NelderMead、FastSimulatedAnnealing の単体・性質・負の対照テスト。
 
 #include <gtest/gtest.h>
 
@@ -146,7 +146,7 @@ namespace
         };
         const std::array<double, 2> init{std::log(0.3), std::log(2.2)};
 
-        // Fixed
+        // Fixed（固定パラメータ）
         {
             QuadraticObjective obj(target, bounds);
             const auto res = cxxgpr::optimizer::Fixed{}.optimize(obj, init);
@@ -169,7 +169,7 @@ namespace
             EXPECT_LT(res->value, 1e-6);
         }
 
-        // FastSimulatedAnnealing (single-coordinate updates exercise value_at_changes)
+        // FastSimulatedAnnealing（単一座標更新により value_at_changes を実行）
         {
             QuadraticObjective obj(target, bounds);
             const auto opt = cxxgpr::optimizer::FastSimulatedAnnealing()

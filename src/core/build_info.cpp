@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file build_info.cpp
-/// @brief Implementation of build provenance collection and JSON serialization.
-/// @details Materializes compile-time build configuration macros and dependency version headers
-/// into BuildInfo structs and formatted JSON strings.
+/// @brief ビルド来歴情報の収集および JSON シリアライズの実装。
+/// @details コンパイル時のビルド構成マクロと依存関係バージョンヘッダを
+/// BuildInfo 構造体および整形済み JSON 文字列へと実体化する。
 
 #include "cxxgpr/core/build_info.hpp"
 
@@ -17,13 +17,13 @@
 namespace cxxgpr
 {
 
-    /// @brief Constructs a BuildInfo snapshot from generated build and dependency macros.
-    /// @details Populates git metadata, normalized platform key, build configuration, and
-    /// nlohmann_json and BLAS backend versions.
-    /// @return Populated BuildInfo value.
+    /// @brief 生成されたビルドマクロと依存関係マクロから BuildInfo スナップショットを構築する。
+    /// @details Git メタデータ、正規化プラットフォームキー、ビルド構成、および
+    /// nlohmann_json と BLAS バックエンドのバージョンを設定する。
+    /// @return 情報が設定された BuildInfo 値。
     BuildInfo build_info()
     {
-        // Stamp the schema version and compile-time library and git provenance fields.
+        // スキーマバージョンとコンパイル時のライブラリおよび Git 来歴フィールドを設定する。
         BuildInfo info;
         info.schema = "cxxgpr.build-info/1";
         info.version = CXXGPR_VERSION;
@@ -31,11 +31,11 @@ namespace cxxgpr
         info.uncommitted_changes = (CXXGPR_GIT_DIRTY != 0);
         info.compiler = CXXGPR_COMPILER;
         info.platform = CXXGPR_PLATFORM;
-        // Combine OS, architecture, and compiler keys into the baseline lookup triplet.
+        // OS・アーキテクチャ・コンパイラのキーを結合し、ベースライン参照用の三つ組を作成する。
         info.platform_key = std::format("{}-{}-{}", CXXGPR_OS_KEY, CXXGPR_ARCH_KEY, CXXGPR_COMPILER_KEY);
         info.configuration = CXXGPR_BUILD_CONFIGURATION;
         info.floating_point = CXXGPR_FLOATING_POINT;
-        // Record exact major.minor.patch versions of linked dependencies.
+        // リンクされた依存関係の正確な major.minor.patch バージョンを記録する。
         info.dependencies = {
             DependencyVersion{
                               .name = "nlohmann_json",
@@ -50,14 +50,14 @@ namespace cxxgpr
         return info;
     }
 
-    /// @brief Serializes the current build provenance as an indented JSON string.
-    /// @details Maps BuildInfo fields and dependency entries into a JSON object terminated by a
-    /// single newline.
-    /// @return Two-space-indented JSON string representing build_info().
+    /// @brief 現在のビルド来歴情報をインデント付き JSON 文字列としてシリアライズする。
+    /// @details BuildInfo の各フィールドと依存関係エントリを、末尾に単一の改行を持つ
+    /// JSON オブジェクトへと変換する。
+    /// @return build_info() を表す 2 スペースインデントの JSON 文字列。
     std::string build_info_json()
     {
         const BuildInfo info = build_info();
-        // Serialize each dependency entry into an explicit name/version JSON object.
+        // 各依存関係エントリを明示的な name/version の JSON オブジェクトにシリアライズする。
         nlohmann::json deps = nlohmann::json::array();
         for (const auto& dep : info.dependencies)
         {
@@ -66,7 +66,7 @@ namespace cxxgpr
                 {"version", dep.version}
             });
         }
-        // Assemble top-level provenance keys and emit two-space-indented JSON with trailing LF.
+        // トップレベルの来歴キーを組み立て、末尾 LF 付きの 2 スペースインデント JSON を出力する。
         const nlohmann::json doc = {
             {             "schema",              info.schema},
             {            "version",             info.version},

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// @file distance_desc.hpp
-/// @brief Library-private structural description of a DistanceKernel and of its validated distance tables.
-/// @details Lets the persistence layer serialize a DistanceKernel and rebuild it with freshly issued slots without
-/// exposing the kernel's internal tree in a public header.
+/// @brief DistanceKernel および検証済み距離テーブルのライブラリ内部向け構造記述。
+/// @details カーネルの内部木構造を公開ヘッダに露出させることなく、永続化層が DistanceKernel を
+/// シリアライズし、新規発行スロットを用いて再構築できるようにする。
 
 #pragma once
 
@@ -17,75 +17,75 @@
 #include <optional>
 #include <vector>
 
-/// @brief Library-internal helpers of the cxxgpr library.
+/// @brief cxxgpr ライブラリの内部ヘルパー。
 namespace cxxgpr::detail
 {
 
-    /// @brief One node of the structural description of a DistanceKernel tree.
+    /// @brief DistanceKernel 木の構造記述における 1 ノード。
     struct DistanceNodeDesc
     {
-        /// @brief Node category.
+        /// @brief ノード種別。
         enum class Kind
         {
-            /// @brief A leaf reading a supplied distance slot.
+            /// @brief 外部提供された距離スロットを参照するリーフ。
             Supplied,
-            /// @brief A leaf evaluated from coordinates, or a parameter-free constant or white leaf.
+            /// @brief 座標から評価されるリーフ、またはパラメータなしの定数・ホワイトノイズリーフ。
             Coord,
-            /// @brief Sum of two subtrees.
+            /// @brief 2 つの部分木の和。
             Sum,
-            /// @brief Product of two subtrees.
+            /// @brief 2 つの部分木の積。
             Product
         };
 
-        /// @brief Node category.
+        /// @brief ノード種別。
         Kind kind{Kind::Coord};
-        /// @brief Slot ordinal (position in DistanceKernel::slots()) of a Supplied leaf.
+        /// @brief Supplied リーフのスロット序数（DistanceKernel::slots() 内での位置）。
         std::size_t slot{0};
-        /// @brief Kernel leaf of a Supplied or Coord node.
+        /// @brief Supplied または Coord ノードのカーネルリーフ。
         std::optional<KernelLeaf> leaf;
-        /// @brief Left subtree of a Sum or Product node.
+        /// @brief Sum または Product ノードの左部分木。
         std::shared_ptr<const DistanceNodeDesc> lhs;
-        /// @brief Right subtree of a Sum or Product node.
+        /// @brief Sum または Product ノードの右部分木。
         std::shared_ptr<const DistanceNodeDesc> rhs;
     };
 
-    /// @brief Kind of one distance slot of a described kernel.
+    /// @brief 記述されたカーネルにおける 1 つの距離スロットの種別。
     struct DistanceSlotDesc
     {
-        /// @brief Number of ARD dimensions, or std::nullopt for a scalar slot.
+        /// @brief ARD 次元数。スカラースロットの場合は std::nullopt。
         std::optional<std::size_t> ard_dims;
     };
 
-    /// @brief Structural description of a DistanceKernel: its tree and its slots in DistanceKernel::slots() order.
+    /// @brief DistanceKernel の構造記述：木構造と DistanceKernel::slots() 順のスロット一覧。
     struct DistanceKernelDesc
     {
-        /// @brief Root of the tree.
+        /// @brief 木のルートノード。
         std::shared_ptr<const DistanceNodeDesc> root;
-        /// @brief Slots in depth-first order of first appearance.
+        /// @brief 深さ優先探索での初出順に並んだスロット一覧。
         std::vector<DistanceSlotDesc> slots;
     };
 
-    /// @brief Describes the tree and the slots of a DistanceKernel.
-    /// @tparam C Distance mode.
-    /// @param[in] kernel Kernel to describe.
-    /// @return Structural description.
+    /// @brief DistanceKernel の木構造とスロットを構造記述に変換する。
+    /// @tparam C 距離モード。
+    /// @param[in] kernel 記述対象のカーネル。
+    /// @return 構造記述。
     template <DistanceModeConcept C>
     [[nodiscard]] DistanceKernelDesc describe_distance_kernel(const DistanceKernel<C>& kernel);
 
-    /// @brief Rebuilds a DistanceKernel from its description, issuing a fresh slot for every described slot.
-    /// @tparam C Distance mode.
-    /// @param[in] desc Structural description.
-    /// @return The kernel, or GprError when the description is inconsistent with the mode or the slots.
-    /// @retval GprErrorCode::PersistFailed When a leaf does not fit its slot or the mode.
+    /// @brief 構造記述から DistanceKernel を再構築し、各記述スロットに対して新規スロットを発行する。
+    /// @tparam C 距離モード。
+    /// @param[in] desc 構造記述。
+    /// @return 再構築されたカーネル。モードまたはスロットと矛盾する場合は GprError。
+    /// @retval GprErrorCode::PersistFailed リーフがスロットまたはモードに適合しない場合。
     template <DistanceModeConcept C>
     [[nodiscard]] std::expected<DistanceKernel<C>, GprError> build_distance_kernel(const DistanceKernelDesc& desc);
 
-    /// @brief Exports the validated training tables of a store as lower-triangular packed arrays, one per slot.
-    /// @details Slot k of the result follows the slot order of the kernel that built the store. A scalar slot holds
-    /// n(n+1)/2 values at the packed position j*n - j(j-1)/2 + (i-j); an ARD slot holds dims blocks of that length.
-    /// @tparam T Storage scalar of the store.
-    /// @param[in] store Square store built by CompiledDistanceKernel::prepare_square.
-    /// @return Packed arrays in slot order.
+    /// @brief ストアの検証済み訓練テーブルを、スロットごとに下三角パック配列としてエクスポートする。
+    /// @details 結果のスロット k はストアを構築したカーネルのスロット順に従う。スカラースロットは
+    /// パック位置 j*n - j(j-1)/2 + (i-j) に n(n+1)/2 個の値を保持し、ARD スロットはその長さのブロックを dims 個保持する。
+    /// @tparam T ストアの格納スカラー型。
+    /// @param[in] store CompiledDistanceKernel::prepare_square で構築された正方ストア。
+    /// @return スロット順のパック配列。
     template <KernelScalarConcept T>
     [[nodiscard]] std::vector<std::vector<T>> export_packed_distance_tables(const CheckedDistanceStore<T>& store);
 

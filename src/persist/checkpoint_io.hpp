@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// @file checkpoint_io.hpp
-/// @brief Library-private atomic writer shared by the coordinate and supplied-distance checkpoints.
+/// @brief 座標チェックポイントと距離指定チェックポイントで共有するライブラリ内部のアトミックライター。
 
 #pragma once
 
@@ -16,17 +16,17 @@
 
 #include "safetensors.hpp"
 
-/// @brief Library-internal helpers of the persistence layer.
+/// @brief 永続化層のライブラリ内部ヘルパー。
 namespace cxxgpr::persist::detail
 {
 
-    /// @brief Writes config.json and model.safetensors through staged temporary files and renames them into place.
-    /// @param[in] dir Destination directory that already exists.
-    /// @param[in] cfg_str Serialized config.json text.
-    /// @param[in] tensors Tensors of model.safetensors.
-    /// @param[in] save_id Optional pairing identifier written to model.safetensors `__metadata__`.
-    /// @return Empty expected on success, or GprError when writing or renaming fails (temporary files are removed).
-    /// @retval GprErrorCode::PersistFailed When a file cannot be written or renamed.
+    /// @brief ステージング用の一時ファイル経由で config.json と model.safetensors を書き込み、リネームして配置する。
+    /// @param[in] dir 既存の出力先ディレクトリ。
+    /// @param[in] cfg_str シリアライズ済みの config.json テキスト。
+    /// @param[in] tensors model.safetensors に格納するテンソル群。
+    /// @param[in] save_id model.safetensors の `__metadata__` に書き込む省略可能なペアリング識別子。
+    /// @return 成功時は空の expected、書き込みまたはリネーム失敗時は GprError（一時ファイルは削除される）。
+    /// @retval GprErrorCode::PersistFailed ファイルの書き込みまたはリネームに失敗した場合。
     [[nodiscard]] std::expected<void, GprError> write_checkpoint_files(
         const std::filesystem::path& dir,
         const std::string& cfg_str,

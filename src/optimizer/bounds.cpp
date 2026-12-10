@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file bounds.cpp
-/// @brief Implementations of LogBounds midpoint unit-Jacobian logit transforms.
-/// @details Implements validated open log-space bounds, overflow-safe logit/sigmoid mappings,
-/// first- and second-order chain rules, deterministic log-uniform sampling, and cached evaluation.
+/// @brief LogBounds 中点単位ヤコビアンロジット変換の実装。
+/// @details 検証済み対数空間開区間境界、オーバーフロー安全なロジット/シグモイド写像、
+/// 1 階・2 階連鎖律、決定的な対数一様サンプリング、およびキャッシュ付き評価を実装する。
 
 #include "cxxgpr/optimizer/bounds.hpp"
 
@@ -16,17 +16,17 @@ namespace cxxgpr::optimizer
     namespace
     {
 
-        /// @brief Magnitude clamp applied to scaled logit inputs before exp() to avoid overflow.
+        /// @brief オーバーフローを防ぐため、exp() の前にスケール済みロジット入力へ適用する大きさクランプ。
         constexpr double k_logit_clamp = 36.0;
 
-        /// @brief Evaluates the logistic sigmoid 1 / (1 + exp(-s)) safely without floating-point overflow.
-        /// @details Clamps s to [-k_logit_clamp, k_logit_clamp] and branches on the sign of s so exp()
-        /// always receives a non-positive argument.
-        /// @param[in] s Input real value.
-        /// @return Logistic sigmoid value strictly inside (0, 1).
+        /// @brief 浮動小数点オーバーフローを起こさずにロジスティックシグモイド 1 / (1 + exp(-s)) を安全に評価する。
+        /// @details s を [-k_logit_clamp, k_logit_clamp] にクランプし、exp() が常に非正引数を受け取るよう
+        /// s の符号で分岐する。
+        /// @param[in] s 入力実数値。
+        /// @return 開区間 (0, 1) 内に厳密に収まるロジスティックシグモイド値。
         [[nodiscard]] double stable_sigmoid(double s) noexcept
         {
-            // Clamp extreme arguments and choose the negative-exponent branch to prevent overflow.
+            // 極端な引数をクランプし、オーバーフローを防ぐため負指数ブランチを選択する。
             const double clamped = std::clamp(s, -k_logit_clamp, k_logit_clamp);
             if (clamped >= 0.0)
             {
@@ -37,15 +37,15 @@ namespace cxxgpr::optimizer
             return e / (1.0 + e);
         }
 
-        /// @brief Clamps val strictly inside the open interval (lo, hi) using adjacent representable doubles.
-        /// @details Prevents round-off in sigmoid scaling from touching endpoints lo or hi.
-        /// @param[in] val Candidate scalar inside or near (lo, hi).
-        /// @param[in] lo Exclusive lower bound.
-        /// @param[in] hi Exclusive upper bound.
-        /// @return Value clamped to [std::nextafter(lo, hi), std::nextafter(hi, lo)].
+        /// @brief 隣接する表現可能 double 値を用いて val を開区間 (lo, hi) 内に厳密クランプする。
+        /// @details シグモイドスケーリングの丸め誤差によって端点 lo や hi に達するのを防ぐ。
+        /// @param[in] val (lo, hi) の内部または近傍の候補スカラー値。
+        /// @param[in] lo 排他的下界。
+        /// @param[in] hi 排他的上界。
+        /// @return [std::nextafter(lo, hi), std::nextafter(hi, lo)] にクランプされた値。
         [[nodiscard]] double clamp_strict_interior(double val, double lo, double hi) noexcept
         {
-            // Step inward by 1 ULP from both endpoints so open-interval checks always hold.
+            // 開区間チェックが常に成立するよう、両端点から 1 ULP だけ内側へ寄せる。
             const double min_val = std::nextafter(lo, hi);
             const double max_val = std::nextafter(hi, lo);
             return std::clamp(val, min_val, max_val);
@@ -53,12 +53,12 @@ namespace cxxgpr::optimizer
 
     }  // namespace
 
-    /// @brief Builds log-space bounds from Objective::fill_intervals(), requiring 0 < lo < hi.
-    /// @details Queries obj.dim(), fills user-space intervals, and delegates to from_intervals().
-    /// @param[in] obj Optimization objective providing open user-space parameter intervals.
-    /// @return Validated LogBounds, or GprError if obj is zero-dimensional or has invalid bounds.
-    /// @retval GprErrorCode::EmptyInput When obj.dim() == 0.
-    /// @retval GprErrorCode::InvalidInterval When any interval violates 0 < lo < hi or finite logs.
+    /// @brief 0 < lo < hi を要求しつつ Objective::fill_intervals() から対数空間境界を構築する。
+    /// @details obj.dim() を照会してユーザー空間区間を取得し、from_intervals() に委譲する。
+    /// @param[in] obj ユーザー空間のパラメータ開区間を提供する最適化目的関数。
+    /// @return 検証済み LogBounds、または obj が 0 次元もしくは不正な境界を持つ場合は GprError。
+    /// @retval GprErrorCode::EmptyInput obj.dim() == 0 の場合。
+    /// @retval GprErrorCode::InvalidInterval いずれかの区間が 0 < lo < hi または有限対数条件に違反する場合。
     std::expected<LogBounds, GprError> LogBounds::from_objective(const Objective& obj)
     {
         const std::size_t d = obj.dim();
@@ -74,12 +74,12 @@ namespace cxxgpr::optimizer
         return from_intervals(intervals);
     }
 
-    /// @brief Builds log-space bounds from explicit user-space open intervals (0 < lo < hi).
-    /// @details Verifies non-emptiness, finiteness, strict positivity, and finite ordered log bounds.
-    /// @param[in] intervals Span of open user-space intervals (lo, hi).
-    /// @return Validated LogBounds, or GprError if intervals is empty or any bound is invalid.
-    /// @retval GprErrorCode::EmptyInput When intervals is empty.
-    /// @retval GprErrorCode::InvalidInterval When any interval violates 0 < lo < hi or finite logs.
+    /// @brief 明示的なユーザー空間開区間 (0 < lo < hi) から対数空間境界を構築する。
+    /// @details 非空性・有限性・狭義正値性、および有限かつ順序付けられた対数境界を検証する。
+    /// @param[in] intervals ユーザー空間開区間 (lo, hi) のスパン。
+    /// @return 検証済み LogBounds、または intervals が空もしくはいずれかの境界が不正な場合は GprError。
+    /// @retval GprErrorCode::EmptyInput intervals が空の場合。
+    /// @retval GprErrorCode::InvalidInterval いずれかの区間が 0 < lo < hi または有限対数条件に違反する場合。
     std::expected<LogBounds, GprError> LogBounds::from_intervals(std::span<const Interval> intervals)
     {
         if (intervals.empty())
@@ -90,7 +90,7 @@ namespace cxxgpr::optimizer
         std::vector<double> hi_log;
         lo_log.reserve(intervals.size());
         hi_log.reserve(intervals.size());
-        // Convert positive user-space bounds (lo, hi) to ordered finite log-space bounds.
+        // 正のユーザー空間境界 (lo, hi) を順序付きの有限対数空間境界へ変換する。
         for (const auto& iv : intervals)
         {
             if (!std::isfinite(iv.lo()) || !std::isfinite(iv.hi()) || iv.lo() <= 0.0 || iv.lo() >= iv.hi())
@@ -109,14 +109,14 @@ namespace cxxgpr::optimizer
         return LogBounds(std::move(lo_log), std::move(hi_log));
     }
 
-    /// @brief Validates that theta is finite, has length dim(), and lies strictly inside (lo_log, hi_log).
-    /// @details Checks empty span, dimension mismatch, non-finite values, and strict open-interval containment.
-    /// @param[in] theta Candidate log-space parameter vector.
-    /// @return Empty expected on success, or GprError on invalid count, non-finite entry, or bound breach.
-    /// @retval GprErrorCode::EmptyInput When theta is empty.
-    /// @retval GprErrorCode::LengthMismatch When theta.size() != dim().
-    /// @retval GprErrorCode::NonFiniteInput When any entry of theta is NaN or +/-Inf.
-    /// @retval GprErrorCode::InvalidInterval When any theta[i] lies outside (lo_log_[i], hi_log_[i]).
+    /// @brief theta が有限であり、長さ dim() を持ち、(lo_log, hi_log) 内に厳密に含まれることを検証する。
+    /// @details 空スパン・次元不一致・非有限値・厳密開区間包含を検査する。
+    /// @param[in] theta 候補の対数空間パラメータベクトル。
+    /// @return 成功時は空の expected、要素数不正・非有限要素・境界違反時は GprError。
+    /// @retval GprErrorCode::EmptyInput theta が空の場合。
+    /// @retval GprErrorCode::LengthMismatch theta.size() != dim() の場合。
+    /// @retval GprErrorCode::NonFiniteInput theta のいずれかの要素が NaN または +/-Inf の場合。
+    /// @retval GprErrorCode::InvalidInterval いずれかの theta[i] が (lo_log_[i], hi_log_[i]) の範囲外の場合。
     std::expected<void, GprError> LogBounds::validate_log_params(std::span<const double> theta) const
     {
         const std::size_t d = dim();
@@ -144,16 +144,16 @@ namespace cxxgpr::optimizer
         return {};
     }
 
-    /// @brief Maps constrained log-space theta into unconstrained z with d(theta)/dz = 1 at the midpoint.
-    /// @details Validates theta inside open bounds, checks out_z length, and applies
-    /// z_i = 0.25 * width_i * log(p_i / (1 - p_i)) for normalized coordinate p_i in (0, 1).
-    /// @param[in] theta Strictly interior constrained log-space vector of length dim().
-    /// @param[out] out_z Destination span of length dim() receiving unconstrained logit coordinates.
-    /// @return Empty expected on success, or GprError on invalid theta or out_z length mismatch.
-    /// @retval GprErrorCode::EmptyInput When theta is empty.
-    /// @retval GprErrorCode::LengthMismatch When theta.size() != dim() or out_z.size() != dim().
-    /// @retval GprErrorCode::NonFiniteInput When theta contains NaN or +/-Inf.
-    /// @retval GprErrorCode::InvalidInterval When any theta[i] lies outside (lo_log_[i], hi_log_[i]).
+    /// @brief 中点で d(theta)/dz = 1 となるよう、制約付き対数空間 theta を無制約 z へ写像する。
+    /// @details 開区間内の theta と out_z 長を検証し、正規化座標 p_i in (0, 1) に対して
+    /// z_i = 0.25 * width_i * log(p_i / (1 - p_i)) を適用する。
+    /// @param[in] theta 長さ dim() の狭義内部制約付き対数空間ベクトル。
+    /// @param[out] out_z 無制約ロジット座標を受け取る長さ dim() の出力先スパン。
+    /// @return 成功時は空の expected、theta 不正または out_z 長不一致時は GprError。
+    /// @retval GprErrorCode::EmptyInput theta が空の場合。
+    /// @retval GprErrorCode::LengthMismatch theta.size() != dim() または out_z.size() != dim() の場合。
+    /// @retval GprErrorCode::NonFiniteInput theta に NaN または +/-Inf が含まれる場合。
+    /// @retval GprErrorCode::InvalidInterval いずれかの theta[i] が (lo_log_[i], hi_log_[i]) の範囲外の場合。
     std::expected<void, GprError> LogBounds::to_unconstrained(
         std::span<const double> theta, std::span<double> out_z
     ) const
@@ -167,7 +167,7 @@ namespace cxxgpr::optimizer
         {
             return std::unexpected(GprError::length_mismatch("unconstrained buffer length must match dimension"));
         }
-        // Apply midpoint unit-Jacobian logit: z = (w / 4) * log((theta - lo) / (hi - theta)).
+        // 中点単位ヤコビアンロジットを適用する: z = (w / 4) * log((theta - lo) / (hi - theta))。
         for (std::size_t i = 0; i < d; ++i)
         {
             const double width = hi_log_[i] - lo_log_[i];
@@ -177,10 +177,10 @@ namespace cxxgpr::optimizer
         return {};
     }
 
-    /// @brief Maps unconstrained z back into strictly interior log-space theta.
-    /// @details Evaluates lo_log_i + width_i * sigmoid(4 * z_i / width_i) clamped to strict interior.
-    /// @param[in] z Unconstrained logit coordinate vector of length dim().
-    /// @param[out] out_theta Destination span of length dim() receiving interior log-space theta.
+    /// @brief 無制約 z を狭義内部の対数空間 theta へ逆写像する。
+    /// @details 狭義内部にクランプした lo_log_i + width_i * sigmoid(4 * z_i / width_i) を評価する。
+    /// @param[in] z 長さ dim() の無制約ロジット座標ベクトル。
+    /// @param[out] out_theta 内部対数空間 theta を受け取る長さ dim() の出力先スパン。
     void LogBounds::to_constrained(std::span<const double> z, std::span<double> out_theta) const noexcept
     {
         const std::size_t d = dim();
@@ -192,10 +192,10 @@ namespace cxxgpr::optimizer
         }
     }
 
-    /// @brief Samples a deterministic log-uniform point strictly inside (lo_log, hi_log).
-    /// @details Uses rng.open_unit() in (0, 1) and clamps to strict interior of each log-space interval.
-    /// @param[in,out] rng Deterministic Xoshiro256PlusPlus generator state.
-    /// @param[out] out_theta Destination span of length dim() receiving sampled log-space parameters.
+    /// @brief (lo_log, hi_log) 内に厳密に収まる決定的な対数一様点をサンプリングする。
+    /// @details (0, 1) 上の rng.open_unit() を用い、各対数空間区間の狭義内部へクランプする。
+    /// @param[in,out] rng 決定的な Xoshiro256PlusPlus 乱数生成器状態。
+    /// @param[out] out_theta サンプリングされた対数空間パラメータを受け取る長さ dim() の出力先スパン。
     void LogBounds::sample_log_uniform(Xoshiro256PlusPlus& rng, std::span<double> out_theta) const noexcept
     {
         const std::size_t d = dim();

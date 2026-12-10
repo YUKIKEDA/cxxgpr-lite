@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_persist_test.cpp
-/// @brief Persistence round-trip, refit, and mode validation tests for FittedDistanceGpr / LoadedDistanceGpr.
+/// @brief FittedDistanceGpr / LoadedDistanceGpr の永続化往復、再学習、モード検証テスト。
 
 #include "cxxgpr/persist/persist.hpp"
 
@@ -79,7 +79,7 @@ namespace
 
         ASSERT_TRUE(cxxgpr::persist::save(*fitted, dir.path).has_value());
 
-        // Mode mismatch must fail cleanly.
+        // モード不一致は確実に失敗する必要がある。
         EXPECT_FALSE(cxxgpr::persist::LoadedDistanceGpr<cxxgpr::WithPoints>::load(dir.path).has_value());
 
         auto loaded = cxxgpr::persist::LoadedDistanceGpr<cxxgpr::DistanceOnly>::load(dir.path);
@@ -108,7 +108,7 @@ namespace
             EXPECT_NEAR(load_loo->variance[i], orig_loo->variance[i], 1e-6);
         }
 
-        // Refit and re-save.
+        // 再学習して再保存する。
         auto y_train2 = y_train;
         y_train2[0] += 0.3;
         auto refitted = loaded->refit(loaded_train_src, y_train2);
@@ -116,7 +116,7 @@ namespace
         TempDir dir2("dist_persist_only_resave");
         ASSERT_TRUE(cxxgpr::persist::save(*refitted, dir2.path).has_value());
 
-        // Restore typed FittedDistanceGpr.
+        // 型付き FittedDistanceGpr を復元する。
         auto typed =
             loaded->into_fitted_saved<cxxgpr::optimizer::FastSimulatedAnnealing>();
         ASSERT_TRUE(typed.has_value()) << typed.error().message();

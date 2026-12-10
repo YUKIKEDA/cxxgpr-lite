@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file config_json_transform.cpp
-/// @brief JSON serialization and deserialization for unfitted and fitted input/target transforms.
+/// @brief 未学習および学習済みの入力／出力変換に対する JSON シリアライズおよびデシリアライズ。
 
 #include "config_json_common.hpp"
 
@@ -18,7 +18,7 @@ namespace cxxgpr::persist::detail
 {
     namespace
     {
-        /// @retval GprErrorCode::PersistFailed When persist_id() is empty/reserved or state export fails.
+        /// @retval GprErrorCode::PersistFailed persist_id() が空または予約済みの場合、もしくは状態エクスポートに失敗した場合。
         template <typename CustomTransformT>
         [[nodiscard]] std::expected<nlohmann::json, GprError> encode_custom_transform(const CustomTransformT& t)
         {
@@ -50,11 +50,11 @@ namespace cxxgpr::persist::detail
             };
         }
 
-        /// @brief Wraps the encoded children of a composite transform as {tag: {field: items}}.
-        /// @param[in] tag Node tag, "pipeline" or "columnwise".
-        /// @param[in] field Name of the child array, "steps" or "maps".
-        /// @param[in] items Encoded children in order, moved from.
-        /// @param[out] out Destination of the JSON object of the node.
+        /// @brief 複合変換のエンコード済み子要素を {tag: {field: items}} としてラップする。
+        /// @param[in] tag ノードタグ（"pipeline" または "columnwise"）。
+        /// @param[in] field 子配列のフィールド名（"steps" または "maps"）。
+        /// @param[in] items 順序通りにエンコードされた子要素（ムーブされる）。
+        /// @param[out] out ノードの JSON オブジェクトの出力先。
         CXXGPR_NOINLINE void make_composite_transform_json(
             const char* tag, const char* field, nlohmann::json&& items, nlohmann::json& out
         )
@@ -64,10 +64,10 @@ namespace cxxgpr::persist::detail
             };
         }
 
-        /// @brief Encodes a built-in leaf of the UnfittedInputTransform hierarchy.
-        /// @param[in] t Unfitted input transform node to serialize.
-        /// @param[out] out Destination of the JSON representation of t when it is a built-in leaf.
-        /// @return True when t is an identity, standardize, or min-max transform and out holds its JSON.
+        /// @brief UnfittedInputTransform 階層の組み込みリーフをエンコードする。
+        /// @param[in] t シリアライズ対象の未学習入力変換ノード。
+        /// @param[out] out t が組み込みリーフである場合にその JSON 表現を格納する出力先。
+        /// @return t が恒等・標準化・最小最大変換のいずれかであり out に JSON が格納された場合は true。
         template <typename IdentityT, typename StandardizeT, typename MinMaxT, typename BaseT>
         [[nodiscard]] CXXGPR_NOINLINE bool encode_unfitted_transform_leaf(const BaseT& t, nlohmann::json& out)
         {
@@ -240,12 +240,12 @@ namespace cxxgpr::persist::detail
     namespace
     {
 
-        /// @brief Children of a composite transform node found by a non-recursive node decoder.
+        /// @brief 非再帰ノードデコーダが見つけた複合変換ノードの子要素情報。
         struct CompositeItems
         {
-            /// @brief JSON array of the child nodes, or null when the node is not a composite.
+            /// @brief 子ノードの JSON 配列。複合ノードでない場合は null。
             const nlohmann::json* items = nullptr;
-            /// @brief True for a "pipeline" node, false for a "columnwise" node.
+            /// @brief "pipeline" ノードなら true、"columnwise" ノードなら false。
             bool pipeline = false;
         };
 
@@ -301,7 +301,7 @@ namespace cxxgpr::persist::detail
             make_composite_fn(composite.pipeline, std::move(items), out);
         }
 
-        /// @brief Traits specializing transform leaf decoding and composite construction for each transform family.
+        /// @brief 各変換ファミリーに対する変換リーフのデコードおよび複合変換構築を特殊化するトレイト。
         template <typename BaseT>
         struct TransformDecodeTraits;
 
@@ -395,7 +395,7 @@ namespace cxxgpr::persist::detail
             }
         };
 
-        /// @brief Decodes one non-composite transform leaf or extracts composite child array metadata.
+        /// @brief 単一の非複合変換リーフをデコードするか、複合ノードの子配列メタデータを抽出する。
         template <typename BaseT>
         [[nodiscard]] std::expected<std::unique_ptr<BaseT>, GprError> decode_transform_leaf_impl(
             const nlohmann::json& j, const PersistRegistry& registry, CompositeItems& composite
@@ -522,7 +522,7 @@ namespace cxxgpr::persist::detail
             return std::unexpected(config_err(Traits::k_unknown_msg));
         }
 
-        /// @brief Builds a Pipeline or Columnwise composite from decoded children.
+        /// @brief デコード済みの子要素から Pipeline または Columnwise 複合変換を構築する。
         template <typename BaseT>
         CXXGPR_NOINLINE void make_transform_composite_impl(
             bool pipeline, std::vector<std::unique_ptr<BaseT>>&& items, std::unique_ptr<BaseT>& out
@@ -546,7 +546,7 @@ namespace cxxgpr::persist::detail
 
     }  // namespace
 
-    /// @brief Recursively decodes an UnfittedInputTransform hierarchy from JSON.
+    /// @brief JSON から UnfittedInputTransform 階層を再帰的にデコードする。
     void decode_unfitted_input_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -561,7 +561,7 @@ namespace cxxgpr::persist::detail
         );
     }
 
-    /// @brief Recursively decodes a FittedInputTransform hierarchy and validates restored statistics.
+    /// @brief JSON から FittedInputTransform 階層を再帰的にデコードし、復元された統計量を検証する。
     void decode_fitted_input_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -576,7 +576,7 @@ namespace cxxgpr::persist::detail
         );
     }
 
-    /// @brief Recursively decodes an UnfittedTargetTransform hierarchy from JSON.
+    /// @brief JSON から UnfittedTargetTransform 階層を再帰的にデコードする。
     void decode_unfitted_target_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -591,7 +591,7 @@ namespace cxxgpr::persist::detail
         );
     }
 
-    /// @brief Recursively decodes a FittedTargetTransform hierarchy and validates restored statistics.
+    /// @brief JSON から FittedTargetTransform 階層を再帰的にデコードし、復元された統計量を検証する。
     void decode_fitted_target_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,

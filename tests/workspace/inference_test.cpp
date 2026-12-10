@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file inference_test.cpp
-/// @brief Unit and property tests for RK-only posterior mean/variance prediction and LOO-CV.
+/// @brief RK 専用事後平均／分散予測および LOO-CV の単体・性質テスト。
 
 #include "cxxgpr/workspace/workspace.hpp"
 
@@ -93,7 +93,7 @@ namespace
         };
     }
 
-    /// @brief Naive lower-triangular forward solve L * v = b in double precision for oracle verification.
+    /// @brief オラクル検証用の倍精度による素朴な下三角前進代入 L * v = b。
     void forward_solve_lower(cxxgpr::RfpRef<float> l_rfp, std::vector<double>& v)
     {
         const std::size_t n = l_rfp.order();
@@ -162,7 +162,7 @@ namespace
             EXPECT_NEAR(pred_obs.variance[j] - pred_lat.variance[j], fix.likelihood.noise_variance(), 1e-12);
         }
 
-        // Independent oracle check.
+        // 独立オラクル検証。
         std::vector<float> k_star(n * m, 0.0F);
         std::vector<float> k_star_scratch(n * m, 0.0F);
         ASSERT_TRUE(kernel
@@ -267,7 +267,7 @@ namespace
             EXPECT_NEAR(loo_lat->variance[held], sub_lat->variance[0], 1e-4);
         }
 
-        // Zero-allocation check on loo_predict_into with pre-sized buffers.
+        // 事前確保済みバッファを用いた loo_predict_into のゼロアロケーション検証。
         std::vector<float> sc_rfp(cxxgpr::rfp_size(n));
         std::vector<double> sc_diag(n);
         cxxgpr::Prediction<double> loo_out;
@@ -284,7 +284,7 @@ namespace
             EXPECT_EQ(no_alloc.delta_allocations(), 0U);
         }
 
-        // Also test loo_predict_f64 with promoted double RFP factor.
+        // 昇格済み倍精度 RFP 因子を用いた loo_predict_f64 もテストする。
         std::vector<double> l_f64(fix.l_factor.size());
         for (std::size_t i = 0; i < fix.l_factor.size(); ++i)
         {
@@ -355,7 +355,7 @@ namespace
             EXPECT_NEAR(p1->variance[j], p4->variance[j], 1e-5);
         }
 
-        // Negative controls.
+        // 負の対照。
         const std::vector<float> bad_dim_q = {0.1F, 0.2F};
         EXPECT_EQ(
             cxxgpr::predict(
@@ -378,7 +378,7 @@ namespace
             cxxgpr::GprErrorCode::NonFiniteInput
         );
 
-        // Non-finite latent variance on subnormal factor must be reported, not clamped to zero.
+        // 非正規化数因子上の非有限な潜在分散はゼロに丸め込まずエラー報告する必要がある。
         const auto rbf_k = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value()).compile<float>();
         const std::vector<float> x1{0.0F};
         const std::vector<float> q1{0.0F, 2.0F};

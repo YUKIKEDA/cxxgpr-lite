@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_eval_common.hpp
-/// @brief Shared internal inline helpers for leaf parameter management, cross evaluation, and RFP evaluation.
+/// @brief リーフパラメータ管理、相互評価、およびRFP評価のための共有内部インラインヘルパー。
 
 #pragma once
 
@@ -30,49 +30,49 @@
 
 namespace cxxgpr::detail::leaf_eval_internal
 {
-    /// @brief Allocation-free view of per-dimension `extra_scale / (ls[k]^2)` ARD weights.
-    /// @details Reads from a stack-allocated precomputed buffer for common dimensions (`d <= 256`) and falls back
-    /// to on-the-fly evaluation for arbitrarily large `d`, guaranteeing zero heap allocations for every dimension.
-    /// @tparam T Storage floating-point scalar type.
+    /// @brief 次元ごとの `extra_scale / (ls[k]^2)` ARD重みに対するメモリ確保なしビュー。
+    /// @details 一般的な次元数（`d <= 256`）ではスタック確保済みの事前計算バッファから読み込み、
+    /// 任意の大きな `d` ではオンザフライ評価にフォールバックすることで、すべての次元でヒープ確保ゼロを保証します。
+    /// @tparam T 格納用浮動小数点スカラー型。
     template <KernelScalarConcept T> struct ArdWeightView
     {
-        /// @brief Stack-backed precomputed weights when `d <= 256`, empty otherwise.
+        /// @brief `d <= 256` のときはスタック上の事前計算済み重み、それ以外は空。
         std::span<const T> precomputed;
-        /// @brief Source lengthscales used for on-the-fly fallback when `precomputed` is empty.
+        /// @brief `precomputed` が空のときにオンザフライフォールバックで使用する元の長さスケール。
         std::span<const double> ls;
-        /// @brief Additional scalar factor folded into each inverse-squared weight.
+        /// @brief 各逆二乗重みに畳み込まれる追加のスカラー係数。
         T extra_scale{T{1}};
 
-        /// @brief Reports whether this view represents unweighted (isotropic) evaluation.
-        /// @return True when neither precomputed weights nor source lengthscales are set.
+        /// @brief このビューが重みなし（等方性）評価を表すかを返します。
+        /// @return 事前計算済み重みも元の長さスケールも設定されていない場合 `true`。
         [[nodiscard]] bool empty() const noexcept { return precomputed.empty() && ls.empty(); }
 
-        /// @brief Returns the number of per-dimension weights.
-        /// @return Dimension count.
+        /// @brief 次元ごとの重み数を返します。
+        /// @return 次元数。
         [[nodiscard]] std::size_t size() const noexcept
         {
             return !precomputed.empty() ? precomputed.size() : ls.size();
         }
 
-        /// @brief Returns the inverse-squared weight for dimension `dim`.
-        /// @param[in] dim Feature dimension index.
-        /// @return `extra_scale / static_cast<T>(ls[dim] * ls[dim])`.
+        /// @brief 次元 `dim` の逆二乗重みを返します。
+        /// @param[in] dim 特徴次元インデックス。
+        /// @return `extra_scale / static_cast<T>(ls[dim] * ls[dim])`。
         [[nodiscard]] T operator[](std::size_t dim) const noexcept
         {
             return !precomputed.empty() ? precomputed[dim] : (extra_scale / static_cast<T>(ls[dim] * ls[dim]));
         }
     };
 
-    /// @brief Invokes `fn(ArdWeightView<T> weights)` with `extra_scale / (ls[k]^2)` weights without heap
-    /// allocation.
-    /// @details Precomputes into a stack array for `d <= 256` and evaluates on the fly for `d > 256`, keeping
-    /// every ARD dimension strictly allocation-free.
-    /// @tparam T Storage floating-point scalar type.
-    /// @tparam Fn Callable accepting `ArdWeightView<T>` and returning `std::expected<void, GprError>`.
-    /// @param[in] ls Per-dimension lengthscale span.
-    /// @param[in] extra_scale Additional scalar factor folded into each inverse-squared weight.
-    /// @param[in] fn Callback consuming the inverse-squared lengthscale weight view.
-    /// @return Result returned by `fn`.
+    /// @brief ヒープ確保なしで `extra_scale / (ls[k]^2)` の重みを用いて `fn(ArdWeightView<T> weights)` を
+    /// 呼び出します。
+    /// @details `d <= 256` ではスタック配列に事前計算し、`d > 256` ではオンザフライで評価することで、
+    /// すべてのARD次元で厳密にメモリ確保を行いません。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @tparam Fn `ArdWeightView<T>` を受け取り `std::expected<void, GprError>` を返す呼び出し可能オブジェクト。
+    /// @param[in] ls 次元ごとの長さスケールスパン。
+    /// @param[in] extra_scale 各逆二乗重みに畳み込まれる追加のスカラー係数。
+    /// @param[in] fn 逆二乗長さスケール重みビューを受け取るコールバック。
+    /// @return `fn` が返した結果。
     template <KernelScalarConcept T, typename Fn>
     [[nodiscard]] std::expected<void, GprError> with_ard_inv_ell2(
         std::span<const double> ls, T extra_scale, Fn&& fn
@@ -98,13 +98,13 @@ namespace cxxgpr::detail::leaf_eval_internal
     }
 
 
-    /// @brief Validates that a point-coordinate matrix is non-empty and finite.
-    /// @details Iterates in column-major order for contiguous memory access.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Input point matrix of shape `(n_points, n_dims)`.
-    /// @return Empty expected on success, or an input validation error.
-    /// @retval GprErrorCode::EmptyInput If `x` has zero rows or columns.
-    /// @retval GprErrorCode::NonFiniteInput If any coordinate in `x` is NaN or infinite.
+    /// @brief 点座標行列が非空かつ全要素が有限値であることを検証します。
+    /// @details 連続メモリアクセスのため列優先順で走査します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] x 形状 `(n_points, n_dims)` の入力点行列。
+    /// @return 成功時は空の `expected`、検証失敗時は入力エラー。
+    /// @retval GprErrorCode::EmptyInput `x` の行数または列数が0の場合。
+    /// @retval GprErrorCode::NonFiniteInput `x` のいずれかの座標がNaNまたは無限大の場合。
     template <KernelScalarConcept T> [[nodiscard]] std::expected<void, GprError> validate_points(MatrixRef<T> x)
     {
         if (x.rows() == 0 || x.cols() == 0)
@@ -119,7 +119,7 @@ namespace cxxgpr::detail::leaf_eval_internal
             }
             return {};
         }
-        // Scan in column-major order matching MatrixRef storage layout.
+        // MatrixRef の格納レイアウトに合わせて列優先順で走査します。
         for (std::size_t col = 0; col < x.cols(); ++col)
         {
             if (!detail::all_finite_slice(x.col(col).data(), x.rows()))
@@ -132,18 +132,18 @@ namespace cxxgpr::detail::leaf_eval_internal
 
 
 
-    /// @brief Computes the Euclidean dot product between two point rows.
-    /// @details Evaluates $\sum_d x_1[\text{row1}, d] \cdot x_2[\text{row2}, d]$ for linear kernels.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x1 First point coordinate matrix.
-    /// @param[in] row1 Row index in `x1`.
-    /// @param[in] x2 Second point coordinate matrix.
-    /// @param[in] row2 Row index in `x2`.
-    /// @return Dot product of the two feature vectors.
+    /// @brief 2つの点行間のユークリッド内積を計算します。
+    /// @details 線形カーネル向けに $\sum_d x_1[\text{row1}, d] \cdot x_2[\text{row2}, d]$ を評価します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] x1 第1の点座標行列。
+    /// @param[in] row1 `x1` 内の行インデックス。
+    /// @param[in] x2 第2の点座標行列。
+    /// @param[in] row2 `x2` 内の行インデックス。
+    /// @return 2つの特徴ベクトルの内積。
     template <KernelScalarConcept T>
     [[nodiscard]] T dot_points(MatrixRef<T> x1, std::size_t row1, MatrixRef<T> x2, std::size_t row2) noexcept
     {
-        // Accumulate inner product across all input dimensions.
+        // 全入力次元にわたって内積を累積計算します。
         T acc = T{0};
         for (std::size_t d = 0; d < x1.cols(); ++d)
         {
@@ -152,21 +152,21 @@ namespace cxxgpr::detail::leaf_eval_internal
         return acc;
     }
 
-    /// @brief Invokes a callback with per-dimension lengthscales without heap allocation when cached.
-    /// @details Uses `cached_ls` directly when non-empty (hot path) and falls back to `k.lengthscales()` only for
-    /// standalone uncached calls.
-    /// @tparam KernelT ARD kernel leaf type exposing `.lengthscales()`.
-    /// @tparam Fn Callable accepting `std::span<const double>` and returning `std::expected<void, GprError>`.
-    /// @param[in] k ARD kernel leaf instance.
-    /// @param[in] cached_ls Pre-cached lengthscale span (empty if uncached).
-    /// @param[in] fn Callback consuming the lengthscale span.
-    /// @return Result returned by `fn`.
+    /// @brief キャッシュ済みの場合ヒープ確保なしで次元ごとの長さスケールを用いてコールバックを呼び出します。
+    /// @details `cached_ls` が非空の場合（ホットパス）は直接それを使用し、単体の非キャッシュ呼び出し時のみ
+    /// `k.lengthscales()` にフォールバックします。
+    /// @tparam KernelT `.lengthscales()` を公開するARDカーネルリーフ型。
+    /// @tparam Fn `std::span<const double>` を受け取り `std::expected<void, GprError>` を返す呼び出し可能オブジェクト。
+    /// @param[in] k ARDカーネルリーフのインスタンス。
+    /// @param[in] cached_ls 事前キャッシュ済みの長さスケールスパン（未キャッシュ時は空）。
+    /// @param[in] fn 長さスケールスパンを受け取るコールバック。
+    /// @return `fn` が返した結果。
     template <typename KernelT, typename Fn>
     [[nodiscard]] std::expected<void, GprError> with_ard_ls(
         const KernelT& k, std::span<const double> cached_ls, Fn&& fn
     )
     {
-        // Avoid heap allocation on compiled hot paths by reading pre-cached lengthscales when provided.
+        // 事前キャッシュ済み長さスケールが与えられた場合はそれを読み込み、コンパイル済みホットパスでのヒープ確保を回避します。
         if (!cached_ls.empty())
         {
             return fn(cached_ls);
@@ -175,11 +175,11 @@ namespace cxxgpr::detail::leaf_eval_internal
         return fn(std::span<const double>(fallback));
     }
 
-    /// @brief Returns the squared Matern radial scaling factor $2\nu$.
-    /// @details Maps `OneHalf -> 1`, `ThreeHalves -> 3`, and `FiveHalves -> 5`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] nu Matern smoothness parameter.
-    /// @return Squared radial factor $2\nu$.
+    /// @brief Matern動径スケーリング係数の二乗 $2\nu$ を返します。
+    /// @details `OneHalf -> 1`、`ThreeHalves -> 3`、`FiveHalves -> 5` に写像します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] nu Matern平滑度パラメータ。
+    /// @return 動径係数の二乗 $2\nu$。
     template <KernelScalarConcept T> [[nodiscard]] constexpr T matern_scale_sq(MaternNu nu) noexcept
     {
         switch (nu)
@@ -195,14 +195,14 @@ namespace cxxgpr::detail::leaf_eval_internal
     }
 
 
-    /// @brief Applies `periodic` radial transformation in place over contiguous column slice `col_ptr[0..len)`.
-    /// @details Converts squared distance `col_ptr[k] = d^2` into `-2 * sin^2(pi * sqrt(d^2) / period) / ell^2`
-    /// and evaluates vectorized exponentials via `exp_scaled_nonpos_in_place`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in,out] col_ptr Contiguous column slice holding non-negative squared distances.
-    /// @param[in] len Number of elements in the column slice.
-    /// @param[in] inv_two_ell2_coeff Precomputed negative multiplier `-2 / ell^2`.
-    /// @param[in] pi_over_period Precomputed constant `pi / period`.
+    /// @brief 連続列スライス `col_ptr[0..len)` に対して `periodic` 動径変換をインプレースで適用します。
+    /// @details 二乗距離 `col_ptr[k] = d^2` を `-2 * sin^2(pi * sqrt(d^2) / period) / ell^2` に変換し、
+    /// `exp_scaled_nonpos_in_place` によりベクトル化された指数関数を評価します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] col_ptr 非負の二乗距離を保持する連続列スライス。
+    /// @param[in] len 列スライスの要素数。
+    /// @param[in] inv_two_ell2_coeff 事前計算済みの負の乗数 `-2 / ell^2`。
+    /// @param[in] pi_over_period 事前計算済みの定数 `pi / period`。
     template <KernelScalarConcept T>
     void transform_periodic_d2_slice_in_place(
         T* col_ptr, std::size_t len, T inv_two_ell2_coeff, T pi_over_period
@@ -218,14 +218,14 @@ namespace cxxgpr::detail::leaf_eval_internal
         detail::exp_scaled_nonpos_in_place(col_ptr, len, inv_two_ell2_coeff);
     }
 
-    /// @brief Applies `rational_quadratic` radial transformation in place over contiguous slice `col_ptr[0..len)`.
-    /// @details Assumes `col_ptr[k]` initially holds scaled variable `w = s^2 / (2 * alpha)` (for ARD) or
-    /// `d^2 * w_scale` (for isotropic) and overwrites with `(1 + w)^(-alpha) = exp(-alpha * log1p(w))`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in,out] col_ptr Contiguous column slice holding `w >= 0` (or unscaled `d^2` multiplied by `w_scale`).
-    /// @param[in] len Number of elements in the column slice.
-    /// @param[in] w_scale Scale factor converting raw `d^2` to `w` (pass `T{1}` when already scaled).
-    /// @param[in] alpha Rational quadratic shape parameter `alpha > 0`.
+    /// @brief 連続スライス `col_ptr[0..len)` に対して `rational_quadratic` 動径変換をインプレースで適用します。
+    /// @details `col_ptr[k]` が初期値としてスケーリング済み変数 `w = s^2 / (2 * alpha)`（ARD用）または
+    /// `d^2 * w_scale`（等方性用）を保持していると仮定し、`(1 + w)^(-alpha) = exp(-alpha * log1p(w))` で上書きします。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] col_ptr `w >= 0`（または `w_scale` を乗じる前の `d^2`）を保持する連続列スライス。
+    /// @param[in] len 列スライスの要素数。
+    /// @param[in] w_scale 生の `d^2` を `w` に変換するスケール係数（既にスケーリング済みの場合は `T{1}` を渡す）。
+    /// @param[in] alpha 有理二次カーネルの形状パラメータ `alpha > 0`。
     template <KernelScalarConcept T>
     void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
     {
@@ -238,13 +238,13 @@ namespace cxxgpr::detail::leaf_eval_internal
     }
 
 
-    /// @brief Verifies that point matrix feature dimensionality matches an ARD kernel leaf.
-    /// @details Returns `GprErrorCode::DimensionMismatch` when `x_dim != expected`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x_dim Column count of the input point matrix.
-    /// @param[in] expected Lengthscale count expected by the ARD leaf.
-    /// @return Empty expected on match, or dimension-mismatch error.
-    /// @retval GprErrorCode::DimensionMismatch If `x_dim != expected`.
+    /// @brief 点行列の特徴次元数がARDカーネルリーフと一致することを検証します。
+    /// @details `x_dim != expected` の場合、`GprErrorCode::DimensionMismatch` を返します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] x_dim 入力点行列の列数。
+    /// @param[in] expected ARDリーフが期待する長さスケール数。
+    /// @return 一致時は空の `expected`、不一致時は次元不一致エラー。
+    /// @retval GprErrorCode::DimensionMismatch `x_dim != expected` の場合。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> check_ard_dim(std::size_t x_dim, std::size_t expected)
     {
@@ -255,7 +255,7 @@ namespace cxxgpr::detail::leaf_eval_internal
         return {};
     }
 
-    // --- Dispatch helpers for each operation ---
+    // --- 各演算向けのディスパッチヘルパー ---
 
 
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file config_json.hpp
-/// @brief Internal serializer and parser declarations for persisted config.json metadata.
-/// @details Defines ParsedConfig and the JSON serialization/deserialization entry points bridging
-/// SaveInput and PersistRegistry to the on-disk Exact GPR config.json schema.
+/// @brief 永続化された config.json メタデータに対する内部シリアライザおよびパーサの宣言。
+/// @details ParsedConfig と、SaveInput および PersistRegistry をオンディスクの Exact GPR config.json
+/// スキーマへ橋渡しする JSON シリアライズ／デシリアライズのエントリポイントを定義する。
 
 #pragma once
 
@@ -25,96 +25,96 @@
 
 #include "kernel/distance_desc.hpp"
 
-/// @brief Internal persistence helpers for Exact GPR serialization and loading.
+/// @brief Exact GPR のシリアライズおよび読み込み用の内部永続化ヘルパー。
 namespace cxxgpr::persist::detail
 {
 
-    /// @brief Validated configuration metadata parsed from a persisted config.json file.
-    /// @details Holds model dimensions, factor metadata, kernel tree, likelihood, and both unfitted and fitted input/target transforms.
+    /// @brief 永続化された config.json ファイルからパースおよび検証された設定メタデータ。
+    /// @details モデル次元、因子メタデータ、カーネルツリー、尤度、および未学習・学習済みの入力／出力変換を保持する。
     struct ParsedConfig
     {
-        /// @brief Number of training samples n.
+        /// @brief 学習サンプル数 n。
         std::size_t n{0};
-        /// @brief Number of input feature dimensions d.
+        /// @brief 入力特徴量の次元数 d。
         std::size_t d{0};
-        /// @brief True when model.safetensors stores precomputed Cholesky factor l and weight vector alpha.
+        /// @brief model.safetensors に事前計算済みの Cholesky 因子 l と重みベクトル alpha が保存されている場合は true。
         bool has_factor{false};
-        /// @brief Deserialized kernel expression specification with hyperparameters and bounds.
+        /// @brief ハイパーパラメータと境界を含むデシリアライズ済みのカーネル式仕様。
         std::optional<KernelSpec> kernel_spec;
-        /// @brief Deserialized Gaussian observation noise likelihood with bounds.
+        /// @brief 境界を含むデシリアライズ済みのガウス観測ノイズ尤度。
         std::optional<GaussianLikelihood> likelihood;
-        /// @brief Reconstructed unfitted input transform for refit and into_trainer workflows.
+        /// @brief refit および into_trainer ワークフロー用に復元された未学習の入力変換。
         std::unique_ptr<transform::UnfittedInputTransform> x_unfitted;
-        /// @brief Reconstructed fitted input transform applied to training and query features.
+        /// @brief 学習特徴量およびクエリ特徴量に適用される復元済みの学習済み入力変換。
         std::unique_ptr<transform::FittedInputTransform> x_transform;
-        /// @brief Reconstructed unfitted target transform for refit and into_trainer workflows.
+        /// @brief refit および into_trainer ワークフロー用に復元された未学習の出力変換。
         std::unique_ptr<transform::UnfittedTargetTransform> y_unfitted;
-        /// @brief Reconstructed fitted target transform used for inverse prediction scaling.
+        /// @brief 予測値の逆スケーリングに使用される復元済みの学習済み出力変換。
         std::unique_ptr<transform::FittedTargetTransform> y_transform;
-        /// @brief Structural description of the kernel of a supplied-distance checkpoint (otherwise empty).
+        /// @brief 距離指定チェックポイントのカーネル構造記述（それ以外の場合は空）。
         std::optional<cxxgpr::detail::DistanceKernelDesc> distance_kernel;
-        /// @brief True when a supplied-distance checkpoint stores coordinates (with_points).
+        /// @brief 距離指定チェックポイントが座標を保持している場合（with_points）は true。
         bool distance_with_points{false};
-        /// @brief Optional pairing identifier read from top-level `save_id`.
+        /// @brief トップレベルの `save_id` から読み込んだ省略可能なペアリング識別子。
         std::optional<std::string> save_id;
-        /// @brief Optional optimizer configuration parsed from top-level `optimizer`.
+        /// @brief トップレベルの `optimizer` からパースされた省略可能な最適化器設定。
         std::optional<OptimizerVariant> optimizer;
-        /// @brief Compact JSON text of the persisted `optimizer` section for logging and inspection.
+        /// @brief ログ出力および検査用の、永続化された `optimizer` セクションのコンパクトな JSON テキスト。
         std::optional<std::string> optimizer_config_json;
     };
 
-    /// @brief Reports whether text is valid UTF-8, that is, whether it can be written as a JSON string.
-    /// @param[in] text Bytes to check.
-    /// @return True when the JSON serializer accepts text as a string value.
+    /// @brief text が有効な UTF-8 であるか、すなわち JSON 文字列として書き込めるかを判定する。
+    /// @param[in] text 検査対象のバイト列。
+    /// @return JSON シリアライザが text を文字列値として受理できる場合は true。
     [[nodiscard]] bool is_valid_utf8(std::string_view text);
 
-    /// @brief Serializes model metadata, kernel tree, likelihood, jitter, and transforms into config.json text.
-    /// @details Encodes bounded parameters with open intervals and delegates custom kernel/transform state
-    /// serialization while enforcing nesting depth and persist_id rules.
-    /// @param[in] input Borrowed model configuration and transform references to serialize.
-    /// @return Formatted JSON string on success, or GprError if serialization or validation fails.
-    /// @retval GprErrorCode::PersistFailed When custom components are not persistable or exceed depth limits.
+    /// @brief モデルメタデータ、カーネルツリー、尤度、jitter、および変換を config.json テキストへシリアライズする。
+    /// @details 開区間付きの有界パラメータをエンコードし、ネスト深度および persist_id 規則を強制しながら
+    /// カスタムカーネル／変換状態のシリアライズを委譲する。
+    /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
+    /// @return 成功時は整形済み JSON 文字列、シリアライズまたは検証失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタムコンポーネントが永続化不可または深度上限を超過した場合。
     [[nodiscard]] std::expected<std::string, GprError> serialize_config_json(const SaveInput& input);
 
-    /// @brief Inserts a top-level `save_id` field into an already-serialized config.json document.
-    /// @details Avoids re-invoking custom `persist_state_json()` callbacks when adding the computed pairing ID.
-    /// @param[in] config_json Pretty-printed config.json text produced by serialize_config_json or
-    /// serialize_distance_config_json.
-    /// @param[in] save_id Computed pairing identifier to store as top-level `save_id`.
-    /// @return Formatted JSON string containing `save_id`, or GprError if config_json cannot be parsed as an object.
-    /// @retval GprErrorCode::PersistFailed When config_json is not a valid JSON object.
+    /// @brief シリアライズ済みの config.json ドキュメントへトップレベル `save_id` フィールドを挿入する。
+    /// @details 計算済みのペアリング ID を追加する際にカスタム `persist_state_json()` コールバックの再呼び出しを回避する。
+    /// @param[in] config_json serialize_config_json または serialize_distance_config_json により生成された
+    /// 整形済み config.json テキスト。
+    /// @param[in] save_id トップレベル `save_id` として保存する計算済みペアリング識別子。
+    /// @return `save_id` を含む整形済み JSON 文字列。config_json をオブジェクトとしてパースできない場合は GprError。
+    /// @retval GprErrorCode::PersistFailed config_json が有効な JSON オブジェクトでない場合。
     [[nodiscard]] std::expected<std::string, GprError> add_save_id_to_config_json(
         std::string_view config_json, std::string_view save_id
     );
 
-    /// @brief Reads, validates, and parses a persisted config.json file into ParsedConfig.
-    /// @details Enforces MAX_JSON_NESTING_DEPTH prior to parsing, verifies format_version and factor_kind,
-    /// rejects incompatible distance-only or non-Exact checkpoints, and reconstructs custom extensions via registry.
-    /// @param[in] path Filesystem path to config.json.
-    /// @param[in] registry Registry supplying factories for user-defined custom kernels and transforms.
-    /// @return Populated ParsedConfig on success, or GprError on I/O, schema, version, or registry failure.
-    /// @retval GprErrorCode::PersistFailed When file I/O, JSON schema, model kind, or registry lookup fails.
-    /// @retval GprErrorCode::UnsupportedPersistVersion When format_version does not match FORMAT_VERSION.
+    /// @brief 永続化された config.json ファイルを読み込み、検証して ParsedConfig へパースする。
+    /// @details パース前に MAX_JSON_NESTING_DEPTH を強制し、format_version と factor_kind を検証し、
+    /// 非互換な距離専用または非 Exact チェックポイントを拒否して、registry 経由でカスタム拡張を復元する。
+    /// @param[in] path config.json のファイルシステムパス。
+    /// @param[in] registry ユーザー定義カスタムカーネルおよび変換のファクトリを提供するレジストリ。
+    /// @return 成功時は構築された ParsedConfig、I/O・スキーマ・バージョン・レジストリ失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed ファイル I/O、JSON スキーマ、モデル種別、またはレジストリ検索に失敗した場合。
+    /// @retval GprErrorCode::UnsupportedPersistVersion format_version が FORMAT_VERSION と一致しない場合。
     [[nodiscard]] std::expected<ParsedConfig, GprError> parse_config_json(
         const std::filesystem::path& path, const PersistRegistry& registry
     );
 
-    /// @brief Serializes a supplied-distance model into pretty-printed config.json text.
-    /// @param[in] input Borrowed model configuration and transform references to serialize.
-    /// @param[in] kernel Structural description of the kernel of the model.
-    /// @return Formatted JSON text, or GprError when a custom component is not persistable.
-    /// @retval GprErrorCode::PersistFailed When a custom kernel or transform is non-persistable or nesting is too deep.
+    /// @brief 距離指定モデルを整形済み config.json テキストへシリアライズする。
+    /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
+    /// @param[in] kernel モデルのカーネル構造記述。
+    /// @return 整形済み JSON テキスト。カスタムコンポーネントが永続化不可の場合は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタムカーネルまたは変換が永続化不可、またはネストが深すぎる場合。
     [[nodiscard]] std::expected<std::string, GprError> serialize_distance_config_json(
         const DistanceSaveInput& input, const cxxgpr::detail::DistanceKernelDesc& kernel
     );
 
-    /// @brief Reads, validates and parses the config.json of a supplied-distance checkpoint.
-    /// @param[in] path Filesystem path to config.json.
-    /// @param[in] registry Registry supplying factories for custom kernels and transforms.
-    /// @return Populated ParsedConfig with the distance kernel description, or GprError.
-    /// @retval GprErrorCode::PersistFailed When the file, the JSON schema or the registry lookup fails, or the
-    /// checkpoint is a coordinate or non-Exact model (WrongModel).
-    /// @retval GprErrorCode::UnsupportedPersistVersion When format_version does not match FORMAT_VERSION.
+    /// @brief 距離指定チェックポイントの config.json を読み込み、検証およびパースする。
+    /// @param[in] path config.json のファイルシステムパス。
+    /// @param[in] registry カスタムカーネルおよび変換のファクトリを提供するレジストリ。
+    /// @return 距離カーネル記述を含む構築済み ParsedConfig、または失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed ファイル、JSON スキーマ、またはレジストリ検索に失敗した場合、もしくは
+    /// チェックポイントが座標モデルまたは非 Exact モデル（WrongModel）の場合。
+    /// @retval GprErrorCode::UnsupportedPersistVersion format_version が FORMAT_VERSION と一致しない場合。
     [[nodiscard]] std::expected<ParsedConfig, GprError> parse_distance_config_json(
         const std::filesystem::path& path, const PersistRegistry& registry
     );

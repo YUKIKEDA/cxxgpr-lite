@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: inspect and react to errors returned through std::expected<T, GprError>.
+// ハウツー: std::expected<T, GprError> で返されるエラーを検査して対処する。
 #include <cxxgpr/core/error.hpp>
 #include <cxxgpr/core/interval.hpp>
 #include <cxxgpr/core/likelihood.hpp>
@@ -25,8 +25,8 @@ namespace
     using cxxgpr::GprErrorCode;
 
     // [name]
-    // The library does not ship a code-to-string function; a switch without a default keeps this
-    // helper complete (the compiler warns when a new enumerator is added).
+    // ライブラリはエラーコードから文字列への変換関数を提供しない。default なしの switch にすることで
+    // このヘルパーの網羅性を保つ（新しい列挙子が追加されるとコンパイラが警告する）。
     constexpr std::string_view code_name(GprErrorCode code) noexcept
     {
         switch (code)
@@ -66,9 +66,9 @@ namespace
     // [classify]
     enum class Reaction
     {
-        FixCaller,    // a precondition was violated: correct the input and call again
-        Retry,        // numerical trouble: increase noise variance or inspect conditioning and try again
-        Environment,  // I/O or format problem: report to the user
+        FixCaller,    // 事前条件違反: 入力を修正して再呼び出しする
+        Retry,        // 数値的な問題: ノイズ分散を増やすか条件数を確認して再試行する
+        Environment,  // I/O またはフォーマットの問題: ユーザーに報告する
     };
 
     constexpr Reaction classify(GprErrorCode code) noexcept
@@ -89,7 +89,7 @@ namespace
     // [end]
 
     // [give-up]
-    // Custom optimizers report failures with the same factories the library uses.
+    // カスタム最適化器もライブラリと同じファクトリ関数で失敗を報告する。
     struct GiveUp
     {
         static constexpr bool uses_change_indices = false;
@@ -130,7 +130,7 @@ int main()
         report("fit", fitted.error());
         return 1;
     }
-    // From here on, *fitted is a valid model.
+    // これ以降、*fitted は有効なモデルである。
     // [end]
 
     // [bad-inputs]
@@ -176,7 +176,7 @@ int main()
         && *outside.error().interval_value() == 5.0 && *bad_interval.error().interval_lo() == 2.0;
 
     // [cholesky]
-    // A rank-1 constant kernel with huge scale and tiny noise triggers CholeskyFailed; increasing noise recovers.
+    // 巨大なスケールと極小のノイズを持つランク 1 の定数カーネルは CholeskyFailed を引き起こす。ノイズを増やすと回復する。
     std::vector<double> xs;
     std::vector<double> ys;
     for (std::size_t i = 0; i < 64U; ++i)
@@ -236,7 +236,7 @@ int main()
     bool threw = false;
     try
     {
-        (void)bad_length.value();  // value() on an error throws std::bad_expected_access<GprError>
+        (void)bad_length.value();  // エラー状態の expected に対する value() 呼び出しは std::bad_expected_access<GprError> を送出する
     }
     catch (const std::bad_expected_access<GprError>& ex)
     {

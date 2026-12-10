@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file rfp_ops.hpp
-/// @brief Internal contiguous-slice descriptors, deterministic reductions, and 1D operations for normal-lower RFP
-/// views.
-/// @details Provides unified `(row, col)` / `(partner, anchor)` slice descriptors for normal lower Rectangular Full
-/// Packed (RFP) matrices, closed-form work-balanced OpenMP slice partitioning, flat 1D elementwise arithmetic over
-/// `rfp_size(n)` storage, and deterministic slice-ordered Frobenius/sum reductions.
+/// @brief 通常下三角RFPビュー向けの内部連続スライス記述子、決定論的リダクション、
+/// および1次元演算。
+/// @details 通常下三角 Rectangular Full Packed (RFP) 行列向けの統一された `(row, col)` / `(partner, anchor)` スライス記述子、
+/// 閉形式の負荷分散OpenMPスライス分割、`rfp_size(n)` 格納領域上の平坦な1次元要素ごと演算、
+/// および決定論的なスライス順フロベニウスノルム／総和リダクションを提供します。
 
 #pragma once
 
@@ -23,43 +23,43 @@
 #    include <omp.h>
 #endif
 
-/// @brief Internal implementation details for cxxgpr kernel evaluation.
+/// @brief cxxgpr カーネル評価の内部実装詳細。
 namespace cxxgpr::detail
 {
 
-    /// @brief Contiguous stride-1 slice descriptor within a normal lower RFP buffer.
-    /// @tparam ElemT Element value type (`T` or `const T`).
+    /// @brief 通常下三角RFPバッファ内のストライド1連続スライス記述子。
+    /// @tparam ElemT 要素値型（`T` または `const T`）。
     template <typename ElemT> struct RfpSlice
     {
-        /// @brief Pointer to the first contiguous entry of the slice.
+        /// @brief スライスの先頭連続要素へのポインタ。
         ElemT* ptr = nullptr;
-        /// @brief Number of contiguous entries in the slice.
+        /// @brief スライス内の連続要素数。
         std::size_t len = 0;
-        /// @brief Anchor observation index shared across every entry in this slice (`s`).
+        /// @brief このスライス内の全要素で共有されるアンカー観測インデックス（`s`）。
         std::size_t anchor = 0;
-        /// @brief Starting partner observation index corresponding to `ptr[0]`.
+        /// @brief `ptr[0]` に対応する開始パートナー観測インデックス。
         std::size_t partner_begin = 0;
-        /// @brief Offset within `ptr[0..len)` holding the diagonal entry `(anchor, anchor)`.
+        /// @brief 対角要素 `(anchor, anchor)` を保持する `ptr[0..len)` 内のオフセット。
         std::size_t diag_pos = 0;
-        /// @brief True for `s < n1` (`(row = partner_begin + k, col = anchor)`), false for `T22` row slices.
+        /// @brief `s < n1`（`(row = partner_begin + k, col = anchor)`）の場合は `true`、`T22` 行スライスの場合は `false`。
         bool is_col_slice = true;
     };
 
-    /// @brief Returns packed column-major lower-triangle linear offset for `row >= col`.
-    /// @param[in] n Matrix side length.
-    /// @param[in] row Zero-based row index (`row >= col`).
-    /// @param[in] col Zero-based column index (`col < n`).
-    /// @return Linear offset in column-major packed lower storage of length `n * (n + 1) / 2`.
+    /// @brief `row >= col` に対する列優先パック下三角の線形オフセットを返します。
+    /// @param[in] n 行列の一辺の長さ。
+    /// @param[in] row 0始まりの行インデックス（`row >= col`）。
+    /// @param[in] col 0始まりの列インデックス（`col < n`）。
+    /// @return 長さ `n * (n + 1) / 2` の列優先パック下三角格納領域における線形オフセット。
     [[nodiscard]] inline std::size_t rfp_packed_lower_index(std::size_t n, std::size_t row, std::size_t col) noexcept
     {
         return ((col * ((2U * n) - col - 1U)) / 2U) + row;
     }
 
-    /// @brief Returns the `s`-th contiguous normal lower RFP slice (`s in [0, rfp.order())`) as a mutable descriptor.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] rfp Mutable normal lower RFP matrix view.
-    /// @param[in] s Slice index in `[0, rfp.order())`.
-    /// @return Mutable contiguous slice descriptor covering `(anchor, partner_begin + k)` for `0 <= k < len`.
+    /// @brief `s` 番目の連続通常下三角RFPスライス（`s in [0, rfp.order())`）を変更可能な記述子として返します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] rfp 変更可能な通常下三角RFP行列ビュー。
+    /// @param[in] s `[0, rfp.order())` 内のスライスインデックス。
+    /// @return `0 <= k < len` の `(anchor, partner_begin + k)` を覆う変更可能な連続スライス記述子。
     template <KernelScalarConcept T> [[nodiscard]] inline RfpSlice<T> rfp_slice(RfpMut<T> rfp, std::size_t s) noexcept
     {
         const std::size_t n = rfp.order();
@@ -91,11 +91,11 @@ namespace cxxgpr::detail
         };
     }
 
-    /// @brief Returns the `s`-th contiguous normal lower RFP slice (`s in [0, rfp.order())`) as a read-only descriptor.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] rfp Read-only normal lower RFP matrix view.
-    /// @param[in] s Slice index in `[0, rfp.order())`.
-    /// @return Const contiguous slice descriptor covering `(anchor, partner_begin + k)` for `0 <= k < len`.
+    /// @brief `s` 番目の連続通常下三角RFPスライス（`s in [0, rfp.order())`）を読み取り専用の記述子として返します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] rfp 読み取り専用の通常下三角RFP行列ビュー。
+    /// @param[in] s `[0, rfp.order())` 内のスライスインデックス。
+    /// @return `0 <= k < len` の `(anchor, partner_begin + k)` を覆う定数連続スライス記述子。
     template <KernelScalarConcept T>
     [[nodiscard]] inline RfpSlice<const T> rfp_slice(RfpRef<T> rfp, std::size_t s) noexcept
     {
@@ -128,10 +128,10 @@ namespace cxxgpr::detail
         };
     }
 
-    /// @brief Returns cumulative RFP entry count across slices `[0, s)`.
-    /// @param[in] n Matrix order.
-    /// @param[in] s Exclusive slice index in `[0, n]`.
-    /// @return Total number of scalar entries in slices `[0, s)`.
+    /// @brief スライス `[0, s)` にわたる累積RFP要素数を返します。
+    /// @param[in] n 行列の次数。
+    /// @param[in] s `[0, n]` 内の排他的スライスインデックス。
+    /// @return スライス `[0, s)` 内のスカラー要素総数。
     [[nodiscard]] inline std::size_t rfp_cum_work(std::size_t n, std::size_t s) noexcept
     {
         if (s >= n)
@@ -148,11 +148,11 @@ namespace cxxgpr::detail
         return w_n1 + ((r * (r + 1U)) / 2U);
     }
 
-    /// @brief Maps a balanced partition boundary `block_idx / n_blocks` to an RFP slice index in `[0, n]`.
-    /// @param[in] n Matrix order.
-    /// @param[in] block_idx Partition index in `[0, n_blocks]`.
-    /// @param[in] n_blocks Number of partitions (`>= 1`).
-    /// @return Deterministic slice boundary in `[0, n]`.
+    /// @brief 均衡分割境界 `block_idx / n_blocks` を `[0, n]` 内のRFPスライスインデックスに写像します。
+    /// @param[in] n 行列の次数。
+    /// @param[in] block_idx `[0, n_blocks]` 内のパーティションインデックス。
+    /// @param[in] n_blocks パーティション数（`>= 1`）。
+    /// @return `[0, n]` 内の決定論的スライス境界。
     [[nodiscard]] inline std::size_t rfp_slice_block_start(
         std::size_t n, std::size_t block_idx, std::size_t n_blocks
     ) noexcept
@@ -194,11 +194,11 @@ namespace cxxgpr::detail
         return s;
     }
 
-    /// @brief Executes `fn(s_begin, s_end)` over work-balanced disjoint RFP slice ranges covering `[0, n)`.
-    /// @tparam RangeFn Callable invocable as `fn(std::size_t s_begin, std::size_t s_end)`.
-    /// @param[in] n Matrix order (`[0, n)` slice range).
-    /// @param[in] parallel_threshold Minimum `n` required before spawning OpenMP threads.
-    /// @param[in] fn Work callback executed for each non-empty slice range.
+    /// @brief `[0, n)` を覆う負荷分散された互いに素なRFPスライス範囲に対して `fn(s_begin, s_end)` を実行します。
+    /// @tparam RangeFn `fn(std::size_t s_begin, std::size_t s_end)` として呼び出し可能なオブジェクト。
+    /// @param[in] n 行列の次数（`[0, n)` スライス範囲）。
+    /// @param[in] parallel_threshold OpenMPスレッドを生成するための最小 `n`。
+    /// @param[in] fn 非空の各スライス範囲に対して実行される作業コールバック。
     template <typename RangeFn>
     void parallel_for_rfp_slices(std::size_t n, std::size_t parallel_threshold, RangeFn&& fn)
     {
@@ -231,11 +231,11 @@ namespace cxxgpr::detail
 #endif
     }
 
-    /// @brief Validates that `scratch` matches `out` RFP order and does not alias `out`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] out Reference RFP matrix view.
-    /// @param[in] scratch Mutable RFP scratch matrix view.
-    /// @return Empty expected on success, or workspace/aliasing error.
+    /// @brief `scratch` が `out` のRFP次数と一致し、`out` とエイリアスしていないことを検証します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] out 基準となるRFP行列ビュー。
+    /// @param[in] scratch 変更可能なRFPスクラッチ行列ビュー。
+    /// @return 成功時は空の `expected`、ワークスペース不一致またはエイリアス時はエラー。
     template <KernelScalarConcept T>
     [[nodiscard]] inline std::expected<void, GprError> require_rfp_scratch(RfpRef<T> out, RfpMut<T> scratch)
     {
@@ -250,10 +250,10 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Copies all `rfp_size(n)` entries from `src` into `dst`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[out] dst Destination RFP matrix view.
-    /// @param[in] src Source RFP matrix view of identical order.
+    /// @brief `src` から `dst` へ全 `rfp_size(n)` 要素をコピーします。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[out] dst コピー先RFP行列ビュー。
+    /// @param[in] src 同一次数のコピー元RFP行列ビュー。
     template <KernelScalarConcept T> inline void copy_rfp(RfpMut<T> dst, RfpRef<T> src) noexcept
     {
         const std::size_t m = rfp_size(dst.order());
@@ -269,10 +269,10 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates `dst += src` across all `rfp_size(n)` entries.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in,out] dst Destination RFP matrix accumulated in place.
-    /// @param[in] src Summand RFP matrix of identical order.
+    /// @brief 全 `rfp_size(n)` 要素にわたって `dst += src` を累積加算します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] dst インプレースで累積加算される出力先RFP行列。
+    /// @param[in] src 同一次数の加数RFP行列。
     template <KernelScalarConcept T> inline void add_rfp(RfpMut<T> dst, RfpRef<T> src) noexcept
     {
         const std::size_t m = rfp_size(dst.order());
@@ -288,10 +288,10 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Multiplies `dst *= src` elementwise across all `rfp_size(n)` entries.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in,out] dst Destination RFP matrix scaled in place.
-    /// @param[in] src Multiplier RFP matrix of identical order.
+    /// @brief 全 `rfp_size(n)` 要素にわたって要素ごとに `dst *= src` を乗算します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] dst インプレースで乗算される出力先RFP行列。
+    /// @param[in] src 同一次数の乗数RFP行列。
     template <KernelScalarConcept T> inline void mul_rfp(RfpMut<T> dst, RfpRef<T> src) noexcept
     {
         const std::size_t m = rfp_size(dst.order());
@@ -307,10 +307,10 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Scales all `rfp_size(n)` entries in `dst` by scalar `scale` in place.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in,out] dst Destination RFP matrix scaled in place.
-    /// @param[in] scale Scalar multiplier.
+    /// @brief `dst` の全 `rfp_size(n)` 要素をスカラー `scale` でインプレースにスケーリングします。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] dst インプレースでスケーリングされる出力先RFP行列。
+    /// @param[in] scale スカラー乗数。
     template <KernelScalarConcept T> inline void scale_rfp(RfpMut<T> dst, T scale) noexcept
     {
         if (scale == T{1})
@@ -329,10 +329,10 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Fills all `rfp_size(n)` entries in `dst` with constant scalar `val`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[out] dst Destination RFP matrix view.
-    /// @param[in] val Constant fill value.
+    /// @brief `dst` の全 `rfp_size(n)` 要素を定数スカラー `val` で埋めます。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[out] dst 出力先RFP行列ビュー。
+    /// @param[in] val 埋め込み用の定数値。
     template <KernelScalarConcept T> inline void fill_rfp(RfpMut<T> dst, T val) noexcept
     {
         const std::size_t m = rfp_size(dst.order());
@@ -347,7 +347,7 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Applies an in-place element-wise binary operation `op(dst(r, c), src(r, c))` across all entries.
+    /// @brief 全要素に対してインプレースの要素ごと二項演算 `op(dst(r, c), src(r, c))` を適用します。
     template <KernelScalarConcept T, typename Op>
     inline void apply_binary_op(MatrixMut<T> dst, MatrixRef<T> src, Op&& op) noexcept
     {
@@ -369,19 +369,19 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates `dst += src` element-wise across all entries.
+    /// @brief 全要素にわたって要素ごとに `dst += src` を累積加算します。
     template <KernelScalarConcept T> inline void add_into(MatrixMut<T> dst, MatrixRef<T> src) noexcept
     {
         apply_binary_op(dst, src, [](T& d, T s) { d += s; });
     }
 
-    /// @brief Multiplies `dst *= src` element-wise across all entries.
+    /// @brief 全要素にわたって要素ごとに `dst *= src` を乗算します。
     template <KernelScalarConcept T> inline void mul_into(MatrixMut<T> dst, MatrixRef<T> src) noexcept
     {
         apply_binary_op(dst, src, [](T& d, T s) { d *= s; });
     }
 
-    /// @brief Scales all entries in `dst` by scalar `scale` in place.
+    /// @brief `dst` の全要素をスカラー `scale` でインプレースにスケーリングします。
     template <KernelScalarConcept T> inline void scale_region(MatrixMut<T> dst, T scale) noexcept
     {
         if (scale == T{1})
@@ -400,7 +400,7 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Populates all entries in `dst` with scalar constant `val`.
+    /// @brief `dst` の全要素を定数スカラー `val` で埋めます。
     template <KernelScalarConcept T> inline void fill_region(MatrixMut<T> dst, T val) noexcept
     {
         const std::size_t n_rows = dst.rows();

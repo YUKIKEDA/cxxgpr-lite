@@ -192,7 +192,6 @@ jobs:
         run: python -X utf8 tools/qa/doc_api_coverage.py
       - name: Build both sites
         run: |
-          python -m sphinx -b html -W --keep-going -c docs docs/en out/docs/html/en
           python -m sphinx -b html -W --keep-going -c docs -D language=ja docs/ja out/docs/html/ja
       - name: Archive the sites
         run: |

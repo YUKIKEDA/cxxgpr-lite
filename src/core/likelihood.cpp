@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file likelihood.cpp
-/// @brief Implementation of GaussianLikelihood construction, parameter mapping, and diagonal ops.
-/// @details Validates log-space and user-space observation noise variance conversions and applies
-/// noise diagonal updates and derivatives.
+/// @brief GaussianLikelihood の構築、パラメータ写像、および対角演算の実装。
+/// @details 対数空間とユーザー空間における観測ノイズ分散の変換を検証し、
+/// ノイズ対角の更新および微分を適用する。
 
 #include "cxxgpr/core/likelihood.hpp"
 
@@ -17,22 +17,22 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief Safely exponentiates log(sigma_n^2) while rejecting non-finite, overflowing, or underflowing inputs.
-        /// @details Distinguishes invalid log inputs from overflow to +Inf and underflow to 0.0 before
-        /// checking interval bounds.
-        /// @param[in] log_noise_variance Candidate natural-log noise variance theta.
-        /// @return Strictly positive finite noise variance exp(theta), or GprError.
-        /// @retval GprErrorCode::InvalidNoiseVariance When log_noise_variance is non-finite, exp
-        /// overflows, or exp underflows to zero.
+        /// @brief 非有限・オーバーフロー・アンダーフロー入力を拒否しつつ log(sigma_n^2) を安全に指数変換する。
+        /// @details 区間境界を検査する前に、不正な対数入力、+Inf へのオーバーフロー、0.0 への
+        /// アンダーフローを区別して検出する。
+        /// @param[in] log_noise_variance 候補の自然対数ノイズ分散 theta。
+        /// @return 狭義正かつ有限のノイズ分散 exp(theta)、または GprError。
+        /// @retval GprErrorCode::InvalidNoiseVariance log_noise_variance が非有限、exp が
+        /// オーバーフロー、または exp がゼロへアンダーフローした場合。
         std::expected<double, GprError> exp_validated_log_noise_variance(double log_noise_variance)
         {
-            // Reject NaN/Inf log values before calling std::exp.
+            // std::exp を呼ぶ前に NaN/Inf の対数値を拒否する。
             if (!std::isfinite(log_noise_variance))
             {
                 return std::unexpected(GprError::invalid_noise_variance("log noise variance must be finite"));
             }
             const double variance = std::exp(log_noise_variance);
-            // Catch IEEE-754 overflow to +Inf and underflow to 0.0 separately for clear diagnostics.
+            // 明確な診断のため、IEEE-754 の +Inf オーバーフローと 0.0 アンダーフローを個別に検出する。
             if (!std::isfinite(variance))
             {
                 return std::unexpected(
@@ -48,27 +48,27 @@ namespace cxxgpr
 
     }  // namespace
 
-    /// @brief Builds a likelihood from a positive finite observation noise variance inside the default bounds.
-    /// @details Enforces finiteness and positivity checks before testing Interval::default_positive().
-    /// @param[in] noise_variance Candidate observation noise variance sigma_n^2.
-    /// @return Validated GaussianLikelihood, or GprError on invalid input.
-    /// @retval GprErrorCode::InvalidNoiseVariance When noise_variance is non-finite or <= 0.
-    /// @retval GprErrorCode::InvalidInterval When noise_variance lies outside Interval::default_positive().
+    /// @brief デフォルト境界内の正かつ有限な観測ノイズ分散から尤度を構築する。
+    /// @details Interval::default_positive() を判定する前に有限性と正値性を検証する。
+    /// @param[in] noise_variance 候補の観測ノイズ分散 sigma_n^2。
+    /// @return 検証済み GaussianLikelihood、または不正入力時の GprError。
+    /// @retval GprErrorCode::InvalidNoiseVariance noise_variance が非有限または <= 0 の場合。
+    /// @retval GprErrorCode::InvalidInterval noise_variance が Interval::default_positive() の範囲外の場合。
     std::expected<GaussianLikelihood, GprError> GaussianLikelihood::create(double noise_variance)
     {
         return create(noise_variance, Interval::default_positive());
     }
 
-    /// @brief Builds a likelihood from a positive finite observation noise variance inside custom bounds.
-    /// @details Enforces finiteness and positivity checks before testing @p bounds.
-    /// @param[in] noise_variance Candidate observation noise variance sigma_n^2.
-    /// @param[in] bounds Open bounding interval for sigma_n^2.
-    /// @return Validated GaussianLikelihood, or GprError on invalid input or interval violation.
-    /// @retval GprErrorCode::InvalidNoiseVariance When noise_variance is non-finite or <= 0.
-    /// @retval GprErrorCode::InvalidInterval When noise_variance lies outside bounds.
+    /// @brief カスタム境界内の正かつ有限な観測ノイズ分散から尤度を構築する。
+    /// @details @p bounds を判定する前に有限性と正値性を検証する。
+    /// @param[in] noise_variance 候補の観測ノイズ分散 sigma_n^2。
+    /// @param[in] bounds sigma_n^2 の境界開区間。
+    /// @return 検証済み GaussianLikelihood、または不正入力・区間違反時の GprError。
+    /// @retval GprErrorCode::InvalidNoiseVariance noise_variance が非有限または <= 0 の場合。
+    /// @retval GprErrorCode::InvalidInterval noise_variance が bounds の範囲外の場合。
     std::expected<GaussianLikelihood, GprError> GaussianLikelihood::create(double noise_variance, Interval bounds)
     {
-        // Report InvalidNoiseVariance for non-finite or non-positive inputs prior to interval bounds checking.
+        // 区間境界チェックの前に、非有限または非正の入力に対して InvalidNoiseVariance を報告する。
         if (!std::isfinite(noise_variance))
         {
             return std::unexpected(GprError::invalid_noise_variance("noise variance must be finite"));
@@ -85,15 +85,15 @@ namespace cxxgpr
         return GaussianLikelihood{*bounded};
     }
 
-    /// @brief Builds a likelihood from log(sigma_n^2) inside the default bounds.
-    /// @details Exponentiates via exp_validated_log_noise_variance() and validates against default bounds.
-    /// @param[in] log_noise_variance Candidate log noise variance theta = log(sigma_n^2).
-    /// @return Validated GaussianLikelihood, or GprError on invalid input.
-    /// @retval GprErrorCode::InvalidNoiseVariance When log_noise_variance fails finiteness or exp() checks.
-    /// @retval GprErrorCode::InvalidInterval When exp(log_noise_variance) lies outside Interval::default_positive().
+    /// @brief デフォルト境界内の log(sigma_n^2) から尤度を構築する。
+    /// @details exp_validated_log_noise_variance() で指数変換し、デフォルト境界に対して検証する。
+    /// @param[in] log_noise_variance 候補の対数ノイズ分散 theta = log(sigma_n^2)。
+    /// @return 検証済み GaussianLikelihood、または不正入力時の GprError。
+    /// @retval GprErrorCode::InvalidNoiseVariance log_noise_variance が有限性または exp() 検査に失敗した場合。
+    /// @retval GprErrorCode::InvalidInterval exp(log_noise_variance) が Interval::default_positive() の範囲外の場合。
     std::expected<GaussianLikelihood, GprError> GaussianLikelihood::from_log_noise_variance(double log_noise_variance)
     {
-        // Exponentiate with overflow/underflow checks first, then enforce default open interval bounds.
+        // まずオーバーフロー/アンダーフロー検査付きで指数変換し、次にデフォルト開区間境界を適用する。
         auto variance = exp_validated_log_noise_variance(log_noise_variance);
         if (!variance)
         {
@@ -107,14 +107,14 @@ namespace cxxgpr
         return GaussianLikelihood{*bounded};
     }
 
-    /// @brief Returns a copy with updated noise-variance bounds after verifying the current value stays inside.
-    /// @details Delegates interval checking to BoundedParam::with_interval().
-    /// @param[in] bounds Replacement open interval for sigma_n^2.
-    /// @return Updated GaussianLikelihood, or GprError if current variance falls outside bounds.
-    /// @retval GprErrorCode::InvalidInterval When noise_variance() is outside bounds.
+    /// @brief 現在の値が内部に留まることを確認した上で、ノイズ分散境界を更新したコピーを返す。
+    /// @details 区間検査を BoundedParam::with_interval() に委譲する。
+    /// @param[in] bounds sigma_n^2 の置換用開区間。
+    /// @return 更新済み GaussianLikelihood、または現在の分散が bounds 外の場合は GprError。
+    /// @retval GprErrorCode::InvalidInterval noise_variance() が bounds の範囲外の場合。
     std::expected<GaussianLikelihood, GprError> GaussianLikelihood::with_bounds(Interval bounds) const
     {
-        // Reject new bounds that exclude the current stored noise variance.
+        // 現在格納されているノイズ分散を除外する新しい境界を拒否する。
         auto updated = noise_variance_.with_interval(bounds);
         if (!updated)
         {
@@ -123,11 +123,11 @@ namespace cxxgpr
         return GaussianLikelihood{*updated};
     }
 
-    /// @brief Writes log(sigma_n^2) into a length-1 output span without modifying out on length error.
-    /// @details Validates out.size() == 1 prior to writing.
-    /// @param[out] out Destination span of length 1.
-    /// @return Empty expected on success, or GprError on length mismatch.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != 1.
+    /// @brief 長さエラー時に out を変更せず、長さ 1 の出力スパンへ log(sigma_n^2) を書き込む。
+    /// @details 書き込み前に out.size() == 1 を検証する。
+    /// @param[out] out 長さ 1 の出力先スパン。
+    /// @return 成功時は空の expected、長さ不一致時は GprError。
+    /// @retval GprErrorCode::LengthMismatch out.size() != 1 の場合。
     std::expected<void, GprError> GaussianLikelihood::get_params(std::span<double> out) const
     {
         if (auto ok = require_count(out.size(), 1, "likelihood parameter"); !ok)
@@ -138,16 +138,16 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Updates theta from a length-1 span atomically; leaves *this unchanged on error.
-    /// @details Checks length, exponentiates params[0], and verifies bounds() before assigning noise_variance_.
-    /// @param[in] params Input span of length 1 holding candidate log(sigma_n^2).
-    /// @return Empty expected on success, or GprError on validation failure.
-    /// @retval GprErrorCode::LengthMismatch When params.size() != 1.
-    /// @retval GprErrorCode::InvalidNoiseVariance When params[0] is non-finite or exp() overflows/underflows.
-    /// @retval GprErrorCode::InvalidInterval When exp(params[0]) lies outside bounds().
+    /// @brief 長さ 1 のスパンから theta をアトミックに更新する。エラー時は *this を変更しない。
+    /// @details 長さを検証し、params[0] を指数変換して bounds() を確認した上で noise_variance_ へ代入する。
+    /// @param[in] params 候補の log(sigma_n^2) を保持する長さ 1 の入力スパン。
+    /// @return 成功時は空の expected、検証失敗時は GprError。
+    /// @retval GprErrorCode::LengthMismatch params.size() != 1 の場合。
+    /// @retval GprErrorCode::InvalidNoiseVariance params[0] が非有限、または exp() がオーバーフロー/アンダーフローする場合。
+    /// @retval GprErrorCode::InvalidInterval exp(params[0]) が bounds() の範囲外の場合。
     std::expected<void, GprError> GaussianLikelihood::set_params(std::span<const double> params)
     {
-        // Validate length, log-to-variance conversion, and open bounds before mutating noise_variance_.
+        // noise_variance_ を書き換える前に、長さ・対数から分散への変換・開区間境界を検証する。
         if (auto ok = require_count(params.size(), 1, "likelihood parameter"); !ok)
         {
             return ok;
@@ -166,11 +166,11 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Writes the noise-variance Interval into a length-1 output span.
-    /// @details Validates out.size() == 1 prior to writing.
-    /// @param[out] out Destination span of length 1.
-    /// @return Empty expected on success, or GprError on length mismatch.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != 1.
+    /// @brief ノイズ分散の Interval を長さ 1 の出力スパンへ書き込む。
+    /// @details 書き込み前に out.size() == 1 を検証する。
+    /// @param[out] out 長さ 1 の出力先スパン。
+    /// @return 成功時は空の expected、長さ不一致時は GprError。
+    /// @retval GprErrorCode::LengthMismatch out.size() != 1 の場合。
     std::expected<void, GprError> GaussianLikelihood::bounds_into(std::span<Interval> out) const
     {
         if (auto ok = require_count(out.size(), 1, "likelihood parameter"); !ok)
@@ -181,12 +181,12 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Adds sigma_n^2 to each diagonal entry of a kernel matrix diagonal.
-    /// @details Updates k_diag[i] += sigma_n^2 in place.
-    /// @param[in,out] k_diag Mutable span over the kernel diagonal elements.
+    /// @brief カーネル行列対角の各要素に sigma_n^2 を加算する。
+    /// @details k_diag[i] += sigma_n^2 をインプレースで更新する。
+    /// @param[in,out] k_diag カーネル対角要素への可変スパン。
     void GaussianLikelihood::add_noise_diag(std::span<double> k_diag) const noexcept
     {
-        // Cache scalar noise_variance() outside the loop to add sigma_n^2 uniformly to every diagonal entry.
+        // ループ外でスカラー noise_variance() をキャッシュし、全対角要素に一様に sigma_n^2 を加算する。
         const double noise = noise_variance();
         for (double& entry : k_diag)
         {
@@ -194,12 +194,12 @@ namespace cxxgpr
         }
     }
 
-    /// @brief Writes the diagonal of dK/dtheta_i (= sigma_n^2 for i = 0) into dk_diag.
-    /// @details Sets every element of dk_diag to sigma_n^2 when param_idx == 0.
-    /// @param[out] dk_diag Mutable span receiving the diagonal gradient entries.
-    /// @param[in] param_idx Parameter index within the likelihood (must be 0).
-    /// @return Empty expected on success, or GprError if param_idx != 0.
-    /// @retval GprErrorCode::IndexOutOfRange When param_idx != 0.
+    /// @brief dK/dtheta_i の対角成分 (i = 0 で sigma_n^2) を dk_diag へ書き込む。
+    /// @details param_idx == 0 の場合、dk_diag の全要素に sigma_n^2 を設定する。
+    /// @param[out] dk_diag 対角勾配要素を受け取る可変スパン。
+    /// @param[in] param_idx 尤度内のパラメータインデックス (0 である必要がある)。
+    /// @return 成功時は空の expected、param_idx != 0 の場合は GprError。
+    /// @retval GprErrorCode::IndexOutOfRange param_idx != 0 の場合。
     std::expected<void, GprError> GaussianLikelihood::noise_grad_diag(
         std::span<double> dk_diag, std::size_t param_idx
     ) const
@@ -208,7 +208,7 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::index_out_of_range("likelihood has a single parameter at index 0"));
         }
-        // Since theta = log(sigma_n^2), d(sigma_n^2)/dtheta = exp(theta) = sigma_n^2.
+        // theta = log(sigma_n^2) のため、d(sigma_n^2)/dtheta = exp(theta) = sigma_n^2 となる。
         const double dkd_theta = noise_variance();
         for (double& entry : dk_diag)
         {

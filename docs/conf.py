@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Sphinx configuration shared by the English and Japanese user documentation.
+"""Sphinx configuration for the Japanese user documentation.
 
-Build one language at a time; the language is chosen by the source directory:
+Build command:
 
-    sphinx-build -b html -c docs docs/en out/docs/html/en
-    sphinx-build -b html -c docs -D language=ja docs/ja out/docs/html/ja
+    sphinx-build -b html -c docs docs/ja out/docs/html/ja
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ copyright = "cxxgpr contributors, Apache-2.0"  # noqa: A001
 release = _version.group(1) if _version else "0"
 version = release
 
-language = "en"
+language = "ja"
 
 extensions = [
     "myst_parser",
@@ -74,15 +73,14 @@ html_sidebars = {
         "sidebar/scroll-start.html",
         "sidebar/brand.html",
         "sidebar/search.html",
-        "language-switch.html",
         "sidebar/navigation.html",
         "sidebar/scroll-end.html",
     ]
 }
 html_theme_options = {
-    "source_repository": "https://github.com/YUKIKEDA/cxxgpr/",
+    "source_repository": "https://github.com/YUKIKEDA/cxxgpr-lite/",
     "source_branch": "main",
-    "source_directory": "docs/en/",
+    "source_directory": "docs/ja/",
     "navigation_with_keys": True,
     "top_of_page_buttons": ["view", "edit"],
     "light_css_variables": {
@@ -103,18 +101,3 @@ copybutton_prompt_is_regexp = True
 # Doxygen-generated declarations can legitimately repeat across overloads.
 suppress_warnings = ["myst.header", "duplicate_declaration.cpp"]
 nitpicky = False
-
-
-def setup(app):  # type: ignore[no-untyped-def]
-    """Expose the other language's URL to the sidebar template."""
-
-    def add_context(app, pagename, templatename, context, doctree):  # type: ignore[no-untyped-def]
-        lang = app.config.language
-        other = "ja" if lang == "en" else "en"
-        depth = pagename.count("/")
-        context["lang_current"] = lang
-        context["lang_other"] = other
-        context["lang_other_label"] = "日本語" if other == "ja" else "English"
-        context["lang_other_url"] = "../" * (depth + 1) + f"../{other}/{pagename}.html"
-
-    app.connect("html-page-context", add_context)

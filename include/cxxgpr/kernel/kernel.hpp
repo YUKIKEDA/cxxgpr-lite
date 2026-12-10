@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file kernel.hpp
-/// @brief Umbrella header aggregating all public kernel subsystem headers.
-/// @details Includes built-in kernel leaf types, expression-tree specifications, compiled
-/// execution-layer evaluators, distance caches, supplied distance slots, exponential evaluation
-/// backends, and custom user-defined kernel interfaces.
+/// @brief カーネルサブシステムのすべての公開ヘッダを集約するアンブレラヘッダ。
+/// @details 組み込みカーネルリーフ型、式ツリー仕様、コンパイル済み
+/// 実行レイヤ評価器、距離キャッシュ、外部提供距離スロット、指数関数評価
+/// バックエンド、およびユーザー定義カスタムカーネルインターフェースをインクルードする。
 #pragma once
 
-/// @defgroup cxxgpr_kernel Kernel Expressions and Evaluators
-/// @brief Built-in kernels, expression composition, distance caches, and custom kernel extensions.
+/// @defgroup cxxgpr_kernel カーネル式と評価器
+/// @brief 組み込みカーネル、式合成、距離キャッシュ、およびカスタムカーネル拡張。
 /// @{
 #include "cxxgpr/kernel/compiled.hpp"
 #include "cxxgpr/kernel/distance.hpp"

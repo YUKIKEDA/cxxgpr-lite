@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file views.hpp
-/// @brief Matrix views, prediction result types, and triangular/variance enumerations.
-/// @details Defines lightweight non-owning column-major matrix views (MatrixRef, MatrixMut) that
-/// keep internal storage types out of public headers, together with prediction options
-/// and output structs.
+/// @brief 行列ビュー、予測結果型、および三角／分散列挙型。
+/// @details 内部ストレージ型を公開ヘッダに露出させない軽量な非所有列優先行列ビュー
+/// （MatrixRef、MatrixMut）を定義するとともに、予測オプションおよび
+/// 出力構造体を提供する。
 
 #pragma once
 
@@ -18,97 +18,97 @@
 #include <utility>
 #include <vector>
 
-/// @brief Top-level namespace for the cxxgpr Gaussian process regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのトップレベル名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Constrains floating-point scalar types supported for kernel storage and evaluation.
-    /// @tparam T Candidate scalar type.
+    /// @brief カーネル格納および評価でサポートされる浮動小数点スカラー型を制約する。
+    /// @tparam T 候補スカラー型。
     template <typename T>
     concept KernelScalarConcept = std::same_as<T, float> || std::same_as<T, double>;
 
-    /// @brief Selects which predictive variance a fitted model reports.
-    /// @details Distinguishes noise-free latent function uncertainty from noisy observation uncertainty.
+    /// @brief 学習済みモデルが報告する予測分散の種類を選択する。
+    /// @details ノイズを含まない潜在関数の不確実性とノイズを含む観測の不確実性を区別する。
     enum class VarianceKind : std::uint8_t
     {
-        /// @brief Predictive variance of the latent function f*, excluding observation noise.
+        /// @brief 観測ノイズを含まない潜在関数 f* の予測分散。
         Latent,
-        /// @brief Predictive variance of a new observation y*, including sigma_n^2.
+        /// @brief sigma_n^2 を含む新規観測 y* の予測分散。
         Observation,
     };
 
-    /// @brief Configuration options controlling prediction calls.
-    /// @details Bundles predictive variance kind selection for FittedGpr prediction routines.
+    /// @brief 予測呼び出しを制御する構成オプション。
+    /// @details FittedGpr 予測ルーチン向けの予測分散種別選択をまとめる。
     struct PredictOptions
     {
-        /// @brief Selects latent or observation predictive variance (defaults to Observation).
+        /// @brief 潜在関数または観測の予測分散を選択する（既定は Observation）。
         VarianceKind variance_kind{VarianceKind::Observation};
 
-        /// @brief Checks value equality between two PredictOptions instances.
-        /// @details Compares variance_kind directly.
-        /// @param[in] other PredictOptions instance to compare against.
-        /// @return True if options match.
+        /// @brief 2 つの PredictOptions インスタンスの値等価性を比較する。
+        /// @details variance_kind を直接比較する。
+        /// @param[in] other 比較対象の PredictOptions インスタンス。
+        /// @return オプションが一致すれば true。
         [[nodiscard]] constexpr bool operator==(const PredictOptions& other) const noexcept = default;
     };
 
-    /// @brief Predictive mean and diagonal variance on the original target scale.
-    /// @details Returned by pointwise prediction calls over m query inputs.
-    /// @tparam T Scalar type of returned predictions (double or float).
+    /// @brief 元の目的変数スケールにおける予測平均および対角分散。
+    /// @details m 個のクエリ入力に対する点ごとの予測呼び出しから返される。
+    /// @tparam T 返される予測値のスカラー型（double または float）。
     template <typename T = double> struct Prediction
     {
-        /// @brief Predictive mean values on the original target scale.
+        /// @brief 元の目的変数スケールにおける予測平均値。
         std::vector<T> mean;
-        /// @brief Predictive diagonal variance values on the original target scale.
+        /// @brief 元の目的変数スケールにおける予測対角分散値。
         std::vector<T> variance;
-        /// @brief Indicates whether variance excludes (Latent) or includes (Observation) noise variance.
+        /// @brief 分散がノイズ分散を除外（Latent）するか含む（Observation）かを示す。
         VarianceKind variance_kind{VarianceKind::Observation};
 
-        /// @brief Checks value equality between two Prediction instances.
-        /// @details Compares mean, variance, and variance_kind elementwise.
-        /// @param[in] other Prediction instance to compare against.
-        /// @return True if all fields compare equal.
+        /// @brief 2 つの Prediction インスタンスの値等価性を比較する。
+        /// @details mean、variance、および variance_kind を要素ごとに比較する。
+        /// @param[in] other 比較対象の Prediction インスタンス。
+        /// @return すべてのフィールドが等しければ true。
         [[nodiscard]] bool operator==(const Prediction& other) const noexcept = default;
     };
 
-    /// @brief Predictive mean and full column-major query-query covariance matrix on the original target scale.
-    /// @details Returned by joint posterior covariance prediction calls over m query inputs.
-    /// @tparam T Scalar type of returned predictions (double or float).
+    /// @brief 元の目的変数スケールにおける予測平均および完全な列優先クエリ間共分散行列。
+    /// @details m 個のクエリ入力に対する同時事後共分散予測呼び出しから返される。
+    /// @tparam T 返される予測値のスカラー型（double または float）。
     template <typename T = double> struct PredictiveCovariance
     {
-        /// @brief Predictive mean values of length n_points.
+        /// @brief 長さ n_points の予測平均値。
         std::vector<T> mean;
-        /// @brief Column-major m x m posterior covariance matrix packed as col * n_points + row.
+        /// @brief col * n_points + row として格納された列優先の m x m 事後共分散行列。
         std::vector<T> covariance;
-        /// @brief Number of query points m.
+        /// @brief クエリ点数 m。
         std::size_t n_points{0};
-        /// @brief Indicates whether covariance excludes (Latent) or includes (Observation) noise variance.
+        /// @brief 共分散がノイズ分散を除外（Latent）するか含む（Observation）かを示す。
         VarianceKind variance_kind{VarianceKind::Observation};
 
-        /// @brief Checks value equality between two PredictiveCovariance instances.
-        /// @details Compares mean, covariance, n_points, and variance_kind.
-        /// @param[in] other PredictiveCovariance instance to compare against.
-        /// @return True if all fields compare equal.
+        /// @brief 2 つの PredictiveCovariance インスタンスの値等価性を比較する。
+        /// @details mean、covariance、n_points、および variance_kind を比較する。
+        /// @param[in] other 比較対象の PredictiveCovariance インスタンス。
+        /// @return すべてのフィールドが等しければ true。
         [[nodiscard]] bool operator==(const PredictiveCovariance& other) const noexcept = default;
     };
 
-    /// @brief Returns the normal lower Rectangular Full Packed scalar count n * (n + 1) / 2.
-    /// @details Halves whichever factor is even so small valid orders avoid intermediate multiplication overflow.
-    /// @param[in] n Square matrix order.
-    /// @return Flat scalar count n * (n + 1) / 2.
+    /// @brief 通常下三角 Rectangular Full Packed のスカラー要素数 n * (n + 1) / 2 を返す。
+    /// @details 偶数の因数を先に 2 で割ることで、有効な小さい次数での中間乗算オーバーフローを回避する。
+    /// @param[in] n 正方行列の次数。
+    /// @return フラットなスカラー要素数 n * (n + 1) / 2。
     [[nodiscard]] constexpr std::size_t rfp_size(std::size_t n) noexcept
     {
         return ((n % 2U) == 0U) ? ((n / 2U) * (n + 1U)) : (n * ((n / 2U) + 1U));
     }
 
-    /// @brief Internal implementation helpers for matrix and RFP views.
+    /// @brief 行列および RFP ビュー用の内部実装ヘルパ。
     namespace detail
     {
 
-        /// @brief Computes normal lower RFP flat index (TRANSR='N', UPLO='L') for (row, col) with row >= col.
-        /// @param[in] n Square matrix order (n >= 1).
-        /// @param[in] row Zero-based row index in [col, n).
-        /// @param[in] col Zero-based column index in [0, n).
-        /// @return Zero-based offset inside a contiguous length n * (n + 1) / 2 RFP buffer.
+        /// @brief row >= col を満たす (row, col) の通常下三角 RFP フラットインデックス（TRANSR='N', UPLO='L'）を計算する。
+        /// @param[in] n 正方行列の次数（n >= 1）。
+        /// @param[in] row [col, n) の範囲にある 0 始まりの行インデックス。
+        /// @param[in] col [0, n) の範囲にある 0 始まりの列インデックス。
+        /// @return 長さ n * (n + 1) / 2 の連続 RFP バッファ内の 0 始まりオフセット。
         [[nodiscard]] constexpr std::size_t rfp_index(std::size_t n, std::size_t row, std::size_t col) noexcept
         {
             if ((n & 1U) != 0U)
@@ -129,55 +129,55 @@ namespace cxxgpr
             return ((row - k) * lda) + (col - k);
         }
 
-        /// @brief Checks that a contiguous buffer of span_size elements holds exactly a rows x cols matrix.
-        /// @details Applies, in this order, the EmptyInput check (span_size, rows, or cols is zero), the
-        /// SizeOverflow check (rows * cols overflows std::size_t), and the LengthMismatch check
-        /// (span_size != rows * cols). An empty buffer is rejected even when its pointer is non-null, because
-        /// such a pointer may address no readable element.
-        /// @param[in] span_size Number of elements in the supplied buffer.
-        /// @param[in] rows Declared number of matrix rows.
-        /// @param[in] cols Declared number of matrix columns.
-        /// @return Empty expected when the shape is valid, or the first violated GprError.
-        /// @retval GprErrorCode::EmptyInput When span_size == 0, rows == 0, or cols == 0.
-        /// @retval GprErrorCode::SizeOverflow When rows * cols overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When span_size != rows * cols.
+        /// @brief span_size 要素の連続バッファが厳密に rows x cols 行列を保持しているか検査する。
+        /// @details EmptyInput チェック（span_size、rows、または cols が 0）、
+        /// SizeOverflow チェック（rows * cols が std::size_t をオーバーフロー）、および LengthMismatch チェック
+        /// （span_size != rows * cols）をこの順に適用する。空バッファはポインタが非 null であっても読み取り可能な
+        /// 要素を指さない可能性があるため拒否される。
+        /// @param[in] span_size 指定されたバッファの要素数。
+        /// @param[in] rows 宣言された行列の行数。
+        /// @param[in] cols 宣言された行列の列数。
+        /// @return 形状が有効なら空の expected、そうでなければ最初に違反した GprError。
+        /// @retval GprErrorCode::EmptyInput span_size == 0、rows == 0、または cols == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow rows * cols が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch span_size != rows * cols の場合。
         [[nodiscard]] std::expected<void, GprError> check_matrix_span_shape(
             std::size_t span_size, std::size_t rows, std::size_t cols
         );
 
-        /// @brief Checks that a contiguous buffer of span_size elements holds exactly an order-n normal lower RFP
-        /// array.
-        /// @details Enforces EmptyInput (span_size == 0 or order == 0), SizeOverflow (rfp_size(order) overflows), and
-        /// LengthMismatch (span_size != order * (order + 1) / 2) in order.
-        /// @param[in] span_size Number of elements in the supplied buffer.
-        /// @param[in] order Logical square matrix order n.
-        /// @return Empty expected when the RFP shape is valid, or the first violated GprError.
-        /// @retval GprErrorCode::EmptyInput When span_size == 0 or order == 0.
-        /// @retval GprErrorCode::SizeOverflow When order * (order + 1) / 2 overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When span_size != order * (order + 1) / 2.
+        /// @brief span_size 要素の連続バッファが厳密に次数 n の通常下三角 RFP 配列を保持しているか
+        /// 検査する。
+        /// EmptyInput（span_size == 0 または order == 0）、SizeOverflow（rfp_size(order) がオーバーフロー）、および
+        /// LengthMismatch（span_size != order * (order + 1) / 2）を順に強制する。
+        /// @param[in] span_size 指定されたバッファの要素数。
+        /// @param[in] order 論理的な正方行列の次数 n。
+        /// @return RFP 形状が有効なら空の expected、そうでなければ最初に違反した GprError。
+        /// @retval GprErrorCode::EmptyInput span_size == 0 または order == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow order * (order + 1) / 2 が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch span_size != order * (order + 1) / 2 の場合。
         [[nodiscard]] std::expected<void, GprError> check_rfp_span_shape(std::size_t span_size, std::size_t order);
 
     }  // namespace detail
 
-    /// @brief Non-owning read-only view over a column-major matrix buffer.
-    /// @details Addresses element (row, col) at offset col * col_stride_ + row without exposing
-    /// third-party matrix types across the public API.
-    /// @tparam T Matrix element scalar type.
+    /// @brief 列優先行列バッファに対する非所有の読み取り専用ビュー。
+    /// @details サードパーティ行列型を公開 API に露出させることなく、オフセット col * col_stride_ + row で
+    /// 要素 (row, col) にアクセスする。
+    /// @tparam T 行列要素のスカラー型。
     template <typename T> class MatrixRef
     {
     public:
-        /// @brief Constructs an empty matrix view.
-        /// @details Sets data_ to nullptr and all extents/strides to zero.
+        /// @brief 空の行列ビューを構築する。
+        /// @details data_ を nullptr に、すべての次元およびストライドを 0 に設定する。
         constexpr MatrixRef() noexcept = default;
 
-        /// @brief Constructs a column-major view from raw pointer, dimensions, and column stride.
-        /// @details Allows non-tightly-packed strided submatrix views when col_stride >= rows.
-        /// @param[in] data Pointer to element (0, 0) in column-major layout.
-        /// @param[in] rows Number of matrix rows.
-        /// @param[in] cols Number of matrix columns.
-        /// @param[in] col_stride Distance in elements between consecutive columns.
-        /// @pre data addresses at least (cols - 1) * col_stride + rows readable elements when rows and cols are
-        /// non-zero. The constructor does not check this; use from_span() to build a checked view over a span.
+        /// @brief 生ポインタ、次元、および列ストライドから列優先ビューを構築する。
+        /// @details col_stride >= rows のとき、密にパッキングされていないストライド付き部分行列ビューを許可する。
+        /// @param[in] data 列優先レイアウトにおける要素 (0, 0) へのポインタ。
+        /// @param[in] rows 行列の行数。
+        /// @param[in] cols 行列の列数。
+        /// @param[in] col_stride 連続する列間の要素単位の距離。
+        /// @pre rows と cols が非ゼロのとき、data は少なくとも (cols - 1) * col_stride + rows 個の読み取り可能要素を
+        /// 指していること。本コンストラクタはこれを検査しないため、スパン上の検証済みビュー構築には from_span() を使用すること。
         constexpr MatrixRef(const T* data, std::size_t rows, std::size_t cols, std::size_t col_stride) noexcept :
             data_(data),
             rows_(rows),
@@ -186,36 +186,36 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Constructs a tightly packed column-major view where col_stride equals rows.
-        /// @details Delegates to the strided constructor with col_stride == rows.
-        /// @param[in] data Pointer to tightly packed column-major buffer.
-        /// @param[in] rows Number of matrix rows.
-        /// @param[in] cols Number of matrix columns.
-        /// @pre data addresses at least rows * cols readable elements. The constructor does not check this; use
-        /// from_span() to build a checked view over a span.
+        /// @brief col_stride == rows となる密な列優先ビューを構築する。
+        /// @details col_stride == rows としてストライド付きコンストラクタに委譲する。
+        /// @param[in] data 密にパッキングされた列優先バッファへのポインタ。
+        /// @param[in] rows 行列の行数。
+        /// @param[in] cols 行列の列数。
+        /// @pre data は少なくとも rows * cols 個の読み取り可能要素を指していること。本コンストラクタはこれを検査しないため、
+        /// スパン上の検証済みビュー構築には from_span() を使用すること。
         constexpr MatrixRef(const T* data, std::size_t rows, std::size_t cols) noexcept :
             MatrixRef(data, rows, cols, rows)
         {
         }
 
-        /// @brief Builds a tightly packed column-major view over a span after checking its length.
-        /// @details Checks, in this order, that data, rows, and cols are non-empty, that rows * cols does not
-        /// overflow, and that data.size() equals rows * cols. The view binds data.data() with col_stride == rows
-        /// only after all three hold, so it never addresses elements past the end of data.
-        /// @param[in] data Contiguous span backing the column-major matrix.
-        /// @param[in] rows Number of matrix rows.
-        /// @param[in] cols Number of matrix columns.
-        /// @return View over data, or GprError describing the first violated shape condition.
-        /// @retval GprErrorCode::EmptyInput When data is empty, rows == 0, or cols == 0.
-        /// @retval GprErrorCode::SizeOverflow When rows * cols overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When data.size() != rows * cols.
-        /// @note Does not allocate on success.
+        /// @brief 長さを検証したうえでスパン上の密な列優先ビューを構築する。
+        /// @details data、rows、cols が空でないこと、rows * cols がオーバーフローしないこと、
+        /// data.size() が rows * cols と等しいことをこの順に検査する。3 つすべてが成立した後でのみ
+        /// col_stride == rows として data.data() を束縛するため、data の末尾を越えてアクセスすることはない。
+        /// @param[in] data 列優先行列を裏付ける連続スパン。
+        /// @param[in] rows 行列の行数。
+        /// @param[in] cols 行列の列数。
+        /// @return data 上のビュー。形状条件違反時は最初に違反した条件を示す GprError。
+        /// @retval GprErrorCode::EmptyInput data が空、rows == 0、または cols == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow rows * cols が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch data.size() != rows * cols の場合。
+        /// @note 成功時にメモリ確保を行わない。
         /// @see MatrixMut::from_span()
         [[nodiscard]] static std::expected<MatrixRef, GprError> from_span(
             std::span<const T> data, std::size_t rows, std::size_t cols
         )
         {
-            // Validate the shape before binding the pointer so no view can extend past the span.
+            // ビューがスパン末尾を越えないよう、ポインタを束縛する前に形状を検証する。
             if (auto ok = detail::check_matrix_span_shape(data.size(), rows, cols); !ok.has_value())
             {
                 return std::unexpected(std::move(ok).error());
@@ -223,59 +223,59 @@ namespace cxxgpr
             return MatrixRef(data.data(), rows, cols, rows);
         }
 
-        /// @brief Returns the base pointer to element (0, 0).
-        /// @details May be nullptr for default-constructed empty views.
-        /// @return Const pointer to the start of the underlying matrix buffer.
+        /// @brief 要素 (0, 0) へのベースポインタを返す。
+        /// @details デフォルト構築された空ビューでは nullptr になり得る。
+        /// @return 基礎となる行列バッファ先頭への const ポインタ。
         [[nodiscard]] constexpr const T* data() const noexcept { return data_; }
 
-        /// @brief Returns the number of rows.
-        /// @details Row indices span 0 .. rows() - 1.
-        /// @return Matrix row count.
+        /// @brief 行数を返す。
+        /// @details 行インデックスは 0 .. rows() - 1 の範囲を取る。
+        /// @return 行列の行数。
         [[nodiscard]] constexpr std::size_t rows() const noexcept { return rows_; }
 
-        /// @brief Returns the number of columns.
-        /// @details Column indices span 0 .. cols() - 1.
-        /// @return Matrix column count.
+        /// @brief 列数を返す。
+        /// @details 列インデックスは 0 .. cols() - 1 の範囲を取る。
+        /// @return 行列の列数。
         [[nodiscard]] constexpr std::size_t cols() const noexcept { return cols_; }
 
-        /// @brief Returns the distance in elements between adjacent columns.
-        /// @details Equals rows() when tightly packed.
-        /// @return Leading-dimension column stride in elements.
+        /// @brief 隣接する列間の要素単位の距離を返す。
+        /// @details 密にパッキングされている場合は rows() と等しい。
+        /// @return 要素単位の先頭次元列ストライド。
         [[nodiscard]] constexpr std::size_t col_stride() const noexcept { return col_stride_; }
 
-        /// @brief Returns true if the matrix has zero rows or zero columns.
-        /// @details Indicates no elements are addressed by this view.
-        /// @return True iff rows_ == 0 || cols_ == 0.
+        /// @brief 行数または列数が 0 の場合に true を返す。
+        /// @details このビューがどの要素も参照しないことを示す。
+        /// @return rows_ == 0 || cols_ == 0 の場合に限り true。
         [[nodiscard]] constexpr bool is_empty() const noexcept { return rows_ == 0 || cols_ == 0; }
 
-        /// @brief Returns true if the matrix is square (rows == cols).
-        /// @details Note that a 0 x 0 view is considered square.
-        /// @return True iff rows_ == cols_.
+        /// @brief 行列が正方（rows == cols）である場合に true を返す。
+        /// @details 0 x 0 ビューも正方とみなされる点に注意。
+        /// @return rows_ == cols_ の場合に限り true。
         [[nodiscard]] constexpr bool is_square() const noexcept { return rows_ == cols_; }
 
-        /// @brief Returns true if columns are tightly packed without stride padding.
-        /// @details Equivalent to col_stride_ == rows_.
-        /// @return True iff there is no inter-column padding.
+        /// @brief ストライドパディングなしで列が密にパッキングされている場合に true を返す。
+        /// @details col_stride_ == rows_ と等価である。
+        /// @return 列間パディングが存在しない場合に限り true。
         [[nodiscard]] constexpr bool is_contiguous() const noexcept { return col_stride_ == rows_; }
 
-        /// @brief Returns a const reference to element (row, col) using column-major addressing.
-        /// @details Caller must ensure row < rows() and col < cols().
-        /// @param[in] row Zero-based row index.
-        /// @param[in] col Zero-based column index.
-        /// @return Const reference to element (row, col).
+        /// @brief 列優先アドレッシングを用いて要素 (row, col) への const 参照を返す。
+        /// @details 呼び出し元は row < rows() かつ col < cols() を保証する必要がある。
+        /// @param[in] row 0 始まりの行インデックス。
+        /// @param[in] col 0 始まりの列インデックス。
+        /// @return 要素 (row, col) への const 参照。
         [[nodiscard]] constexpr const T& operator()(std::size_t row, std::size_t col) const noexcept
         {
-            // Column-major index advances by col_stride_ per column and 1 per row.
+            // 列優先インデックスは 1 列ごとに col_stride_、1 行ごとに 1 進む。
             return data_[col * col_stride_ + row];
         }
 
-        /// @brief Returns a contiguous read-only span over column col_idx.
-        /// @details Returns an empty span when the view is null/empty or col_idx >= cols().
-        /// @param[in] col_idx Zero-based column index.
-        /// @return Contiguous span of length rows() for column col_idx, or empty span if invalid.
+        /// @brief 列 col_idx に対する連続な読み取り専用スパンを返す。
+        /// @details ビューが null／空であるか col_idx >= cols() の場合は空スパンを返す。
+        /// @param[in] col_idx 0 始まりの列インデックス。
+        /// @return 列 col_idx の長さ rows() の連続スパン。無効な場合は空スパン。
         [[nodiscard]] constexpr std::span<const T> col(std::size_t col_idx) const noexcept
         {
-            // Guard against null backing pointer, zero rows, or out-of-bounds column index.
+            // null バッファポインタ、行数 0、または範囲外の列インデックスを防ぐ。
             if (data_ == nullptr || rows_ == 0 || col_idx >= cols_)
             {
                 return {};
@@ -284,35 +284,35 @@ namespace cxxgpr
         }
 
     private:
-        /// @brief Pointer to element (0, 0) in the backing column-major buffer.
+        /// @brief 基礎となる列優先バッファ内の要素 (0, 0) へのポインタ。
         const T* data_{nullptr};
-        /// @brief Number of matrix rows.
+        /// @brief 行列の行数。
         std::size_t rows_{0};
-        /// @brief Number of matrix columns.
+        /// @brief 行列の列数。
         std::size_t cols_{0};
-        /// @brief Element stride between the start of consecutive columns.
+        /// @brief 連続する列の先頭間の要素ストライド。
         std::size_t col_stride_{0};
     };
 
-    /// @brief Non-owning mutable view over a column-major matrix buffer.
-    /// @details Provides read/write column-major access and implicit conversion to MatrixRef<T>
-    /// for custom kernel implementations and zero-allocation workspace buffers.
-    /// @tparam T Matrix element scalar type.
+    /// @brief 列優先行列バッファに対する非所有の変更可能ビュー。
+    /// @details カスタムカーネル実装およびゼロアロケーションワークスペースバッファ向けに、
+    /// 読み書き可能な列優先アクセスと MatrixRef<T> への暗黙変換を提供する。
+    /// @tparam T 行列要素のスカラー型。
     template <typename T> class MatrixMut
     {
     public:
-        /// @brief Constructs an empty mutable matrix view.
-        /// @details Sets data_ to nullptr and all extents/strides to zero.
+        /// @brief 空の変更可能行列ビューを構築する。
+        /// @details data_ を nullptr に、すべての次元およびストライドを 0 に設定する。
         constexpr MatrixMut() noexcept = default;
 
-        /// @brief Constructs a column-major mutable view from raw pointer, dimensions, and column stride.
-        /// @details Supports strided submatrix targets where col_stride >= rows.
-        /// @param[in] data Mutable pointer to element (0, 0) in column-major layout.
-        /// @param[in] rows Number of matrix rows.
-        /// @param[in] cols Number of matrix columns.
-        /// @param[in] col_stride Distance in elements between consecutive columns.
-        /// @pre data addresses at least (cols - 1) * col_stride + rows writable elements when rows and cols are
-        /// non-zero. The constructor does not check this; use from_span() to build a checked view over a span.
+        /// @brief 生ポインタ、次元、および列ストライドから変更可能な列優先ビューを構築する。
+        /// @details col_stride >= rows となるストライド付き部分行列への書き込み先をサポートする。
+        /// @param[in] data 列優先レイアウトにおける要素 (0, 0) への変更可能ポインタ。
+        /// @param[in] rows 行列の行数。
+        /// @param[in] cols 行列の列数。
+        /// @param[in] col_stride 連続する列間の要素単位の距離。
+        /// @pre rows と cols が非ゼロのとき、data は少なくとも (cols - 1) * col_stride + rows 個の書き込み可能要素を
+        /// 指していること。本コンストラクタはこれを検査しないため、スパン上の検証済みビュー構築には from_span() を使用すること。
         constexpr MatrixMut(T* data, std::size_t rows, std::size_t cols, std::size_t col_stride) noexcept :
             data_(data),
             rows_(rows),
@@ -321,33 +321,33 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Constructs a tightly packed mutable column-major view where col_stride equals rows.
-        /// @details Delegates to the strided constructor with col_stride == rows.
-        /// @param[in] data Mutable pointer to tightly packed column-major buffer.
-        /// @param[in] rows Number of matrix rows.
-        /// @param[in] cols Number of matrix columns.
-        /// @pre data addresses at least rows * cols writable elements. The constructor does not check this; use
-        /// from_span() to build a checked view over a span.
+        /// @brief col_stride == rows となる密な変更可能列優先ビューを構築する。
+        /// @details col_stride == rows としてストライド付きコンストラクタに委譲する。
+        /// @param[in] data 密にパッキングされた列優先バッファへの変更可能ポインタ。
+        /// @param[in] rows 行列の行数。
+        /// @param[in] cols 行列の列数。
+        /// @pre data は少なくとも rows * cols 個の書き込み可能要素を指していること。本コンストラクタはこれを検査しないため、
+        /// スパン上の検証済みビュー構築には from_span() を使用すること。
         constexpr MatrixMut(T* data, std::size_t rows, std::size_t cols) noexcept : MatrixMut(data, rows, cols, rows) {}
 
-        /// @brief Builds a tightly packed mutable column-major view over a span after checking its length.
-        /// @details Checks, in this order, that data, rows, and cols are non-empty, that rows * cols does not
-        /// overflow, and that data.size() equals rows * cols. The view binds data.data() with col_stride == rows
-        /// only after all three hold, so it never addresses elements past the end of data.
-        /// @param[in] data Contiguous mutable span backing the column-major matrix.
-        /// @param[in] rows Number of matrix rows.
-        /// @param[in] cols Number of matrix columns.
-        /// @return Mutable view over data, or GprError describing the first violated shape condition.
-        /// @retval GprErrorCode::EmptyInput When data is empty, rows == 0, or cols == 0.
-        /// @retval GprErrorCode::SizeOverflow When rows * cols overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When data.size() != rows * cols.
-        /// @note Does not allocate on success.
+        /// @brief 長さを検証したうえでスパン上の密な変更可能列優先ビューを構築する。
+        /// @details data、rows、cols が空でないこと、rows * cols がオーバーフローしないこと、
+        /// data.size() が rows * cols と等しいことをこの順に検査する。3 つすべてが成立した後でのみ
+        /// col_stride == rows として data.data() を束縛するため、data の末尾を越えてアクセスすることはない。
+        /// @param[in] data 列優先行列を裏付ける連続変更可能スパン。
+        /// @param[in] rows 行列の行数。
+        /// @param[in] cols 行列の列数。
+        /// @return data 上の変更可能ビュー。形状条件違反時は最初に違反した条件を示す GprError。
+        /// @retval GprErrorCode::EmptyInput data が空、rows == 0、または cols == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow rows * cols が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch data.size() != rows * cols の場合。
+        /// @note 成功時にメモリ確保を行わない。
         /// @see MatrixRef::from_span()
         [[nodiscard]] static std::expected<MatrixMut, GprError> from_span(
             std::span<T> data, std::size_t rows, std::size_t cols
         )
         {
-            // Validate the shape before binding the pointer so no view can extend past the span.
+            // ビューがスパン末尾を越えないよう、ポインタを束縛する前に形状を検証する。
             if (auto ok = detail::check_matrix_span_shape(data.size(), rows, cols); !ok.has_value())
             {
                 return std::unexpected(std::move(ok).error());
@@ -355,59 +355,59 @@ namespace cxxgpr
             return MatrixMut(data.data(), rows, cols, rows);
         }
 
-        /// @brief Returns the base mutable pointer to element (0, 0).
-        /// @details May be nullptr for default-constructed empty views.
-        /// @return Mutable pointer to the start of the underlying matrix buffer.
+        /// @brief 要素 (0, 0) への変更可能ベースポインタを返す。
+        /// @details デフォルト構築された空ビューでは nullptr になり得る。
+        /// @return 基礎となる行列バッファ先頭への変更可能ポインタ。
         [[nodiscard]] constexpr T* data() const noexcept { return data_; }
 
-        /// @brief Returns the number of rows.
-        /// @details Row indices span 0 .. rows() - 1.
-        /// @return Matrix row count.
+        /// @brief 行数を返す。
+        /// @details 行インデックスは 0 .. rows() - 1 の範囲を取る。
+        /// @return 行列の行数。
         [[nodiscard]] constexpr std::size_t rows() const noexcept { return rows_; }
 
-        /// @brief Returns the number of columns.
-        /// @details Column indices span 0 .. cols() - 1.
-        /// @return Matrix column count.
+        /// @brief 列数を返す。
+        /// @details 列インデックスは 0 .. cols() - 1 の範囲を取る。
+        /// @return 行列の列数。
         [[nodiscard]] constexpr std::size_t cols() const noexcept { return cols_; }
 
-        /// @brief Returns the distance in elements between adjacent columns.
-        /// @details Equals rows() when tightly packed.
-        /// @return Leading-dimension column stride in elements.
+        /// @brief 隣接する列間の要素単位の距離を返す。
+        /// @details 密にパッキングされている場合は rows() と等しい。
+        /// @return 要素単位の先頭次元列ストライド。
         [[nodiscard]] constexpr std::size_t col_stride() const noexcept { return col_stride_; }
 
-        /// @brief Returns true if the matrix has zero rows or zero columns.
-        /// @details Indicates no elements are addressed by this view.
-        /// @return True iff rows_ == 0 || cols_ == 0.
+        /// @brief 行数または列数が 0 の場合に true を返す。
+        /// @details このビューがどの要素も参照しないことを示す。
+        /// @return rows_ == 0 || cols_ == 0 の場合に限り true。
         [[nodiscard]] constexpr bool is_empty() const noexcept { return rows_ == 0 || cols_ == 0; }
 
-        /// @brief Returns true if the matrix is square (rows == cols).
-        /// @details Note that a 0 x 0 view is considered square.
-        /// @return True iff rows_ == cols_.
+        /// @brief 行列が正方（rows == cols）である場合に true を返す。
+        /// @details 0 x 0 ビューも正方とみなされる点に注意。
+        /// @return rows_ == cols_ の場合に限り true。
         [[nodiscard]] constexpr bool is_square() const noexcept { return rows_ == cols_; }
 
-        /// @brief Returns true if columns are tightly packed without stride padding.
-        /// @details Equivalent to col_stride_ == rows_.
-        /// @return True iff there is no inter-column padding.
+        /// @brief ストライドパディングなしで列が密にパッキングされている場合に true を返す。
+        /// @details col_stride_ == rows_ と等価である。
+        /// @return 列間パディングが存在しない場合に限り true。
         [[nodiscard]] constexpr bool is_contiguous() const noexcept { return col_stride_ == rows_; }
 
-        /// @brief Returns a mutable reference to element (row, col) using column-major addressing.
-        /// @details Caller must ensure row < rows() and col < cols().
-        /// @param[in] row Zero-based row index.
-        /// @param[in] col Zero-based column index.
-        /// @return Mutable reference to element (row, col).
+        /// @brief 列優先アドレッシングを用いて要素 (row, col) への変更可能参照を返す。
+        /// @details 呼び出し元は row < rows() かつ col < cols() を保証する必要がある。
+        /// @param[in] row 0 始まりの行インデックス。
+        /// @param[in] col 0 始まりの列インデックス。
+        /// @return 要素 (row, col) への変更可能参照。
         [[nodiscard]] constexpr T& operator()(std::size_t row, std::size_t col) const noexcept
         {
-            // Column-major index advances by col_stride_ per column and 1 per row.
+            // 列優先インデックスは 1 列ごとに col_stride_、1 行ごとに 1 進む。
             return data_[col * col_stride_ + row];
         }
 
-        /// @brief Returns a contiguous mutable span over column col_idx.
-        /// @details Returns an empty span when the view is null/empty or col_idx >= cols().
-        /// @param[in] col_idx Zero-based column index.
-        /// @return Contiguous mutable span of length rows() for column col_idx, or empty span if invalid.
+        /// @brief 列 col_idx に対する連続な変更可能スパンを返す。
+        /// @details ビューが null／空であるか col_idx >= cols() の場合は空スパンを返す。
+        /// @param[in] col_idx 0 始まりの列インデックス。
+        /// @return 列 col_idx の長さ rows() の連続変更可能スパン。無効な場合は空スパン。
         [[nodiscard]] constexpr std::span<T> col(std::size_t col_idx) const noexcept
         {
-            // Guard against null backing pointer, zero rows, or out-of-bounds column index.
+            // null バッファポインタ、行数 0、または範囲外の列インデックスを防ぐ。
             if (data_ == nullptr || rows_ == 0 || col_idx >= cols_)
             {
                 return {};
@@ -415,55 +415,55 @@ namespace cxxgpr
             return {data_ + col_idx * col_stride_, rows_};
         }
 
-        /// @brief Returns a read-only view referencing the same underlying matrix region.
-        /// @details Preserves data pointer, dimensions, and column stride.
-        /// @return MatrixRef<T> over the same buffer.
+        /// @brief 同一の行列領域を参照する読み取り専用ビューを返す。
+        /// @details データポインタ、次元、および列ストライドを保持する。
+        /// @return 同一バッファ上の MatrixRef<T>。
         [[nodiscard]] constexpr MatrixRef<T> as_ref() const noexcept { return {data_, rows_, cols_, col_stride_}; }
 
-        /// @brief Implicitly converts a mutable view to a read-only view.
-        /// @details Delegates to as_ref() so MatrixMut<T> binds seamlessly to MatrixRef<T> parameters.
-        /// @return MatrixRef<T> referencing the same buffer.
+        /// @brief 変更可能ビューを読み取り専用ビューへ暗黙変換する。
+        /// @details MatrixMut<T> が MatrixRef<T> 引数へシームレスに束縛できるよう as_ref() へ委譲する。
+        /// @return 同一バッファを参照する MatrixRef<T>。
         // NOLINTNEXTLINE(google-explicit-constructor)
         [[nodiscard]] constexpr operator MatrixRef<T>() const noexcept { return as_ref(); }
 
     private:
-        /// @brief Mutable pointer to element (0, 0) in the backing column-major buffer.
+        /// @brief 基礎となる列優先バッファ内の要素 (0, 0) への変更可能ポインタ。
         T* data_{nullptr};
-        /// @brief Number of matrix rows.
+        /// @brief 行列の行数。
         std::size_t rows_{0};
-        /// @brief Number of matrix columns.
+        /// @brief 行列の列数。
         std::size_t cols_{0};
-        /// @brief Element stride between the start of consecutive columns.
+        /// @brief 連続する列の先頭間の要素ストライド。
         std::size_t col_stride_{0};
     };
 
-    /// @brief Non-owning read-only view over a symmetric or lower-triangular matrix in normal lower RFP layout.
-    /// @details Addresses the lower triangle (`row >= col`) inside an `n * (n + 1) / 2` buffer in BLAS/LAPACK
-    /// normal lower Rectangular Full Packed (`TRANSR='N'`, `UPLO='L'`) order.
-    /// @tparam T Matrix element scalar type.
+    /// @brief 通常下三角 RFP レイアウトの対称または下三角行列に対する非所有の読み取り専用ビュー。
+    /// @details BLAS/LAPACK 通常下三角 Rectangular Full Packed（`TRANSR='N'`, `UPLO='L'`）順の
+    /// `n * (n + 1) / 2` バッファ内で下三角（`row >= col`）にアクセスする。
+    /// @tparam T 行列要素のスカラー型。
     template <typename T> class RfpRef
     {
     public:
-        /// @brief Scalar element type referenced by the view.
+        /// @brief ビューが参照するスカラー要素型。
         using value_type = T;
 
-        /// @brief Constructs an empty RFP view.
-        /// @details Sets data_ to nullptr and order_ to zero.
+        /// @brief 空の RFP ビューを構築する。
+        /// @details data_ を nullptr に、order_ を 0 に設定する。
         constexpr RfpRef() noexcept = default;
 
-        /// @brief Constructs a read-only RFP view from a raw pointer and matrix order.
-        /// @param[in] data Pointer to normal lower RFP buffer of length at least `rfp_size(order)`.
-        /// @param[in] order Logical square matrix dimension `n`.
-        /// @pre data addresses at least `rfp_size(order)` readable elements when `order > 0`.
+        /// @brief 生ポインタと行列次数から読み取り専用 RFP ビューを構築する。
+        /// @param[in] data 長さ `rfp_size(order)` 以上の通常下三角 RFP バッファへのポインタ。
+        /// @param[in] order 論理的な正方行列の次数 `n`。
+        /// @pre `order > 0` のとき、data は少なくとも `rfp_size(order)` 個の読み取り可能要素を指していること。
         constexpr RfpRef(const T* data, std::size_t order) noexcept : data_(data), order_(order) {}
 
-        /// @brief Builds a read-only RFP view over a span after checking its length against `order`.
-        /// @param[in] data Contiguous span holding `rfp_size(order)` normal lower RFP scalars.
-        /// @param[in] order Logical square matrix dimension `n`.
-        /// @return Read-only RfpRef<T> over data, or GprError on empty, overflowing, or mismatched shape.
-        /// @retval GprErrorCode::EmptyInput When data is empty or order == 0.
-        /// @retval GprErrorCode::SizeOverflow When order * (order + 1) / 2 overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When data.size() != order * (order + 1) / 2.
+        /// @brief `order` に対して長さを検証したうえでスパン上の読み取り専用 RFP ビューを構築する。
+        /// @param[in] data `rfp_size(order)` 個の通常下三角 RFP スカラーを保持する連続スパン。
+        /// @param[in] order 論理的な正方行列の次数 `n`。
+        /// @return data 上の読み取り専用 RfpRef<T>。空・オーバーフロー・形状不一致時は GprError。
+        /// @retval GprErrorCode::EmptyInput data が空または order == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow order * (order + 1) / 2 が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch data.size() != order * (order + 1) / 2 の場合。
         [[nodiscard]] static std::expected<RfpRef, GprError> from_span(std::span<const T> data, std::size_t order)
         {
             if (auto ok = detail::check_rfp_span_shape(data.size(), order); !ok.has_value())
@@ -473,24 +473,24 @@ namespace cxxgpr
             return RfpRef(data.data(), order);
         }
 
-        /// @brief Returns the base pointer to RFP storage.
-        /// @return Const pointer to element 0 of the RFP buffer, or nullptr if empty.
+        /// @brief RFP ストレージへのベースポインタを返す。
+        /// @return RFP バッファの要素 0 への const ポインタ。空の場合は nullptr。
         [[nodiscard]] constexpr const T* data() const noexcept { return data_; }
 
-        /// @brief Returns the logical square matrix dimension `n`.
-        /// @return Square matrix order `n`.
+        /// @brief 論理的な正方行列の次数 `n` を返す。
+        /// @return 正方行列次数 `n`。
         [[nodiscard]] constexpr std::size_t order() const noexcept { return order_; }
 
-        /// @brief Returns the packed RFP scalar count `n * (n + 1) / 2`.
-        /// @return Total element count addressed by the view.
+        /// @brief パックド RFP スカラー要素数 `n * (n + 1) / 2` を返す。
+        /// @return このビューが参照する総要素数。
         [[nodiscard]] constexpr std::size_t size() const noexcept { return rfp_size(order_); }
 
-        /// @brief Returns true if order is zero or data pointer is null.
-        /// @return True iff no elements are addressed by this view.
+        /// @brief 次数が 0 またはデータポインタが null の場合に true を返す。
+        /// @return このビューがどの要素も参照しない場合に限り true。
         [[nodiscard]] constexpr bool is_empty() const noexcept { return order_ == 0U || data_ == nullptr; }
 
-        /// @brief Returns a contiguous read-only span covering all `rfp_size(order())` RFP elements.
-        /// @return Contiguous span over underlying RFP storage, or an empty span if is_empty().
+        /// @brief すべての `rfp_size(order())` 個の RFP 要素を覆う連続な読み取り専用スパンを返す。
+        /// @return 基礎となる RFP ストレージ上の連続スパン。is_empty() が true なら空スパン。
         [[nodiscard]] constexpr std::span<const T> as_span() const noexcept
         {
             if (is_empty())
@@ -500,30 +500,30 @@ namespace cxxgpr
             return {data_, size()};
         }
 
-        /// @brief Reads lower-triangular entry `(row, col)` with `row >= col && row < order()`.
-        /// @param[in] row Zero-based row index satisfying `row >= col`.
-        /// @param[in] col Zero-based column index satisfying `col < order()`.
-        /// @return Scalar entry stored at `(row, col)`.
+        /// @brief `row >= col && row < order()` を満たす下三角要素 `(row, col)` を読み取る。
+        /// @param[in] row `row >= col` を満たす 0 始まりの行インデックス。
+        /// @param[in] col `col < order()` を満たす 0 始まりの列インデックス。
+        /// @return `(row, col)` に格納されたスカラー要素。
         [[nodiscard]] constexpr T operator()(std::size_t row, std::size_t col) const noexcept
         {
             return data_[detail::rfp_index(order_, row, col)];
         }
 
-        /// @brief Reads symmetric entry `(row, col)` across either triangle (`row, col < order()`).
-        /// @param[in] row Zero-based row index.
-        /// @param[in] col Zero-based column index.
-        /// @return Symmetric entry equal to `(*this)(max(row, col), min(row, col))`.
+        /// @brief どちらの三角領域からも対称要素 `(row, col)`（`row, col < order()`）を読み取る。
+        /// @param[in] row 0 始まりの行インデックス。
+        /// @param[in] col 0 始まりの列インデックス。
+        /// @return `(*this)(max(row, col), min(row, col))` に等しい対称要素。
         [[nodiscard]] constexpr T at_symmetric(std::size_t row, std::size_t col) const noexcept
         {
             return (row >= col) ? (*this)(row, col) : (*this)(col, row);
         }
 
-        /// @brief Expands this RFP view into the lower triangle of a dense square MatrixMut<T>, zeroing strictly upper
-        /// entries.
-        /// @param[out] dst Destination column-major square matrix view of order `order()`.
-        /// @return Empty expected on success, or GprError when views are empty or shapes disagree.
-        /// @retval GprErrorCode::EmptyInput When `*this` or `dst` is empty or null.
-        /// @retval GprErrorCode::LengthMismatch When `dst` is non-square or `dst.rows() != order()`.
+        /// @brief この RFP ビューを密な正方 MatrixMut<T> の下三角へ展開し、狭義上三角要素を
+        /// 0 で埋める。
+        /// @param[out] dst 次数 `order()` の書き込み先列優先正方行列ビュー。
+        /// @return 成功時は空の expected、ビューが空または形状不一致時は GprError。
+        /// @retval GprErrorCode::EmptyInput `*this` または `dst` が空あるいは null の場合。
+        /// @retval GprErrorCode::LengthMismatch `dst` が非正方または `dst.rows() != order()` の場合。
         [[nodiscard]] std::expected<void, GprError> unpack_lower(MatrixMut<T> dst) const
         {
             if (is_empty() || dst.is_empty() || dst.data() == nullptr)
@@ -562,39 +562,39 @@ namespace cxxgpr
         }
 
     private:
-        /// @brief Non-owning pointer to RFP scalar storage.
+        /// @brief RFP スカラーストレージへの非所有ポインタ。
         const T* data_{nullptr};
-        /// @brief Logical square matrix dimension `n`.
+        /// @brief 論理的な正方行列の次数 `n`。
         std::size_t order_{0U};
     };
 
-    /// @brief Non-owning mutable view over a symmetric or lower-triangular matrix in normal lower RFP layout.
-    /// @details Provides read/write access to the lower triangle (`row >= col`), zero-copy span access, and
-    /// implicit conversion to RfpRef<T>.
-    /// @tparam T Matrix element scalar type.
+    /// @brief 通常下三角 RFP レイアウトの対称または下三角行列に対する非所有の変更可能ビュー。
+    /// @details 下三角（`row >= col`）への読み書きアクセス、ゼロコピースパンアクセス、および
+    /// RfpRef<T> への暗黙変換を提供する。
+    /// @tparam T 行列要素のスカラー型。
     template <typename T> class RfpMut
     {
     public:
-        /// @brief Scalar element type referenced by the view.
+        /// @brief ビューが参照するスカラー要素型。
         using value_type = T;
 
-        /// @brief Constructs an empty mutable RFP view.
-        /// @details Sets data_ to nullptr and order_ to zero.
+        /// @brief 空の変更可能 RFP ビューを構築する。
+        /// @details data_ を nullptr に、order_ を 0 に設定する。
         constexpr RfpMut() noexcept = default;
 
-        /// @brief Constructs a mutable RFP view from a raw pointer and matrix order.
-        /// @param[in] data Mutable pointer to normal lower RFP buffer of length at least `rfp_size(order)`.
-        /// @param[in] order Logical square matrix dimension `n`.
-        /// @pre data addresses at least `rfp_size(order)` writable elements when `order > 0`.
+        /// @brief 生ポインタと行列次数から変更可能 RFP ビューを構築する。
+        /// @param[in] data 長さ `rfp_size(order)` 以上の通常下三角 RFP バッファへの変更可能ポインタ。
+        /// @param[in] order 論理的な正方行列の次数 `n`。
+        /// @pre `order > 0` のとき、data は少なくとも `rfp_size(order)` 個の書き込み可能要素を指していること。
         constexpr RfpMut(T* data, std::size_t order) noexcept : data_(data), order_(order) {}
 
-        /// @brief Builds a mutable RFP view over a span after checking its length against `order`.
-        /// @param[in] data Contiguous mutable span holding `rfp_size(order)` normal lower RFP scalars.
-        /// @param[in] order Logical square matrix dimension `n`.
-        /// @return Mutable RfpMut<T> over data, or GprError on empty, overflowing, or mismatched shape.
-        /// @retval GprErrorCode::EmptyInput When data is empty or order == 0.
-        /// @retval GprErrorCode::SizeOverflow When order * (order + 1) / 2 overflows std::size_t.
-        /// @retval GprErrorCode::LengthMismatch When data.size() != order * (order + 1) / 2.
+        /// @brief `order` に対して長さを検証したうえでスパン上の変更可能 RFP ビューを構築する。
+        /// @param[in] data `rfp_size(order)` 個の通常下三角 RFP スカラーを保持する連続変更可能スパン。
+        /// @param[in] order 論理的な正方行列の次数 `n`。
+        /// @return data 上の変更可能 RfpMut<T>。空・オーバーフロー・形状不一致時は GprError。
+        /// @retval GprErrorCode::EmptyInput data が空または order == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow order * (order + 1) / 2 が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::LengthMismatch data.size() != order * (order + 1) / 2 の場合。
         [[nodiscard]] static std::expected<RfpMut, GprError> from_span(std::span<T> data, std::size_t order)
         {
             if (auto ok = detail::check_rfp_span_shape(data.size(), order); !ok.has_value())
@@ -604,24 +604,24 @@ namespace cxxgpr
             return RfpMut(data.data(), order);
         }
 
-        /// @brief Returns the base mutable pointer to RFP storage.
-        /// @return Mutable pointer to element 0 of the RFP buffer, or nullptr if empty.
+        /// @brief RFP ストレージへの変更可能ベースポインタを返す。
+        /// @return RFP バッファの要素 0 への変更可能ポインタ。空の場合は nullptr。
         [[nodiscard]] constexpr T* data() const noexcept { return data_; }
 
-        /// @brief Returns the logical square matrix dimension `n`.
-        /// @return Square matrix order `n`.
+        /// @brief 論理的な正方行列の次数 `n` を返す。
+        /// @return 正方行列次数 `n`。
         [[nodiscard]] constexpr std::size_t order() const noexcept { return order_; }
 
-        /// @brief Returns the packed RFP scalar count `n * (n + 1) / 2`.
-        /// @return Total element count addressed by the view.
+        /// @brief パックド RFP スカラー要素数 `n * (n + 1) / 2` を返す。
+        /// @return このビューが参照する総要素数。
         [[nodiscard]] constexpr std::size_t size() const noexcept { return rfp_size(order_); }
 
-        /// @brief Returns true if order is zero or data pointer is null.
-        /// @return True iff no elements are addressed by this view.
+        /// @brief 次数が 0 またはデータポインタが null の場合に true を返す。
+        /// @return このビューがどの要素も参照しない場合に限り true。
         [[nodiscard]] constexpr bool is_empty() const noexcept { return order_ == 0U || data_ == nullptr; }
 
-        /// @brief Returns a contiguous mutable span covering all `rfp_size(order())` RFP elements.
-        /// @return Contiguous mutable span over underlying RFP storage, or an empty span if is_empty().
+        /// @brief すべての `rfp_size(order())` 個の RFP 要素を覆う連続な変更可能スパンを返す。
+        /// @return 基礎となる RFP ストレージ上の連続変更可能スパン。is_empty() が true なら空スパン。
         [[nodiscard]] constexpr std::span<T> as_span() const noexcept
         {
             if (is_empty())
@@ -631,39 +631,39 @@ namespace cxxgpr
             return {data_, size()};
         }
 
-        /// @brief Returns a read-only RfpRef<T> referencing the same underlying buffer.
-        /// @return Read-only RfpRef<T>.
+        /// @brief 同一バッファを参照する読み取り専用 RfpRef<T> を返す。
+        /// @return 読み取り専用 RfpRef<T>。
         [[nodiscard]] constexpr RfpRef<T> as_ref() const noexcept { return {data_, order_}; }
 
-        /// @brief Implicitly converts this mutable view to a read-only RfpRef<T>.
-        /// @return Read-only RfpRef<T> aliasing the same buffer.
+        /// @brief この変更可能ビューを読み取り専用 RfpRef<T> へ暗黙変換する。
+        /// @return 同一バッファを参照する読み取り専用 RfpRef<T>。
         // NOLINTNEXTLINE(google-explicit-constructor)
         [[nodiscard]] constexpr operator RfpRef<T>() const noexcept { return as_ref(); }
 
-        /// @brief Reads or mutates lower-triangular entry `(row, col)` with `row >= col && row < order()`.
-        /// @param[in] row Zero-based row index satisfying `row >= col`.
-        /// @param[in] col Zero-based column index satisfying `col < order()`.
-        /// @return Mutable reference to the scalar stored at `(row, col)`.
+        /// @brief `row >= col && row < order()` を満たす下三角要素 `(row, col)` を読み書きする。
+        /// @param[in] row `row >= col` を満たす 0 始まりの行インデックス。
+        /// @param[in] col `col < order()` を満たす 0 始まりの列インデックス。
+        /// @return `(row, col)` に格納されたスカラーへの変更可能参照。
         [[nodiscard]] constexpr T& operator()(std::size_t row, std::size_t col) const noexcept
         {
             return data_[detail::rfp_index(order_, row, col)];
         }
 
-        /// @brief Reads symmetric entry `(row, col)` across either triangle (`row, col < order()`).
-        /// @param[in] row Zero-based row index.
-        /// @param[in] col Zero-based column index.
-        /// @return Symmetric entry equal to `as_ref().at_symmetric(row, col)`.
+        /// @brief どちらの三角領域からも対称要素 `(row, col)`（`row, col < order()`）を読み取る。
+        /// @param[in] row 0 始まりの行インデックス。
+        /// @param[in] col 0 始まりの列インデックス。
+        /// @return `as_ref().at_symmetric(row, col)` に等しい対称要素。
         [[nodiscard]] constexpr T at_symmetric(std::size_t row, std::size_t col) const noexcept
         {
             return as_ref().at_symmetric(row, col);
         }
 
     private:
-        /// @brief Non-owning mutable pointer to RFP scalar storage.
+        /// @brief RFP スカラーストレージへの非所有変更可能ポインタ。
         T* data_{nullptr};
-        /// @brief Logical square matrix dimension `n`.
+        /// @brief 論理的な正方行列の次数 `n`。
         std::size_t order_{0U};
     };
 
-    /// @brief Kernel specification, evaluation, and distance-matrix utilities.
+    /// @brief カーネル仕様、評価、および距離行列ユーティリティ。
 }  // namespace cxxgpr

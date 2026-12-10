@@ -67,7 +67,6 @@ INTRO = {
         "`include/cxxgpr/` の公開ヘッダにある Doxygen コメントから生成しています。"
         "公開宣言はすべてここに載ります。目的別の使い方は"
         "[ハウツーガイド](../../how-to/index.md)を参照してください。"
-        "なお、宣言の説明文は英語のままです。\n"
     ),
 }
 UMBRELLA_LABEL = {"en": "Umbrella header: ", "ja": "まとめて取り込むヘッダ: "}
@@ -97,7 +96,7 @@ def render(module: str, lang: str) -> str:
 
 def main() -> None:
     """Write the module pages and the index for both languages."""
-    for lang in ("en", "ja"):
+    for lang in ("ja",):
         target = ROOT / "docs" / lang / "reference" / "api"
         target.mkdir(parents=True, exist_ok=True)
         for module in MODULES:

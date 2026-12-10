@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file rfp_test.cpp
-/// @brief Unit, parity, zero-allocation, and negative tests for MKL-backed RFP linear algebra.
+/// @brief MKL ベースの RFP 線形代数に対する単体・一致・ゼロアロケーション・負の対照テスト。
 
 #include "linalg/rfp.hpp"
 
@@ -189,7 +189,7 @@ namespace
                 }
             }
 
-            // log_det_from_l
+            // log_det_from_l の検証
             const auto rfp_ldet = rfp_log_det_from_l(lv);
             ASSERT_TRUE(rfp_ldet.has_value());
             double ref_ldet = 0.0;
@@ -199,7 +199,7 @@ namespace
             }
             EXPECT_NEAR(*rfp_ldet, ref_ldet, l_tol * static_cast<double>(n));
 
-            // Forward / backward / LLT vector solves
+            // 前進代入・後退代入・LLT ベクトル求解
             std::vector<Scalar> rhs(n);
             for (std::size_t i = 0; i < n; ++i)
             {
@@ -222,7 +222,7 @@ namespace
                 EXPECT_NEAR(static_cast<double>(sol[i]), static_cast<double>(ref_sol[i]), s_tol);
             }
 
-            // Multi-RHS solve
+            // 複数右辺（Multi-RHS）求解
             constexpr std::size_t nrhs = 3U;
             std::vector<Scalar> b_mat(n * nrhs);
             for (std::size_t c = 0; c < nrhs; ++c)
@@ -245,7 +245,7 @@ namespace
                 }
             }
 
-            // LOO inverse diagonal parity: diag(K^{-1})
+            // LOO 逆行列対角成分の一致検証: diag(K^{-1})
             std::vector<double> rfp_q(n, 0.0);
             std::vector<Scalar> rfp_scratch(checked_rfp_size(n).value(), Scalar{0});
             ASSERT_TRUE(rfp_inv_diag_from_l(lv, RfpMut<Scalar>(rfp_scratch.data(), n), std::span<double>(rfp_q)).has_value());

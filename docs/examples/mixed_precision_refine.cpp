@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The iterative-refinement engine on its own: a custom RefineSystem over a float Cholesky factor.
+// 反復改良エンジンの単体利用: float コレスキー因子上のカスタム RefineSystem。
 #include <cxxgpr/precision/refine.hpp>
 
 #include <algorithm>
@@ -15,7 +15,7 @@ namespace
 
     constexpr std::size_t n = 60;
 
-    // Minimal dense lower Cholesky and triangular solve helpers for this standalone demonstration.
+    // このスタンドアロンデモ用の最小限の密行列下三角コレスキー分解および三角求解ヘルパー。
     template <typename T> bool cholesky_lower_in_place(cxxgpr::MatrixMut<T> a)
     {
         const std::size_t order = a.rows();
@@ -87,14 +87,14 @@ namespace
     }
 
     // [system]
-    // How the residual b - B w is evaluated, and whether a converged iterate is double-checked.
+    // 残差 b - B w の評価方法と、収束した反復解を再確認するかどうか。
     enum class Residual
     {
-        ExactDouble,          // r = b - A w with the double matrix
-        ExactDoubleRejected,  // same residual, but accept() rejects to demonstrate fallback
+        ExactDouble,          // double 行列による r = b - A w
+        ExactDoubleRejected,  // 同じ残差だが、フォールバックを示すため accept() が拒否する
     };
 
-    // A dense system A w = b whose approximate inverse is a float Cholesky factor.
+    // 近似逆行列が float コレスキー因子である密線形系 A w = b。
     class FloatFactorSystem final : public cxxgpr::RefineSystem
     {
     public:
@@ -115,13 +115,13 @@ namespace
 
         std::span<const double> rhs() const noexcept override { return b_; }
 
-        // Writes r = b - A w in double precision and returns ||A||_inf.
+        // r = b - A w を倍精度で書き込み、||A||_inf を返す。
         std::expected<double, cxxgpr::GprError> residual(std::span<const double> w, std::span<double> r) override
         {
             return exact_residual(w, r);
         }
 
-        // One refinement step: w += (L L^T)^-1 r, with the solve done in float.
+        // 反復改良の 1 ステップ: w += (L L^T)^-1 r（求解は float で実行）。
         std::expected<void, cxxgpr::GprError> correct(std::span<const double> r, std::span<double> w) override
         {
             for (std::size_t i = 0; i < r.size(); ++i)
@@ -136,7 +136,7 @@ namespace
             return {};
         }
 
-        // Only the rejected variant overrides the default "always accept".
+        // 拒否バリアントのみ、既定の「常に受理」を上書きする。
         std::expected<bool, cxxgpr::GprError> accept(std::span<const double> w, double tol) override
         {
             if (residual_ == Residual::ExactDoubleRejected)
@@ -146,7 +146,7 @@ namespace
             return RefineSystem::accept(w, tol);
         }
 
-        // Last resort: solve the exact double system with a double Cholesky factorization.
+        // 最終手段: 倍精度コレスキー分解で正確な double 系を解く。
         std::expected<void, cxxgpr::GprError> fallback(std::span<double> w) override
         {
             std::vector<double> factor(a_f64_.rows() * a_f64_.cols());
@@ -220,7 +220,7 @@ int main()
     std::cout << std::setprecision(3) << std::scientific;
 
     // [setup]
-    // A = RBF Gram matrix on [0, 3] plus noise, in double; the right-hand side is a smooth signal.
+    // A = [0, 3] 上の RBF グラム行列 + ノイズ（double）。右辺は滑らかな信号。
     std::vector<double> a(n * n);
     std::vector<double> b(n);
     for (std::size_t col = 0; col < n; ++col)
@@ -234,7 +234,7 @@ int main()
     }
     const MatrixRef<double> a_f64(a.data(), n, n);
 
-    // The float copy: round the lower triangle, mirror it, and factor it.
+    // float コピー: 下三角を丸め、対称化して分解する。
     std::vector<float> l32(n * n);
     for (std::size_t i = 0; i < a.size(); ++i)
     {
@@ -254,7 +254,7 @@ int main()
     }
     const MatrixRef<float> l_f32(l32.data(), n, n);
 
-    // Reference solution from a double factorization, and the plain float solve as the starting point.
+    // 倍精度分解による基準解と、初期値となる単純な float 解。
     std::vector<double> factor64 = a;
     if (!cholesky_lower_in_place(MatrixMut<double>(factor64.data(), n, n)))
     {
@@ -311,7 +311,7 @@ int main()
     // [end]
 
     // [convenience]
-    // refine() allocates the residual scratch itself and returns the refined vector.
+    // refine() は残差作業領域を自前で確保し、改良済みベクトルを返す。
     FloatFactorSystem exact(a_f64, l_f32, b, Residual::ExactDouble);
     auto refined = refine(exact, start);
     if (!refined)
@@ -319,7 +319,7 @@ int main()
         return 1;
     }
 
-    // The stopping test used by the loop, applied by hand to the result.
+    // ループで使われる停止判定を結果に対して手計算で適用する。
     std::vector<double> r(n);
     const double a_inf = exact.residual(*refined, r).value();
     const double r_inf = inf_norm(r);

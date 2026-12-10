@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file tree_eval.hpp
-/// @brief Shared stack-safe iterative Sum/Product kernel expression tree evaluators.
+/// @brief 共有スタック安全な反復型和・積カーネル式木評価器。
 
 #pragma once
 
@@ -13,14 +13,14 @@
 namespace cxxgpr::detail
 {
 
-    /// @brief Evaluates a flattened Sum/Product kernel expression tree iteratively without deep call-stack recursion.
-    /// @details Uses an inline 16-frame stack with heap overflow for arbitrary nesting depth, matching the exact
-    /// evaluation order, constant-folding, and nested scratch buffer layout of both coordinate and distance kernels.
-    /// @tparam Term AST node type.
-    /// @tparam BufMut Mutable output/scratch view type (e.g. `RfpMut<T>` or `MatrixMut<T>`).
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @tparam Ops Policy struct providing `is_leaf`, `is_sum`, `children`, `is_constant`, `constant_scale`,
-    /// `eval_leaf`, `ensure_nested`, `nested_level`, `add_buf`, `mul_buf`, `fill`, `scale`, and `fail_empty`.
+    /// @brief 平坦化された和・積カーネル式木を深いコールスタック再帰なしで反復的に評価します。
+    /// @details 任意のネスト深度に対応するヒープオーバーフロー付きのインライン16フレームスタックを使用し、
+    /// 座標カーネルおよび距離カーネル双方の評価順序、定数畳み込み、ネストされたスクラッチバッファ配置と完全に一致します。
+    /// @tparam Term ASTノード型。
+    /// @tparam BufMut 変更可能な出力／スクラッチビュー型（例: `RfpMut<T>` または `MatrixMut<T>`）。
+    /// @tparam T スカラー型（`double` または `float`）。
+    /// @tparam Ops `is_leaf`, `is_sum`, `children`, `is_constant`, `constant_scale`,
+    /// `eval_leaf`, `ensure_nested`, `nested_level`, `add_buf`, `mul_buf`, `fill`, `scale`, `fail_empty` を提供するポリシー構造体。
     template <typename Term, typename BufMut, typename T, typename Ops>
     [[nodiscard]] inline bool eval_kernel_tree(
         const Term& root_term, BufMut root_out, BufMut root_scratch, std::size_t root_level_idx, const Ops& ops
@@ -212,13 +212,13 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Evaluates the self-covariance diagonal of a Sum/Product kernel tree iteratively without deep recursion.
-    /// @details Stores logical slice levels rather than raw pointers across frames, so backing scratch vectors may
-    /// safely resize during traversal without invalidating parent frame references.
-    /// @tparam Term AST node type.
-    /// @tparam T Scalar type (`double` or `float`).
-    /// @tparam Ops Policy struct providing `is_leaf`, `is_sum`, `children`, `eval_leaf`, `scratch_slice`, and
-    /// `fail_empty`.
+    /// @brief 和・積カーネル木の自己共分散対角成分を深い再帰なしで反復的に評価します。
+    /// @details フレーム間で生ポインタではなく論理スライスレベルを保持するため、走査中に基底スクラッチベクタが
+    /// 安全にリサイズされても親フレームの参照が無効化されません。
+    /// @tparam Term ASTノード型。
+    /// @tparam T スカラー型（`double` または `float`）。
+    /// @tparam Ops `is_leaf`, `is_sum`, `children`, `eval_leaf`, `scratch_slice` および
+    /// `fail_empty` を提供するポリシー構造体。
     template <typename Term, typename T, typename Ops>
     [[nodiscard]] inline bool eval_kernel_diag_tree(
         const Term& root_term, std::span<T> root_out, std::size_t root_level_idx, const Ops& ops

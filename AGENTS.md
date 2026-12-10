@@ -6,7 +6,7 @@
 
 | 知りたいこと | 場所 |
 |---|---|
-| 利用者向け文書（Diataxis、日英） | `docs/en/`、`docs/ja/`（例は `docs/examples/`）。`just docs` / `just docs-coverage` |
+| 利用者向け文書（Diataxis、日本語のみ） | `docs/ja/`（例は `docs/examples/`）。`just docs` / `just docs-coverage` |
 | 作業の順序と現在地 | [docs/internal/roadmap.md](docs/internal/roadmap.md) |
 | 設計仕様（要求・API・アルゴリズム・バッファ） | [docs/internal/design.md](docs/internal/design.md) |
 | 永続化仕様（`config.json`・`model.safetensors`） | [docs/internal/persist-format.md](docs/internal/persist-format.md) |

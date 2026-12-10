@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Zero-allocation prediction: warm up once, then predict_into() never touches the heap again.
+// ゼロアロケーション予測: 一度ウォームアップすれば、predict_into() は二度とヒープに触れない。
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 
@@ -16,8 +16,8 @@
 #include <vector>
 
 // [counter]
-// Replace the global allocation functions with counting versions. Because the library is linked
-// statically, every std::vector growth inside it is counted too.
+// グローバルなメモリ確保関数をカウント版に置き換える。ライブラリは静的リンクされるため、
+// 内部での std::vector の拡張もすべてカウントされる。
 namespace
 {
     std::atomic<std::size_t> g_allocations{0};
@@ -43,7 +43,7 @@ namespace
     constexpr std::size_t n_train = 400;
     constexpr std::size_t n_features = 2;
 
-    // FNV-1a over the bit patterns of the results: equal checksums mean bit-identical output.
+    // 結果のビット列に対する FNV-1a: チェックサムの一致はビット単位で同一の出力を意味する。
     std::uint64_t checksum(const cxxgpr::Prediction<double>& p)
     {
         std::uint64_t h = 1469598103934665603ULL;
@@ -63,7 +63,7 @@ int main()
 {
     using namespace cxxgpr;
 
-    // Training data: a smooth function of two features with a little noise, column-major (n x 2).
+    // 学習データ: 2 特徴量の滑らかな関数に少量のノイズを加えたもの、列優先（n x 2）。
     Xoshiro256PlusPlus rng(5);
     std::vector<double> x(n_train * n_features);
     std::vector<double> y(n_train);
@@ -85,7 +85,7 @@ int main()
     }
 
     // [warmup]
-    // Query batches of 64 points (column-major, 64 x 2).
+    // 64 点のクエリバッチ（列優先、64 x 2）。
     auto make_queries = [&rng](std::size_t m)
     {
         std::vector<double> q(m * n_features);
@@ -97,7 +97,7 @@ int main()
     };
     const std::vector<double> batch = make_queries(64);
 
-    Prediction<double> out;  // reused for every call
+    Prediction<double> out;  // 毎回の呼び出しで再利用される
     const std::size_t before_warmup = g_allocations;
     if (auto r = fitted->predict_into(batch, 64, n_features, out); !r)
     {
@@ -120,14 +120,14 @@ int main()
     const std::size_t steady = g_allocations - before_steady;
     std::cout << "1000 further predict_into calls allocated " << steady << " times\n";
 
-    // predict() builds a new Prediction each time, so its vectors are allocated again.
+    // predict() は毎回新しい Prediction を構築するため、ベクトルが再確保される。
     const std::size_t before_predict = g_allocations;
     auto fresh = fitted->predict(batch, 64, n_features);
     std::cout << "one predict() call allocated " << (g_allocations - before_predict) << " times\n";
     // [end]
 
     // [checksum]
-    // Both paths run the same code, so the results are bit-identical.
+    // 両経路とも同じコードを実行するため、結果はビット単位で一致する。
     if (!fresh)
     {
         return 1;
@@ -138,7 +138,7 @@ int main()
     // [end]
 
     // [grow]
-    // A larger batch grows the workspace once; the next identical call is allocation-free again.
+    // より大きなバッチではワークスペースが一度だけ拡張され、次の同一呼び出しからは再び無確保となる。
     const std::vector<double> large = make_queries(256);
     const std::size_t before_grow = g_allocations;
     if (!fitted->predict_into(large, 256, n_features, out))

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_cache_test.cpp
-/// @brief Unit and property tests for RFP LeafCache incremental evaluation and OpenMP determinism.
+/// @brief RFP LeafCache の増分評価および OpenMP 決定論性の単体・性質テスト。
 
 #include "cxxgpr/workspace/workspace.hpp"
 
@@ -156,7 +156,7 @@ namespace
                 EXPECT_NEAR(out_rfp[i], ref_rfp[i], 1e-13);
             }
 
-            // Reject trial mutation on leaf 2 and then revert back to p1.
+            // 葉 2 への試行変更を拒否し、その後 p1 へ戻す。
             std::vector<double> p2 = p1;
             p2[3] = std::log(1.9);
             ASSERT_TRUE(compiled.set_params(std::span<const double>(p2.data(), compiled.num_params())).has_value());
@@ -181,7 +181,7 @@ namespace
                 EXPECT_NEAR(out_rfp[i], ref_rfp[i], 1e-13);
             }
 
-            // Poison clean leaf 0 and update only likelihood parameter to prove clean leaves are reused.
+            // クリーンな葉 0 に毒値を入れ尤度パラメータのみを更新することで、クリーンな葉が再利用されることを証明する。
             cache.leaf_gram_rfp_mut(0U)(0, 0) = 99.0;
             std::vector<double> p_lik = p1;
             p_lik.back() = std::log(0.2);

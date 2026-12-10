@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file config_json_kernel.cpp
-/// @brief JSON serialization and deserialization for coordinate and distance kernel trees.
+/// @brief 座標カーネルツリーおよび距離カーネルツリーの JSON シリアライズおよびデシリアライズ。
 
 #include "config_json_common.hpp"
 
@@ -14,19 +14,19 @@
 namespace cxxgpr
 {
 
-    /// @brief Internal friend helper exposing KernelSpec AST nodes for JSON serialization.
-    /// @details Allows config_json.cpp to traverse SumNode, ProductNode, and KernelLeaf variants without
-    /// leaking internal AST definitions into public headers.
+    /// @brief JSON シリアライズ用に KernelSpec の AST ノードを公開する内部 friend ヘルパー。
+    /// @details 内部 AST 定義を公開ヘッダへ漏らさずに、config_json.cpp が SumNode、ProductNode、
+    /// および KernelLeaf バリアントを走査できるようにする。
     struct KernelSpecPersistAccess
     {
-        /// @brief Returns the root NodeVariant stored inside spec.
-        /// @param[in] spec Kernel specification whose variant node is inspected.
-        /// @return Constant reference to spec.node_.
+        /// @brief spec 内に格納されているルート NodeVariant を返す。
+        /// @param[in] spec バリアントノードを検査するカーネル仕様。
+        /// @return spec.node_ への const 参照。
         [[nodiscard]] static const KernelSpec::NodeVariant& node(const KernelSpec& spec) noexcept { return spec.node_; }
 
-        /// @brief Extracts child pointers if v holds a SumNode, or {nullptr, nullptr} otherwise.
-        /// @param[in] v KernelSpec variant node to inspect.
-        /// @return Pair of left and right child pointers for SumNode, or two null pointers.
+        /// @brief v が SumNode を保持していれば子ポインタを抽出し、そうでなければ {nullptr, nullptr} を返す。
+        /// @param[in] v 検査対象の KernelSpec バリアントノード。
+        /// @return SumNode の場合は左右の子ポインタのペア、それ以外は 2 つのヌルポインタ。
         [[nodiscard]] static std::pair<const KernelSpec*, const KernelSpec*> as_sum(
             const KernelSpec::NodeVariant& v
         ) noexcept
@@ -38,9 +38,9 @@ namespace cxxgpr
             return {nullptr, nullptr};
         }
 
-        /// @brief Extracts child pointers if v holds a ProductNode, or {nullptr, nullptr} otherwise.
-        /// @param[in] v KernelSpec variant node to inspect.
-        /// @return Pair of left and right child pointers for ProductNode, or two null pointers.
+        /// @brief v が ProductNode を保持していれば子ポインタを抽出し、そうでなければ {nullptr, nullptr} を返す。
+        /// @param[in] v 検査対象の KernelSpec バリアントノード。
+        /// @return ProductNode の場合は左右の子ポインタのペア、それ以外は 2 つのヌルポインタ。
         [[nodiscard]] static std::pair<const KernelSpec*, const KernelSpec*> as_product(
             const KernelSpec::NodeVariant& v
         ) noexcept
@@ -59,9 +59,9 @@ namespace cxxgpr::persist::detail
 {
     namespace
     {
-        /// @brief Maps MaternNu enum value to its canonical config.json string token.
-        /// @param[in] nu Matern smoothness parameter enum.
-        /// @return Canonical fraction string ("1/2", "3/2", or "5/2").
+        /// @brief MaternNu 列挙値を正規の config.json 文字列トークンへ変換する。
+        /// @param[in] nu Matern の滑らかさパラメータ列挙値。
+        /// @return 正規の分数文字列（"1/2"、"3/2"、または "5/2"）。
         [[nodiscard]] std::string_view nu_to_str(MaternNu nu) noexcept
         {
             switch (nu)
@@ -76,10 +76,10 @@ namespace cxxgpr::persist::detail
             return "5/2";
         }
 
-        /// @brief Parses canonical Matern smoothness string into MaternNu.
-        /// @param[in] s Serialized smoothness string ("1/2", "3/2", or "5/2").
-        /// @return Matching MaternNu enum value, or PersistFailed(Config) if unrecognized.
-        /// @retval GprErrorCode::PersistFailed When s is not a supported Matern nu token.
+        /// @brief 正規の Matern 滑らかさ文字列を MaternNu へパースする。
+        /// @param[in] s シリアライズされた滑らかさ文字列（"1/2"、"3/2"、または "5/2"）。
+        /// @return 対応する MaternNu 列挙値。未知の場合は PersistFailed(Config)。
+        /// @retval GprErrorCode::PersistFailed s がサポート対象の Matern nu トークンでない場合。
         [[nodiscard]] std::expected<MaternNu, GprError> str_to_nu(std::string_view s)
         {
             if (s == "1/2")
@@ -97,10 +97,10 @@ namespace cxxgpr::persist::detail
             return std::unexpected(config_err("invalid matern nu string"));
         }
 
-        /// @brief Serializes a single KernelLeaf variant into its tagged config.json representation.
-        /// @details Encodes hyperparameters alongside open bounds for all 10 built-in leaves.
-        /// @param[in] leaf Kernel leaf variant to serialize.
-        /// @return Single-key JSON object representing the leaf, or GprError on serialization failure.
+        /// @brief 単一の KernelLeaf バリアントをタグ付き config.json 表現へシリアライズする。
+        /// @details 組み込みの 10 種類のリーフすべてについて、ハイパーパラメータを開区間境界とともにエンコードする。
+        /// @param[in] leaf シリアライズ対象のカーネルリーフバリアント。
+        /// @return リーフを表す単一キーの JSON オブジェクト。シリアライズ失敗時は GprError。
         [[nodiscard]] std::expected<nlohmann::json, GprError> encode_leaf(const KernelLeaf& leaf)
         {
             return std::visit(
@@ -218,11 +218,11 @@ namespace cxxgpr::persist::detail
             );
         }
 
-        /// @brief Builds the JSON object of a sum or product kernel node from its encoded children.
-        /// @param[in] tag Node tag, "sum" or "product".
-        /// @param[in] lhs Encoded left child, moved from.
-        /// @param[in] rhs Encoded right child, moved from.
-        /// @param[out] out Destination of the JSON object of the node.
+        /// @brief エンコード済みの子ノードから和カーネルまたは積カーネルノードの JSON オブジェクトを構築する。
+        /// @param[in] tag ノードタグ（"sum" または "product"）。
+        /// @param[in] lhs エンコード済みの左子ノード（ムーブされる）。
+        /// @param[in] rhs エンコード済みの右子ノード（ムーブされる）。
+        /// @param[out] out ノードの JSON オブジェクトの出力先。
         CXXGPR_NOINLINE void make_composite_kernel_json(
             const char* tag, nlohmann::json&& lhs, nlohmann::json&& rhs, nlohmann::json& out
         )
@@ -232,16 +232,16 @@ namespace cxxgpr::persist::detail
             };
         }
 
-        /// @brief Recursively encodes a KernelSpec tree into JSON while guarding against excessive depth.
-        /// @details A nesting level keeps only its two encoded children on the stack: leaf encoding, object
-        /// construction, and error construction run in frames of their own.
+        /// @brief 過剰な深度を防止しつつ、KernelSpec ツリーを JSON へ再帰的にエンコードする。
+        /// @details 各ネスト階層がスタック上に保持するのは 2 つのエンコード済み子ノードのみであり、
+        /// リーフのエンコード、オブジェクト構築、およびエラー構築は独立したスタックフレームで実行する。
     }  // namespace
 
-    /// @param[in] spec Kernel specification tree node to encode.
-    /// @param[in] depth Current AST recursion depth bounded by k_max_nesting_depth.
-    /// @param[out] out Destination of the JSON representation of spec.
-    /// @param[out] err Error slot that receives the first failure: PersistFailed(Config) when nesting depth
-    /// exceeds 128, or the error of a leaf that fails to serialize.
+    /// @param[in] spec エンコード対象のカーネル仕様ツリーノード。
+    /// @param[in] depth k_max_nesting_depth で上限管理される現在の AST 再帰深度。
+    /// @param[out] out spec の JSON 表現の出力先。
+    /// @param[out] err 最初の失敗を受け取るエラースロット（ネスト深度が 128 を超えた場合は
+    /// PersistFailed(Config)、またはシリアライズに失敗したリーフのエラー）。
     void encode_kernel_node(const KernelSpec& spec, std::size_t depth, nlohmann::json& out, ErrorSlot& err)
     {
         if (depth > k_max_nesting_depth)
@@ -255,7 +255,7 @@ namespace cxxgpr::persist::detail
             produce_into(out, err, [leaf] { return encode_leaf(*leaf); });
             return;
         }
-        // Encode binary SumNode and ProductNode subtrees recursively with depth + 1.
+        // 二項の SumNode および ProductNode サブツリーを depth + 1 で再帰的にエンコードする。
         auto children = KernelSpecPersistAccess::as_sum(node);
         const bool is_sum = children.first != nullptr;
         if (!is_sum)
@@ -280,13 +280,13 @@ namespace cxxgpr::persist::detail
     namespace
     {
 
-        /// @brief Decodes a kernel leaf node, that is, a node whose tag is neither "sum" nor "product".
-        /// @param[in] key Tag of the node.
-        /// @param[in] body JSON value stored under key.
-        /// @param[in] registry Extension registry used to instantiate "custom" leaves.
-        /// @return Reconstructed leaf KernelSpec on success, or GprError on schema, interval, or registry failure.
-        /// @retval GprErrorCode::PersistFailed When the schema is invalid, the tag is unknown, or a custom ID is
-        /// missing.
+        /// @brief カーネルリーフノード（タグが "sum" でも "product" でもないノード）をデコードする。
+        /// @param[in] key ノードのタグ。
+        /// @param[in] body key の配下に格納された JSON 値。
+        /// @param[in] registry "custom" リーフをインスタンス化するために使用する拡張レジストリ。
+        /// @return 成功時は復元されたリーフ KernelSpec、スキーマ・区間・レジストリ失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed スキーマが不正、タグが未知、またはカスタム ID が
+        /// 欠落している場合。
         [[nodiscard]] std::expected<KernelSpec, GprError> decode_kernel_leaf(
             const std::string& key, const nlohmann::json& body, const PersistRegistry& /*registry*/
         )
@@ -506,10 +506,10 @@ namespace cxxgpr::persist::detail
             return std::unexpected(config_err("unknown kernel node kind"));
         }
 
-        /// @brief Checks the body of a sum or product node and returns its left and right child nodes.
-        /// @param[in] body JSON value stored under the "sum" or "product" tag.
-        /// @param[out] err Error slot that receives PersistFailed(Config) when a child is missing.
-        /// @return Pointers to the left and right child nodes, or two null pointers when err was filled.
+        /// @brief 和ノードまたは積ノードの本体を検証し、左右の子ノードを返す。
+        /// @param[in] body "sum" または "product" タグの配下に格納された JSON 値。
+        /// @param[out] err 子ノードが欠落している場合に PersistFailed(Config) を受け取るエラースロット。
+        /// @return 左右の子ノードへのポインタ。err が設定された場合は 2 つのヌルポインタ。
         [[nodiscard]] CXXGPR_NOINLINE std::pair<const nlohmann::json*, const nlohmann::json*> composite_kernel_children(
             const nlohmann::json& body, ErrorSlot& err
         )
@@ -522,33 +522,33 @@ namespace cxxgpr::persist::detail
             return {&body["left"], &body["right"]};
         }
 
-        /// @brief Replaces the decoded left child in lhs with its sum or product with the decoded right child.
-        /// @param[in] sum True for a sum node, false for a product node.
-        /// @param[in,out] lhs Decoded left child on entry, the composite kernel on return.
-        /// @param[in] rhs Decoded right child, moved from.
+        /// @brief デコード済みの左子ノード lhs を、デコード済みの右子ノードとの和または積で置き換える。
+        /// @param[in] sum 和ノードなら true、積ノードなら false。
+        /// @param[in,out] lhs 入力時はデコード済みの左子ノード、返却時は合成カーネル。
+        /// @param[in] rhs デコード済みの右子ノード（ムーブされる）。
         CXXGPR_NOINLINE void combine_kernel_children(
             bool sum, std::optional<KernelSpec>& lhs, std::optional<KernelSpec>&& rhs
         )
         {
-            // The caller combines only after both children decoded, so both hold a value here.
+            // 呼び出し側は両方の子ノードがデコードされた後にのみ合成するため、ここでは両方とも値を持つ。
             if (lhs.has_value() && rhs.has_value())
             {
                 lhs = sum ? (std::move(*lhs) + std::move(*rhs)) : (std::move(*lhs) * std::move(*rhs));
             }
         }
 
-        /// @brief Recursively decodes a kernel JSON node into a KernelSpec tree.
-        /// @details A nesting level keeps only the decoded right child on the stack, the left child being decoded
-        /// straight into out: leaf decoding, child lookup, composition, and error construction run in frames of
-        /// their own.
+        /// @brief カーネル JSON ノードを KernelSpec ツリーへ再帰的にデコードする。
+        /// @details 各ネスト階層がスタック上に保持するのはデコード済みの右子ノードのみであり、左子ノードは
+        /// 直接 out へデコードされる。リーフのデコード、子探索、合成、およびエラー構築は独立したフレームで
+        /// 実行する。
     }  // namespace
 
-    /// @param[in] j Single-key JSON object representing a leaf, sum, or product kernel node.
-    /// @param[in] registry Extension registry used to instantiate "custom" leaves.
-    /// @param[in] depth Current AST recursion depth bounded by k_max_nesting_depth.
-    /// @param[out] out Destination of the reconstructed KernelSpec.
-    /// @param[out] err Error slot that receives the first failure: PersistFailed when nesting exceeds 128, the
-    /// schema is invalid, or a custom ID is missing, or the interval or registry error of a leaf.
+    /// @param[in] j リーフ、和、または積のカーネルノードを表す単一キーの JSON オブジェクト。
+    /// @param[in] registry "custom" リーフをインスタンス化するために使用する拡張レジストリ。
+    /// @param[in] depth k_max_nesting_depth で上限管理される現在の AST 再帰深度。
+    /// @param[out] out 復元された KernelSpec の出力先。
+    /// @param[out] err 最初の失敗を受け取るエラースロット（ネストが 128 を超えた場合、スキーマが不正な場合、
+    /// カスタム ID が欠落している場合の PersistFailed、またはリーフの区間／レジストリエラー）。
     void decode_kernel_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -571,7 +571,7 @@ namespace cxxgpr::persist::detail
         const std::string& key = it.key();
         const nlohmann::json& body = it.value();
 
-        // Reconstruct binary sum and product compositions before leaf variants.
+        // リーフバリアントより先に二項の和・積合成を復元する。
         if (key != "sum" && key != "product")
         {
             produce_into(out, err, [&] { return decode_kernel_leaf(key, body, registry); });
@@ -596,17 +596,17 @@ namespace cxxgpr::persist::detail
         combine_kernel_children(key == "sum", out, std::move(rhs));
     }
 
-    /// @brief Serializes a user-defined transform implementing persist_id() and persist_state_json().
-    /// @tparam CustomTransformT Input or target transform interface type.
-    /// @param[in] t Custom transform instance to serialize.
-    /// @return JSON object {"custom": {"persist_id": ..., "state": ...}}, or GprError if non-persistable.
+    /// @brief persist_id() と persist_state_json() を実装するユーザー定義変換をシリアライズする。
+    /// @tparam CustomTransformT 入力または出力変換のインターフェース型。
+    /// @param[in] t シリアライズ対象のカスタム変換インスタンス。
+    /// @return JSON オブジェクト {"custom": {"persist_id": ..., "state": ...}}。永続化不可の場合は GprError。
 
     namespace
     {
-        /// @brief Encodes a supplied-distance or coordinate leaf of a described DistanceKernel tree.
-        /// @param[in] node Described leaf node.
-        /// @param[out] out Destination of the JSON of the leaf.
-        /// @param[out] err Error slot that receives the failure when the leaf is missing or not persistable.
+        /// @brief 記述済み DistanceKernel ツリーの距離指定リーフまたは座標リーフをエンコードする。
+        /// @param[in] node 記述済みのリーフノード。
+        /// @param[out] out リーフの JSON の出力先。
+        /// @param[out] err リーフが欠落しているか永続化不可の場合に失敗を受け取るエラースロット。
         CXXGPR_NOINLINE void encode_distance_leaf(
             const cxxgpr::detail::DistanceNodeDesc& node, nlohmann::json& out, ErrorSlot& err
         )
@@ -634,14 +634,14 @@ namespace cxxgpr::persist::detail
 
     }  // namespace
 
-    /// @brief Recursively encodes a described DistanceKernel subtree into JSON.
-    /// @details A nesting level keeps only its two encoded children on the stack: leaf encoding, object
-    /// construction, and error construction run in frames of their own.
-    /// @param[in] node Described subtree.
-    /// @param[in] depth Current recursion depth bounded by k_max_nesting_depth.
-    /// @param[out] out Destination of the JSON of the subtree.
-    /// @param[out] err Error slot that receives the first failure: a leaf that is not persistable or nesting
-    /// that is too deep.
+    /// @brief 記述済み DistanceKernel サブツリーを JSON へ再帰的にエンコードする。
+    /// @details 各ネスト階層がスタック上に保持するのは 2 つのエンコード済み子ノードのみであり、
+    /// リーフのエンコード、オブジェクト構築、およびエラー構築は独立したフレームで実行する。
+    /// @param[in] node 記述済みのサブツリー。
+    /// @param[in] depth k_max_nesting_depth で上限管理される現在の再帰深度。
+    /// @param[out] out サブツリーの JSON の出力先。
+    /// @param[out] err 最初の失敗を受け取るエラースロット（永続化不可のリーフ、または
+    /// ネストが深すぎる場合）。
     void encode_distance_node(
         const cxxgpr::detail::DistanceNodeDesc& node, std::size_t depth, nlohmann::json& out, ErrorSlot& err
     )
@@ -675,10 +675,10 @@ namespace cxxgpr::persist::detail
     namespace
     {
 
-        /// @brief Decodes the kernel JSON of a distance-tree leaf, which must be a single kernel leaf.
-        /// @param[in] leaf_json Kernel JSON node of the leaf.
-        /// @param[in] registry Registry used to recreate custom leaves.
-        /// @return The kernel leaf, or GprError on schema or registry failure or when the node is a composite.
+        /// @brief 距離ツリーリーフのカーネル JSON（単一のカーネルリーフでなければならない）をデコードする。
+        /// @param[in] leaf_json リーフのカーネル JSON ノード。
+        /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
+        /// @return カーネルリーフ。スキーマ／レジストリ失敗時、またはノードが複合ノードの場合は GprError。
         [[nodiscard]] std::expected<KernelLeaf, GprError> decode_distance_leaf_kernel(
             const nlohmann::json& leaf_json, const PersistRegistry& registry
         )
@@ -699,23 +699,23 @@ namespace cxxgpr::persist::detail
             return *leaf;
         }
 
-        /// @brief Children of a sum or product node found by decode_distance_leaf().
+        /// @brief decode_distance_leaf() が見つけた和ノードまたは積ノードの子要素。
         struct DistanceChildren
         {
-            /// @brief Left child node, or null when the node is not a composite.
+            /// @brief 左子ノード。複合ノードでない場合は null。
             const nlohmann::json* left = nullptr;
-            /// @brief Right child node, or null when the node is not a composite.
+            /// @brief 右子ノード。複合ノードでない場合は null。
             const nlohmann::json* right = nullptr;
-            /// @brief True for a "sum" node, false for a "product" node.
+            /// @brief "sum" ノードなら true、"product" ノードなら false。
             bool sum = false;
         };
 
-        /// @brief Decodes a distance-tree node other than a composite, or finds the children of a composite.
-        /// @param[in] j JSON node: sum, product, distance leaf, or coordinate leaf.
-        /// @param[in] registry Registry used to recreate custom leaves.
-        /// @param[out] children Children of j when j is a valid "sum" or "product" node; left null otherwise.
-        /// @return Described leaf node, a null pointer when j is a composite, or GprError on schema or registry
-        /// failure.
+        /// @brief 複合ノード以外の距離ツリーノードをデコードするか、複合ノードの子要素を取得する。
+        /// @param[in] j JSON ノード（和、積、距離リーフ、または座標リーフ）。
+        /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
+        /// @param[out] children j が有効な "sum" または "product" ノードの場合の子要素（それ以外は null のまま）。
+        /// @return 記述済みリーフノード、j が複合ノードの場合はヌルポインタ、スキーマまたはレジストリ失敗時は
+        /// GprError。
         [[nodiscard]] std::expected<std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc>, GprError>
             decode_distance_leaf(const nlohmann::json& j, const PersistRegistry& registry, DistanceChildren& children)
         {
@@ -733,7 +733,7 @@ namespace cxxgpr::persist::detail
                 {
                     return std::unexpected(config_err("composite kernel node missing left/right"));
                 }
-                // Hand the children to the caller, which decodes them.
+                // 子要素を呼び出し側へ渡し、呼び出し側でデコードする。
                 children = DistanceChildren{.left = &body["left"], .right = &body["right"], .sum = key == "sum"};
                 return nullptr;
             }
@@ -765,11 +765,11 @@ namespace cxxgpr::persist::detail
             return node;
         }
 
-        /// @brief Builds a described sum or product node from its decoded children.
-        /// @param[in] sum True for a sum node, false for a product node.
-        /// @param[in] lhs Decoded left child, moved from.
-        /// @param[in] rhs Decoded right child, moved from.
-        /// @param[out] out Destination of the composite node.
+        /// @brief デコード済みの子ノードから記述済みの和ノードまたは積ノードを構築する。
+        /// @param[in] sum 和ノードなら true、積ノードなら false。
+        /// @param[in] lhs デコード済みの左子ノード（ムーブされる）。
+        /// @param[in] rhs デコード済みの右子ノード（ムーブされる）。
+        /// @param[out] out 複合ノードの出力先。
         CXXGPR_NOINLINE void make_distance_composite(
             bool sum,
             std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc>&& lhs,
@@ -785,16 +785,16 @@ namespace cxxgpr::persist::detail
             out = std::move(node);
         }
 
-        /// @brief Recursively decodes one kernel JSON node into a described DistanceKernel subtree.
-        /// @details A nesting level keeps only its two decoded children on the stack: node decoding, composite
+        /// @brief 単一のカーネル JSON ノードを記述済み DistanceKernel サブツリーへ再帰的にデコードする。
+        /// @details 各ネスト階層がスタック上に保持するのは 2 つのデコード済み子ノードのみであり、ノードのデコード、
     }  // namespace
 
-    /// construction, and error construction run in frames of their own.
-    /// @param[in] j JSON node: sum, product, distance leaf, or coordinate leaf.
-    /// @param[in] registry Registry used to recreate custom leaves.
-    /// @param[in] depth Current recursion depth bounded by k_max_nesting_depth.
-    /// @param[out] out Destination of the described subtree.
-    /// @param[out] err Error slot that receives the first schema, depth, or registry error.
+    /// 複合ノード構築、およびエラー構築は独立したフレームで実行する。
+    /// @param[in] j JSON ノード（和、積、距離リーフ、または座標リーフ）。
+    /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
+    /// @param[in] depth k_max_nesting_depth で上限管理される現在の再帰深度。
+    /// @param[out] out 記述済みサブツリーの出力先。
+    /// @param[out] err 最初のスキーマ・深度・レジストリエラーを受け取るエラースロット。
     void decode_distance_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,

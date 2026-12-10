@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file error.hpp
-/// @brief Error categories, diagnostic enums, and the GprError value type.
-/// @details Defines non-throwing error payloads returned via std::expected across all cxxgpr
-/// library boundaries, including structured metadata for dimensions, Cholesky failures,
-/// intervals, distance slots, and persistence diagnostics.
+/// @brief エラーカテゴリ、診断用列挙型、および GprError 値型。
+/// @details すべての cxxgpr ライブラリ境界で std::expected を通じて返される非例外エラーペイロードを
+/// 定義し、次元、コレスキー分解の失敗、区間、距離スロット、および永続化診断に関する
+/// 構造化メタデータを含む。
 
 #pragma once
 
@@ -14,209 +14,209 @@
 #include <string_view>
 #include <utility>
 
-/// @defgroup cxxgpr_core Core Types and Error Handling
-/// @brief Error diagnostics, strong bounded parameters, views, and deterministic PRNG primitives.
+/// @defgroup cxxgpr_core コア型およびエラー処理
+/// @brief エラー診断、強型付き有界パラメータ、ビュー、および決定論的 PRNG プリミティブ。
 /// @{
 
-/// @brief Top-level namespace for the cxxgpr Gaussian process regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのトップレベル名前空間。
 namespace cxxgpr
 {
 
     /// @ingroup cxxgpr_core
-    /// @brief Error categories returned by cxxgpr API boundaries.
-    /// @details Covers input validation, parameter bounds, distance matrix checking, linear
-    /// algebra failures, optimization status, workspace capacity, and model persistence.
-    /// @note All library APIs avoid throwing exceptions across API boundaries and instead return errors via
-    /// std::expected.
+    /// @brief cxxgpr API 境界から返されるエラーカテゴリ。
+    /// @details 入力検証、パラメータ境界、距離行列チェック、線形代数エラー、
+    /// 最適化ステータス、ワークスペース容量、モデル永続化を網羅する。
+    /// @note すべてのライブラリ API は API 境界を越えて例外を送出せず、代わりに
+    /// std::expected を介してエラーを返す。
     /// @see GprError
     enum class GprErrorCode : std::uint8_t
     {
-        /// @brief Input matrix, target vector, or buffer span is empty or has a zero extent.
+        /// @brief 入力行列、目的変数ベクトル、またはバッファスパンが空であるか次元が 0 である。
         EmptyInput,
-        /// @brief Dimension or packed buffer size calculation overflowed std::size_t.
+        /// @brief 次元数またはパックドバッファサイズの計算が std::size_t をオーバーフローした。
         SizeOverflow,
-        /// @brief Supplied vector or matrix buffer length does not match expected dimensions.
+        /// @brief 指定されたベクトルまたは行列バッファの長さが期待される次元と一致しない。
         LengthMismatch,
-        /// @brief Feature matrix column count does not match expected kernel dimensionality.
+        /// @brief 特徴量行列の列数が期待されるカーネル次元と一致しない。
         DimensionMismatch,
-        /// @brief Parameter, distance slot, or element index is out of valid bounds.
+        /// @brief パラメータ、距離スロット、または要素インデックスが有効範囲外である。
         IndexOutOfRange,
-        /// @brief Supplied training point count is below the operation minimum.
+        /// @brief 指定された学習点数が操作の最小必要点数未満である。
         InsufficientData,
-        /// @brief Input coordinates, targets, or scalars contain NaN or +/-Inf.
+        /// @brief 入力座標、目的変数、またはスカラー値に NaN または +/-Inf が含まれている。
         NonFiniteInput,
-        /// @brief Kernel evaluation produced a NaN or +/-Inf matrix entry.
+        /// @brief カーネル評価で NaN または +/-Inf の行列要素が生成された。
         NonFiniteKernelValue,
-        /// @brief Kernel hyperparameter value or vector failed validation.
+        /// @brief カーネルハイパーパラメータの値またはベクトルが検証に失敗した。
         InvalidHyperparameter,
-        /// @brief Observation noise variance or log-noise variance failed validation.
+        /// @brief 観測ノイズ分散または対数ノイズ分散が検証に失敗した。
         InvalidNoiseVariance,
-        /// @brief Open interval bounds are invalid or a bounded parameter lies outside its interval.
+        /// @brief 開区間の境界が無効であるか、有界パラメータが区間の範囲外にある。
         InvalidInterval,
-        /// @brief Model, optimizer, or kernel configuration contains an invalid setting.
+        /// @brief モデル、最適化器、またはカーネルの構成に無効な設定が含まれている。
         InvalidConfig,
-        /// @brief Supplied squared-distance matrix violated symmetry, diagonal, non-negativity, or shape rules.
+        /// @brief 指定された二乗距離行列が対称性、対角成分、非負性、または形状の規則に違反している。
         InvalidDistance,
-        /// @brief Supplied distance sources do not match the distance slots required by the kernel.
+        /// @brief 指定された距離ソースがカーネルの要求する距離スロットと一致しない。
         DistanceSlot,
-        /// @brief Kernel does not support the requested operation (e.g., feature evaluation on distance-only kernels).
+        /// @brief カーネルが要求された操作をサポートしていない（例: 距離専用カーネルでの特徴量評価）。
         UnsupportedKernelOperation,
-        /// @brief Cholesky factorization failed (including after double RFP fallback).
+        /// @brief コレスキー分解に失敗した（倍精度 RFP フォールバック後を含む）。
         CholeskyFailed,
-        /// @brief Matrix failed a strict positive-definiteness check.
+        /// @brief 行列が厳密な正定値性チェックに失敗した。
         NonPositiveDefiniteMatrix,
-        /// @brief Caller-provided workspace or scratch buffer is smaller than required.
+        /// @brief 呼び出し元が提供したワークスペースまたはスクラッチバッファが必要なサイズより小さい。
         WorkspaceTooSmall,
-        /// @brief Model persistence save or load failed due to I/O, JSON, tensor, or registry errors.
+        /// @brief I/O、JSON、テンソル、またはレジストリのエラーによりモデル永続化の保存または読み込みに失敗した。
         PersistFailed,
-        /// @brief Persisted artifact format version is not supported by this library build.
+        /// @brief 永続化成果物のフォーマットバージョンがこのライブラリビルドでサポートされていない。
         UnsupportedPersistVersion,
     };
 
-    /// @brief Call site of a failed Cholesky factorization.
-    /// @details Identifies whether Cholesky failure occurred during model fitting or prediction.
+    /// @brief コレスキー分解が失敗した呼び出し箇所。
+    /// @details コレスキー分解の失敗がモデル学習時か予測時かを識別する。
     enum class CholeskyStage : std::uint8_t
     {
-        /// @brief Factorization failed while decomposing the noisy training Gram matrix.
+        /// @brief ノイズ付き学習グラム行列の分解中に失敗した。
         Fit,
-        /// @brief Factorization failed during prediction or posterior covariance evaluation.
+        /// @brief 予測または事後共分散の評価中に分解に失敗した。
         Predict,
     };
 
-    /// @brief Reason a supplied distance source does not match a kernel's slots.
-    /// @details Used with GprErrorCode::DistanceSlot to distinguish unused, duplicated, or absent slots.
+    /// @brief 指定された距離ソースがカーネルのスロットと一致しない理由。
+    /// @details GprErrorCode::DistanceSlot と併用し、未使用・重複・欠落スロットを区別する。
     enum class SlotErrorKind : std::uint8_t
     {
-        /// @brief Supplied distance source targets a slot index that the kernel does not read.
+        /// @brief 指定された距離ソースが、カーネルの参照しないスロットインデックスを対象としている。
         NotRead,
-        /// @brief Two or more distance sources were supplied for the same slot index.
+        /// @brief 同一のスロットインデックスに対して 2 つ以上の距離ソースが指定された。
         Duplicate,
-        /// @brief A slot required by the kernel has no supplied distance source.
+        /// @brief カーネルが必要とするスロットに対して距離ソースが指定されていない。
         Missing,
     };
 
-    /// @brief Category of a persistence save or load failure.
-    /// @details Subclassifies GprErrorCode::PersistFailed errors for programmatic inspection.
+    /// @brief 永続化の保存または読み込み失敗のカテゴリ。
+    /// @details プログラムからの検査向けに GprErrorCode::PersistFailed エラーを細分類する。
     enum class PersistErrorKind : std::uint8_t
     {
-        /// @brief Filesystem open, read, write, or metadata error.
+        /// @brief ファイルシステムのオープン、読み込み、書き込み、またはメタデータエラー。
         Io,
-        /// @brief Persisted JSON configuration is malformed or violates schema constraints.
+        /// @brief 永続化された JSON 構成が不正であるかスキーマ制約に違反している。
         Config,
-        /// @brief Persisted safetensors header, dtype, shape, or payload is invalid.
+        /// @brief 永続化された safetensors のヘッダ、dtype、形状、またはペイロードが無効である。
         Tensor,
-        /// @brief Custom kernel persistence identifier failed format validation.
+        /// @brief カスタムカーネルの永続化識別子が形式検証に失敗した。
         InvalidPersistId,
-        /// @brief Model or custom kernel is not persistable.
+        /// @brief モデルまたはカスタムカーネルが永続化に対応していない。
         NotPersistable,
-        /// @brief Persisted custom kernel identifier has no registered loader factory.
+        /// @brief 永続化されたカスタムカーネル識別子に対応するローダーファクトリが登録されていない。
         UnregisteredId,
-        /// @brief Artifact precision mode or model family does not match the target model type.
+        /// @brief 成果物の精度モードまたはモデルファミリが対象のモデル型と一致しない。
         WrongModel,
     };
 
-    /// @brief Category of an open interval or bounded parameter error.
-    /// @details Subclassifies GprErrorCode::InvalidInterval diagnostics.
+    /// @brief 開区間または有界パラメータエラーのカテゴリ。
+    /// @details GprErrorCode::InvalidInterval の診断を細分類する。
     enum class IntervalErrorKind : std::uint8_t
     {
-        /// @brief Interval bounds failed finiteness or strict ordering (lo < hi).
+        /// @brief 区間境界が有限性または狭義順序（lo < hi）を満たしていない。
         InvalidBounds,
-        /// @brief Parameter value is non-finite or outside the open interval (lo, hi).
+        /// @brief パラメータ値が非有限であるか開区間 (lo, hi) の範囲外である。
         OutOfRange,
     };
 
-    /// @brief Value-type error returned via std::expected across all cxxgpr public APIs.
-    /// @details Stores an error category code, either a static literal message or owned dynamic
-    /// message, and optional typed metadata corresponding to the specific error variant.
+    /// @brief すべての cxxgpr 公開 API で std::expected 経由で返される値型エラー。
+    /// @details エラーカテゴリコード、静的リテラルメッセージまたは所有動的メッセージ、
+    /// および特定のエラー種別に対応する任意の型付きメタデータを保持する。
     class GprError
     {
     public:
-        /// @brief Constructs an EmptyInput error.
-        /// @details Uses a static diagnostic message with no heap allocation.
-        /// @return GprError with code GprErrorCode::EmptyInput.
+        /// @brief EmptyInput エラーを構築する。
+        /// @details ヒープ確保を行わず静的診断メッセージを使用する。
+        /// @return コード GprErrorCode::EmptyInput を持つ GprError。
         [[nodiscard]] static GprError empty_input();
 
-        /// @brief Constructs a SizeOverflow error.
-        /// @details Uses a static diagnostic message with no heap allocation.
-        /// @return GprError with code GprErrorCode::SizeOverflow.
+        /// @brief SizeOverflow エラーを構築する。
+        /// @details ヒープ確保を行わず静的診断メッセージを使用する。
+        /// @return コード GprErrorCode::SizeOverflow を持つ GprError。
         [[nodiscard]] static GprError size_overflow();
 
-        /// @brief Constructs a LengthMismatch error with details.
-        /// @details Formats the supplied mismatch description into the diagnostic message.
-        /// @param[in] reason Human-readable explanation of expected versus actual buffer length.
-        /// @return GprError with code GprErrorCode::LengthMismatch.
+        /// @brief 詳細付きの LengthMismatch エラーを構築する。
+        /// @details 指定された不一致の説明を診断メッセージへ整形する。
+        /// @param[in] reason 期待されるバッファ長と実際のバッファ長に関する人間可読な説明。
+        /// @return コード GprErrorCode::LengthMismatch を持つ GprError。
         [[nodiscard]] static GprError length_mismatch(std::string reason);
 
-        /// @brief Constructs a DimensionMismatch error recording actual and expected feature dimensions.
-        /// @details Populates x_dim() and expected_dim() alongside a formatted diagnostic message.
-        /// @param[in] x_dim Supplied number of feature columns.
-        /// @param[in] expected_dim Required number of feature columns.
-        /// @return GprError with code GprErrorCode::DimensionMismatch.
+        /// @brief 実際の特徴量次元と期待される特徴量次元を記録した DimensionMismatch エラーを構築する。
+        /// @details 整形された診断メッセージとともに x_dim() と expected_dim() を設定する。
+        /// @param[in] x_dim 指定された特徴量列数。
+        /// @param[in] expected_dim 要求される特徴量列数。
+        /// @return コード GprErrorCode::DimensionMismatch を持つ GprError。
         [[nodiscard]] static GprError dimension_mismatch(std::size_t x_dim, std::size_t expected_dim);
 
-        /// @brief Constructs an IndexOutOfRange error with details.
-        /// @details Formats the supplied out-of-range reason into the diagnostic message.
-        /// @param[in] reason Human-readable explanation of the invalid index.
-        /// @return GprError with code GprErrorCode::IndexOutOfRange.
+        /// @brief 詳細付きの IndexOutOfRange エラーを構築する。
+        /// @details 指定された範囲外理由を診断メッセージへ整形する。
+        /// @param[in] reason 無効なインデックスに関する人間可読な説明。
+        /// @return コード GprErrorCode::IndexOutOfRange を持つ GprError。
         [[nodiscard]] static GprError index_out_of_range(std::string reason);
 
-        /// @brief Constructs an InsufficientData error recording provided and minimum required point counts.
-        /// @details Populates n_points() and min_points() alongside a formatted diagnostic message.
-        /// @param[in] n_points Number of training samples supplied.
-        /// @param[in] min_points Minimum number of training samples required.
-        /// @return GprError with code GprErrorCode::InsufficientData.
+        /// @brief 提供された点数と最小必要点数を記録した InsufficientData エラーを構築する。
+        /// @details 整形された診断メッセージとともに n_points() と min_points() を設定する。
+        /// @param[in] n_points 提供された学習サンプル数。
+        /// @param[in] min_points 必要最小限の学習サンプル数。
+        /// @return コード GprErrorCode::InsufficientData を持つ GprError。
         [[nodiscard]] static GprError insufficient_data(std::size_t n_points, std::size_t min_points);
 
-        /// @brief Constructs a NonFiniteInput error.
-        /// @details Uses a static diagnostic message indicating NaN or Inf input values.
-        /// @return GprError with code GprErrorCode::NonFiniteInput.
+        /// @brief NonFiniteInput エラーを構築する。
+        /// @details NaN または Inf の入力値を示す静的診断メッセージを使用する。
+        /// @return コード GprErrorCode::NonFiniteInput を持つ GprError。
         [[nodiscard]] static GprError non_finite_input();
 
-        /// @brief Constructs a NonFiniteKernelValue error.
-        /// @details Uses a static diagnostic message indicating non-finite kernel outputs.
-        /// @return GprError with code GprErrorCode::NonFiniteKernelValue.
+        /// @brief NonFiniteKernelValue エラーを構築する。
+        /// @details 非有限のカーネル出力を示す静的診断メッセージを使用する。
+        /// @return コード GprErrorCode::NonFiniteKernelValue を持つ GprError。
         [[nodiscard]] static GprError non_finite_kernel_value();
 
-        /// @brief Constructs an InvalidHyperparameter error with details.
-        /// @details Formats the supplied hyperparameter validation reason into the message.
-        /// @param[in] reason Human-readable description of the hyperparameter violation.
-        /// @return GprError with code GprErrorCode::InvalidHyperparameter.
+        /// @brief 詳細付きの InvalidHyperparameter エラーを構築する。
+        /// @details 指定されたハイパーパラメータ検証エラーの理由をメッセージへ整形する。
+        /// @param[in] reason ハイパーパラメータ違反の人間可読な説明。
+        /// @return コード GprErrorCode::InvalidHyperparameter を持つ GprError。
         [[nodiscard]] static GprError invalid_hyperparameter(std::string reason);
 
-        /// @brief Constructs an InvalidNoiseVariance error with details.
-        /// @details Formats the supplied observation noise violation reason into the message.
-        /// @param[in] reason Human-readable description of the invalid noise variance.
-        /// @return GprError with code GprErrorCode::InvalidNoiseVariance.
+        /// @brief 詳細付きの InvalidNoiseVariance エラーを構築する。
+        /// @details 指定された観測ノイズ違反の理由をメッセージへ整形する。
+        /// @param[in] reason 無効なノイズ分散の人間可読な説明。
+        /// @return コード GprErrorCode::InvalidNoiseVariance を持つ GprError。
         [[nodiscard]] static GprError invalid_noise_variance(std::string reason);
 
-        /// @brief Constructs an InvalidInterval error for invalid interval bounds (lo, hi).
-        /// @details Records IntervalErrorKind::InvalidBounds, interval_lo(), and interval_hi().
-        /// @param[in] lo Candidate lower bound.
-        /// @param[in] hi Candidate upper bound.
-        /// @return GprError with code GprErrorCode::InvalidInterval.
+        /// @brief 無効な区間境界 (lo, hi) に対する InvalidInterval エラーを構築する。
+        /// @details IntervalErrorKind::InvalidBounds、interval_lo()、および interval_hi() を記録する。
+        /// @param[in] lo 候補下限。
+        /// @param[in] hi 候補上限。
+        /// @return コード GprErrorCode::InvalidInterval を持つ GprError。
         [[nodiscard]] static GprError invalid_interval_bounds(double lo, double hi);
 
-        /// @brief Constructs an InvalidInterval error for a parameter value outside (lo, hi).
-        /// @details Records IntervalErrorKind::OutOfRange, interval_value(), interval_lo(), and interval_hi().
-        /// @param[in] value Candidate parameter value.
-        /// @param[in] lo Exclusive lower bound.
-        /// @param[in] hi Exclusive upper bound.
-        /// @return GprError with code GprErrorCode::InvalidInterval.
+        /// @brief (lo, hi) の範囲外にあるパラメータ値に対する InvalidInterval エラーを構築する。
+        /// @details IntervalErrorKind::OutOfRange、interval_value()、interval_lo()、および interval_hi() を記録する。
+        /// @param[in] value 候補パラメータ値。
+        /// @param[in] lo 排他的下限。
+        /// @param[in] hi 排他的上限。
+        /// @return コード GprErrorCode::InvalidInterval を持つ GprError。
         [[nodiscard]] static GprError invalid_interval_out_of_range(double value, double lo, double hi);
 
-        /// @brief Constructs an InvalidConfig error with details.
-        /// @details Formats the configuration error description into the message.
-        /// @param[in] reason Human-readable explanation of the invalid configuration setting.
-        /// @return GprError with code GprErrorCode::InvalidConfig.
+        /// @brief 詳細付きの InvalidConfig エラーを構築する。
+        /// @details 構成エラーの説明をメッセージへ整形する。
+        /// @param[in] reason 無効な構成設定の人間可読な説明。
+        /// @return コード GprErrorCode::InvalidConfig を持つ GprError。
         [[nodiscard]] static GprError invalid_config(std::string reason);
 
-        /// @brief Constructs an InvalidDistance error identifying slot, ARD dimension, matrix pair, and cause.
-        /// @details Stores all provided location metadata so outer wrappers can fill unset slot or dimension indices.
-        /// @param[in] slot Optional distance slot index where the violation occurred.
-        /// @param[in] dim Optional ARD dimension index within the distance source.
-        /// @param[in] pair Optional (row, col) matrix entry coordinates of the offending value.
-        /// @param[in] reason Human-readable cause of the distance validation failure.
-        /// @return GprError with code GprErrorCode::InvalidDistance.
+        /// @brief スロット、ARD 次元、行列座標対、および原因を特定する InvalidDistance エラーを構築する。
+        /// @details 外側のラッパーが未設定のスロットや次元インデックスを補完できるよう、指定された位置メタデータをすべて保持する。
+        /// @param[in] slot 違反が発生した任意の距離スロットインデックス。
+        /// @param[in] dim 距離ソース内の任意の ARD 次元インデックス。
+        /// @param[in] pair 問題のある要素の任意の (row, col) 行列座標。
+        /// @param[in] reason 距離検証失敗の人間可読な原因。
+        /// @return コード GprErrorCode::InvalidDistance を持つ GprError。
         [[nodiscard]] static GprError invalid_distance(
             std::optional<std::size_t> slot,
             std::optional<std::size_t> dim,
@@ -224,141 +224,141 @@ namespace cxxgpr
             std::string reason
         );
 
-        /// @brief Constructs a DistanceSlot error for a slot matching mismatch.
-        /// @details Populates slot_error_kind() and optional distance_slot().
-        /// @param[in] kind Specific slot matching failure category.
-        /// @param[in] slot Optional offending slot index.
-        /// @return GprError with code GprErrorCode::DistanceSlot.
+        /// @brief スロット照合不一致に対する DistanceSlot エラーを構築する。
+        /// @details slot_error_kind() と任意の distance_slot() を設定する。
+        /// @param[in] kind スロット照合失敗の具体的なカテゴリ。
+        /// @param[in] slot 問題となった任意のスロットインデックス。
+        /// @return コード GprErrorCode::DistanceSlot を持つ GprError。
         [[nodiscard]] static GprError distance_slot(SlotErrorKind kind, std::optional<std::size_t> slot);
 
-        /// @brief Constructs an UnsupportedKernelOperation error with details.
-        /// @details Formats the unsupported operation explanation into the diagnostic message.
-        /// @param[in] reason Human-readable explanation of why the kernel cannot perform the operation.
-        /// @return GprError with code GprErrorCode::UnsupportedKernelOperation.
+        /// @brief 詳細付きの UnsupportedKernelOperation エラーを構築する。
+        /// @details 未サポート操作の説明を診断メッセージへ整形する。
+        /// @param[in] reason カーネルがその操作を実行できない理由の人間可読な説明。
+        /// @return コード GprErrorCode::UnsupportedKernelOperation を持つ GprError。
         [[nodiscard]] static GprError unsupported_kernel_operation(std::string reason);
 
-        /// @brief Constructs a CholeskyFailed error recording the matrix size and lifecycle stage.
-        /// @details Populates matrix_size() and cholesky_stage().
-        /// @param[in] matrix_size Order of the square matrix whose factorization failed.
-        /// @param[in] stage Model lifecycle stage at which factorization failed.
-        /// @return GprError with code GprErrorCode::CholeskyFailed.
+        /// @brief 行列サイズとライフサイクル段階を記録した CholeskyFailed エラーを構築する。
+        /// @details matrix_size() と cholesky_stage() を設定する。
+        /// @param[in] matrix_size 分解に失敗した正方行列の次数。
+        /// @param[in] stage 分解に失敗したモデルライフサイクル段階。
+        /// @return コード GprErrorCode::CholeskyFailed を持つ GprError。
         [[nodiscard]] static GprError cholesky_failed(std::size_t matrix_size, CholeskyStage stage);
 
-        /// @brief Constructs a NonPositiveDefiniteMatrix error.
-        /// @details Uses a static diagnostic message for strict definiteness checks.
-        /// @return GprError with code GprErrorCode::NonPositiveDefiniteMatrix.
+        /// @brief NonPositiveDefiniteMatrix エラーを構築する。
+        /// @details 厳密な正定値性チェック用の静的診断メッセージを使用する。
+        /// @return コード GprErrorCode::NonPositiveDefiniteMatrix を持つ GprError。
         [[nodiscard]] static GprError non_positive_definite_matrix();
 
-        /// @brief Constructs a WorkspaceTooSmall error.
-        /// @details Uses a static diagnostic message indicating insufficient caller buffer capacity.
-        /// @return GprError with code GprErrorCode::WorkspaceTooSmall.
+        /// @brief WorkspaceTooSmall エラーを構築する。
+        /// @details 呼び出し元バッファ容量不足を示す静的診断メッセージを使用する。
+        /// @return コード GprErrorCode::WorkspaceTooSmall を持つ GprError。
         [[nodiscard]] static GprError workspace_too_small();
 
-        /// @brief Constructs a PersistFailed error identifying the failure kind and reason.
-        /// @details Populates persist_error_kind() alongside a formatted diagnostic message.
-        /// @param[in] kind Persistence failure sub-category.
-        /// @param[in] reason Human-readable failure description.
-        /// @return GprError with code GprErrorCode::PersistFailed.
+        /// @brief 失敗種別と理由を特定する PersistFailed エラーを構築する。
+        /// @details 整形された診断メッセージとともに persist_error_kind() を設定する。
+        /// @param[in] kind 永続化失敗のサブカテゴリ。
+        /// @param[in] reason 人間可読な失敗説明。
+        /// @return コード GprErrorCode::PersistFailed を持つ GprError。
         [[nodiscard]] static GprError persist_failed(PersistErrorKind kind, std::string reason);
 
-        /// @brief Constructs an UnsupportedPersistVersion error recording found and supported versions.
-        /// @details Populates found_version() and supported_version().
-        /// @param[in] found Format version integer read from the persisted artifact.
-        /// @param[in] supported Format version integer supported by this library build.
-        /// @return GprError with code GprErrorCode::UnsupportedPersistVersion.
+        /// @brief 検出バージョンとサポートバージョンを記録した UnsupportedPersistVersion エラーを構築する。
+        /// @details found_version() と supported_version() を設定する。
+        /// @param[in] found 永続化成果物から読み取られたフォーマットバージョン整数。
+        /// @param[in] supported このライブラリビルドでサポートされるフォーマットバージョン整数。
+        /// @return コード GprErrorCode::UnsupportedPersistVersion を持つ GprError。
         [[nodiscard]] static GprError unsupported_persist_version(std::uint32_t found, std::uint32_t supported);
 
-        /// @brief Returns the error category code.
-        /// @details Identifies which GprErrorCode variant this error represents.
-        /// @return Error category enum value.
+        /// @brief エラーカテゴリコードを返す。
+        /// @details このエラーがどの GprErrorCode 種別を表すかを識別する。
+        /// @return エラーカテゴリ列挙値。
         [[nodiscard]] GprErrorCode code() const noexcept { return code_; }
 
-        /// @brief Returns a human-readable diagnostic message.
-        /// @details Prefers owned dynamic message storage when non-empty, otherwise returns the static literal.
-        /// @return Non-owning view into the diagnostic message string.
+        /// @brief 人間可読な診断メッセージを返す。
+        /// @details 所有動的メッセージが空でなければそれを優先し、空であれば静的リテラルを返す。
+        /// @return 診断メッセージ文字列への非所有ビュー。
         [[nodiscard]] std::string_view message() const noexcept
         {
-            // Return owned dynamic text when present; static errors store only a literal view.
+            // 所有動的テキストがある場合はそれを返し、静的エラーではリテラルビューのみを保持する。
             return dynamic_message_.empty() ? static_message_ : std::string_view{dynamic_message_};
         }
 
-        /// @brief Returns the actual feature column count for DimensionMismatch, if applicable.
-        /// @details Only populated when constructed via dimension_mismatch().
-        /// @return Supplied feature column count, or std::nullopt.
+        /// @brief 該当する場合、DimensionMismatch の実際の特徴量列数を返す。
+        /// @details dimension_mismatch() で構築された場合にのみ設定される。
+        /// @return 指定された特徴量列数、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> x_dim() const noexcept { return x_dim_; }
 
-        /// @brief Returns the expected feature dimension for DimensionMismatch, if applicable.
-        /// @details Only populated when constructed via dimension_mismatch().
-        /// @return Expected feature dimension, or std::nullopt.
+        /// @brief 該当する場合、DimensionMismatch の期待される特徴量次元を返す。
+        /// @details dimension_mismatch() で構築された場合にのみ設定される。
+        /// @return 期待される特徴量次元、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> expected_dim() const noexcept { return expected_dim_; }
 
-        /// @brief Returns the supplied point count for InsufficientData, if applicable.
-        /// @details Only populated when constructed via insufficient_data().
-        /// @return Supplied training sample count, or std::nullopt.
+        /// @brief 該当する場合、InsufficientData の提供された点数を返す。
+        /// @details insufficient_data() で構築された場合にのみ設定される。
+        /// @return 提供された学習サンプル数、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> n_points() const noexcept { return n_points_; }
 
-        /// @brief Returns the minimum required point count for InsufficientData, if applicable.
-        /// @details Only populated when constructed via insufficient_data().
-        /// @return Required minimum training sample count, or std::nullopt.
+        /// @brief 該当する場合、InsufficientData の最小必要点数を返す。
+        /// @details insufficient_data() で構築された場合にのみ設定される。
+        /// @return 最小必要学習サンプル数、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> min_points() const noexcept { return min_points_; }
 
-        /// @brief Returns the square matrix order for CholeskyFailed, if applicable.
-        /// @details Only populated when constructed via cholesky_failed().
-        /// @return Square matrix dimension n, or std::nullopt.
+        /// @brief 該当する場合、CholeskyFailed の正方行列次数を返す。
+        /// @details cholesky_failed() で構築された場合にのみ設定される。
+        /// @return 正方行列次数 n、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> matrix_size() const noexcept { return matrix_size_; }
 
-        /// @brief Returns the call site stage for CholeskyFailed, if applicable.
-        /// @details Only populated when constructed via cholesky_failed().
-        /// @return Cholesky call site stage, or std::nullopt.
+        /// @brief 該当する場合、CholeskyFailed の呼び出し段階を返す。
+        /// @details cholesky_failed() で構築された場合にのみ設定される。
+        /// @return コレスキー分解の呼び出し段階、または std::nullopt。
         [[nodiscard]] std::optional<CholeskyStage> cholesky_stage() const noexcept { return cholesky_stage_; }
 
-        /// @brief Returns the interval error subtype for InvalidInterval, if applicable.
-        /// @details Set by invalid_interval_bounds() and invalid_interval_out_of_range().
-        /// @return Interval error subtype, or std::nullopt.
+        /// @brief 該当する場合、InvalidInterval の区間エラーサブタイプを返す。
+        /// @details invalid_interval_bounds() および invalid_interval_out_of_range() により設定される。
+        /// @return 区間エラーサブタイプ、または std::nullopt。
         [[nodiscard]] std::optional<IntervalErrorKind> interval_error_kind() const noexcept
         {
             return interval_error_kind_;
         }
 
-        /// @brief Returns the out-of-range value for InvalidInterval::OutOfRange, if applicable.
-        /// @details Only populated when constructed via invalid_interval_out_of_range().
-        /// @return Candidate parameter value outside the interval, or std::nullopt.
+        /// @brief 該当する場合、InvalidInterval::OutOfRange の範囲外値を返す。
+        /// @details invalid_interval_out_of_range() で構築された場合にのみ設定される。
+        /// @return 区間外の候補パラメータ値、または std::nullopt。
         [[nodiscard]] std::optional<double> interval_value() const noexcept { return interval_value_; }
 
-        /// @brief Returns the lower interval bound for InvalidInterval, if applicable.
-        /// @details Set by invalid_interval_bounds() and invalid_interval_out_of_range().
-        /// @return Lower interval bound, or std::nullopt.
+        /// @brief 該当する場合、InvalidInterval の下限を返す。
+        /// @details invalid_interval_bounds() および invalid_interval_out_of_range() により設定される。
+        /// @return 区間下限、または std::nullopt。
         [[nodiscard]] std::optional<double> interval_lo() const noexcept { return interval_lo_; }
 
-        /// @brief Returns the upper interval bound for InvalidInterval, if applicable.
-        /// @details Set by invalid_interval_bounds() and invalid_interval_out_of_range().
-        /// @return Upper interval bound, or std::nullopt.
+        /// @brief 該当する場合、InvalidInterval の上限を返す。
+        /// @details invalid_interval_bounds() および invalid_interval_out_of_range() により設定される。
+        /// @return 区間上限、または std::nullopt。
         [[nodiscard]] std::optional<double> interval_hi() const noexcept { return interval_hi_; }
 
-        /// @brief Returns the offending distance slot index for distance errors, if known.
-        /// @details May be populated on InvalidDistance or DistanceSlot errors.
-        /// @return Offending distance slot index, or std::nullopt.
+        /// @brief 判明している場合、距離エラーで問題となった距離スロットインデックスを返す。
+        /// @details InvalidDistance または DistanceSlot エラーで設定されることがある。
+        /// @return 問題となった距離スロットインデックス、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> distance_slot() const noexcept { return distance_slot_; }
 
-        /// @brief Returns the offending ARD dimension index for InvalidDistance, if known.
-        /// @details Set directly at construction or populated via with_dim_if_unset().
-        /// @return Offending ARD dimension index, or std::nullopt.
+        /// @brief 判明している場合、InvalidDistance で問題となった ARD 次元インデックスを返す。
+        /// @details 構築時に直接設定されるか、with_dim_if_unset() により付与される。
+        /// @return 問題となった ARD 次元インデックス、または std::nullopt。
         [[nodiscard]] std::optional<std::size_t> distance_dim() const noexcept { return distance_dim_; }
 
-        /// @brief Returns the offending matrix entry pair (row, col) for InvalidDistance, if known.
-        /// @details Populated when an element-level distance check fails at a specific matrix entry.
-        /// @return Zero-based (row, col) index pair, or std::nullopt.
+        /// @brief 判明している場合、InvalidDistance で問題となった行列要素座標 (row, col) を返す。
+        /// @details 特定の行列要素で要素単位の距離チェックが失敗した場合に設定される。
+        /// @return 0 始まりの (row, col) インデックス対、または std::nullopt。
         [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> distance_pair() const noexcept
         {
             return distance_pair_;
         }
 
-        /// @brief Returns the cause description for InvalidDistance, if applicable.
-        /// @details Returns std::nullopt whenever code() != GprErrorCode::InvalidDistance.
-        /// @return Distance failure cause string view, or std::nullopt.
+        /// @brief 該当する場合、InvalidDistance の原因説明を返す。
+        /// @details code() != GprErrorCode::InvalidDistance の場合は常に std::nullopt を返す。
+        /// @return 距離失敗原因の文字列ビュー、または std::nullopt。
         [[nodiscard]] std::optional<std::string_view> distance_reason() const noexcept
         {
-            // Only expose distance_reason_ for InvalidDistance errors so other codes return nullopt.
+            // 他のコードでは nullopt を返すよう、InvalidDistance エラーのときのみ distance_reason_ を公開する。
             if (code_ != GprErrorCode::InvalidDistance)
             {
                 return std::nullopt;
@@ -366,110 +366,110 @@ namespace cxxgpr
             return std::string_view{distance_reason_};
         }
 
-        /// @brief Returns the slot error subtype for DistanceSlot, if applicable.
-        /// @details Only populated when constructed via distance_slot().
-        /// @return Distance slot mismatch subtype, or std::nullopt.
+        /// @brief 該当する場合、DistanceSlot のスロットエラーサブタイプを返す。
+        /// @details distance_slot() で構築された場合にのみ設定される。
+        /// @return 距離スロット不一致サブタイプ、または std::nullopt。
         [[nodiscard]] std::optional<SlotErrorKind> slot_error_kind() const noexcept { return slot_error_kind_; }
 
-        /// @brief Returns the persistence failure subtype for PersistFailed, if applicable.
-        /// @details Only populated when constructed via persist_failed().
-        /// @return Persistence failure subtype, or std::nullopt.
+        /// @brief 該当する場合、PersistFailed の永続化失敗サブタイプを返す。
+        /// @details persist_failed() で構築された場合にのみ設定される。
+        /// @return 永続化失敗サブタイプ、または std::nullopt。
         [[nodiscard]] std::optional<PersistErrorKind> persist_error_kind() const noexcept
         {
             return persist_error_kind_;
         }
 
-        /// @brief Returns the discovered persist format version for UnsupportedPersistVersion, if applicable.
-        /// @details Only populated when constructed via unsupported_persist_version().
-        /// @return Format version found in artifact, or std::nullopt.
+        /// @brief 該当する場合、UnsupportedPersistVersion で検出された永続化フォーマットバージョンを返す。
+        /// @details unsupported_persist_version() で構築された場合にのみ設定される。
+        /// @return 成果物から検出されたフォーマットバージョン、または std::nullopt。
         [[nodiscard]] std::optional<std::uint32_t> found_version() const noexcept { return found_version_; }
 
-        /// @brief Returns the supported persist format version for UnsupportedPersistVersion, if applicable.
-        /// @details Only populated when constructed via unsupported_persist_version().
-        /// @return Format version supported by this build, or std::nullopt.
+        /// @brief 該当する場合、UnsupportedPersistVersion のサポート対象永続化フォーマットバージョンを返す。
+        /// @details unsupported_persist_version() で構築された場合にのみ設定される。
+        /// @return このビルドでサポートされるフォーマットバージョン、または std::nullopt。
         [[nodiscard]] std::optional<std::uint32_t> supported_version() const noexcept { return supported_version_; }
 
-        /// @brief Names the distance slot on an InvalidDistance error if not already set; otherwise returns *this.
-        /// @details Rebuilds the formatted message to include slot_place while preserving dim, pair, and reason.
-        /// @param[in] slot_place Distance slot index to attach if distance_slot() is empty.
-        /// @return Updated GprError with slot set, or an unchanged copy of *this.
+        /// @brief InvalidDistance エラーに距離スロットが未設定であれば設定し、そうでなければ *this を返す。
+        /// @details dim、pair、reason を保持したまま slot_place を含むよう整形済みメッセージを再構築する。
+        /// @param[in] slot_place distance_slot() が空の場合に付与する距離スロットインデックス。
+        /// @return スロットが設定された更新済み GprError、または変更なしの *this のコピー。
         [[nodiscard]] GprError with_slot_if_unset(std::size_t slot_place) const;
 
-        /// @brief Names the ARD dimension on an InvalidDistance error if not already set; otherwise returns *this.
-        /// @details Rebuilds the formatted message to include dim_place while preserving slot, pair, and reason.
-        /// @param[in] dim_place ARD dimension index to attach if distance_dim() is empty.
-        /// @return Updated GprError with dimension set, or an unchanged copy of *this.
+        /// @brief InvalidDistance エラーに ARD 次元が未設定であれば設定し、そうでなければ *this を返す。
+        /// @details slot、pair、reason を保持したまま dim_place を含むよう整形済みメッセージを再構築する。
+        /// @param[in] dim_place distance_dim() が空の場合に付与する ARD 次元インデックス。
+        /// @return 次元が設定された更新済み GprError、または変更なしの *this のコピー。
         [[nodiscard]] GprError with_dim_if_unset(std::size_t dim_place) const;
 
-        /// @brief Checks structural equality between two GprError instances.
-        /// @details Compares error code, message fields, and all optional metadata fields.
-        /// @param[in] other GprError instance to compare against.
-        /// @return True if all fields compare equal.
+        /// @brief 2 つの GprError インスタンスの構造的等価性を比較する。
+        /// @details エラーコード、メッセージフィールド、およびすべての任意メタデータフィールドを比較する。
+        /// @param[in] other 比較対象の GprError インスタンス。
+        /// @return すべてのフィールドが等しければ true。
         [[nodiscard]] bool operator==(const GprError& other) const = default;
 
     private:
-        /// @brief Constructs a GprError backed by a static string literal without allocating.
-        /// @details Leaves dynamic_message_ empty so message() reads static_message_.
-        /// @param[in] code Error category code.
-        /// @param[in] static_message Static-storage diagnostic string view.
+        /// @brief メモリ確保を行わずに静的文字列リテラルを裏付けとする GprError を構築する。
+        /// @details message() が static_message_ を参照するよう dynamic_message_ を空のままにする。
+        /// @param[in] code エラーカテゴリコード。
+        /// @param[in] static_message 静的記憶域の診断文字列ビュー。
         GprError(GprErrorCode code, std::string_view static_message) noexcept :
             code_(code),
             static_message_(static_message)
         {
         }
 
-        /// @brief Constructs a GprError owning a dynamically formatted diagnostic string.
-        /// @details Leaves static_message_ empty so message() reads dynamic_message_.
-        /// @param[in] code Error category code.
-        /// @param[in] dynamic_message Owned diagnostic message string.
+        /// @brief 動的に整形された診断文字列を所有する GprError を構築する。
+        /// @details message() が dynamic_message_ を参照するよう static_message_ を空のままにする。
+        /// @param[in] code エラーカテゴリコード。
+        /// @param[in] dynamic_message 所有する診断メッセージ文字列。
         GprError(GprErrorCode code, std::string dynamic_message) noexcept :
             code_(code),
             dynamic_message_(std::move(dynamic_message))
         {
         }
 
-        /// @brief Error category discriminant.
+        /// @brief エラーカテゴリ判別子。
         GprErrorCode code_;
-        /// @brief Non-owning view of a static-storage diagnostic message when dynamic_message_ is empty.
+        /// @brief dynamic_message_ が空のときに使用する静的記憶域診断メッセージへの非所有ビュー。
         std::string_view static_message_;
-        /// @brief Owned diagnostic string for formatted error variants.
+        /// @brief 整形済みエラー種別用の所有診断文字列。
         std::string dynamic_message_;
 
-        /// @brief Actual feature column count for DimensionMismatch.
+        /// @brief DimensionMismatch 用の実際の特徴量列数。
         std::optional<std::size_t> x_dim_;
-        /// @brief Expected feature dimension for DimensionMismatch.
+        /// @brief DimensionMismatch 用の期待される特徴量次元。
         std::optional<std::size_t> expected_dim_;
-        /// @brief Supplied training sample count for InsufficientData.
+        /// @brief InsufficientData 用の提供された学習サンプル数。
         std::optional<std::size_t> n_points_;
-        /// @brief Minimum required sample count for InsufficientData.
+        /// @brief InsufficientData 用の最小必要サンプル数。
         std::optional<std::size_t> min_points_;
-        /// @brief Matrix order n for CholeskyFailed.
+        /// @brief CholeskyFailed 用の行列次数 n。
         std::optional<std::size_t> matrix_size_;
-        /// @brief Factorization lifecycle stage for CholeskyFailed.
+        /// @brief CholeskyFailed 用の分解ライフサイクル段階。
         std::optional<CholeskyStage> cholesky_stage_;
-        /// @brief Subtype tag for InvalidInterval.
+        /// @brief InvalidInterval 用のサブタイプタグ。
         std::optional<IntervalErrorKind> interval_error_kind_;
-        /// @brief Out-of-range candidate value for InvalidInterval::OutOfRange.
+        /// @brief InvalidInterval::OutOfRange 用の範囲外候補値。
         std::optional<double> interval_value_;
-        /// @brief Lower interval endpoint for InvalidInterval.
+        /// @brief InvalidInterval 用の下限端点。
         std::optional<double> interval_lo_;
-        /// @brief Upper interval endpoint for InvalidInterval.
+        /// @brief InvalidInterval 用の上限端点。
         std::optional<double> interval_hi_;
-        /// @brief Offending distance slot index for InvalidDistance or DistanceSlot.
+        /// @brief InvalidDistance または DistanceSlot 用の問題となった距離スロットインデックス。
         std::optional<std::size_t> distance_slot_;
-        /// @brief Offending ARD dimension index for InvalidDistance.
+        /// @brief InvalidDistance 用の問題となった ARD 次元インデックス。
         std::optional<std::size_t> distance_dim_;
-        /// @brief Offending (row, col) matrix coordinates for InvalidDistance.
+        /// @brief InvalidDistance 用の問題となった (row, col) 行列座標。
         std::optional<std::pair<std::size_t, std::size_t>> distance_pair_;
-        /// @brief Underlying cause text preserved separately for InvalidDistance enrichment.
+        /// @brief InvalidDistance の情報補完のため別途保持される根本原因テキスト。
         std::string distance_reason_;
-        /// @brief Subtype tag for DistanceSlot.
+        /// @brief DistanceSlot 用のサブタイプタグ。
         std::optional<SlotErrorKind> slot_error_kind_;
-        /// @brief Subtype tag for PersistFailed.
+        /// @brief PersistFailed 用のサブタイプタグ。
         std::optional<PersistErrorKind> persist_error_kind_;
-        /// @brief Discovered persistence format version for UnsupportedPersistVersion.
+        /// @brief UnsupportedPersistVersion 用の検出された永続化フォーマットバージョン。
         std::optional<std::uint32_t> found_version_;
-        /// @brief Supported persistence format version for UnsupportedPersistVersion.
+        /// @brief UnsupportedPersistVersion 用のサポート対象永続化フォーマットバージョン。
         std::optional<std::uint32_t> supported_version_;
     };
 

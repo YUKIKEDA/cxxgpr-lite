@@ -106,18 +106,16 @@ docs-xml:
 docs-api:
     python -X utf8 tools/docs/gen_api_reference.py
 
-# Build the English and Japanese documentation sites with warnings as errors.
+# Build the Japanese documentation site with warnings as errors.
 [windows]
 docs: docs-xml docs-api
-    out/docs-venv/Scripts/python.exe -m sphinx -b html -W --keep-going -c docs docs/en out/docs/html/en
     out/docs-venv/Scripts/python.exe -m sphinx -b html -W --keep-going -c docs -D language=ja docs/ja out/docs/html/ja
 
 [unix]
 docs: docs-xml docs-api
-    python3 -m sphinx -b html -W --keep-going -c docs docs/en out/docs/html/en
     python3 -m sphinx -b html -W --keep-going -c docs -D language=ja docs/ja out/docs/html/ja
 
-# Verify every public API symbol is covered by the user documentation in both languages.
+# Verify every public API symbol is covered by the Japanese user documentation.
 docs-coverage: docs-xml
     python -X utf8 tools/qa/doc_api_coverage.py
 

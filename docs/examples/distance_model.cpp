@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: fit a Gaussian process on supplied squared distances (here the geodesic distance on a circle),
-// predict with uncertainty, cross-validate, and handle invalid tables.
+// ハウツー: 外部から与えた二乗距離（ここでは円周上の測地距離）でガウス過程を学習し、
+// 不確実性付きで予測・交差検証を行い、不正な距離テーブルを処理する。
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -14,7 +14,7 @@
 
 namespace
 {
-    // Squared geodesic (arc-length) distance between two angles on the unit circle.
+    // 単位円上の 2 つの角度間の二乗測地（弧長）距離。
     double squared_arc(double a, double b)
     {
         const double two_pi = 2.0 * std::numbers::pi;
@@ -23,7 +23,7 @@ namespace
         return diff * diff;
     }
 
-    // Column-major table of squared arc lengths: entry (i, j) is the distance between rows[i] and cols[j].
+    // 二乗弧長の列優先テーブル: 要素 (i, j) は rows[i] と cols[j] の間の距離。
     std::vector<double> arc_table(const std::vector<double>& rows, const std::vector<double>& cols)
     {
         std::vector<double> table(rows.size() * cols.size());
@@ -46,7 +46,7 @@ namespace
 int main()
 {
     // [data]
-    // 24 noisy samples of a periodic function at angles spread over the circle, and 5 query angles.
+    // 円周上に分布する角度での周期関数のノイズ付きサンプル 24 点と、クエリ角度 5 点。
     constexpr std::size_t n = 24;
     std::vector<double> angle(n);
     std::vector<double> y(n);
@@ -61,15 +61,15 @@ int main()
     // [end]
 
     // [kernel]
-    // k(a, b) = c * exp(-arc(a, b) / l): the exponential (Matern 1/2) kernel on the circle, using a table of
-    // squared distances instead of coordinates. The slot ties a table to this kernel leaf.
+    // k(a, b) = c * exp(-arc(a, b) / l): 座標の代わりに二乗距離テーブルを使う円周上の指数（Matern 1/2）カーネル。
+    // スロットによってテーブルがこのカーネル葉に結び付けられる。
     const cxxgpr::ScalarDistance arc_slot;
     const auto kernel = cxxgpr::DistanceKernel<cxxgpr::DistanceOnly>(cxxgpr::ConstantKernel::create(1.0).value())
         * arc_slot.matern(cxxgpr::MaternKernel::create(1.0, cxxgpr::MaternNu::OneHalf).value());
     // [end]
 
     // [fit]
-    // The tables are bound to the slot and validated once: n x n for training and n x m from training to queries.
+    // テーブルはスロットに紐付けられて一度だけ検証される（学習用 n x n、学習点からクエリ点への n x m）。
     const std::vector<double> train_table = arc_table(angle, angle);
     const std::vector<double> cross_table = arc_table(angle, query_angle);
     cxxgpr::DistanceSource train;
@@ -128,7 +128,7 @@ int main()
     std::cout << "leave-one-out RMSE = " << loo_rmse << '\n';
 
     // [errors]
-    // A table that is not symmetric is rejected, unless the caller explicitly allows a repair.
+    // 対称でないテーブルは、呼び出し側が明示的に修復を許可しない限り拒否される。
     std::vector<double> skewed = train_table;
     skewed[1] += 1e-6;
     cxxgpr::DistanceSource strict;

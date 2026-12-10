@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-01, REQ-02, REQ-04, DES-07
 /// @file leaves_test.cpp
-/// @brief Unit tests for all ten built-in kernel leaves, interval validation, and atomic parameters.
-/// @details Verifies construction and default positive intervals across all ten kernel leaf classes,
-/// rejection of non-positive/NaN parameters, invalid intervals, and empty ARD vectors, and atomic
-/// log-parameter get/set roundtrips.
+/// @brief 10 種類の組込みカーネル葉、区間検証、および原子的パラメータ更新の単体テスト。
+/// @details 10 種類のカーネル葉クラスの構築と既定正区間、非正／NaN パラメータ・不正区間・空 ARD ベクトルの拒否、
+/// および対数パラメータの原子的取得／設定往復を検証する。
+///
 
 #include "cxxgpr/kernel/leaves.hpp"
 
@@ -18,12 +18,12 @@
 namespace
 {
 
-    /// @brief Verifies construction and parameter counts of all ten built-in kernel leaves.
-    /// @details Confirms default positive bounds, parameter counts, lengthscale getters, and Matern nu
-    /// accessors across isotropic, ARD, Periodic, RationalQuadratic, Constant, Linear, and White leaves.
+    /// @brief 10 種類の組込みカーネル葉の構築とパラメータ数を検証する。
+    /// @details 等方性、ARD、Periodic、RationalQuadratic、Constant、Linear、White の各葉について
+    /// 既定正境界、パラメータ数、長さスケール取得、Matern nu アクセサを確認する。
     TEST(KernelLeavesTest, ConstructsAllTenBuiltInLeavesWithDefaultPositiveBounds)
     {
-        // Construct every built-in leaf family using default positive parameter intervals.
+        // 既定の正パラメータ区間を用いてすべての組込み葉ファミリを構築する。
         const auto rbf = cxxgpr::RbfKernel::create(1.5);
         const auto rbf_ard = cxxgpr::RbfArdKernel::create(std::array<double, 2>{1.0, 2.0});
         const auto matern = cxxgpr::MaternKernel::create(1.2, cxxgpr::MaternNu::ThreeHalves);
@@ -64,12 +64,12 @@ namespace
         EXPECT_EQ(matern_ard->nu(), cxxgpr::MaternNu::FiveHalves);
     }
 
-    /// @brief Negative controls verifying leaf constructors reject invalid scales, intervals, and ARD spans.
-    /// @details Confirms InvalidInterval for zero/negative/NaN scalars or non-positive bounds, and
-    /// EmptyInput for empty ARD lengthscale spans.
+    /// @brief 葉コンストラクタが不正なスケール、区間、ARD スパンを拒否することを検証する負の対照テスト。
+    /// @details ゼロ／負／NaN スカラーや非正境界に対する InvalidInterval、および
+    /// 空の ARD 長さスケールスパンに対する EmptyInput を確認する。
     TEST(KernelLeavesTest, RejectsInvalidValuesIntervalsAndEmptyArd)
     {
-        // Reject non-positive and non-finite scalar hyperparameters.
+        // 非正および非有限のスカラーハイパーパラメータを拒否する。
         EXPECT_EQ(cxxgpr::RbfKernel::create(0.0).error().code(), cxxgpr::GprErrorCode::InvalidInterval);
         EXPECT_EQ(cxxgpr::RbfKernel::create(-1.0).error().code(), cxxgpr::GprErrorCode::InvalidInterval);
         EXPECT_EQ(
@@ -96,22 +96,22 @@ namespace
         );
     }
 
-    /// @brief Verifies log-parameter roundtrip and atomic rollback on partial interval violation.
-    /// @details Reads log-parameters from RationalQuadraticArdKernel, asserts an out-of-bounds third
-    /// parameter leaves the first two unchanged, and confirms valid log-updates apply accurately.
+    /// @brief 対数パラメータの往復と部分的区間違反時の原子的ロールバックを検証する。
+    /// @details RationalQuadraticArdKernel から対数パラメータを読み取り、第 3 パラメータの範囲外違反時に
+    /// 最初の 2 つが不変に保たれることを表明し、有効な対数更新が正確に適用されることを確認する。
     TEST(KernelLeavesTest, SetParamsIsAtomicAndLogsRoundTrip)
     {
         auto rq_ard = cxxgpr::RationalQuadraticArdKernel::create(std::array<double, 2>{1.0, 2.0}, 1.5);
         ASSERT_TRUE(rq_ard.has_value());
 
-        // Verify log-space parameter serialization order [log(ls_0), log(ls_1), log(alpha)].
+        // 対数空間パラメータの直列化順序 [log(ls_0), log(ls_1), log(alpha)] を検証する。
         std::array<double, 3> theta{};
         ASSERT_TRUE(rq_ard->get_params(theta).has_value());
         EXPECT_DOUBLE_EQ(theta[0], std::log(1.0));
         EXPECT_DOUBLE_EQ(theta[1], std::log(2.0));
         EXPECT_DOUBLE_EQ(theta[2], std::log(1.5));
 
-        // Third parameter is outside (1e-5, 1e5); first two must remain untouched.
+        // 第 3 パラメータが (1e-5, 1e5) の範囲外。最初の 2 つは未変更のまま残る必要がある。
         const std::array<double, 3> bad_theta{std::log(3.0), std::log(4.0), std::log(1e6)};
         const auto fail = rq_ard->set_params(bad_theta);
         ASSERT_FALSE(fail.has_value());

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: QA-06, REQ-11, DES-03
 /// @file build_info_test.cpp
-/// @brief Unit tests for build provenance metadata and zero-allocation audit instrumentation.
-/// @details Verifies that cxxgpr::build_info() and cxxgpr::build_info_json() match pinned dependency
-/// versions from vcpkg.json and that NoAllocationScope accurately catches heap allocations 
-/// runtime malloc state transitions.
+/// @brief ビルド来歴メタデータとゼロアロケーション監査計測の単体テスト。
+/// @details cxxgpr::build_info() および cxxgpr::build_info_json() が vcpkg.json の固定依存バージョンと一致し、
+/// NoAllocationScope がヒープ確保とランタイム malloc 状態遷移を正確に捕捉することを検証する。
+///
 
 #include "cxxgpr/core/build_info.hpp"
 
@@ -23,10 +23,10 @@
 namespace
 {
 
-    /// @brief Reads pinned dependency versions from the repository vcpkg.json overrides array.
-    /// @details Parses the manifest at path and maps each override package name to its version string.
-    /// @param[in] path Null-terminated filesystem path to the vcpkg.json manifest file.
-    /// @return Map from vcpkg override package name to pinned version string, or empty if unreadable.
+    /// @brief リポジトリの vcpkg.json の overrides 配列から固定依存バージョンを読み取る。
+    /// @details path のマニフェストを解析し、各オーバーライドパッケージ名をバージョン文字列に写像する。
+    /// @param[in] path vcpkg.json マニフェストファイルへのヌル終端ファイルシステムパス。
+    /// @return vcpkg オーバーライドパッケージ名から固定バージョン文字列へのマップ（読取不可時は空）。
     std::map<std::string, std::string> read_manifest_overrides(const char* path)
     {
         std::ifstream stream(path);
@@ -36,7 +36,7 @@ namespace
         }
         const nlohmann::json manifest = nlohmann::json::parse(stream);
         std::map<std::string, std::string> result;
-        // Extract version pins whether specified under "version" or "version-semver".
+        // "version" または "version-semver" のどちらで指定されていてもバージョン固定値を抽出する。
         for (const auto& entry : manifest.at("overrides"))
         {
             const auto name = entry.at("name").get<std::string>();
@@ -52,12 +52,12 @@ namespace
         return result;
     }
 
-    /// @brief Verifies build_info() metadata completeness, vcpkg pin parity, and JSON schema consistency.
-    /// @details Checks that provenance fields are non-empty, reported dependency versions
-    /// match vcpkg.json overrides, and build_info_json() roundtrips the same fields.
+    /// @brief build_info() のメタデータ完全性、vcpkg 固定値一致、JSON スキーマ整合性を検証する。
+    /// @details 来歴フィールドが非空であること、報告された依存バージョンが vcpkg.json のオーバーライドと一致すること、
+    /// および build_info_json() が同じフィールドを往復保持することを確認する。
     TEST(BuildInfoTest, MatchesManifestPinsAndJsonSchema)
     {
-        // Confirm structured provenance fields and schema tag are populated.
+        // 構造化された来歴フィールドとスキーマタグが設定されていることを確認する。
         const auto info = cxxgpr::build_info();
         EXPECT_EQ(info.schema, "cxxgpr.build-info/1");
         EXPECT_FALSE(info.version.empty());
@@ -68,7 +68,7 @@ namespace
         EXPECT_FALSE(info.configuration.empty());
         EXPECT_FALSE(info.floating_point.empty());
 
-        // Cross-check dependency versions against the repository vcpkg.json manifest pins.
+        // 依存バージョンをリポジトリの vcpkg.json マニフェスト固定値と照合する。
         const auto overrides = read_manifest_overrides(CXXGPR_MANIFEST_PATH);
         ASSERT_FALSE(overrides.empty());
 
@@ -82,7 +82,7 @@ namespace
         EXPECT_EQ(actual_deps.at("nlohmann_json"), overrides.at("nlohmann-json"));
         EXPECT_FALSE(actual_deps.at("blas_backend").empty());
 
-        // Verify the JSON serialization preserves every structured provenance attribute.
+        // JSON シリアライズがすべての構造化来歴属性を保持していることを検証する。
         const std::string json_text = cxxgpr::build_info_json();
         const nlohmann::json parsed = nlohmann::json::parse(json_text);
         EXPECT_EQ(parsed.at("schema").get<std::string>(), info.schema);
@@ -99,7 +99,7 @@ namespace
         EXPECT_EQ(json_deps, actual_deps);
     }
 
-    /// @brief Verifies NoAllocationScope permits stack-allocated arithmetic with zero heap allocations.
+    /// @brief NoAllocationScope がスタック割り当ての算術演算をヒープ確保ゼロで許容することを検証する。
     TEST(AllocationAuditTest, FixedSizeStackWorkAllocatesZero)
     {
         const std::array<double, 4> a{1.0, 0.2, 0.2, 1.5};
@@ -111,16 +111,16 @@ namespace
             c[1] = (a[0] * b[1]) + (a[1] * b[3]);
             c[2] = (a[2] * b[0]) + (a[3] * b[2]);
             c[3] = (a[2] * b[1]) + (a[3] * b[3]);
-            // Pin c via volatile sink so dead-store elimination cannot elide the multiply.
+            // デッドストア除去で乗算が消されないよう c を volatile シンクに固定する。
             cxxgpr::test_support::touch_for_test(c.data());
             EXPECT_EQ(scope.delta_allocations(), 0U);
         }
         EXPECT_NEAR(c[0], 2.06, 1e-15);
     }
 
-    /// @brief Negative control verifying NoAllocationScope detects dynamic C++ heap allocations.
-    /// @details Allocates a std::vector inside AuditMode::CppOnly and checks that delta_allocations() >= 1,
-    /// and verifies AssertZeroOnExit emits a non-fatal failure on scope destruction even without explicit checks.
+    /// @brief NoAllocationScope が動的な C++ ヒープ確保を検出することを検証する負の対照テスト。
+    /// @details AuditMode::CppOnly 内で std::vector を確保して delta_allocations() >= 1 を確認し、
+    /// 明示的なチェックなしでも AssertZeroOnExit がスコープ破棄時に非致命的失敗を報告することを検証する。
     TEST(AllocationAuditTest, DynamicVectorAllocationIsDetected)
     {
         {
@@ -128,7 +128,7 @@ namespace
                 cxxgpr::test_support::AuditMode::CppOnly, cxxgpr::test_support::AuditExpectation::Manual
             );
             const std::vector<double> dynamic_buf(64, 1.25);
-            // Prevent the compiler from eliding the heap-allocated vector before delta_allocations().
+            // delta_allocations() の前にヒープ確保された vector が最適化で除去されないようにする。
             cxxgpr::test_support::touch_for_test(dynamic_buf.data());
             EXPECT_GE(scope.delta_allocations(), 1U);
         }

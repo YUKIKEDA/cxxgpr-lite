@@ -49,7 +49,7 @@ Before starting, sort out each task's prerequisites, deliverables, files to edit
 
 ## Language
 
-- **User documentation** (`docs/en/`, `docs/ja/`, `README.md`, `README.ja.md`) is bilingual: English and Japanese. Keep both languages.
+- **User documentation** (`docs/ja/`, `README.md`) is maintained in Japanese only. Keep both languages.
 - **Developer documentation** (`docs/internal/`, `CONTRIBUTING.md`) is English only.
 - **Agent configuration** (`.agents/rules/`, `AGENTS.md`, `CLAUDE.md`, Skills) is written in Japanese.
 - Issue and PR bodies are written in Japanese (plain form, joyo style). Code, Doxygen comments, identifiers, commit subjects, and PR titles are English.

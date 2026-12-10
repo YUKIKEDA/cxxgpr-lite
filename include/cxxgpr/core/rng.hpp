@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file rng.hpp
-/// @brief Deterministic Xoshiro256++ pseudorandom number generator seeded via SplitMix64.
-/// @details Provides a reproducible, platform-independent PRNG and uniform/normal sampling
-/// helpers for tests, initialization, and randomized optimization restarts.
+/// @brief SplitMix64 でシード初期化される決定論的 Xoshiro256++ 擬似乱数生成器。
+/// @details テスト、初期化、およびランダム化最適化リスタート向けに、再現性があり
+/// プラットフォーム非依存な PRNG と一様／正規サンプリングヘルパを提供する。
 
 #pragma once
 
@@ -11,27 +11,27 @@
 #include <cstddef>
 #include <cstdint>
 
-/// @brief Top-level namespace for the cxxgpr Gaussian process regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのトップレベル名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Deterministic Xoshiro256++ PRNG seeded via SplitMix64 for cross-platform reproducibility.
-    /// @details Uses fixed SplitMix64 expansion from a 64-bit seed to populate a 256-bit state
-    /// array and generates 64-bit outputs, [0, 1) doubles, bounded integers, (0, 1) doubles, and
-    /// Box-Muller standard normals.
+    /// @brief クロスプラットフォーム再現性のため SplitMix64 でシード初期化する決定論的 Xoshiro256++ PRNG。
+    /// @details 64 ビットシードから固定の SplitMix64 展開により 256 ビット状態配列を初期化し、
+    /// 64 ビット出力、[0, 1) の double、有界整数、(0, 1) の double、および
+    /// Box-Muller 法による標準正規乱数を生成する。
     class Xoshiro256PlusPlus
     {
     public:
-        /// @brief Initializes the 256-bit generator state from a 64-bit seed using SplitMix64.
-        /// @details Steps a SplitMix64 state four times to derive independent initial words s_[0..3].
-        /// @param[in] seed Deterministic 64-bit seed value.
+        /// @brief SplitMix64 を用いて 64 ビットシードから 256 ビット生成器状態を初期化する。
+        /// @details SplitMix64 状態を 4 回進めて独立した初期ワード s_[0..3] を導出する。
+        /// @param[in] seed 決定論的な 64 ビットシード値。
         explicit constexpr Xoshiro256PlusPlus(std::uint64_t seed) noexcept
         {
             std::uint64_t x = seed;
-            // Expand the 64-bit seed into four well-mixed 64-bit words via SplitMix64.
+            // SplitMix64 を用いて 64 ビットシードを十分に攪拌された 4 つの 64 ビットワードへ展開する。
             auto next_splitmix = [&x]() noexcept -> std::uint64_t
             {
-                // Add the 64-bit golden ratio constant and apply Staffords Mix13 avalanche step.
+                // 64 ビット黄金比定数を加算し、Stafford の Mix13 アバランシェステップを適用する。
                 x += 0x9e3779b97f4a7c15ULL;
                 std::uint64_t z = x;
                 z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
@@ -41,15 +41,15 @@ namespace cxxgpr
             s_ = {next_splitmix(), next_splitmix(), next_splitmix(), next_splitmix()};
         }
 
-        /// @brief Advances the generator and returns the next 64-bit pseudorandom word.
-        /// @details Applies the Xoshiro256++ scrambler rotl(s0 + s3, 23) + s0 and linear F_2
-        /// transition across the 256-bit state.
-        /// @return Next 64-bit unsigned pseudorandom integer.
+        /// @brief 生成器を進めて次の 64 ビット擬似乱数ワードを返す。
+        /// @details Xoshiro256++ スクランブラ rotl(s0 + s3, 23) + s0 と 256 ビット状態に対する
+        /// F_2 上の線形遷移を適用する。
+        /// @return 次の 64 ビット符号なし擬似乱数整数。
         [[nodiscard]] constexpr std::uint64_t next_u64() noexcept
         {
-            // Compute the ++ output scrambler before advancing the linear state.
+            // 線形状態を進める前に ++ 出力スクランブラを計算する。
             const std::uint64_t result = std::rotl(s_[0] + s_[3], 23) + s_[0];
-            // Advance the 256-bit Xoshiro state with shift-XOR-rotate transitions.
+            // シフト・XOR・ローテート遷移で 256 ビット Xoshiro 状態を進める。
             const std::uint64_t t = s_[1] << 17U;
             s_[2] ^= s_[0];
             s_[3] ^= s_[1];
@@ -60,40 +60,40 @@ namespace cxxgpr
             return result;
         }
 
-        /// @brief Returns a double uniformly distributed in [0, 1) from the top 53 bits.
-        /// @details Shifts next_u64() right by 11 bits and scales by 2^-53.
-        /// @return Uniform double in the half-open interval [0, 1).
+        /// @brief 上位 53 ビットから [0, 1) の一様分布に従う double を返す。
+        /// @details next_u64() を右に 11 ビットシフトし、2^-53 を乗じる。
+        /// @return 半開区間 [0, 1) 上の一様 double 値。
         [[nodiscard]] double unit() noexcept;
 
-        /// @brief Returns an integer uniformly distributed in the closed interval [0, max].
-        /// @details Uses unbiased 128-bit rejection sampling without division bias.
-        /// @param[in] max Inclusive upper bound of the sampled integer range.
-        /// @return Uniformly sampled index in [0, max].
+        /// @brief 閉区間 [0, max] 上で一様分布する整数を返す。
+        /// @details 除算バイアスのない不偏な 128 ビット棄却サンプリングを用いる。
+        /// @param[in] max サンプリングされる整数範囲の包括的上限。
+        /// @return [0, max] から一様にサンプリングされたインデックス。
         [[nodiscard]] std::size_t up_to(std::size_t max) noexcept;
 
-        /// @brief Returns a double clamped strictly inside (0, 1) away from exact 0 and 1 endpoints.
-        /// @details Clamps unit() to [2^-53, 1 - 2^-53] so downstream log(u) evaluations stay finite.
-        /// @return Double value strictly inside (0, 1).
+        /// @brief 厳密な 0 および 1 の端点から離した (0, 1) 内部にクランプされた double を返す。
+        /// @details 後続の log(u) 評価が有限に保たれるよう、unit() を [2^-53, 1 - 2^-53] にクランプする。
+        /// @return 開区間 (0, 1) の厳密な内部の double 値。
         [[nodiscard]] double open_unit() noexcept;
 
-        /// @brief Returns a standard normal variate via Box-Muller transform.
-        /// @details Consumes two open_unit() draws to compute sqrt(-2 * ln(u1)) * cos(2 * pi * u2).
-        /// @return Pseudorandom sample from N(0, 1).
+        /// @brief Box-Muller 変換により標準正規乱数を返す。
+        /// @details open_unit() を 2 回呼び出し、sqrt(-2 * ln(u1)) * cos(2 * pi * u2) を計算する。
+        /// @return N(0, 1) からの擬似乱数サンプル。
         [[nodiscard]] double unit_normal() noexcept;
 
-        /// @brief Checks internal state equality between two generator instances.
-        /// @details Compares all four 64-bit state words in s_.
-        /// @param[in] other Generator instance to compare against.
-        /// @return True if both generators hold identical 256-bit internal states.
+        /// @brief 2 つの生成器インスタンスの内部状態が等しいか比較する。
+        /// @details s_ 内の 4 つの 64 ビット状態ワードをすべて比較する。
+        /// @param[in] other 比較対象の生成器インスタンス。
+        /// @return 両生成器が同一の 256 ビット内部状態を保持していれば true。
         [[nodiscard]] constexpr bool operator==(const Xoshiro256PlusPlus& other) const noexcept = default;
 
     private:
-        /// @brief 256-bit Xoshiro internal state stored as four 64-bit words.
+        /// @brief 4 つの 64 ビットワードとして格納される 256 ビット Xoshiro 内部状態。
         std::array<std::uint64_t, 4> s_{};
     };
 
-    /// @brief Canonical alias for seeded deterministic random number generation.
-    /// @details Aliases Xoshiro256PlusPlus across the library.
+    /// @brief シード付き決定論的乱数生成のための正規エイリアス。
+    /// @details ライブラリ全体で Xoshiro256PlusPlus のエイリアスとして使用する。
     using SeededRng = Xoshiro256PlusPlus;
 
 }  // namespace cxxgpr

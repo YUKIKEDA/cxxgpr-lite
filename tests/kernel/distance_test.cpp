@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_test.cpp
-/// @brief Unit, parity, zero-allocation, and negative tests for RFP-only CompiledDistanceKernel<T>.
+/// @brief RFP 専用 CompiledDistanceKernel<T> の単体・一致・ゼロアロケーション・負の対照テスト。
 
 #include "cxxgpr/kernel/distance.hpp"
 
@@ -120,7 +120,7 @@ namespace
             }
         }
 
-        // Zero-allocation evaluation after prepare_square
+        // prepare_square 後のゼロアロケーション評価
         {
             const cxxgpr::test_support::NoAllocationScope scope;
             ASSERT_TRUE(

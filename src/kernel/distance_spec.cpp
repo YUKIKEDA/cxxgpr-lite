@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_spec.cpp
-/// @brief Distance-kernel AST, DSL slots, DistanceSource binding, and persistence description/rebuild bridge.
+/// @brief 距離カーネル AST、DSL スロット、DistanceSource 束縛、および永続化向け記述・再構築ブリッジ。
 
 #include "kernel/distance_internal.hpp"
 
@@ -23,20 +23,20 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief Process-wide atomic counter generating unique non-zero `SlotId` identifiers.
-        /// @details Incremented with relaxed memory order because slot IDs only need uniqueness across slots, not
-        /// cross-thread memory synchronization.
+        /// @brief 非ゼロで一意な `SlotId` 識別子を生成するプロセス全体のアトミックカウンタ。
+        /// @details スロット ID に必要なのはスロット間の一意性のみでありスレッド間メモリ同期は不要なため、
+        /// relaxed メモリ順序でインクリメントする。
         std::atomic<std::uint64_t> g_next_slot_id{1};
 
 
 
-        /// @brief Writes the log-space parameters of one leaf at offset, in a stack frame of its own.
-        /// @details Keeps the std::expected temporary of the leaf query out of the frames of the recursive walk.
-        /// @param[in] leaf Kernel leaf to query.
-        /// @param[out] out Full flattened output parameter span.
-        /// @param[in] offset Index in out of the first parameter of leaf.
-        /// @param[out] status Set to the error of the leaf query when it fails.
-        /// @return Offset immediately following the parameters of leaf.
+        /// @brief 1 つのリーフの対数空間パラメータを、独立したスタックフレームで offset 位置に書き込む。
+        /// @details リーフ問い合わせ時の std::expected 一時オブジェクトを再帰走査のフレーム外に保つ。
+        /// @param[in] leaf 問い合わせ対象のカーネルリーフ。
+        /// @param[out] out 平坦化された出力パラメータスパン全体。
+        /// @param[in] offset leaf の先頭パラメータに対応する out 内のインデックス。
+        /// @param[out] status リーフ問い合わせが失敗した場合にエラーを設定する。
+        /// @return leaf のパラメータ直後のオフセット。
         CXXGPR_NOINLINE std::size_t fill_leaf_params(
             const KernelLeaf& leaf, std::span<double> out, std::size_t offset, std::expected<void, GprError>& status
         )
@@ -46,13 +46,13 @@ namespace cxxgpr
             return offset + count;
         }
 
-        /// @brief Writes the open intervals of one leaf at offset, in a stack frame of its own.
-        /// @details Keeps the std::expected temporary of the leaf query out of the frames of the recursive walk.
-        /// @param[in] leaf Kernel leaf to query.
-        /// @param[out] out Full flattened output interval span.
-        /// @param[in] offset Index in out of the first interval of leaf.
-        /// @param[out] status Set to the error of the leaf query when it fails.
-        /// @return Offset immediately following the intervals of leaf.
+        /// @brief 1 つのリーフの開区間を、独立したスタックフレームで offset 位置に書き込む。
+        /// @details リーフ問い合わせ時の std::expected 一時オブジェクトを再帰走査のフレーム外に保つ。
+        /// @param[in] leaf 問い合わせ対象のカーネルリーフ。
+        /// @param[out] out 平坦化された出力区間スパン全体。
+        /// @param[in] offset leaf の先頭区間に対応する out 内のインデックス。
+        /// @param[out] status リーフ問い合わせが失敗した場合にエラーを設定する。
+        /// @return leaf の区間直後のオフセット。
         CXXGPR_NOINLINE std::size_t fill_leaf_bounds(
             const KernelLeaf& leaf, std::span<Interval> out, std::size_t offset, std::expected<void, GprError>& status
         )
@@ -65,8 +65,8 @@ namespace cxxgpr
     }  // namespace
 
 
-    /// @brief Destroys composite subtrees iteratively so deep distance kernel trees do not overflow the stack.
-    /// @tparam Mode Distance kernel mode tag (`DistanceOnly` or `WithPoints`).
+    /// @brief 深い距離カーネル木でスタックオーバーフローを起こさないよう、合成部分木を反復的に破棄する。
+    /// @tparam Mode 距離カーネルモードタグ（`DistanceOnly` または `WithPoints`）。
     template <DistanceModeConcept Mode> DistanceKernel<Mode>::~DistanceKernel() noexcept
     {
         if (!root_ || root_.use_count() != 1L)
@@ -106,26 +106,26 @@ namespace cxxgpr
         }
         catch (...)
         {
-            // Best-effort iterative teardown; remaining links fall back to default member destruction.
+            // ベストエフォートの反復的破棄。残ったリンクはデフォルトのメンバ破棄にフォールバックする。
             return;
         }
     }
 
-    /// @brief Friend helper encapsulating recursive `DistanceKernel<Mode>` AST inspection and transformation.
-    /// @details Isolates internal tree manipulation (`promote_node`, `from_coord_spec`, parameter/bound/slot walks, and
-    /// operator builders) from public header exposure.
+    /// @brief 再帰的な `DistanceKernel<Mode>` AST の検査および変換をカプセル化するフレンドヘルパー。
+    /// @details 内部木操作（`promote_node`、`from_coord_spec`、パラメータ・境界・スロット走査、および
+    /// 演算子ビルダー）を公開ヘッダへの露出から隔離する。
     struct DistanceKernelAccess
     {
-        /// @brief Shorthand alias for `DistanceKernel<Mode>::InternalNode`.
-        /// @tparam Mode Distance kernel mode tag (`DistanceOnly` or `WithPoints`).
+        /// @brief `DistanceKernel<Mode>::InternalNode` の短縮エイリアス。
+        /// @tparam Mode 距離カーネルモードタグ（`DistanceOnly` または `WithPoints`）。
         template <DistanceModeConcept Mode> using Node = DistanceKernel<Mode>::InternalNode;
 
-        /// @brief Converts a `DistanceOnly` AST node into a `Node<Mode>` tree.
-        /// @details Copies directly when `Mode` is `DistanceOnly` and recursively reconstructs
-        /// `InternalNode<WithPoints>` nodes when promoting to `WithPoints`.
-        /// @tparam Mode Target distance kernel mode tag.
-        /// @param[in] src Source `DistanceOnly` AST node.
-        /// @return Shared immutable pointer to the promoted `Node<Mode>`.
+        /// @brief `DistanceOnly` AST ノードを `Node<Mode>` 木へ変換する。
+        /// @details `Mode` が `DistanceOnly` のときは直接コピーし、`WithPoints` へ昇格するときは
+        /// `InternalNode<WithPoints>` ノードを再帰的に再構築する。
+        /// @tparam Mode 変換先の距離カーネルモードタグ。
+        /// @param[in] src 変換元の `DistanceOnly` AST ノード。
+        /// @return 昇格された `Node<Mode>` への共有不変ポインタ。
         template <DistanceModeConcept Mode>
         static std::shared_ptr<const Node<Mode>> promote_node(const DistanceKernel<DistanceOnly>::InternalNode& src)
         {
@@ -162,10 +162,10 @@ namespace cxxgpr
             }
         }
 
-        /// @brief Converts a coordinate `KernelSpec` tree into `Node<WithPoints>` coordinate-leaf nodes.
-        /// @details Preserves binary `Sum` and `Product` topology and depth-first left-to-right ordering.
-        /// @param[in] spec Source coordinate-based `KernelSpec`.
-        /// @return Shared immutable pointer to the equivalent `Node<WithPoints>` subtree.
+        /// @brief 座標ベースの `KernelSpec` 木を `Node<WithPoints>` 座標リーフノード群へ変換する。
+        /// @details 二項 `Sum` および `Product` のトポロジと、深さ優先・左から右の順序を保持する。
+        /// @param[in] spec 変換元の座標ベース `KernelSpec`。
+        /// @return 等価な `Node<WithPoints>` 部分木への共有不変ポインタ。
         static std::shared_ptr<const Node<WithPoints>> from_coord_spec(const KernelSpec& spec)
         {
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
@@ -186,11 +186,11 @@ namespace cxxgpr
             return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = std::move(pnode)});
         }
 
-        /// @brief Recursively counts total log-space hyperparameters under `node`.
-        /// @details Sums leaf parameter counts in depth-first left-to-right order.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node AST node to inspect.
-        /// @return Total hyperparameter count under `node`.
+        /// @brief `node` 配下の対数空間ハイパーパラメータ総数を再帰的に数える。
+        /// @details 深さ優先・左から右の順序でリーフのパラメータ数を合算する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 検査対象の AST ノード。
+        /// @return `node` 配下のハイパーパラメータ総数。
         template <DistanceModeConcept Mode> static std::size_t count_params(const Node<Mode>& node) noexcept
         {
             if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
@@ -216,14 +216,14 @@ namespace cxxgpr
             return 0;
         }
 
-        /// @brief Recursively writes flattened log-space hyperparameters under `node` into `out`.
-        /// @details Traverses leaves depth-first left-to-right, short-circuiting if `status` records an error.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node AST node to inspect.
-        /// @param[out] out Destination span of log-space hyperparameters.
-        /// @param[in] offset Starting element offset inside `out`.
-        /// @param[in,out] status Cumulative validation status updated on leaf read errors.
-        /// @return Updated offset after consuming `node`'s hyperparameters.
+        /// @brief `node` 配下の平坦化された対数空間ハイパーパラメータを `out` に再帰的に書き込む。
+        /// @details 深さ優先・左から右の順序でリーフを走査し、`status` にエラーが記録された時点で短絡終了する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 検査対象の AST ノード。
+        /// @param[out] out 対数空間ハイパーパラメータの出力先スパン。
+        /// @param[in] offset `out` 内の開始要素オフセット。
+        /// @param[in,out] status リーフ読み取りエラー時に更新される累積検証ステータス。
+        /// @return `node` のハイパーパラメータを消費した後の更新済みオフセット。
         template <DistanceModeConcept Mode>
         static std::size_t fill_params(
             const Node<Mode>& node, std::span<double> out, std::size_t offset, std::expected<void, GprError>& status
@@ -263,14 +263,14 @@ namespace cxxgpr
             return offset;
         }
 
-        /// @brief Recursively writes flattened open hyperparameter intervals under `node` into `out`.
-        /// @details Traverses leaves depth-first left-to-right, short-circuiting if `status` records an error.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node AST node to inspect.
-        /// @param[out] out Destination span of `Interval` bounds.
-        /// @param[in] offset Starting element offset inside `out`.
-        /// @param[in,out] status Cumulative validation status updated on leaf read errors.
-        /// @return Updated offset after consuming `node`'s intervals.
+        /// @brief `node` 配下の平坦化された開ハイパーパラメータ区間を `out` に再帰的に書き込む。
+        /// @details 深さ優先・左から右の順序でリーフを走査し、`status` にエラーが記録された時点で短絡終了する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 検査対象の AST ノード。
+        /// @param[out] out `Interval` 境界の出力先スパン。
+        /// @param[in] offset `out` 内の開始要素オフセット。
+        /// @param[in,out] status リーフ読み取りエラー時に更新される累積検証ステータス。
+        /// @return `node` の区間を消費した後の更新済みオフセット。
         template <DistanceModeConcept Mode>
         static std::size_t fill_bounds(
             const Node<Mode>& node, std::span<Interval> out, std::size_t offset, std::expected<void, GprError>& status
@@ -310,14 +310,14 @@ namespace cxxgpr
             return offset;
         }
 
-        /// @brief Persistently constructs a new `Node<Mode>` tree with updated log-space parameters.
-        /// @details Clones modified leaf nodes without mutating the existing AST so parameter validation failures leave
-        /// the source kernel untouched.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node Source AST node to rebuild.
-        /// @param[in] params Log-space parameter span for the entire kernel.
-        /// @param[in,out] offset Running offset advanced across leaves in depth-first left-to-right order.
-        /// @return Newly allocated AST root on success, or bounds/parameter error.
+        /// @brief 更新された対数空間パラメータを用いて新しい `Node<Mode>` 木を永続的に構築する。
+        /// @details パラメータ検証が失敗しても元のカーネルが変更されないよう、既存 AST を書き換えずに
+        /// 変更されたリーフノードを複製する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 再構築元の AST ノード。
+        /// @param[in] params カーネル全体の対数空間パラメータスパン。
+        /// @param[in,out] offset 深さ優先・左から右の順序で各リーフをまたいで進める現在オフセット。
+        /// @return 成功時は新規確保された AST ルート、失敗時は境界またはパラメータエラー。
         template <DistanceModeConcept Mode>
         static std::expected<std::shared_ptr<const Node<Mode>>, GprError> with_updated_params(
             const Node<Mode>& node, std::span<const double> params, std::size_t& offset
@@ -332,14 +332,14 @@ namespace cxxgpr
             return updated;
         }
 
-        /// @brief Copies one leaf node with its log-space parameters replaced, in a stack frame of its own.
-        /// @details Clones the leaf before mutating it, so that a rejected slice leaves the source tree untouched.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node Source leaf node: a supplied scalar, supplied ARD, or coordinate leaf.
-        /// @param[in] params Log-space parameter span for the entire kernel.
-        /// @param[in,out] offset Index in params of the first parameter of the leaf; advanced past them on success.
-        /// @param[out] status Set to the error of the leaf when it rejects its slice.
-        /// @return Newly allocated leaf node, or a null pointer when status holds the error.
+        /// @brief 1 つのリーフノードを対数空間パラメータ置換済みでコピーする（独立したスタックフレームで実行）。
+        /// @details スライスが拒否されても元の木を変更しないよう、変更前にリーフを複製する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 元のリーフノード（外部提供スカラー、外部提供 ARD、または座標リーフ）。
+        /// @param[in] params カーネル全体の対数空間パラメータスパン。
+        /// @param[in,out] offset リーフの先頭パラメータの params 内インデックス。成功時はその直後まで進める。
+        /// @param[out] status リーフがスライスを拒否した場合にそのエラーを設定する。
+        /// @return 新規確保されたリーフノード。status がエラーを保持する場合は null ポインタ。
         template <DistanceModeConcept Mode>
         CXXGPR_NOINLINE static std::shared_ptr<const Node<Mode>> update_leaf_node(
             const Node<Mode>& node,
@@ -376,7 +376,7 @@ namespace cxxgpr
                     .data = SuppliedArdNode{.slot = a->slot, .dims = a->dims, .leaf = std::move(copy)}
                 });
             }
-            // The caller passes only leaves, so the remaining alternative is a coordinate leaf.
+            // 呼び出し側はリーフのみを渡すため、残りの選択肢は座標リーフである。
             KernelLeaf copy = std::get<CoordLeafNode>(node.data).leaf;
             const std::size_t count = detail::leaf_num_params(copy);
             if (auto res = detail::leaf_set_params(copy, params.subspan(offset, count)); !res.has_value())
@@ -388,12 +388,12 @@ namespace cxxgpr
             return std::make_shared<const Node<Mode>>(Node<Mode>{.data = CoordLeafNode{.leaf = std::move(copy)}});
         }
 
-        /// @brief Joins two updated subtrees into a sum or product node, in a stack frame of its own.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] sum True for a sum node, false for a product node.
-        /// @param[in] lhs Updated left subtree.
-        /// @param[in] rhs Updated right subtree.
-        /// @return Newly allocated composite node.
+        /// @brief 更新済みの 2 つの部分木を独立したスタックフレームで和または積ノードに結合する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] sum 和ノードなら true、積ノードなら false。
+        /// @param[in] lhs 更新済みの左部分木。
+        /// @param[in] rhs 更新済みの右部分木。
+        /// @return 新規確保された合成ノード。
         template <DistanceModeConcept Mode>
         CXXGPR_NOINLINE static std::shared_ptr<const Node<Mode>> join_updated_nodes(
             bool sum, std::shared_ptr<const Node<Mode>> lhs, std::shared_ptr<const Node<Mode>> rhs
@@ -410,15 +410,15 @@ namespace cxxgpr
             });
         }
 
-        /// @brief Recursively constructs a new `Node<Mode>` tree with updated log-space parameters.
-        /// @details A nesting level keeps only its two updated subtrees on the stack: the leaf update, the join, and
-        /// the error run in frames of their own.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node Source AST node to rebuild.
-        /// @param[in] params Log-space parameter span for the entire kernel.
-        /// @param[in,out] offset Running offset advanced across leaves in depth-first left-to-right order.
-        /// @param[out] status Set to the error of the first leaf that rejects its slice.
-        /// @return Newly allocated subtree, or a null pointer exactly when status holds the error.
+        /// @brief 更新された対数空間パラメータを用いて新しい `Node<Mode>` 木を再帰的に構築する。
+        /// @details 各ネスト階層がスタック上に保持するのは更新済み 2 部分木のみであり、リーフ更新・結合・
+        /// エラー処理はそれぞれ独立したフレームで実行される。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 再構築元の AST ノード。
+        /// @param[in] params カーネル全体の対数空間パラメータスパン。
+        /// @param[in,out] offset 深さ優先・左から右の順序で各リーフをまたいで進める現在オフセット。
+        /// @param[out] status スライスを拒否した最初のリーフのエラーを設定する。
+        /// @return 新規確保された部分木。status がエラーを保持する場合に限り null ポインタ。
         template <DistanceModeConcept Mode>
         static std::shared_ptr<const Node<Mode>> update_params_node(
             const Node<Mode>& node,
@@ -448,13 +448,13 @@ namespace cxxgpr
             return join_updated_nodes<Mode>(sum != nullptr, std::move(lhs), std::move(rhs));
         }
 
-        /// @brief Collects depth-first left-to-right `ParameterBinding` descriptors across `node`.
-        /// @details Assigns monotonically increasing `leaf_id` and global parameter `index` values.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node AST node to traverse.
-        /// @param[in,out] next_leaf_id Running leaf counter incremented at each leaf.
-        /// @param[in,out] next_param_idx Running global parameter index counter.
-        /// @param[in,out] out Output vector receiving `ParameterBinding` entries.
+        /// @brief `node` 全体から深さ優先・左から右の順序で `ParameterBinding` 記述子を収集する。
+        /// @details 単調増加する `leaf_id` およびグローバルパラメータ `index` を割り当てる。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 走査対象の AST ノード。
+        /// @param[in,out] next_leaf_id 各リーフでインクリメントされるリーフカウンタ。
+        /// @param[in,out] next_param_idx グローバルパラメータインデックスカウンタ。
+        /// @param[in,out] out `ParameterBinding` エントリを受け取る出力ベクタ。
         template <DistanceModeConcept Mode>
         static void collect_bindings(
             const Node<Mode>& node,
@@ -505,14 +505,14 @@ namespace cxxgpr
             }
         }
 
-        /// @brief Collects unique supplied distance slots in depth-first first-appearance order.
-        /// @details Deduplicates shared `SlotId` references and assigns consecutive per-kind `at` indices separately
-        /// for scalar and ARD slots.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node AST node to traverse.
-        /// @param[in,out] out Output list of unique `SlotDescriptor` entries.
-        /// @param[in,out] next_scalar Running scalar slot index incremented on first appearance of a scalar slot.
-        /// @param[in,out] next_ard Running ARD slot index incremented on first appearance of an ARD slot.
+        /// @brief 一意な外部提供距離スロットを深さ優先の初出順に収集する。
+        /// @details 共有 `SlotId` 参照を重複排除し、スカラーおよび ARD スロットそれぞれに連続する
+        /// 種別ごとの `at` インデックスを割り当てる。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 走査対象の AST ノード。
+        /// @param[in,out] out 一意な `SlotDescriptor` エントリの出力リスト。
+        /// @param[in,out] next_scalar スカラースロット初出時にインクリメントされるスカラースロットインデックス。
+        /// @param[in,out] next_ard ARD スロット初出時にインクリメントされる ARD スロットインデックス。
         template <DistanceModeConcept Mode>
         static void collect_slots(
             const Node<Mode>& node, std::vector<SlotDescriptor>& out, std::size_t& next_scalar, std::size_t& next_ard
@@ -520,7 +520,7 @@ namespace cxxgpr
         {
             if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
             {
-                // Deduplicate repeated bindings of the same slot so one table serves multiple leaves.
+                // 1 つのテーブルを複数リーフで共有できるよう、同一スロットの重複束縛を排除する。
                 for (const auto& existing : out)
                 {
                     if (existing.id == s->slot)
@@ -556,12 +556,12 @@ namespace cxxgpr
             }
         }
 
-        /// @brief Constructs an additive `DistanceKernel<Mode>` combining `lhs + rhs`.
-        /// @details Wraps `lhs.root_` and `rhs.root_` in an immutable `Sum` node.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] lhs Left-hand distance kernel summand.
-        /// @param[in] rhs Right-hand distance kernel summand.
-        /// @return Composite additive `DistanceKernel<Mode>`.
+        /// @brief `lhs + rhs` を結合する加算 `DistanceKernel<Mode>` を構築する。
+        /// @details `lhs.root_` と `rhs.root_` を不変の `Sum` ノードでラップする。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] lhs 左辺の被加数距離カーネル。
+        /// @param[in] rhs 右辺の被加数距離カーネル。
+        /// @return 合成加算 `DistanceKernel<Mode>`。
         template <DistanceModeConcept Mode>
         static DistanceKernel<Mode> make_sum(DistanceKernel<Mode> lhs, DistanceKernel<Mode> rhs)
         {
@@ -570,12 +570,12 @@ namespace cxxgpr
             }));
         }
 
-        /// @brief Constructs a multiplicative `DistanceKernel<Mode>` combining `lhs * rhs`.
-        /// @details Wraps `lhs.root_` and `rhs.root_` in an immutable `Product` node.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] lhs Left-hand distance kernel factor.
-        /// @param[in] rhs Right-hand distance kernel factor.
-        /// @return Composite multiplicative `DistanceKernel<Mode>`.
+        /// @brief `lhs * rhs` を結合する乗算 `DistanceKernel<Mode>` を構築する。
+        /// @details `lhs.root_` と `rhs.root_` を不変の `Product` ノードでラップする。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] lhs 左辺の因数距離カーネル。
+        /// @param[in] rhs 右辺の因数距離カーネル。
+        /// @return 合成乗算 `DistanceKernel<Mode>`。
         template <DistanceModeConcept Mode>
         static DistanceKernel<Mode> make_product(DistanceKernel<Mode> lhs, DistanceKernel<Mode> rhs)
         {
@@ -584,11 +584,11 @@ namespace cxxgpr
             }));
         }
 
-        /// @brief Recursively describes one AST node for persistence.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] node AST node to describe.
-        /// @param[in] slots Slots of the whole kernel, used to turn slot identifiers into ordinals.
-        /// @return Description of the subtree.
+        /// @brief 永続化のために 1 つの AST ノードを再帰的に記述する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 記述対象の AST ノード。
+        /// @param[in] slots スロット識別子を序数へ変換するために用いるカーネル全体のスロット一覧。
+        /// @return 部分木の記述。
         template <DistanceModeConcept Mode>
         static std::shared_ptr<const detail::DistanceNodeDesc> describe_node(
             const Node<Mode>& node, const std::vector<SlotDescriptor>& slots
@@ -639,10 +639,10 @@ namespace cxxgpr
             return out;
         }
 
-        /// @brief Describes a whole kernel for persistence.
-        /// @tparam Mode Distance kernel mode tag.
-        /// @param[in] kernel Kernel to describe.
-        /// @return Description of the tree and of its slots.
+        /// @brief 永続化のためにカーネル全体を記述する。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] kernel 記述対象のカーネル。
+        /// @return 木構造とそのスロット一覧の記述。
         template <DistanceModeConcept Mode>
         static detail::DistanceKernelDesc describe(const DistanceKernel<Mode>& kernel)
         {
@@ -659,14 +659,14 @@ namespace cxxgpr
 
     // --- ScalarDistance & ArdDistance ---
 
-    /// @brief Creates a new `ScalarDistance` slot with a process-unique identifier.
-    /// @details Atomically increments `g_next_slot_id`.
+    /// @brief プロセス内で一意な識別子を持つ新しい `ScalarDistance` スロットを作成する。
+    /// @details `g_next_slot_id` をアトミックにインクリメントする。
     ScalarDistance::ScalarDistance() : id_(SlotId(g_next_slot_id.fetch_add(1U, std::memory_order_relaxed))) {}
 
-    /// @brief Binds an isotropic `RbfKernel` leaf to this scalar squared-distance slot.
-    /// @details Produces a `DistanceOnly` kernel expression reading scalar slot `id_`.
-    /// @param[in] leaf Isotropic RBF kernel definition.
-    /// @return `DistanceKernel<DistanceOnly>` node bound to this slot.
+    /// @brief 等方性 `RbfKernel` リーフをこのスカラー二乗距離スロットに束縛する。
+    /// @details スカラースロット `id_` を参照する `DistanceOnly` カーネル式を生成する。
+    /// @param[in] leaf 等方性 RBF カーネル定義。
+    /// @return このスロットに束縛された `DistanceKernel<DistanceOnly>` ノード。
     DistanceKernel<DistanceOnly> ScalarDistance::rbf(RbfKernel leaf) const
     {
         return DistanceKernel<DistanceOnly>(std::make_shared<const DistanceKernel<DistanceOnly>::InternalNode>(
@@ -676,10 +676,10 @@ namespace cxxgpr
         ));
     }
 
-    /// @brief Binds an isotropic `MaternKernel` leaf to this scalar squared-distance slot.
-    /// @details Produces a `DistanceOnly` kernel expression reading scalar slot `id_`.
-    /// @param[in] leaf Isotropic Matern kernel definition.
-    /// @return `DistanceKernel<DistanceOnly>` node bound to this slot.
+    /// @brief 等方性 `MaternKernel` リーフをこのスカラー二乗距離スロットに束縛する。
+    /// @details スカラースロット `id_` を参照する `DistanceOnly` カーネル式を生成する。
+    /// @param[in] leaf 等方性 Matern カーネル定義。
+    /// @return このスロットに束縛された `DistanceKernel<DistanceOnly>` ノード。
     DistanceKernel<DistanceOnly> ScalarDistance::matern(MaternKernel leaf) const
     {
         return DistanceKernel<DistanceOnly>(std::make_shared<const DistanceKernel<DistanceOnly>::InternalNode>(
@@ -689,10 +689,10 @@ namespace cxxgpr
         ));
     }
 
-    /// @brief Binds an isotropic `PeriodicKernel` leaf to this scalar squared-distance slot.
-    /// @details Produces a `DistanceOnly` kernel expression reading scalar slot `id_`.
-    /// @param[in] leaf Isotropic periodic kernel definition.
-    /// @return `DistanceKernel<DistanceOnly>` node bound to this slot.
+    /// @brief 等方性 `PeriodicKernel` リーフをこのスカラー二乗距離スロットに束縛する。
+    /// @details スカラースロット `id_` を参照する `DistanceOnly` カーネル式を生成する。
+    /// @param[in] leaf 等方性周期カーネル定義。
+    /// @return このスロットに束縛された `DistanceKernel<DistanceOnly>` ノード。
     DistanceKernel<DistanceOnly> ScalarDistance::periodic(PeriodicKernel leaf) const
     {
         return DistanceKernel<DistanceOnly>(std::make_shared<const DistanceKernel<DistanceOnly>::InternalNode>(
@@ -702,10 +702,10 @@ namespace cxxgpr
         ));
     }
 
-    /// @brief Binds an isotropic `RationalQuadraticKernel` leaf to this scalar squared-distance slot.
-    /// @details Produces a `DistanceOnly` kernel expression reading scalar slot `id_`.
-    /// @param[in] leaf Isotropic rational-quadratic kernel definition.
-    /// @return `DistanceKernel<DistanceOnly>` node bound to this slot.
+    /// @brief 等方性 `RationalQuadraticKernel` リーフをこのスカラー二乗距離スロットに束縛する。
+    /// @details スカラースロット `id_` を参照する `DistanceOnly` カーネル式を生成する。
+    /// @param[in] leaf 等方性有理二次カーネル定義。
+    /// @return このスロットに束縛された `DistanceKernel<DistanceOnly>` ノード。
     DistanceKernel<DistanceOnly> ScalarDistance::rational_quadratic(RationalQuadraticKernel leaf) const
     {
         return DistanceKernel<DistanceOnly>(std::make_shared<const DistanceKernel<DistanceOnly>::InternalNode>(
@@ -715,11 +715,11 @@ namespace cxxgpr
         ));
     }
 
-    /// @brief Creates an `ArdDistance` slot expecting `dims` per-dimension distance blocks.
-    /// @details Rejects `dims == 0` with `GprErrorCode::EmptyInput`.
-    /// @param[in] dims Number of ARD distance dimensions (`>= 1`).
-    /// @return Constructed `ArdDistance` slot or `GprErrorCode::EmptyInput`.
-    /// @retval GprErrorCode::EmptyInput If `dims == 0`.
+    /// @brief `dims` 個の次元別距離ブロックを期待する `ArdDistance` スロットを作成する。
+    /// @details `dims == 0` は `GprErrorCode::EmptyInput` で拒否する。
+    /// @param[in] dims ARD 距離次元数（`>= 1`）。
+    /// @return 構築された `ArdDistance` スロット、または `GprErrorCode::EmptyInput`。
+    /// @retval GprErrorCode::EmptyInput `dims == 0` の場合。
     std::expected<ArdDistance, GprError> ArdDistance::create(std::size_t dims)
     {
         if (dims == 0U)
@@ -729,11 +729,11 @@ namespace cxxgpr
         return ArdDistance(SlotId(g_next_slot_id.fetch_add(1U, std::memory_order_relaxed)), dims);
     }
 
-    /// @brief Binds an `RbfArdKernel` leaf whose lengthscale count matches `dims()`.
-    /// @details Returns `GprErrorCode::DimensionMismatch` if `leaf.num_params() != dims_`.
-    /// @param[in] leaf ARD RBF kernel leaf definition.
-    /// @return `DistanceKernel<DistanceOnly>` bound to this ARD slot, or dimension mismatch error.
-    /// @retval GprErrorCode::DimensionMismatch If `leaf.num_params() != dims()`.
+    /// @brief 長さスケール数が `dims()` と一致する `RbfArdKernel` リーフを束縛する。
+    /// @details `leaf.num_params() != dims_` の場合は `GprErrorCode::DimensionMismatch` を返す。
+    /// @param[in] leaf ARD RBF カーネルリーフ定義。
+    /// @return この ARD スロットに束縛された `DistanceKernel<DistanceOnly>`、または次元不一致エラー。
+    /// @retval GprErrorCode::DimensionMismatch `leaf.num_params() != dims()` の場合。
     std::expected<DistanceKernel<DistanceOnly>, GprError> ArdDistance::rbf_ard(RbfArdKernel leaf) const
     {
         if (leaf.num_params() != dims_)
@@ -747,11 +747,11 @@ namespace cxxgpr
         ));
     }
 
-    /// @brief Binds a `MaternArdKernel` leaf whose lengthscale count matches `dims()`.
-    /// @details Returns `GprErrorCode::DimensionMismatch` if `leaf.num_params() != dims_`.
-    /// @param[in] leaf ARD Matern kernel leaf definition.
-    /// @return `DistanceKernel<DistanceOnly>` bound to this ARD slot, or dimension mismatch error.
-    /// @retval GprErrorCode::DimensionMismatch If `leaf.num_params() != dims()`.
+    /// @brief 長さスケール数が `dims()` と一致する `MaternArdKernel` リーフを束縛する。
+    /// @details `leaf.num_params() != dims_` の場合は `GprErrorCode::DimensionMismatch` を返す。
+    /// @param[in] leaf ARD Matern カーネルリーフ定義。
+    /// @return この ARD スロットに束縛された `DistanceKernel<DistanceOnly>`、または次元不一致エラー。
+    /// @retval GprErrorCode::DimensionMismatch `leaf.num_params() != dims()` の場合。
     std::expected<DistanceKernel<DistanceOnly>, GprError> ArdDistance::matern_ard(MaternArdKernel leaf) const
     {
         if (leaf.num_params() != dims_)
@@ -765,11 +765,11 @@ namespace cxxgpr
         ));
     }
 
-    /// @brief Binds a `RationalQuadraticArdKernel` leaf whose lengthscale count matches `dims()`.
-    /// @details Returns `GprErrorCode::DimensionMismatch` if `leaf.lengthscales().size() != dims_`.
-    /// @param[in] leaf ARD rational-quadratic kernel leaf definition.
-    /// @return `DistanceKernel<DistanceOnly>` bound to this ARD slot, or dimension mismatch error.
-    /// @retval GprErrorCode::DimensionMismatch If `leaf.lengthscales().size() != dims()`.
+    /// @brief 長さスケール数が `dims()` と一致する `RationalQuadraticArdKernel` リーフを束縛する。
+    /// @details `leaf.lengthscales().size() != dims_` の場合は `GprErrorCode::DimensionMismatch` を返す。
+    /// @param[in] leaf ARD 有理二次カーネルリーフ定義。
+    /// @return この ARD スロットに束縛された `DistanceKernel<DistanceOnly>`、または次元不一致エラー。
+    /// @retval GprErrorCode::DimensionMismatch `leaf.lengthscales().size() != dims()` の場合。
     std::expected<DistanceKernel<DistanceOnly>, GprError> ArdDistance::rational_quadratic_ard(
         RationalQuadraticArdKernel leaf
     ) const
@@ -788,30 +788,30 @@ namespace cxxgpr
 
     // --- DistanceKernel<Mode> ---
 
-    /// @brief Constructs a `DistanceKernel<Mode>` wrapping a `ConstantKernel` leaf.
-    /// @details Constant leaves read neither supplied distances nor coordinates.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @param[in] leaf Constant kernel amplitude leaf.
+    /// @brief `ConstantKernel` リーフをラップする `DistanceKernel<Mode>` を構築する。
+    /// @details 定数リーフは外部提供距離も座標も参照しない。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @param[in] leaf 定数カーネル振幅リーフ。
     template <DistanceModeConcept Mode>
     DistanceKernel<Mode>::DistanceKernel(ConstantKernel leaf) :
         root_(std::make_shared<const InternalNode>(InternalNode{.data = CoordLeafNode{.leaf = leaf}}))
     {
     }
 
-    /// @brief Constructs a `DistanceKernel<Mode>` wrapping a `WhiteKernel` leaf.
-    /// @details White-noise leaves contribute only to square training Gram diagonals.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @param[in] leaf White-noise kernel leaf.
+    /// @brief `WhiteKernel` リーフをラップする `DistanceKernel<Mode>` を構築する。
+    /// @details ホワイトノイズリーフは正方訓練グラム行列の対角成分のみに寄与する。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @param[in] leaf ホワイトノイズカーネルリーフ。
     template <DistanceModeConcept Mode>
     DistanceKernel<Mode>::DistanceKernel(WhiteKernel leaf) :
         root_(std::make_shared<const InternalNode>(InternalNode{.data = CoordLeafNode{.leaf = leaf}}))
     {
     }
 
-    /// @brief Promotes a `DistanceKernel<DistanceOnly>` into a `DistanceKernel<WithPoints>` tree.
-    /// @details Recursively rebuilds the shared AST using `WithPoints` nodes.
-    /// @tparam Mode Target mode tag (constrained to `WithPoints`).
-    /// @param[in] other Source `DistanceOnly` kernel expression.
+    /// @brief `DistanceKernel<DistanceOnly>` を `DistanceKernel<WithPoints>` 木へ昇格する。
+    /// @details `WithPoints` ノードを用いて共有 AST を再帰的に再構築する。
+    /// @tparam Mode 変換先モードタグ（`WithPoints` に制約）。
+    /// @param[in] other 変換元の `DistanceOnly` カーネル式。
     template <DistanceModeConcept Mode>
     DistanceKernel<Mode>::DistanceKernel(const DistanceKernel<DistanceOnly>& other)
         requires std::same_as<Mode, WithPoints>
@@ -819,10 +819,10 @@ namespace cxxgpr
     {
     }
 
-    /// @brief Constructs a `DistanceKernel<WithPoints>` from a coordinate-based `KernelSpec`.
-    /// @details Converts all leaves into `CoordLeafNode` entries evaluated from point coordinates.
-    /// @tparam Mode Target mode tag (constrained to `WithPoints`).
-    /// @param[in] coord_spec Source coordinate `KernelSpec` expression tree.
+    /// @brief 座標ベースの `KernelSpec` から `DistanceKernel<WithPoints>` を構築する。
+    /// @details 全リーフを点座標から評価される `CoordLeafNode` エントリへ変換する。
+    /// @tparam Mode 変換先モードタグ（`WithPoints` に制約）。
+    /// @param[in] coord_spec 変換元の座標ベース `KernelSpec` 式木。
     template <DistanceModeConcept Mode>
     DistanceKernel<Mode>::DistanceKernel(const KernelSpec& coord_spec)
         requires std::same_as<Mode, WithPoints>
@@ -830,10 +830,10 @@ namespace cxxgpr
     {
     }
 
-    /// @brief Returns a `DistanceKernel<WithPoints>` view or promotion of `*this`.
-    /// @details Copies directly when already `WithPoints`, or invokes the promotion constructor when `DistanceOnly`.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @return Equivalent `DistanceKernel<WithPoints>`.
+    /// @brief `*this` の `DistanceKernel<WithPoints>` ビューまたは昇格結果を返す。
+    /// @details すでに `WithPoints` の場合は直接コピーし、`DistanceOnly` の場合は昇格コンストラクタを呼び出す。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @return 等価な `DistanceKernel<WithPoints>`。
     template <DistanceModeConcept Mode> DistanceKernel<WithPoints> DistanceKernel<Mode>::with_points() const
     {
         if constexpr (std::same_as<Mode, WithPoints>)
@@ -846,21 +846,21 @@ namespace cxxgpr
         }
     }
 
-    /// @brief Returns the total number of log-space hyperparameters in the expression tree.
-    /// @details Sums leaf parameter counts via `DistanceKernelAccess::count_params`.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @return Total hyperparameter count.
+    /// @brief 式木内の対数空間ハイパーパラメータ総数を返す。
+    /// @details `DistanceKernelAccess::count_params` 経由でリーフのパラメータ数を合算する。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @return ハイパーパラメータ総数。
     template <DistanceModeConcept Mode> std::size_t DistanceKernel<Mode>::num_params() const noexcept
     {
         return DistanceKernelAccess::count_params<Mode>(*root_);
     }
 
-    /// @brief Writes flattened log-space hyperparameters in depth-first left-to-right order into `out`.
-    /// @details Validates `out.size() == num_params()` before walking the tree.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @param[out] out Destination hyperparameter span.
-    /// @return Empty expected on success, or length mismatch error.
-    /// @retval GprErrorCode::LengthMismatch If `out.size() != num_params()`.
+    /// @brief 平坦化された対数空間ハイパーパラメータを深さ優先・左から右の順序で `out` に書き込む。
+    /// @details 木を走査する前に `out.size() == num_params()` を検証する。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @param[out] out 出力先ハイパーパラメータスパン。
+    /// @return 成功時は空の expected、失敗時は長さ不一致エラー。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != num_params()` の場合。
     template <DistanceModeConcept Mode>
     std::expected<void, GprError> DistanceKernel<Mode>::get_params(std::span<double> out) const
     {
@@ -873,13 +873,13 @@ namespace cxxgpr
         return status;
     }
 
-    /// @brief Atomically updates all leaf parameters from log-space `params`.
-    /// @details Constructs an updated persistent AST first and commits `root_` only when every leaf validates.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @param[in] params Log-space hyperparameter span of length `num_params()`.
-    /// @return Empty expected on success, or length/bounds error leaving `*this` unchanged.
-    /// @retval GprErrorCode::LengthMismatch If `params.size() != num_params()`.
-    /// @retval GprErrorCode::InvalidHyperparameter If any value lies outside its open parameter interval.
+    /// @brief 対数空間の `params` から全リーフパラメータをアトミックに更新する。
+    /// @details まず更新後の永続 AST を構築し、全リーフの検証が通った場合のみ `root_` をコミットする。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @param[in] params 長さ `num_params()` の対数空間ハイパーパラメータスパン。
+    /// @return 成功時は空の expected、失敗時は `*this` を変更せず長さまたは境界エラー。
+    /// @retval GprErrorCode::LengthMismatch `params.size() != num_params()` の場合。
+    /// @retval GprErrorCode::InvalidHyperparameter いずれかの値が対応する開パラメータ区間外にある場合。
     template <DistanceModeConcept Mode>
     std::expected<void, GprError> DistanceKernel<Mode>::set_params(std::span<const double> params)
     {
@@ -897,12 +897,12 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Writes open hyperparameter intervals in depth-first left-to-right order into `out`.
-    /// @details Validates `out.size() == num_params()` before collecting intervals.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @param[out] out Destination span of `Interval` bounds.
-    /// @return Empty expected on success, or length mismatch error.
-    /// @retval GprErrorCode::LengthMismatch If `out.size() != num_params()`.
+    /// @brief 開ハイパーパラメータ区間を深さ優先・左から右の順序で `out` に書き込む。
+    /// @details 区間収集の前に `out.size() == num_params()` を検証する。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @param[out] out `Interval` 境界の出力先スパン。
+    /// @return 成功時は空の expected、失敗時は長さ不一致エラー。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != num_params()` の場合。
     template <DistanceModeConcept Mode>
     std::expected<void, GprError> DistanceKernel<Mode>::bounds_into(std::span<Interval> out) const
     {
@@ -915,10 +915,10 @@ namespace cxxgpr
         return status;
     }
 
-    /// @brief Returns flattened parameter-to-leaf bindings in depth-first left-to-right order.
-    /// @details Walks the immutable AST via `DistanceKernelAccess::collect_bindings`.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @return Vector of `ParameterBinding` descriptors.
+    /// @brief 平坦化されたパラメータ対リーフ束縛を深さ優先・左から右の順序で返す。
+    /// @details `DistanceKernelAccess::collect_bindings` 経由で不変 AST を走査する。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @return `ParameterBinding` 記述子のベクタ。
     template <DistanceModeConcept Mode> std::vector<ParameterBinding> DistanceKernel<Mode>::parameter_bindings() const
     {
         std::vector<ParameterBinding> out;
@@ -929,10 +929,10 @@ namespace cxxgpr
         return out;
     }
 
-    /// @brief Returns unique distance slot descriptors referenced by this tree in depth-first first-appearance order.
-    /// @details Assigns separate sequential `at` indices for scalar and ARD slots.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @return Vector of unique `SlotDescriptor` records.
+    /// @brief この木が参照する一意な距離スロット記述子を深さ優先の初出順で返す。
+    /// @details スカラーと ARD スロットにそれぞれ別の連番 `at` インデックスを割り当てる。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @return 一意な `SlotDescriptor` レコードのベクタ。
     template <DistanceModeConcept Mode> std::vector<SlotDescriptor> DistanceKernel<Mode>::slots() const
     {
         std::vector<SlotDescriptor> out;
@@ -942,10 +942,10 @@ namespace cxxgpr
         return out;
     }
 
-    /// @brief Returns the count of unique `ScalarDistance` slots referenced by this tree.
-    /// @details Filters `slots()` entries with `!ard_dims.has_value()`.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @return Number of scalar distance slots.
+    /// @brief この木が参照する一意な `ScalarDistance` スロット数を返す。
+    /// @details `!ard_dims.has_value()` を満たす `slots()` エントリを数える。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @return スカラー距離スロット数。
     template <DistanceModeConcept Mode> std::size_t DistanceKernel<Mode>::num_scalar_slots() const
     {
         std::size_t count = 0;
@@ -959,10 +959,10 @@ namespace cxxgpr
         return count;
     }
 
-    /// @brief Returns the count of unique `ArdDistance` slots referenced by this tree.
-    /// @details Filters `slots()` entries with `ard_dims.has_value()`.
-    /// @tparam Mode Distance kernel mode tag.
-    /// @return Number of ARD distance slots.
+    /// @brief この木が参照する一意な `ArdDistance` スロット数を返す。
+    /// @details `ard_dims.has_value()` を満たす `slots()` エントリを数える。
+    /// @tparam Mode 距離カーネルモードタグ。
+    /// @return ARD 距離スロット数。
     template <DistanceModeConcept Mode> std::size_t DistanceKernel<Mode>::num_ard_slots() const
     {
         std::size_t count = 0;
@@ -976,81 +976,81 @@ namespace cxxgpr
         return count;
     }
 
-    /// @brief Combines two `DistanceOnly` kernels by addition.
-    /// @details Builds a composite `Sum` node in `DistanceOnly` mode.
-    /// @param[in] lhs Left-hand summand kernel.
-    /// @param[in] rhs Right-hand summand kernel.
-    /// @return Additive `DistanceKernel<DistanceOnly>`.
+    /// @brief 2 つの `DistanceOnly` カーネルを加算で結合する。
+    /// @details `DistanceOnly` モードの合成 `Sum` ノードを構築する。
+    /// @param[in] lhs 左辺の被加数カーネル。
+    /// @param[in] rhs 右辺の被加数カーネル。
+    /// @return 加算 `DistanceKernel<DistanceOnly>`。
     DistanceKernel<DistanceOnly> operator+(DistanceKernel<DistanceOnly> lhs, DistanceKernel<DistanceOnly> rhs)
     {
         return DistanceKernelAccess::make_sum<DistanceOnly>(std::move(lhs), std::move(rhs));
     }
 
-    /// @brief Combines two `DistanceOnly` kernels by multiplication.
-    /// @details Builds a composite `Product` node in `DistanceOnly` mode.
-    /// @param[in] lhs Left-hand factor kernel.
-    /// @param[in] rhs Right-hand factor kernel.
-    /// @return Multiplicative `DistanceKernel<DistanceOnly>`.
+    /// @brief 2 つの `DistanceOnly` カーネルを乗算で結合する。
+    /// @details `DistanceOnly` モードの合成 `Product` ノードを構築する。
+    /// @param[in] lhs 左辺の因数カーネル。
+    /// @param[in] rhs 右辺の因数カーネル。
+    /// @return 乗算 `DistanceKernel<DistanceOnly>`。
     DistanceKernel<DistanceOnly> operator*(DistanceKernel<DistanceOnly> lhs, DistanceKernel<DistanceOnly> rhs)
     {
         return DistanceKernelAccess::make_product<DistanceOnly>(std::move(lhs), std::move(rhs));
     }
 
-    /// @brief Combines two `WithPoints` kernels by addition.
-    /// @details Builds a composite `Sum` node in `WithPoints` mode.
-    /// @param[in] lhs Left-hand summand kernel.
-    /// @param[in] rhs Right-hand summand kernel.
-    /// @return Additive `DistanceKernel<WithPoints>`.
+    /// @brief 2 つの `WithPoints` カーネルを加算で結合する。
+    /// @details `WithPoints` モードの合成 `Sum` ノードを構築する。
+    /// @param[in] lhs 左辺の被加数カーネル。
+    /// @param[in] rhs 右辺の被加数カーネル。
+    /// @return 加算 `DistanceKernel<WithPoints>`。
     DistanceKernel<WithPoints> operator+(DistanceKernel<WithPoints> lhs, DistanceKernel<WithPoints> rhs)
     {
         return DistanceKernelAccess::make_sum<WithPoints>(std::move(lhs), std::move(rhs));
     }
 
-    /// @brief Combines two `WithPoints` kernels by multiplication.
-    /// @details Builds a composite `Product` node in `WithPoints` mode.
-    /// @param[in] lhs Left-hand factor kernel.
-    /// @param[in] rhs Right-hand factor kernel.
-    /// @return Multiplicative `DistanceKernel<WithPoints>`.
+    /// @brief 2 つの `WithPoints` カーネルを乗算で結合する。
+    /// @details `WithPoints` モードの合成 `Product` ノードを構築する。
+    /// @param[in] lhs 左辺の因数カーネル。
+    /// @param[in] rhs 右辺の因数カーネル。
+    /// @return 乗算 `DistanceKernel<WithPoints>`。
     DistanceKernel<WithPoints> operator*(DistanceKernel<WithPoints> lhs, DistanceKernel<WithPoints> rhs)
     {
         return DistanceKernelAccess::make_product<WithPoints>(std::move(lhs), std::move(rhs));
     }
 
-    /// @brief Combines a `DistanceOnly` kernel and a coordinate `KernelSpec` by addition in `WithPoints` mode.
-    /// @details Promotes `lhs` and wraps `rhs` before summing.
-    /// @param[in] lhs Supplied-distance summand kernel.
-    /// @param[in] rhs Coordinate-based summand specification.
-    /// @return Composite `DistanceKernel<WithPoints>`.
+    /// @brief `DistanceOnly` カーネルと座標 `KernelSpec` を `WithPoints` モードで加算結合する。
+    /// @details 加算前に `lhs` を昇格し `rhs` をラップする。
+    /// @param[in] lhs 外部提供距離の被加数カーネル。
+    /// @param[in] rhs 座標ベースの被加数仕様。
+    /// @return 合成 `DistanceKernel<WithPoints>`。
     DistanceKernel<WithPoints> operator+(const DistanceKernel<DistanceOnly>& lhs, const KernelSpec& rhs)
     {
         return DistanceKernel<WithPoints>(lhs) + DistanceKernel<WithPoints>(rhs);
     }
 
-    /// @brief Combines a coordinate `KernelSpec` and a `DistanceOnly` kernel by addition in `WithPoints` mode.
-    /// @details Wraps `lhs` and promotes `rhs` before summing.
-    /// @param[in] lhs Coordinate-based summand specification.
-    /// @param[in] rhs Supplied-distance summand kernel.
-    /// @return Composite `DistanceKernel<WithPoints>`.
+    /// @brief 座標 `KernelSpec` と `DistanceOnly` カーネルを `WithPoints` モードで加算結合する。
+    /// @details 加算前に `lhs` をラップし `rhs` を昇格する。
+    /// @param[in] lhs 座標ベースの被加数仕様。
+    /// @param[in] rhs 外部提供距離の被加数カーネル。
+    /// @return 合成 `DistanceKernel<WithPoints>`。
     DistanceKernel<WithPoints> operator+(const KernelSpec& lhs, const DistanceKernel<DistanceOnly>& rhs)
     {
         return DistanceKernel<WithPoints>(lhs) + DistanceKernel<WithPoints>(rhs);
     }
 
-    /// @brief Combines a `DistanceOnly` kernel and a coordinate `KernelSpec` by multiplication in `WithPoints` mode.
-    /// @details Promotes `lhs` and wraps `rhs` before multiplying.
-    /// @param[in] lhs Supplied-distance factor kernel.
-    /// @param[in] rhs Coordinate-based factor specification.
-    /// @return Composite `DistanceKernel<WithPoints>`.
+    /// @brief `DistanceOnly` カーネルと座標 `KernelSpec` を `WithPoints` モードで乗算結合する。
+    /// @details 乗算前に `lhs` を昇格し `rhs` をラップする。
+    /// @param[in] lhs 外部提供距離の因数カーネル。
+    /// @param[in] rhs 座標ベースの因数仕様。
+    /// @return 合成 `DistanceKernel<WithPoints>`。
     DistanceKernel<WithPoints> operator*(const DistanceKernel<DistanceOnly>& lhs, const KernelSpec& rhs)
     {
         return DistanceKernel<WithPoints>(lhs) * DistanceKernel<WithPoints>(rhs);
     }
 
-    /// @brief Combines a coordinate `KernelSpec` and a `DistanceOnly` kernel by multiplication in `WithPoints` mode.
-    /// @details Wraps `lhs` and promotes `rhs` before multiplying.
-    /// @param[in] lhs Coordinate-based factor specification.
-    /// @param[in] rhs Supplied-distance factor kernel.
-    /// @return Composite `DistanceKernel<WithPoints>`.
+    /// @brief 座標 `KernelSpec` と `DistanceOnly` カーネルを `WithPoints` モードで乗算結合する。
+    /// @details 乗算前に `lhs` をラップし `rhs` を昇格する。
+    /// @param[in] lhs 座標ベースの因数仕様。
+    /// @param[in] rhs 外部提供距離の因数カーネル。
+    /// @return 合成 `DistanceKernel<WithPoints>`。
     DistanceKernel<WithPoints> operator*(const KernelSpec& lhs, const DistanceKernel<DistanceOnly>& rhs)
     {
         return DistanceKernel<WithPoints>(lhs) * DistanceKernel<WithPoints>(rhs);
@@ -1058,35 +1058,35 @@ namespace cxxgpr
 
     // --- DistanceSource ---
 
-    /// @brief Appends a double-precision scalar squared-distance table binding for `slot`.
-    /// @details Validation of slot compatibility, duplicates, shapes, and values occurs during `prepare_square` or
-    /// `prepare_cross`.
-    /// @param[in] slot Scalar slot identifier.
-    /// @param[in] d2 Supplied squared-distance matrix view (`n x n` for square, `n x m` for cross) in double.
-    /// @return Reference to `*this` for fluent chaining.
+    /// @brief `slot` に対する倍精度スカラー二乗距離テーブル束縛を追加する。
+    /// @details スロット互換性・重複・形状・値の検証は `prepare_square` または
+    /// `prepare_cross` の実行時に行われる。
+    /// @param[in] slot スカラースロット識別子。
+    /// @param[in] d2 倍精度の外部提供二乗距離行列ビュー（正方は `n x n`、クロスは `n x m`）。
+    /// @return メソッドチェーン用の `*this` への参照。
     DistanceSource& DistanceSource::bind_scalar(SlotId slot, MatrixRef<double> d2)
     {
         scalars_.push_back(ScalarEntry{.slot = slot, .d2 = d2});
         return *this;
     }
 
-    /// @brief Appends a single-precision scalar squared-distance table binding for `slot`.
-    /// @details Used without conversion on `SinglePrecision` models and widened on `DoublePrecision` or
-    /// `MixedPrecision` models.
-    /// @param[in] slot Scalar slot identifier.
-    /// @param[in] d2 Supplied squared-distance matrix view (`n x n` for square, `n x m` for cross) in float.
-    /// @return Reference to `*this` for fluent chaining.
+    /// @brief `slot` に対する単精度スカラー二乗距離テーブル束縛を追加する。
+    /// @details `SinglePrecision` モデルでは変換なしで使用され、`DoublePrecision` または
+    /// `MixedPrecision` モデルでは倍精度へ拡幅される。
+    /// @param[in] slot スカラースロット識別子。
+    /// @param[in] d2 単精度の外部提供二乗距離行列ビュー（正方は `n x n`、クロスは `n x m`）。
+    /// @return メソッドチェーン用の `*this` への参照。
     DistanceSource& DistanceSource::bind_scalar(SlotId slot, MatrixRef<float> d2)
     {
         scalars_.push_back(ScalarEntry{.slot = slot, .d2 = d2});
         return *this;
     }
 
-    /// @brief Appends per-dimension double-precision ARD squared-distance tables for `slot`.
-    /// @details Copies the span of `MatrixRef<double>` views; validation and packing occur during `prepare_*`.
-    /// @param[in] slot ARD slot identifier.
-    /// @param[in] d2_per_dim Span of per-dimension squared-distance matrix views in double precision.
-    /// @return Reference to `*this` for fluent chaining.
+    /// @brief `slot` に対する次元別の倍精度 ARD 二乗距離テーブル群を追加する。
+    /// @details `MatrixRef<double>` ビューのスパンをコピーする。検証とパッキングは `prepare_*` で行われる。
+    /// @param[in] slot ARD スロット識別子。
+    /// @param[in] d2_per_dim 倍精度の次元別二乗距離行列ビュースパン。
+    /// @return メソッドチェーン用の `*this` への参照。
     DistanceSource& DistanceSource::bind_ard(SlotId slot, std::span<const MatrixRef<double>> d2_per_dim)
     {
         ards_.push_back(
@@ -1095,12 +1095,12 @@ namespace cxxgpr
         return *this;
     }
 
-    /// @brief Appends per-dimension float-precision ARD squared-distance tables for `slot`.
-    /// @details Used without conversion on `SinglePrecision` models and widened on `DoublePrecision` or
-    /// `MixedPrecision` models.
-    /// @param[in] slot ARD slot identifier.
-    /// @param[in] d2_per_dim Span of per-dimension squared-distance matrix views in float precision.
-    /// @return Reference to `*this` for fluent chaining.
+    /// @brief `slot` に対する次元別の単精度 ARD 二乗距離テーブル群を追加する。
+    /// @details `SinglePrecision` モデルでは変換なしで使用され、`DoublePrecision` または
+    /// `MixedPrecision` モデルでは倍精度へ拡幅される。
+    /// @param[in] slot ARD スロット識別子。
+    /// @param[in] d2_per_dim 単精度の次元別二乗距離行列ビュースパン。
+    /// @return メソッドチェーン用の `*this` への参照。
     DistanceSource& DistanceSource::bind_ard(SlotId slot, std::span<const MatrixRef<float>> d2_per_dim)
     {
         ards_.push_back(
@@ -1109,21 +1109,21 @@ namespace cxxgpr
         return *this;
     }
 
-    /// @brief Enables repair of minor negative, non-zero diagonal, and asymmetry violations within `rel_tol`.
-    /// @details Stores `rel_tol` for scaling against `max_abs` in `DistanceStoreBuilder`; negative or non-finite values
-    /// are rejected when building a `CheckedDistanceStore`.
-    /// @param[in] rel_tol Non-negative relative tolerance threshold.
-    /// @return Reference to `*this` for fluent chaining.
+    /// @brief `rel_tol` 内の微小な負値・非ゼロ対角・非対称違反の修復を有効にする。
+    /// @details `DistanceStoreBuilder` で `max_abs` に応じてスケーリングするため `rel_tol` を保存する。
+    /// 負または非有限の値は `CheckedDistanceStore` 構築時に拒否される。
+    /// @param[in] rel_tol 非負の相対許容誤差しきい値。
+    /// @return メソッドチェーン用の `*this` への参照。
     DistanceSource& DistanceSource::tidy(double rel_tol)
     {
         tidy_rel_tol_ = rel_tol;
         return *this;
     }
 
-    /// @brief Opts in to skipping element-level value checks when caller guarantees table validity.
-    /// @details Keeps all structural, slot, shape, and dimension checks active.
-    /// @param[in] skip True to skip element validation, false to run full element validation.
-    /// @return Reference to `*this` for fluent chaining.
+    /// @brief 呼び出し側がテーブルの妥当性を保証する場合に、要素レベルの値検査のスキップを有効にする。
+    /// @details 構造・スロット・形状・次元に関するすべての検査は引き続き有効。
+    /// @param[in] skip 要素検証をスキップするなら true、完全な要素検証を行うなら false。
+    /// @return メソッドチェーン用の `*this` への参照。
     DistanceSource& DistanceSource::assume_valid(bool skip) noexcept
     {
         assume_valid_ = skip;
@@ -1132,16 +1132,16 @@ namespace cxxgpr
 
     // --- CheckedDistanceStore<T> ---
 
-    /// @brief Internal storage backing a validated (and optionally repaired) `CheckedDistanceStore<T>`.
-    /// @details Holds slot metadata, shape flags, packed lower-triangular or dense scalar squared-distance tables (or
-    /// lower-triangular or column-major cross blocks, and packed lower-triangular or dense per-dimension ARD blocks.
-    /// @tparam T Storage floating-point scalar type.
+    /// @brief 検証済み（および必要に応じ修復済み）の `CheckedDistanceStore<T>` を支える内部ストレージ。
+    /// @details スロットメタデータ、形状フラグ、下三角パックまたは密形式のスカラー二乗距離テーブル
+    /// （または列優先クロスブロック）、および下三角パックまたは密形式の次元別 ARD ブロックを保持する。
+    /// @tparam T 格納浮動小数点スカラー型。
 
 
-    /// @brief Describes the tree and the slots of a DistanceKernel.
-    /// @tparam C Distance mode.
-    /// @param[in] kernel Kernel to describe.
-    /// @return Structural description.
+    /// @brief DistanceKernel の木構造とスロットを構造記述に変換する。
+    /// @tparam C 距離モード。
+    /// @param[in] kernel 記述対象のカーネル。
+    /// @return 構造記述。
     template <DistanceModeConcept C>
     detail::DistanceKernelDesc detail::describe_distance_kernel(const DistanceKernel<C>& kernel)
     {
@@ -1153,26 +1153,26 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief Builds a persistence configuration error.
-        /// @param[in] message Description of the problem.
-        /// @return GprError of kind PersistFailed(Config).
+        /// @brief 永続化設定エラーを構築する。
+        /// @param[in] message 問題の説明。
+        /// @return 種別 PersistFailed(Config) の GprError。
         GprError distance_config_error(std::string_view message)
         {
             return GprError::persist_failed(PersistErrorKind::Config, std::string(message));
         }
 
-        /// @brief Slot handles issued for one rebuilt kernel.
+        /// @brief 再構築中の 1 つのカーネル向けに発行されたスロットハンドル群。
         struct IssuedSlots
         {
-            /// @brief Scalar handles by slot ordinal (engaged where the slot is scalar).
+            /// @brief スロット序数別のスカラーハンドル（スカラースロットの位置に値を保持）。
             std::vector<std::optional<ScalarDistance>> scalar;
-            /// @brief ARD handles by slot ordinal (engaged where the slot is ARD).
+            /// @brief スロット序数別の ARD ハンドル（ARD スロットの位置に値を保持）。
             std::vector<std::optional<ArdDistance>> ard;
         };
 
-        /// @brief Maps an ARD binding failure to a configuration error.
-        /// @param[in] result Result of binding an ARD leaf.
-        /// @return The kernel, or a configuration error.
+        /// @brief ARD 束縛の失敗を設定エラーへ写像する。
+        /// @param[in] result ARD リーフ束縛の結果。
+        /// @return カーネル、または設定エラー。
         std::expected<DistanceKernel<DistanceOnly>, GprError> ard_bound(
             std::expected<DistanceKernel<DistanceOnly>, GprError> result
         )
@@ -1184,10 +1184,10 @@ namespace cxxgpr
             return result;
         }
 
-        /// @brief Binds a supplied leaf to its freshly issued slot.
-        /// @param[in] node Described supplied leaf.
-        /// @param[in] slots Issued slot handles.
-        /// @return Single-leaf DistanceOnly kernel, or GprError when the leaf does not fit the slot kind.
+        /// @brief 外部提供リーフを新規発行スロットに束縛する。
+        /// @param[in] node 記述された外部提供リーフ。
+        /// @param[in] slots 発行済みスロットハンドル群。
+        /// @return 単一リーフの DistanceOnly カーネル。リーフがスロット種別に適合しない場合は GprError。
         std::expected<DistanceKernel<DistanceOnly>, GprError> bind_supplied(
             const detail::DistanceNodeDesc& node, const IssuedSlots& slots
         )
@@ -1237,11 +1237,11 @@ namespace cxxgpr
             return std::unexpected(distance_config_error("leaf kind does not fit an ARD distance slot"));
         }
 
-        /// @brief Rebuilds one described leaf: a supplied leaf or a coordinate leaf.
-        /// @tparam C Distance mode.
-        /// @param[in] node Described leaf node.
-        /// @param[in] slots Issued slot handles.
-        /// @return Rebuilt single-leaf kernel, or GprError when the leaf does not fit the mode or its slot.
+        /// @brief 記述された 1 つのリーフ（外部提供リーフまたは座標リーフ）を再構築する。
+        /// @tparam C 距離モード。
+        /// @param[in] node 記述されたリーフノード。
+        /// @param[in] slots 発行済みスロットハンドル群。
+        /// @return 再構築された単一リーフカーネル。モードやスロットに適合しない場合は GprError。
         template <DistanceModeConcept C>
         std::expected<DistanceKernel<C>, GprError> build_leaf(
             const detail::DistanceNodeDesc& node, const IssuedSlots& slots
@@ -1264,7 +1264,7 @@ namespace cxxgpr
                     return std::move(*leaf);
                 }
             }
-            // The caller passes only leaves, so the remaining kind is a coordinate leaf.
+            // 呼び出し側はリーフのみを渡すため、残りの種別は座標リーフである。
             if (!node.leaf.has_value())
             {
                 return std::unexpected(distance_config_error("coordinate leaf is missing"));
@@ -1289,12 +1289,12 @@ namespace cxxgpr
             }
         }
 
-        /// @brief Rebuilds one described leaf into out, in a stack frame of its own.
-        /// @tparam C Distance mode.
-        /// @param[in] node Described leaf node.
-        /// @param[in] slots Issued slot handles.
-        /// @param[out] out Destination of the rebuilt kernel.
-        /// @param[out] status Set to the error when the leaf does not fit the mode or its slot.
+        /// @brief 記述された 1 つのリーフを独立したスタックフレームで out に再構築する。
+        /// @tparam C 距離モード。
+        /// @param[in] node 記述されたリーフノード。
+        /// @param[in] slots 発行済みスロットハンドル群。
+        /// @param[out] out 再構築されたカーネルの出力先。
+        /// @param[out] status リーフがモードやスロットに適合しない場合にエラーを設定する。
         template <DistanceModeConcept C>
         CXXGPR_NOINLINE void build_leaf_into(
             const detail::DistanceNodeDesc& node,
@@ -1312,40 +1312,40 @@ namespace cxxgpr
             out.emplace(std::move(*leaf));
         }
 
-        /// @brief Records that a described composite node lacks an operand, in a stack frame of its own.
-        /// @param[out] status Set to the configuration error.
+        /// @brief 記述された合成ノードにオペランドが欠落していることを独立したスタックフレームで記録する。
+        /// @param[out] status 設定エラーを設定する。
         CXXGPR_NOINLINE void fail_missing_operand(std::expected<void, GprError>& status)
         {
             status = std::unexpected(distance_config_error("composite node is missing an operand"));
         }
 
-        /// @brief Replaces the rebuilt left subtree in lhs with its sum or product with rhs, in a stack frame of its
-        /// own.
-        /// @tparam C Distance mode.
-        /// @param[in] sum True for a sum node, false for a product node.
-        /// @param[in,out] lhs Rebuilt left subtree on entry, the composite kernel on return.
-        /// @param[in] rhs Rebuilt right subtree, moved from.
+        /// @brief lhs 内の再構築済み左部分木を、rhs との和または積で置き換える（独立したスタックフレームで
+        /// 実行）。
+        /// @tparam C 距離モード。
+        /// @param[in] sum 和ノードなら true、積ノードなら false。
+        /// @param[in,out] lhs 入力時は再構築済み左部分木、出力時は合成カーネル。
+        /// @param[in] rhs ムーブされる再構築済み右部分木。
         template <DistanceModeConcept C>
         CXXGPR_NOINLINE void join_built(
             bool sum, std::optional<DistanceKernel<C>>& lhs, std::optional<DistanceKernel<C>>&& rhs
         )
         {
-            // The caller joins only after both subtrees were rebuilt, so both hold a value here.
+            // 呼び出し側は両部分木の再構築後にのみ結合するため、ここでは両方とも値を保持している。
             if (lhs.has_value() && rhs.has_value())
             {
                 lhs = sum ? (std::move(*lhs) + std::move(*rhs)) : (std::move(*lhs) * std::move(*rhs));
             }
         }
 
-        /// @brief Recursively rebuilds one described subtree into out.
-        /// @details A nesting level keeps only the rebuilt right subtree on the stack, the left one being rebuilt
-        /// straight into out: leaf binding, joining, and error construction run in frames of their own.
-        /// @tparam C Distance mode.
-        /// @param[in] node Described subtree.
-        /// @param[in] slots Issued slot handles.
-        /// @param[out] out Destination of the rebuilt kernel.
-        /// @param[out] status Set to the first error: a leaf that does not fit the mode or its slot, or a composite
-        /// without an operand.
+        /// @brief 記述された 1 つの部分木を out に再帰的に再構築する。
+        /// @details 各ネスト階層がスタック上に保持するのは再構築済み右部分木のみであり、左部分木は
+        /// out に直接再構築される。リーフ束縛・結合・エラー構築はそれぞれ独立したフレームで実行される。
+        /// @tparam C 距離モード。
+        /// @param[in] node 記述された部分木。
+        /// @param[in] slots 発行済みスロットハンドル群。
+        /// @param[out] out 再構築されたカーネルの出力先。
+        /// @param[out] status 最初のエラー（モードやスロットに適合しないリーフ、またはオペランド欠落の
+        /// 合成ノード）を設定する。
         template <DistanceModeConcept C>
         void build_node_into(
             const detail::DistanceNodeDesc& node,
@@ -1379,11 +1379,11 @@ namespace cxxgpr
             join_built<C>(node.kind == Kind::Sum, out, std::move(rhs));
         }
 
-        /// @brief Rebuilds one described subtree.
-        /// @tparam C Distance mode.
-        /// @param[in] node Described subtree.
-        /// @param[in] slots Issued slot handles.
-        /// @return Rebuilt kernel, or GprError when a leaf does not fit the mode or its slot.
+        /// @brief 記述された 1 つの部分木を再構築する。
+        /// @tparam C 距離モード。
+        /// @param[in] node 記述された部分木。
+        /// @param[in] slots 発行済みスロットハンドル群。
+        /// @return 再構築されたカーネル。リーフがモードやスロットに適合しない場合は GprError。
         template <DistanceModeConcept C>
         std::expected<DistanceKernel<C>, GprError> build_node(
             const detail::DistanceNodeDesc& node, const IssuedSlots& slots
@@ -1401,11 +1401,11 @@ namespace cxxgpr
 
     }  // namespace
 
-    /// @brief Rebuilds a DistanceKernel from its description, issuing a fresh slot for every described slot.
-    /// @tparam C Distance mode.
-    /// @param[in] desc Structural description.
-    /// @return The kernel, or GprError when the description is inconsistent with the mode or the slots.
-    /// @retval GprErrorCode::PersistFailed When a leaf does not fit its slot or the mode.
+    /// @brief 構造記述から DistanceKernel を再構築し、各記述スロットに対して新規スロットを発行する。
+    /// @tparam C 距離モード。
+    /// @param[in] desc 構造記述。
+    /// @return 再構築されたカーネル。モードまたはスロットと矛盾する場合は GprError。
+    /// @retval GprErrorCode::PersistFailed リーフがスロットまたはモードに適合しない場合。
     template <DistanceModeConcept C>
     std::expected<DistanceKernel<C>, GprError> detail::build_distance_kernel(const DistanceKernelDesc& desc)
     {
@@ -1437,7 +1437,7 @@ namespace cxxgpr
         {
             return kernel;
         }
-        // The rebuilt kernel must expose exactly the slots that were described, in the same order.
+        // 再構築されたカーネルは、記述されたものとまったく同じスロットを同じ順序で公開しなければならない。
         const auto rebuilt = kernel->slots();
         if (rebuilt.size() != desc.slots.size())
         {
@@ -1449,9 +1449,9 @@ namespace cxxgpr
             {
                 return std::unexpected(distance_config_error("distance slots do not match the kernel tree"));
             }
-            // The tables d2.<i> are bound to slots()[i], the i-th slot in depth-first first-appearance order, so the
-            // slot numbers of the tree must appear in that canonical order; a permuted numbering would silently pair
-            // each table with another leaf.
+            // テーブル d2.<i> は深さ優先初出順で i 番目のスロット slots()[i] に束縛されるため、
+            // 木のスロット番号はその正規順で出現しなければならない。並べ替えられた番号付けは
+            // 各テーブルを誤って別のリーフに対応付けてしまう。
             std::optional<SlotId> issued;
             if (const auto& ar = slots.ard[i]; ar.has_value())
             {
@@ -1471,12 +1471,12 @@ namespace cxxgpr
         return kernel;
     }
 
-    /// @brief Checks the structure of a supply; see distance_store.hpp.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled kernel.
-    /// @param[in] source Unchecked supply.
-    /// @param[in] is_square True for a training supply.
-    /// @return Common table shape, or GprError.
+    /// @brief 供給データの構造を検証する（distance_store.hpp を参照）。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済みカーネル。
+    /// @param[in] source 未検証の供給データ。
+    /// @param[in] is_square 訓練用供給データなら true。
+    /// @return 共通のテーブル形状、または GprError。
 
 
     template class DistanceKernel<DistanceOnly>;

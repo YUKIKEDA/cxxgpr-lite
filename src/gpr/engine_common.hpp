@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file engine_common.hpp
-/// @brief Shared library-private helpers for coordinate and supplied-distance GPR engines.
+/// @brief 座標ベースおよび提供距離ベースの GPR エンジン間で共有されるライブラリ非公開ヘルパー。
 
 #pragma once
 
@@ -32,7 +32,7 @@
 namespace cxxgpr::detail
 {
 
-    /// @brief Computes inner product of two equal-length spans accumulated in double precision.
+    /// @brief 等長の 2 つのスパンの内積を倍精度で累積計算する。
     template <typename T>
     [[nodiscard]] inline double engine_dot_f64(std::span<const T> a, std::span<const T> b) noexcept
     {
@@ -44,7 +44,7 @@ namespace cxxgpr::detail
         return sum;
     }
 
-    /// @brief Tracks the parameter vector and negative MLL paired with the live Cholesky factor in fit buffers.
+    /// @brief 学習バッファ内の現在のコレスキー因子と対になるパラメータベクトルおよび負の MLL を追跡する。
     class LastFactorTracker
     {
     public:
@@ -83,7 +83,7 @@ namespace cxxgpr::detail
         bool valid_{false};
     };
 
-    /// @brief Validates parameter vector length and applies kernel and likelihood parameters.
+    /// @brief パラメータベクトル長を検証し、カーネルおよび尤度のパラメータを適用する。
     template <typename KernelT>
     [[nodiscard]] inline std::expected<void, GprError> apply_kernel_and_likelihood_params(
         KernelT& kernel, GaussianLikelihood& likelihood, std::span<const double> params
@@ -101,7 +101,7 @@ namespace cxxgpr::detail
         return likelihood.set_params(params.subspan(nk, 1U));
     }
 
-    /// @brief Validates interval buffer length and writes kernel bounds followed by likelihood noise bound.
+    /// @brief 区間バッファ長を検証し、カーネル境界に続いて尤度ノイズ境界を書き込む。
     template <typename KernelT>
     [[nodiscard]] inline std::expected<void, GprError> fill_kernel_and_likelihood_intervals(
         const KernelT& kernel, const GaussianLikelihood& likelihood, std::span<Interval> out
@@ -119,7 +119,7 @@ namespace cxxgpr::detail
         return likelihood.bounds_into(out.subspan(nk, 1U));
     }
 
-    /// @brief Adds noise variance to the assembled float RFP Gram matrix, factors L, solves alpha, and computes MLL.
+    /// @brief 組み立て済みの float RFP グラム行列にノイズ分散を加算し、L を分解し、alpha を解いて MLL を計算する。
     template <typename CoreWs>
     [[nodiscard]] inline std::expected<double, GprError> factor_assembled_k_rfp_and_mll(
         const GaussianLikelihood& likelihood, std::span<const float> y_train, CoreWs& core
@@ -165,7 +165,7 @@ namespace cxxgpr::detail
         return mll;
     }
 
-    /// @brief Computes mean and latent variance updates for one column block in f64 fallback prediction.
+    /// @brief f64 フォールバック予測における 1 列ブロック分の平均および潜在分散の更新を計算する。
     [[nodiscard]] inline std::expected<void, GprError> accumulate_f64_predict_block(
         RfpRef<double> l_f64,
         std::span<const double> alpha,
@@ -210,7 +210,7 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Validates finiteness, clamps negative numerical latent variance to zero, and adds observation noise.
+    /// @brief 有限性を検証し、数値誤差による負の潜在分散をゼロにクランプして観測ノイズを加算する。
     [[nodiscard]] inline std::expected<void, GprError> finalize_predict_variances(
         const GaussianLikelihood& likelihood, VarianceKind variance_kind, std::span<double> out_variance
     )
@@ -227,7 +227,7 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Computes negative MLL from an already evaluated log-determinant and solved alpha.
+    /// @brief 評価済みの対数行列式と解かれた alpha から負の MLL を計算する。
     [[nodiscard]] inline std::expected<double, GprError> compute_mll_from_logdet_and_alpha(
         double logdet, std::span<const double> y_f64, std::span<const double> alpha
     )
@@ -242,7 +242,7 @@ namespace cxxgpr::detail
         return mll;
     }
 
-    /// @brief Computes negative log marginal likelihood from float RFP factor L and double weights alpha.
+    /// @brief float RFP 因子 L と倍精度重み alpha から負の対数周辺尤度を計算する。
     [[nodiscard]] inline std::expected<double, GprError> compute_mll_from_factor_and_alpha(
         RfpRef<float> l_ref, std::span<const double> y_f64, std::span<const double> alpha
     )
@@ -255,9 +255,9 @@ namespace cxxgpr::detail
         return compute_mll_from_logdet_and_alpha(*logdet, y_f64, alpha);
     }
 
-    /// @brief Shared mixed-precision RefineSystem adapter for coordinate and supplied-distance GPR engines.
-    /// @tparam Adapter Policy providing `matvec_and_inf_norm(v, av_out, compute_b_inf, diag_offset)`,
-    /// `release_scratch()`, and `eval_full_rfp(a_mut, scratch_mut)`.
+    /// @brief 座標ベースおよび提供距離ベース GPR エンジン共通の混合精度 RefineSystem アダプタ。
+    /// @tparam Adapter `matvec_and_inf_norm(v, av_out, compute_b_inf, diag_offset)`、
+    /// `release_scratch()`、および `eval_full_rfp(a_mut, scratch_mut)` を提供するポリシー。
     template <typename Adapter> class MixedRefineSystem final : public RefineSystem
     {
     public:
@@ -409,7 +409,7 @@ namespace cxxgpr::detail
         std::optional<double> fallback_logdet_;
     };
 
-    /// @brief Runs float-solve + stationary refinement or direct double fallback after rfp_try_cholesky_in_place().
+    /// @brief rfp_try_cholesky_in_place() の後に float 解 + 定常反復改良、または直接倍精度フォールバックを実行する。
     template <typename SysT>
     [[nodiscard]] inline std::expected<void, GprError> finish_mixed_refine_after_try_chol(
         bool chol_ok,
@@ -512,7 +512,7 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Computes closed-form LOO-CV moments on the original target scale for either f64 fallback or f32 factor.
+    /// @brief f64 フォールバックまたは f32 因子のいずれかに対して、元の目的変数スケールで閉形式 LOO-CV モーメントを計算する。
     [[nodiscard]] inline std::expected<Prediction<double>, GprError> loo_predict_with_target_transform(
         const GaussianLikelihood& likelihood,
         std::size_t n_train,
@@ -551,7 +551,7 @@ namespace cxxgpr::detail
     }
 
 
-    /// @brief Checked variadic addition returning GprError::size_overflow() on overflow.
+    /// @brief オーバーフロー時に GprError::size_overflow() を返す検査付き可変長加算。
     template <typename... Args>
     [[nodiscard]] inline std::expected<std::size_t, GprError> checked_add_all(Args... vals)
     {
@@ -560,7 +560,7 @@ namespace cxxgpr::detail
         return acc;
     }
 
-    /// @brief Checked variadic multiplication returning GprError::size_overflow() on overflow.
+    /// @brief オーバーフロー時に GprError::size_overflow() を返す検査付き可変長乗算。
     template <typename... Args>
     [[nodiscard]] inline std::expected<std::size_t, GprError> checked_mul_all(Args... vals)
     {
@@ -569,7 +569,7 @@ namespace cxxgpr::detail
         return acc;
     }
 
-    /// @brief Shared inputs for computing FitMemoryEstimate across coordinate and distance GPR engines.
+    /// @brief 座標ベースおよび距離ベース GPR エンジンで FitMemoryEstimate を計算するための共通入力。
     struct FitMemoryCommonInputs
     {
         std::size_t n_samples{0U};
@@ -589,7 +589,7 @@ namespace cxxgpr::detail
         std::size_t fitted_extra_bytes{0U};
     };
 
-    /// @brief Computes core, refinement, fallback, and fitted memory estimates shared by both GPR engines.
+    /// @brief 両 GPR エンジンで共有されるコア・改良・フォールバック・学習済みメモリ見積もりを計算する。
     [[nodiscard]] inline std::expected<FitMemoryEstimate, GprError> finalize_fit_memory_estimate(
         const FitMemoryCommonInputs& in
     )
@@ -713,7 +713,7 @@ namespace cxxgpr::detail
         };
     }
 
-    /// @brief Runs blocked double-precision fallback prediction over query columns and finalizes variances.
+    /// @brief クエリ列に対するブロック化倍精度フォールバック予測を実行し、分散を確定する。
     template <typename NestedT, typename EvalCrossBlockFn>
     [[nodiscard]] inline std::expected<void, GprError> run_f64_fallback_predict_blocks(
         std::size_t n,

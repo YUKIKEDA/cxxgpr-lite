@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_cache_ops.hpp
-/// @brief Shared library-private state machine for incremental per-leaf Gram and ARD $s^2$ caching.
+/// @brief リーフ単位の差分グラム行列および ARD $s^2$ キャッシング用の共有ライブラリ非公開ステートマシン。
 
 #pragma once
 
@@ -17,7 +17,7 @@
 namespace cxxgpr::detail
 {
 
-    /// @brief Shared policy-driven incremental leaf-cache operations used by both coordinate and distance engines.
+    /// @brief 座標ベースおよび距離ベースの両エンジンで使用される、ポリシー駆動の共有差分リーフキャッシュ操作。
     struct LeafCacheOps
     {
         template <KernelScalarConcept T, typename LeafIndexFn>

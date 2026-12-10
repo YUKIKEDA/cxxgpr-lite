@@ -1,43 +1,44 @@
 # cxxgpr-lite
 
-日本語版 README: [README.ja.md](README.ja.md)
 
-`cxxgpr-lite` is a focused, maintainable C++23 Exact Gaussian Process Regression subset derived from [YUKIKEDA/cxxgpr](https://github.com/YUKIKEDA/cxxgpr) (`e8f2af1`). It preserves the full core modeling, supplied-distance GPR, input/target transforms, and JSON + Safetensors persistence workflow while removing unused backends, derivative paths, and legacy storage layouts.
+`cxxgpr-lite` は、[YUKIKEDA/cxxgpr](https://github.com/YUKIKEDA/cxxgpr)（`e8f2af1`）をベースに、実務での保守性と見通しを優先して不要機能を削減した C++23 Exact Gaussian Process Regression（厳密ガウス過程回帰）ライブラリです。
 
-## Scope & Pruned Architecture
+座標ベース GPR（`Gpr`）、距離行列ベース GPR（`DistanceGpr`）、入出力変換（`transform`）、JSON + Safetensors 永続化（`persist`）をそのまま維持しつつ、勾配系オプティマイザ・MKL 以外の線形代数バックエンド・Dense 格納・複数精度分岐・カスタムカーネル・Jitter 再試行・共分散/サンプリング経路を削除しています。
 
-| Area | Kept in `cxxgpr-lite` | Removed from upstream `cxxgpr` |
+## サブセット仕様（残した機能 / 削除した機能）
+
+| 領域 | `cxxgpr-lite` で維持 | 上流 `cxxgpr` から削除 |
 | --- | --- | --- |
-| **Optimizers** | `Fixed`, `NelderMead`, `FastSimulatedAnnealing` (derivative-free) | `Lbfgs`, `TrustRegion`, `Differentiable`, `TwiceDifferentiable`, `EvalCache`, analytical `grad`/`hess` |
-| **Linear Algebra** | Intel oneMKL (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `syrk`, `gemm`) | BuiltIn SIMD microkernels, OpenBLAS, Eigen Cholesky/BLAS fallbacks |
-| **Precision** | fixed mixed precision (`float` RFP Cholesky + `double` kernel re-evaluation/refinement/prediction + automatic `double` RFP fallback) | `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` |
-| **Matrix Layout** | Rectangular Full Packed (RFP) lower triangular | Dense square Gram/Cholesky (`dense.*`, `cholesky.*`) |
-| **Exponential Math** | `FastApprox` (fast SIMD/vectorized exp) | `KernelExp::Accurate`, `KernelExp` runtime enum |
-| **Distance Store** | Owned packed lower-triangular (`CheckedDistanceStore`) | Zero-copy borrowed distance views |
-| **Prediction** | Mean + diagonal variance (`Observation` / `Latent`) + closed-form LOO-CV | Full posterior covariance (`predict_covariance`), posterior sampling (`sample`) |
-| **Kernels** | All built-in isotropic, ARD, periodic, linear, RQ, constant, white, and supplied-distance kernels + `+`/`*` composition | `CustomKernel`, `CustomKernelFactory` |
-| **Jitter** | Direct Cholesky factorization + automatic double RFP fallback | `JitterPolicy`, `JitterSchedule`, adaptive jitter retry loops |
-| **Platforms** | Windows MSVC + Intel oneMKL (primary), Linux Clang + Intel oneMKL (CI/verification) | Non-MKL cross-platform BLAS/ABI branches |
+| **オプティマイザ** | `Fixed`, `NelderMead`, `FastSimulatedAnnealing`（勾配不要） | `Lbfgs`, `TrustRegion`, `Differentiable`, `TwiceDifferentiable`, `EvalCache`, 解析勾配・ヘシアン |
+| **線形代数基盤** | Intel oneMKL 専用（`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`, `syrk`, `gemm`） | BuiltIn SIMD マイクロカーネル、OpenBLAS、Eigen Cholesky/BLAS フォールバック |
+| **精度ポリシー** | 固定の混合精度（`float` コレスキー + `double` 反復改良） 専用（float RFP Cholesky + double カーネル再評価/反復改良/予測 + float 失敗時 double RFP フォールバック） | `DoublePrecision`, `SinglePrecision`, `MixedPrecision<PromoteStorage>` |
+| **行列レイアウト** | RFP（Rectangular Full Packed）下三角専用 | Dense 正方 Gram/Cholesky（`dense.*`, `cholesky.*`） |
+| **指数関数** | `FastApprox` 専用（高速近似 exp） | `KernelExp::Accurate`, `KernelExp` 切替 |
+| **距離行列ストア** | 所有パック下三角ストア（`CheckedDistanceStore`）専用 | ゼロコピー借用（`borrowed`）経路 |
+| **予測・評価** | 予測平均 + 対角分散（`Observation` / `Latent`）+ 閉形式 LOO-CV | 全共分散行列（`predict_covariance`）、事後サンプリング（`sample`） |
+| **カーネル** | 全組込みカーネル（Constant, White, RBF, Matern, Periodic, Linear, RQ, 各 ARD, 距離カーネル）と `+`/`*` 合成 | `CustomKernel`, `CustomKernelFactory` |
+| **Jitter** | 直接 Cholesky 分解 + 失敗時の double RFP 自動フォールバック | `JitterPolicy`, `JitterSchedule`, 適応 Jitter 再試行ループ |
+| **対象環境** | Windows MSVC + Intel oneMKL（主対象）、Linux Clang + Intel oneMKL（検証・CI 用） | MKL 以外の BLAS/プラットフォーム分岐 |
 
-### Code Size Comparison (`scc`)
+### コード規模の比較（`scc` 実測）
 
-| Scope | Upstream `cxxgpr` | `cxxgpr-lite` | Reduction |
+| 対象 | 上流 `cxxgpr` | `cxxgpr-lite` | 削減率 |
 | --- | --- | --- | --- |
-| Library (`include/` + `src/`) | 110 files, 67,828 SLOC | 93 files, 38,433 SLOC | **-43.3%** (-29,395 SLOC) |
-| Tests (`tests/`) | 43 files, 24,610 SLOC | 39 files, 7,035 SLOC | **-71.4%** (-17,575 SLOC) |
+| ライブラリ本体（`include/` + `src/`） | 110 files / 67,828 SLOC | 93 files / 38,433 SLOC | **-43.3%**（-29,395 SLOC） |
+| テスト（`tests/`） | 43 files / 24,610 SLOC | 39 files / 7,035 SLOC | **-71.4%**（-17,575 SLOC） |
 
-## Prerequisites
+## 必要環境
 
-- **Compiler**: C++23 compiler (MSVC 2022+ on Windows, or Clang 18+ with `libc++` on Linux)
-- **CMake**: 3.25+ and Ninja
-- **Intel oneMKL**: Required (`find_package(MKL CONFIG REQUIRED)`)
-- **Dependencies**: `nlohmann_json` (>= 3.12), OpenMP, GoogleTest (for tests)
+- **コンパイラ**: C++23 対応（Windows: MSVC 2022 以降、Linux: Clang 18+ / `libc++`）
+- **ビルドツール**: CMake 3.25+、Ninja
+- **線形代数**: Intel oneMKL（必須: `find_package(MKL CONFIG REQUIRED)`）
+- **依存ライブラリ**: `nlohmann_json`（>= 3.12）、OpenMP、GoogleTest（テストビルド時）
 
-## Build & Test
+## ビルドとテスト
 
-### Windows (MSVC + vcpkg + Intel oneMKL)
+### Windows（MSVC + vcpkg + Intel oneMKL）
 
-Run from a **x64 Native Tools Command Prompt for VS** with `VCPKG_ROOT` set (vcpkg installs `intel-mkl` and `nlohmann-json` automatically from `vcpkg.json`; a standalone Intel oneAPI installation via `MKLROOT` is also supported as a fallback):
+Visual Studio の **x64 Native Tools Command Prompt** で `VCPKG_ROOT` を設定した状態で実行します（`vcpkg.json` により `intel-mkl`・`nlohmann-json` が自動取得されます。別途インストールした Intel oneAPI / `MKLROOT` もフォールバックとして利用可能です）。
 
 ```powershell
 cmake --preset windows-msvc
@@ -45,7 +46,7 @@ cmake --build --preset windows-release
 ctest --preset windows-release
 ```
 
-### Linux (Clang + Intel oneMKL)
+### Linux（Clang + Intel oneMKL）
 
 ```bash
 cmake -S . -B build -G Ninja \
@@ -57,7 +58,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-## Quickstart
+## クイックスタート
 
 ```cpp
 #include "cxxgpr/gpr/gpr.hpp"
@@ -89,13 +90,12 @@ int main() {
 }
 ```
 
-## Documentation
+## ドキュメント
 
-- [Sphinx Documentation (English)](docs/en/index.md)
-- [Sphinx Documentation (Japanese)](docs/ja/index.md)
-- [Runnable Examples](docs/examples/)
-- [Changelog](CHANGELOG.md)
+- [Sphinx ドキュメント（日本語）](docs/ja/index.md)
+- [実行可能なサンプルコード](docs/examples/)
+- [変更履歴](CHANGELOG.md)
 
-## License
+## ライセンス
 
-Apache-2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Apache-2.0（詳細は [LICENSE](LICENSE) および [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照）。

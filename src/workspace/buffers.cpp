@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file buffers.cpp
-/// @brief Implementations and explicit instantiations for Exact GPR workspace buffers.
-/// @details Implements checked capacity sizing, view accessors, and lazy buffer initialization for
-/// WorkspaceCore, FitBuffers, and QueryWorkspace.
+/// @brief 厳密 GPR ワークスペースバッファの実装および明示的実体化。
+/// @details WorkspaceCore、FitBuffers、および QueryWorkspace に対する検査付き容量サイジング、
+/// ビューアクセサ、および遅延バッファ初期化を実装する。
 
 #include "cxxgpr/workspace/buffers.hpp"
 
@@ -15,16 +15,16 @@
 namespace cxxgpr
 {
 
-    /// @brief Allocates core buffers sized for n training points.
-    /// @details Validates n > 0 and checks rfp_size(n) overflow before zero-initializing k_matrix, exp_buf,
-    /// and rhs.
-    /// @param[in] n Training sample count (matrix order).
-    /// @return Allocated WorkspaceCore, or GprError if n == 0 or rfp_size(n) overflows.
-    /// @retval GprErrorCode::EmptyInput When n == 0.
-    /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
+    /// @brief n 個の学習点に合わせてサイズ確保されたコアバッファを確保する。
+    /// @details k_matrix・exp_buf・rhs をゼロ初期化する前に n > 0 および rfp_size(n) オーバーフローを
+    /// 検証する。
+    /// @param[in] n 学習サンプル数 (行列次数)。
+    /// @return 確保済み WorkspaceCore、または n == 0 もしくは rfp_size(n) オーバーフロー時は GprError。
+    /// @retval GprErrorCode::EmptyInput n == 0 の場合。
+    /// @retval GprErrorCode::SizeOverflow rfp_size(n) が std::size_t をオーバーフローする場合。
         std::expected<WorkspaceCore, GprError> WorkspaceCore::create(std::size_t n)
     {
-        // Reject zero-sized workspaces and guard rfp_size(n) against integer overflow.
+        // サイズゼロのワークスペースを拒否し、rfp_size(n) の整数オーバーフローをガードする。
         if (n == 0U)
         {
             return std::unexpected(GprError::empty_input());
@@ -35,7 +35,7 @@ namespace cxxgpr
             return std::unexpected(std::move(rfp_n).error());
         }
 
-        // Pre-allocate primary RFP and length-n solve buffers.
+        // 主要な RFP バッファおよび長さ n の求解バッファを事前確保する。
         WorkspaceCore core;
         core.order_ = n;
         core.k_matrix.assign(*rfp_n, Storage{0});
@@ -44,34 +44,34 @@ namespace cxxgpr
         return core;
     }
 
-    /// @brief Returns a mutable normal lower RFP view of k_matrix.
-    /// @return Mutable normal lower RFP view of k_matrix.
+    /// @brief k_matrix の可変 normal 下三角 RFP ビューを返す。
+    /// @return k_matrix の可変 normal 下三角 RFP ビュー。
     RfpMut<float> WorkspaceCore::k_mut() noexcept
     {
         return {k_matrix.data(), order_};
     }
 
-    /// @brief Returns an immutable normal lower RFP view of k_matrix.
-    /// @return Immutable normal lower RFP view of k_matrix.
+    /// @brief k_matrix の不変 normal 下三角 RFP ビューを返す。
+    /// @return k_matrix の不変 normal 下三角 RFP ビュー。
     RfpRef<float> WorkspaceCore::k_ref() const noexcept
     {
         return {k_matrix.data(), order_};
     }
 
-    /// @brief Returns a mutable normal lower RFP view of exp_buf.
-    /// @return Mutable normal lower RFP view of exp_buf.
+    /// @brief exp_buf の可変 normal 下三角 RFP ビューを返す。
+    /// @return exp_buf の可変 normal 下三角 RFP ビュー。
     RfpMut<float> WorkspaceCore::exp_mut() noexcept
     {
         return {exp_buf.data(), order_};
     }
 
-    /// @brief Allocates training buffers for n points, optionally enabling the distance cache.
-    /// @details Creates WorkspaceCore and optionally constructs DistanceCache when enable_distance_cache is true.
-    /// @param[in] n Training sample count.
-    /// @param[in] enable_distance_cache True to construct an optional DistanceCache for repeated evaluations.
-    /// @return Allocated FitBuffers, or GprError if n == 0 or size calculation overflows.
-    /// @retval GprErrorCode::EmptyInput When n == 0.
-    /// @retval GprErrorCode::SizeOverflow When rfp_size(n) overflows std::size_t.
+    /// @brief n 点用の学習バッファを確保し、オプションで距離キャッシュを有効化する。
+    /// @details WorkspaceCore を作成し、enable_distance_cache が true の場合はオプションで DistanceCache を構築する。
+    /// @param[in] n 学習サンプル数。
+    /// @param[in] enable_distance_cache 反復評価用のオプション DistanceCache を構築する場合に true。
+    /// @return 確保済み FitBuffers、または n == 0 もしくはサイズ計算オーバーフロー時は GprError。
+    /// @retval GprErrorCode::EmptyInput n == 0 の場合。
+    /// @retval GprErrorCode::SizeOverflow rfp_size(n) が std::size_t をオーバーフローする場合。
     std::expected<FitBuffers, GprError> FitBuffers::create(std::size_t n, bool enable_distance_cache)
     {
         auto core = WorkspaceCore::create(n);
@@ -82,7 +82,7 @@ namespace cxxgpr
 
         FitBuffers out;
         out.core = std::move(*core);
-        // Construct the optional DistanceCache lazily; actual distance matrices are filled on first fit.
+        // オプションの DistanceCache を遅延構築する。実際の距離行列は初回学習時に格納される。
         if (enable_distance_cache)
         {
             out.dist.emplace();
@@ -90,16 +90,16 @@ namespace cxxgpr
         return out;
     }
 
-    /// @brief Grows the query workspace to accommodate n training points, m queries, d features, and nested depth.
-    /// @details Validates all element counts before growing any buffer, then resizes each vector only when its
-    /// current size is insufficient so warmed queries of equal or smaller size perform zero allocations.
-    /// @param[in] n Training sample count.
-    /// @param[in] m Query point count.
-    /// @param[in] d Feature dimension count.
-    /// @param[in] nested_depth Kernel tree nested buffer depth.
-    /// @return Empty expected on success, or GprError on empty extents or size overflow.
-    /// @retval GprErrorCode::EmptyInput When n == 0, m == 0, or d == 0.
-    /// @retval GprErrorCode::SizeOverflow When m * d, n * m, or (nested_depth + 1) * m overflows std::size_t.
+    /// @brief n 学習点・m クエリ・d 特徴量・ネスト深度を収容できるようクエリワークスペースを拡張する。
+    /// @details いずれかのバッファを拡張する前にすべての要素数を検証し、現在サイズが不足しているベクトルのみを
+    /// リサイズすることで、ウォームアップ済みの同等以下サイズのクエリがゼロアロケーションとなるようにする。
+    /// @param[in] n 学習サンプル数。
+    /// @param[in] m クエリ点数。
+    /// @param[in] d 特徴量次元数。
+    /// @param[in] nested_depth カーネル木のネストバッファ深度。
+    /// @return 成功時は空の expected、空サイズまたはサイズオーバーフロー時は GprError。
+    /// @retval GprErrorCode::EmptyInput n == 0、m == 0、または d == 0 の場合。
+    /// @retval GprErrorCode::SizeOverflow m * d、n * m、または (nested_depth + 1) * m が std::size_t をオーバーフローする場合。
         std::expected<void, GprError> QueryWorkspace::ensure(
         std::size_t n, std::size_t m, std::size_t d, std::size_t nested_depth
     )
@@ -108,7 +108,7 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::empty_input());
         }
-        // Validate all query buffer element counts before growing any workspace storage.
+        // いずれかのワークスペース記憶域を拡張する前に、すべてのクエリバッファ要素数を検証する。
         auto md = checked_mul(m, d);
         if (!md.has_value())
         {
@@ -139,7 +139,7 @@ namespace cxxgpr
         const std::size_t block_xd_len = *bxd;
         const std::size_t block_nm_len = *bnm;
 
-        // Grow monotonically so subsequent queries of equal or smaller size avoid heap allocations.
+        // 同等以下サイズの後続クエリでヒープ確保を避けるため、単調増加で拡張する。
         if (query_xs.size() < *md)
         {
             query_xs.resize(*md);

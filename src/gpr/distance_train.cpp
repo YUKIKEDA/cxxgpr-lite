@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_train.cpp
-/// @brief Training and memory-estimation engine for Gaussian processes on caller-supplied squared distances.
+/// @brief 呼び出し元提供の二乗距離に対するガウス過程の学習およびメモリ見積もりエンジン。
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/distance_gpr.hpp"
@@ -31,10 +31,10 @@ namespace cxxgpr
 
     namespace
     {
-        /// @brief Copies a double or float target span into a double vector, rejecting non-finite entries.
-        /// @param[in] y_var Source double or float target span.
-        /// @param[out] out Destination double vector.
-        /// @return Empty expected on success, or EmptyInput / NonFiniteInput on error.
+        /// @brief double または float の目的変数スパンを double ベクトルへコピーし、非有限要素を拒否する。
+        /// @param[in] y_var 元の double または float 目的変数スパン。
+        /// @param[out] out 出力先の double ベクトル。
+        /// @return 成功時は空の expected、エラー時は EmptyInput / NonFiniteInput。
         [[nodiscard]] std::expected<void, GprError> copy_targets(detail::TargetSpanRef y_var, std::vector<double>& out)
         {
             return std::visit(
@@ -58,24 +58,24 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Negative log marginal likelihood objective over supplied-distance tables.
-        /// @details Holds the compiled kernel, the validated store, the training targets and the dense buffers, and
-        /// implements value, gradient and Hessian in log-parameter space exactly like the coordinate objective.
+        /// @brief 提供距離テーブルに対する負の対数周辺尤度目的関数。
+        /// @details コンパイル済みカーネル・検証済みストア・学習目的変数・密バッファを保持し、
+        /// 座標ベースの目的関数とまったく同様に、対数パラメータ空間で値・勾配・ヘッセ行列を実装する。
         class DistanceObjective final : public optimizer::Objective
         {
         public:
-            /// @brief Storage scalar type.
+            /// @brief 格納スカラー型。
             using Storage = float;
 
-            /// @brief Binds the borrowed training state; nothing is evaluated until a method is called.
-            /// @param[in,out] kernel Compiled kernel whose parameters the objective sets.
-            /// @param[in,out] likelihood Likelihood whose noise parameter the objective sets.
-            /// @param[in] store Validated square training tables.
-            /// @param[in] x Optional training coordinates for WithPoints kernels.
-            /// @param[in] y Transformed training targets.
-            /// @param[in] jitter Jitter policy.
-            /// @param[in,out] buffers Dense buffers sized for n.
-            /// @param[in] enable_leaf_cache True when optimizer supplies incremental change indices.
+            /// @brief 借用した学習状態を束縛する。メソッドが呼ばれるまで評価は行われない。
+            /// @param[in,out] kernel 目的関数がパラメータを設定するコンパイル済みカーネル。
+            /// @param[in,out] likelihood 目的関数がノイズパラメータを設定する尤度。
+            /// @param[in] store 検証済みの正方学習テーブル。
+            /// @param[in] x WithPoints カーネル用のオプション学習座標。
+            /// @param[in] y 変換済み学習目的変数。
+            /// @param[in] jitter ジッタポリシー。
+            /// @param[in,out] buffers n に合わせてサイズ確保された密バッファ。
+            /// @param[in] enable_leaf_cache 最適化器が差分変更インデックスを供給する場合に true。
             DistanceObjective(
                 CompiledDistanceKernel<Storage>& kernel,
                 GaussianLikelihood& likelihood,
@@ -103,28 +103,28 @@ namespace cxxgpr
                 }
             }
 
-            /// @brief Returns the number of optimized parameters (kernel parameters plus log noise variance).
-            /// @return Parameter count.
+            /// @brief 最適化対象パラメータ数 (カーネルパラメータ数 + 対数ノイズ分散) を返す。
+            /// @return パラメータ数。
             [[nodiscard]] std::size_t dim() const noexcept override
             {
                 return kernel_.num_params() + likelihood_.num_params();
             }
 
-            /// @brief Returns true when the live factor was computed at exactly these parameters.
-            /// @param[in] params Log-space parameters.
-            /// @return True on a bitwise match.
+            /// @brief 現在の因子が厳密にこれらのパラメータで計算された場合に true を返す。
+            /// @param[in] params 対数空間パラメータ。
+            /// @return ビット単位で一致すれば true。
             [[nodiscard]] bool matches_last_factor(std::span<const double> params) const noexcept
             {
                 return last_factor_.matches(params);
             }
 
-            /// @brief Returns the objective value of the live factor.
-            /// @return Negative log marginal likelihood.
+            /// @brief 現在の因子に対応する目的関数値を返す。
+            /// @return 負の対数周辺尤度。
             [[nodiscard]] double last_mll() const noexcept { return last_factor_.last_mll(); }
 
-            /// @brief Evaluates the negative log marginal likelihood.
-            /// @param[in] params Log-space parameters.
-            /// @return Objective value, or GprError.
+            /// @brief 負の対数周辺尤度を評価する。
+            /// @param[in] params 対数空間パラメータ。
+            /// @return 目的関数値、または GprError。
             [[nodiscard]] std::expected<double, GprError> value(std::span<const double> params) override
             {
                 last_factor_.invalidate();
@@ -157,10 +157,10 @@ namespace cxxgpr
                 return mll;
             }
 
-            /// @brief Evaluates the objective incrementally when only changed_indices moved since the last step.
-            /// @param[in] params Log-space parameters.
-            /// @param[in] changed_indices Indices modified relative to the last evaluated parameter vector.
-            /// @return Objective value, or GprError.
+            /// @brief 前ステップから changed_indices のみが変化した場合に目的関数を差分評価する。
+            /// @param[in] params 対数空間パラメータ。
+            /// @param[in] changed_indices 直前の評価パラメータベクトルから変更されたインデックス。
+            /// @return 目的関数値、または GprError。
             [[nodiscard]] std::expected<double, GprError> value_at_changes(
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             ) override
@@ -190,8 +190,8 @@ namespace cxxgpr
                 return mll;
             }
 
-            /// @brief Commits or discards pending non-destructive leaf-cache ARD trials upon optimizer acceptance.
-            /// @param[in] accepted True when the preceding trial step was accepted.
+            /// @brief 最適化器の採択結果に応じて、保留中の非破壊リーフキャッシュ ARD 試行を確定または破棄する。
+            /// @param[in] accepted 直前の試行ステップが採択された場合に true。
             void notify_candidate_accepted(bool accepted) noexcept override
             {
                 if (!enable_leaf_cache_)
@@ -213,9 +213,9 @@ namespace cxxgpr
                 }
             }
 
-            /// @brief Writes the parameter intervals (kernel parameters then noise variance).
-            /// @param[out] out Interval buffer of length dim().
-            /// @return Empty expected on success, or GprError.
+            /// @brief パラメータ区間 (カーネルパラメータ、続いてノイズ分散) を書き込む。
+            /// @param[out] out 長さ dim() の区間バッファ。
+            /// @return 成功時は空の expected、失敗時は GprError。
             [[nodiscard]] std::expected<void, GprError> fill_intervals(std::span<Interval> out) const override
             {
                 return detail::fill_kernel_and_likelihood_intervals(kernel_, likelihood_, out);
@@ -223,8 +223,8 @@ namespace cxxgpr
 
         private:
 
-            /// @brief Grows only the scratch needed to evaluate the kernel Gram matrix (no gradient/ARD buffers).
-            /// @return Success, or GprError when preparing nested workspace fails.
+            /// @brief カーネルグラム行列の評価に必要なスクラッチのみを拡張する (勾配/ARD バッファは含まない)。
+            /// @return 成功、またはネストワークスペースの準備失敗時は GprError。
             [[nodiscard]] std::expected<void, GprError> ensure_value_scratch()
             {
                 auto& core = buffers_.core;
@@ -309,29 +309,29 @@ namespace cxxgpr
             }
 
             CompiledDistanceKernel<Storage>& kernel_;
-            /// @brief Likelihood holding the noise variance being optimized.
+            /// @brief 最適化対象のノイズ分散を保持する尤度。
             GaussianLikelihood& likelihood_;
-            /// @brief Checked supplied distance tables.
+            /// @brief 検証済みの提供距離テーブル。
             const CheckedDistanceStore<Storage>& store_;
-            /// @brief Optional training points (with-points mode).
+            /// @brief オプションの学習点 (with-points モード)。
             std::optional<MatrixRef<Storage>> x_;
-            /// @brief Standardised training targets.
+            /// @brief 標準化済みの学習目的変数。
             std::span<const Storage> y_;
-            /// @brief Jitter policy used when factoring.
-            /// @brief Shared fit buffers.
+            /// @brief 分解時に使用するジッタポリシー。
+            /// @brief 共有学習バッファ。
             FitBuffers& buffers_;
-            /// @brief True when incremental per-leaf Gram & ARD caching is enabled.
+            /// @brief リーフ単位のグラム行列および ARD 差分キャッシュが有効な場合に true。
             bool enable_leaf_cache_{false};
-            /// @brief Shared per-leaf Gram and ARD $s^2$ incremental cache.
+            /// @brief 共有のリーフ単位グラム行列および ARD $s^2$ 差分キャッシュ。
             LeafCache<Storage> leaf_cache_;
-            /// @brief Snapshot of parameters and MLL matching the live factor in buffers_.core.
+            /// @brief buffers_.core 内の現在の因子に対応するパラメータおよび MLL のスナップショット。
             detail::LastFactorTracker last_factor_;
         };
 
-        /// @brief Iterative-refinement linear system of a supplied-distance model under a mixed-precision policy.
-        /// @details The float factor corrects double-precision residuals. PromoteStorage evaluates the residual from
-        /// the stored float matrix; ReevaluateKernel from the exact double Gram matrix built from the double tables.
-        /// The acceptance check and the fallback always use the exact double system.
+        /// @brief 混合精度ポリシー下での提供距離モデル向け反復改良線形システム。
+        /// @details float 因子で倍精度残差を補正する。PromoteStorage は格納された float 行列から残差を評価し、
+        /// ReevaluateKernel は倍精度テーブルから構築された厳密な倍精度グラム行列から残差を評価する。
+        /// 採択判定とフォールバックは常に厳密な倍精度システムを使用する。
         struct DistanceRefineAdapter
         {
             const CompiledDistanceKernel<double>& kernel64;
@@ -451,7 +451,7 @@ namespace cxxgpr
         using DistanceRefineSystem = detail::MixedRefineSystem<DistanceRefineAdapter>;
 
 
-        /// @brief Validated inputs and active float distance store prepared for distance-based GPR training.
+        /// @brief 距離ベース GPR 学習向けに準備された検証済み入力および有効な float 距離ストア。
         struct PreparedDistanceInputs
         {
             std::size_t n = 0U;
@@ -463,7 +463,7 @@ namespace cxxgpr
             std::optional<CheckedDistanceStore<float>> local_store;
         };
 
-        /// @brief Validates training targets, optional coordinates, and distance tables in contract order.
+        /// @brief 学習目的変数・オプション座標・距離テーブルを契約順序で検証する。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<PreparedDistanceInputs, GprError> prepare_distance_train_inputs(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -475,9 +475,9 @@ namespace cxxgpr
             using Storage = float;
             constexpr bool with_points = std::same_as<C, WithPoints>;
 
-            // Validation order (each phase in the order of the error-code contract): empty arguments, structure of the
-            // supplied tables (slots, emptiness, size products, shapes) without reading values, lengths against the
-            // table order, dimensions, finiteness of the targets and points, and only then the table values.
+            // 検証順序 (各フェーズはエラーコード契約の順): 空引数、値を読み取らない提供テーブルの構造
+            // (スロット・空性・サイズ積・形状)、テーブル次数に対する長さ、次元、目的変数と座標の
+            // 有限性、そして最後にテーブル値。
             const std::size_t n = std::visit([](auto sp) noexcept { return sp.size(); }, y);
             if (n == 0U)
             {
@@ -588,7 +588,7 @@ namespace cxxgpr
             return out;
         }
 
-        /// @brief Fits input (when WithPoints) and target transforms and populates transformed training buffers.
+        /// @brief 入力変換 (WithPoints 時) および目的変数変換を学習し、変換済み学習バッファを構築する。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> fit_distance_transforms(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -645,7 +645,7 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Outcome of hyperparameter optimization (or fixed-parameter initialization).
+        /// @brief ハイパーパラメータ最適化 (または固定パラメータ初期化) の結果。
         struct DistanceOptOutcome
         {
             optimizer::OptimizerResult opt_res;
@@ -653,7 +653,7 @@ namespace cxxgpr
             bool has_unshifted_opt_factor = false;
         };
 
-        /// @brief Runs hyperparameter optimization over the float RFP objective and syncs kernel/likelihood params.
+        /// @brief float RFP 目的関数に対してハイパーパラメータ最適化を実行し、カーネル/尤度パラメータを同期する。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<DistanceOptOutcome, GprError> optimize_distance_hyperparameters(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -736,7 +736,7 @@ namespace cxxgpr
             return outcome;
         }
 
-        /// @brief Runs double-precision kernel re-evaluation refinement (and automatic f64 RFP fallback if needed).
+        /// @brief 倍精度カーネル再評価による反復改良 (および必要に応じた自動 f64 RFP フォールバック) を実行する。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> refine_and_finalize_distance_factor(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -761,7 +761,7 @@ namespace cxxgpr
             const std::size_t nk = compiled.num_params();
 
             payload.alpha.resize(n);
-            // Release training-only buffers before building the double refinement store and running refinement.
+            // 倍精度改良ストアの構築および反復改良の実行前に、学習専用バッファを解放する。
             std::vector<Storage>{}.swap(y_storage);
 
             auto compiled64 = std::make_shared<CompiledDistanceKernel<double>>(cfg.kernel.template compile<double>());
@@ -920,7 +920,7 @@ namespace cxxgpr
                         return std::unexpected(std::move(chol_try).error());
                     }
 
-                    // Release float evaluation scratch and unretained local table before building/using double store.
+                    // 倍精度ストアの構築・使用前に、float 評価スクラッチおよび未保持のローカルテーブルを解放する。
                     std::vector<Storage>{}.swap(buffers.core.exp_buf);
                     buffers.core.nested = NestedBuffers<Storage>{};
                     if (!cfg.retain_distances && std::holds_alternative<const DistanceSource*>(train))
@@ -978,8 +978,8 @@ namespace cxxgpr
         }
     }  // namespace
 
-    /// @brief Trains a supplied-distance Gaussian process model and builds its fitted payload.
-    /// @return Fitted payload, or GprError.
+    /// @brief 提供距離ガウス過程モデルを学習し、その学習済みペイロードを構築する。
+    /// @return 学習済みペイロード、または GprError。
     template <DistanceModeConcept C>
     std::expected<detail::DistanceFittedPayload<C>, GprError> detail::train_distance_payload(
         const DistanceTrainConfig<C>& cfg,
@@ -1155,7 +1155,7 @@ namespace cxxgpr
         }
         const std::size_t np = *np_res;
 
-        // Packed distance table element count across all scalar and ARD slots.
+        // すべてのスカラーおよび ARD スロットにわたるパック距離テーブル要素数。
         std::size_t packed_dist_elems = 0U;
         for (const auto& slot : cfg.kernel.slots())
         {
@@ -1179,7 +1179,7 @@ namespace cxxgpr
         }
         const std::size_t local_store_bytes = cfg.retain_distances ? *store_s_res : 0U;
 
-        // 1. Training data copies: y_raw, y_f64, y_storage, y_transformed, alpha (+ x_f64, x_raw, x_train).
+        // 1. 学習データコピー: y_raw、y_f64、y_storage、y_transformed、alpha (+ x_f64、x_raw、x_train)。
         auto x_copy_res = checked_mul(nd, (2U * f64_bytes) + s_bytes);
         auto y_copy_res = checked_mul(n_samples, (2U * f64_bytes) + s_bytes + (2U * rf_bytes));
         if (!x_copy_res.has_value() || !y_copy_res.has_value())

@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file small_stack.hpp
-/// @brief Runs a test body on a thread whose stack is deliberately small.
-/// @details Lets a test bound the stack that a deep recursion needs on every platform, independently of the main
-/// thread stack size set by the operating system or the shell.
+/// @brief 意図的に小さなスタックを持つスレッド上でテスト本体を実行する。
+/// @details OS やシェルが設定するメインスレッドのスタックサイズに依存せず、深い再帰が必要とするスタック量を
+/// すべてのプラットフォームで上界制限できるようにする。
 
 #pragma once
 
 #include <cstddef>
 #include <functional>
 
-/// @brief Test support utilities for allocation auditing and compiler dead-store barriers.
+/// @brief 確保監査およびコンパイラのデッドストア障壁用のテスト支援ユーティリティ。
 namespace cxxgpr::test_support
 {
 
-    /// @brief Stack budget, in bytes, of the deep-model work without AddressSanitizer.
-    /// @return 1 MiB with MSVC, the stack that Windows reserves for a thread by default, and 128 KiB elsewhere.
+    /// @brief AddressSanitizer なしでの深いモデル処理向けスタック予算（バイト）。
+    /// @return MSVC では Windows スレッド既定予約の 1 MiB、それ以外では 128 KiB。
     [[nodiscard]] constexpr std::size_t uninstrumented_deep_model_stack_bytes() noexcept
     {
 #if defined(_MSC_VER)
@@ -24,8 +24,8 @@ namespace cxxgpr::test_support
 #endif
     }
 
-    /// @brief Reports whether the build instruments the stack with AddressSanitizer redzones.
-    /// @return True when AddressSanitizer is enabled.
+    /// @brief ビルドが AddressSanitizer レッドゾーンでスタックを計装しているかを報告する。
+    /// @return AddressSanitizer が有効であれば true。
     [[nodiscard]] constexpr bool address_sanitizer_enabled() noexcept
     {
 #if defined(__SANITIZE_ADDRESS__)
@@ -41,27 +41,27 @@ namespace cxxgpr::test_support
 #endif
     }
 
-    /// @brief Stack budget, in bytes, for saving and loading the deepest models that config.json accepts.
-    /// @details Each value is about twice what that work needs once every recursion level keeps only its children
-    /// on the stack, rounded up to a power of two, while keeping temporaries on every level needs several times
-    /// more. Measured with GCC 14: 69 KiB unoptimized and 63 KiB optimized against 128 KiB, and 290 KiB with
-    /// AddressSanitizer, whose redzones enlarge every frame, against 1 MiB. MSVC could not be measured here, and a
-    /// 256 KiB budget derived from Clang without optimization (91 KiB) proved too small for MSVC Debug in CI, so
-    /// MSVC is held to the requirement itself: the deepest accepted models fit in the 1 MiB default stack of a
-    /// Windows thread. The code before the per-level stack reduction exceeded that stack in MSVC Debug CI.
-    /// @return 1 MiB under AddressSanitizer, otherwise uninstrumented_deep_model_stack_bytes().
+    /// @brief config.json が受理する最深モデルの保存・読み込み向けスタック予算（バイト）。
+    /// @details 各値は、各再帰階層が子要素のみをスタック上に保持する場合の所要量の約 2 倍を 2 の累乗に切り上げた
+    /// 値であり、各階層で一時オブジェクトを保持する場合はその数倍を要する。GCC 14 での実測値は
+    /// 最適化なし 69 KiB／最適化あり 63 KiB（予算 128 KiB に対し）、レッドゾーンで各フレームが拡大する
+    /// AddressSanitizer 下で 290 KiB（予算 1 MiB に対し）であった。ここでは MSVC を実測できず、
+    /// 最適化なし Clang（91 KiB）由来の 256 KiB 予算は CI の MSVC Debug には小さすぎたため、
+    /// MSVC は要件そのもの（最深受理モデルが Windows スレッド既定の 1 MiB スタックに収まること）で検証する。
+    /// 階層ごとのスタック削減前のコードは MSVC Debug CI でそのスタックを超過していた。
+    /// @return AddressSanitizer 下では 1 MiB、それ以外は uninstrumented_deep_model_stack_bytes()。
     [[nodiscard]] constexpr std::size_t deep_model_stack_bytes() noexcept
     {
         return address_sanitizer_enabled() ? std::size_t{1024} * 1024U : uninstrumented_deep_model_stack_bytes();
     }
 
-    /// @brief Runs body to completion on a new thread whose whole stack reservation is stack_bytes.
-    /// @details Uses pthread_attr_setstacksize on POSIX and CreateThread with STACK_SIZE_PARAM_IS_A_RESERVATION on
-    /// Windows, so that the limit is the same kind of bound on both. A body that needs more stack crashes the test
-    /// process, which CTest reports as a failure.
-    /// @param[in] stack_bytes Stack size of the thread in bytes; the platform may round it up to its granularity.
-    /// @param[in] body Work to run on the thread. It must not throw.
-    /// @return True when the thread ran body to completion, false when the platform refused to create the thread.
+    /// @brief スタック予約全体が stack_bytes の新しいスレッド上で body を完了まで実行する。
+    /// @details POSIX では pthread_attr_setstacksize、Windows では STACK_SIZE_PARAM_IS_A_RESERVATION 付き
+    /// CreateThread を使い、双方で同じ種類の上限となるようにする。より多くのスタックを要する処理はテストプロセスを
+    /// クラッシュさせ、CTest が失敗として報告する。
+    /// @param[in] stack_bytes スレッドのスタックサイズ（バイト）。プラットフォームの粒度へ切り上げられる場合がある。
+    /// @param[in] body スレッド上で実行する処理。例外を送出してはならない。
+    /// @return スレッドが body を完了まで実行した場合は true、プラットフォームがスレッド作成を拒否した場合は false。
     [[nodiscard]] bool run_with_stack_size(std::size_t stack_bytes, const std::function<void()>& body);
 
 }  // namespace cxxgpr::test_support

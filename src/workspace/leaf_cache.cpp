@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_cache.cpp
-/// @brief Implementations and explicit instantiations for per-leaf incremental Gram caching.
-/// @details Implements duplicate/bounds validation of changed parameter indices, bit-exact
-/// parameter tracking via std::bit_cast, and selective dirty-leaf Gram recomputation.
+/// @brief リーフ単位の差分グラム行列キャッシュの実装および明示的実体化。
+/// @details 変更パラメータインデックスの重複/範囲検証、std::bit_cast によるビット厳密な
+/// パラメータ追跡、および選択的なダーティリーフのグラム行列再計算を実装する。
 
 #include "cxxgpr/workspace/leaf_cache.hpp"
 
@@ -17,16 +17,16 @@
 namespace cxxgpr
 {
 
-    /// @brief Validates a non-empty, in-bounds, duplicate-free span of changed parameter indices.
-    /// @details Verifies that indices is non-empty, each entry is strictly less than n_params, and
-    /// no index appears more than once.
-    /// @param[in] indices Span of zero-based parameter indices claimed to have changed.
-    /// @param[in] n_params Total number of objective parameters (kernel + likelihood).
-    /// @return Empty expected on success, or GprError if validation fails.
-    /// @retval GprErrorCode::IndexOutOfRange When indices is empty, out of range, or contains duplicates.
+    /// @brief 非空・範囲内・重複なしの変更パラメータインデックススパンを検証する。
+    /// @details indices が非空であり、各要素が n_params 未満で、かつ
+    /// 重複インデックスが存在しないことを検証する。
+    /// @param[in] indices 変更されたと主張される 0 始まりパラメータインデックスのスパン。
+    /// @param[in] n_params 目的関数パラメータ総数 (カーネル + 尤度)。
+    /// @return 成功時は空の expected、検証失敗時は GprError。
+    /// @retval GprErrorCode::IndexOutOfRange indices が空・範囲外・重複を含む場合。
     std::expected<void, GprError> require_change_indices(std::span<const std::size_t> indices, std::size_t n_params)
     {
-        // Reject empty change lists and verify every index is unique and within [0, n_params).
+        // 空の変更リストを拒否し、全インデックスが一意かつ [0, n_params) 内にあることを検証する。
         if (indices.empty())
         {
             return std::unexpected(GprError::index_out_of_range("change indices must not be empty"));
@@ -49,17 +49,17 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Allocates or resizes leaf Gram slots for normal lower RFP storage; preserves capacity if sufficient.
-    /// @details Short-circuits when n_leaves, order_, metadata vectors, and per-leaf ARD capacities already suffice;
-    /// otherwise checks overflow, allocates O(n^2) RFP Gram + ARD s^2 slots and O(d) lengthscale snapshots dynamically,
-    /// and resets primed state.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] n_leaves Number of kernel leaves in the flattened CompiledKernel tree.
-    /// @param[in] n Training sample count (matrix order).
-    /// @param[in] ard_dims_per_leaf Optional per-leaf ARD dimension counts (`0` for non-ARD leaves).
-    /// @return Empty expected on success, or GprError on overflow or dimension metadata mismatch.
-    /// @retval GprErrorCode::SizeOverflow When buffer element counts overflow std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When ard_dims_per_leaf is non-empty and its size != n_leaves.
+    /// @brief normal 下三角 RFP 格納向けにリーフグラムスロットを確保/リサイズする。容量が十分なら保持する。
+    /// @details n_leaves・order_・メタデータベクトル・リーフ別 ARD 容量がすでに十分なら短絡終了する。
+    /// そうでなければオーバーフローを検査し、O(n^2) の RFP グラム + ARD s^2 スロットおよび O(d) の長さスケールスナップショットを動的に確保して
+    /// 初期化済み状態をリセットする。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] n_leaves 平坦化 CompiledKernel 木内のカーネルリーフ数。
+    /// @param[in] n 学習サンプル数 (行列次数)。
+    /// @param[in] ard_dims_per_leaf オプションのリーフ別 ARD 次元数 (非 ARD リーフでは `0`)。
+    /// @return 成功時は空の expected、オーバーフローまたは次元メタデータ不一致時は GprError。
+    /// @retval GprErrorCode::SizeOverflow バッファ要素数が std::size_t をオーバーフローする場合。
+    /// @retval GprErrorCode::LengthMismatch ard_dims_per_leaf が非空かつサイズが n_leaves と異なる場合。
     template <KernelScalarConcept T>
     std::expected<void, GprError> LeafCache<T>::resize_rfp(
         std::size_t n_leaves, std::size_t n, std::span<const std::size_t> ard_dims_per_leaf
@@ -70,7 +70,7 @@ namespace cxxgpr
             return std::unexpected(GprError::length_mismatch("ARD dimension metadata count mismatch"));
         }
 
-        // Preserve primed state and existing capacity whenever shape and ARD capacities already suffice.
+        // 形状および ARD 容量がすでに十分な場合は、初期化済み状態と既存容量を保持する。
         bool can_reuse =
             (n_leaves_ == n_leaves && order_ == n && dirty_.size() == n_leaves
                 && rfp_views_.size() == n_leaves
@@ -141,7 +141,7 @@ namespace cxxgpr
             }
         }
 
-        // Partition contiguous storage into per-leaf RFP views and O(n^2) ARD s^2 slots.
+        // 連続記憶域をリーフ別 RFP ビューおよび O(n^2) の ARD s^2 スロットへ分割する。
         n_leaves_ = n_leaves;
         order_ = n;
         ard_per_dim_ = per_dim;
@@ -166,18 +166,18 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Validates params against change_indices using bit-exact comparison and marks dirty leaves.
-    /// @details When unprimed or parameter length changed, marks all leaves dirty; when primed, checks
-    /// every parameter outside change_indices via bit_cast<std::uint64_t> equality against last_eval_params_
-    /// and marks leaves retained in stale_after_reject_ plus leaves owning changed kernel indices dirty.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] params Candidate full log-space parameter vector.
-    /// @param[in] change_indices Non-empty duplicate-free span of changed parameter indices.
-    /// @param[in] kernel Compiled kernel tree mapping parameter indices to owning leaf indices.
-    /// @param[in] total_params Expected full parameter count.
-    /// @return Empty expected on success, or GprError on length mismatch or undeclared parameter mutation.
-    /// @retval GprErrorCode::LengthMismatch When params.size() != total_params.
-    /// @retval GprErrorCode::IndexOutOfRange When change_indices is invalid or an unlisted parameter changed.
+    /// @brief ビット厳密比較により change_indices に対して params を検証し、ダーティリーフをマークする。
+    /// @details 未初期化またはパラメータ長変化時は全リーフをダーティとする。初期化済みの場合は
+    /// change_indices 外の全パラメータを last_eval_params_ と bit_cast<std::uint64_t> 等価比較し、
+    /// stale_after_reject_ に残るリーフおよび変更カーネルインデックスを所有するリーフをダーティとマークする。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] params 候補の完全な対数空間パラメータベクトル。
+    /// @param[in] change_indices 非空かつ重複なしの変更パラメータインデックススパン。
+    /// @param[in] kernel パラメータインデックスを所有リーフインデックスへ対応付けるコンパイル済みカーネル木。
+    /// @param[in] total_params 期待される全パラメータ数。
+    /// @return 成功時は空の expected、長さ不一致または未宣言パラメータ変更時は GprError。
+    /// @retval GprErrorCode::LengthMismatch params.size() != total_params の場合。
+    /// @retval GprErrorCode::IndexOutOfRange change_indices が不正、または未列挙パラメータが変化した場合。
     template <KernelScalarConcept T>
     std::expected<void, GprError> LeafCache<T>::prepare_step(
         std::span<const double> params,
@@ -192,10 +192,10 @@ namespace cxxgpr
         );
     }
 
-    /// @brief Marks every leaf as dirty so the next evaluation recomputes all leaf Gram matrices.
-    /// @details Sets all entries of dirty_ to 1 and invalidates cached ARD s^2 state without altering primed_.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @return None (void).
+    /// @brief 次回評価で全リーフのグラム行列が再計算されるよう、全リーフをダーティとマークする。
+    /// @details primed_ を変更せずに dirty_ の全要素を 1 に設定し、キャッシュ済み ARD s^2 状態を無効化する。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @return なし (void)。
     template <KernelScalarConcept T> void LeafCache<T>::mark_all_dirty() noexcept
     {
         std::ranges::fill(dirty_, 1U);
@@ -206,22 +206,22 @@ namespace cxxgpr
         has_pending_ = false;
     }
 
-    /// @brief Invalidates the primed state and marks all leaves dirty without releasing allocated storage.
-    /// @details Resets primed_ to false, clears ARD s^2 cache validity, and flags all leaves dirty.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @return None (void).
+    /// @brief 確保済み記憶域を解放せずに初期化済み状態を無効化し、全リーフをダーティとマークする。
+    /// @details primed_ を false にリセットし、ARD s^2 キャッシュ有効性をクリアし、全リーフにダーティフラグを立てる。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @return なし (void)。
     template <KernelScalarConcept T> void LeafCache<T>::invalidate() noexcept
     {
         primed_ = false;
         mark_all_dirty();
     }
 
-    /// @brief Records params as the baseline parameter vector for subsequent bit-exact change checks.
-    /// @details Copies params into last_params_ and last_eval_params_, reserves trial staging capacity, clears stale
-    /// trial flags, and marks primed_ = true.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] params Full log-space parameter vector matching the current cached leaf Grams.
-    /// @return Empty expected on completion.
+    /// @brief 後続のビット厳密変更検査のためのベースラインパラメータベクトルとして params を記録する。
+    /// @details params を last_params_ と last_eval_params_ にコピーし、試行ステージング容量を予約し、
+    /// 古い試行フラグをクリアして primed_ = true を設定する。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] params 現在のキャッシュ済みリーフグラム行列に対応する完全な対数空間パラメータベクトル。
+    /// @return 完了時は空の expected。
     template <KernelScalarConcept T> std::expected<void, GprError> LeafCache<T>::record(std::span<const double> params)
     {
         last_params_.resize(params.size());
@@ -236,13 +236,13 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Commits or discards the trial candidate staged by `evaluate_incremental(..., false)`.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] accepted True if accepted by optimizer; false to discard in O(1).
-    /// @param[in] kernel Compiled kernel holding pending candidate parameters.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[in] dist_cache Optional precomputed DistanceCache pointer, or nullptr.
-    /// @return Empty expected on success or GprError if committing ARD $s^2$ fails.
+    /// @brief `evaluate_incremental(..., false)` によってステージングされた試行候補を確定または破棄する。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] accepted 最適化器に採択された場合は true、O(1) で破棄する場合は false。
+    /// @param[in] kernel 保留中の候補パラメータを保持するコンパイル済みカーネル。
+    /// @param[in] x 列優先の n x d 学習座標行列。
+    /// @param[in] dist_cache オプションの事前計算済み DistanceCache ポインタ、または nullptr。
+    /// @return 成功時は空の expected、ARD $s^2$ 確定に失敗した場合は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> LeafCache<T>::commit_candidate(
         bool accepted, const CompiledKernel<T>& kernel, MatrixRef<T> x, const DistanceCache<T>* dist_cache
@@ -257,11 +257,11 @@ namespace cxxgpr
         );
     }
 
-    /// @brief Returns true if leaf_idx is marked dirty and needs recomputation.
-    /// @details Bounds-checks leaf_idx against dirty_.size() and returns false if out of range.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] leaf_idx Zero-based leaf index.
-    /// @return True if leaf_idx is dirty, false otherwise.
+    /// @brief leaf_idx がダーティとマークされ再計算が必要な場合に true を返す。
+    /// @details leaf_idx を dirty_.size() に対して範囲チェックし、範囲外なら false を返す。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] leaf_idx 0 始まりのリーフインデックス。
+    /// @return leaf_idx がダーティなら true、そうでなければ false。
     template <KernelScalarConcept T> bool LeafCache<T>::is_leaf_dirty(std::size_t leaf_idx) const noexcept
     {
         if (leaf_idx >= dirty_.size())
@@ -271,19 +271,19 @@ namespace cxxgpr
         return dirty_[leaf_idx] != 0U;
     }
 
-    /// @brief Incrementally evaluates dirty leaves in RFP storage and combines the composite Gram matrix.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] kernel Compiled kernel expression tree.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[in] dist_cache Optional precomputed distance cache.
-    /// @param[in] params Full candidate parameter vector.
-    /// @param[in] change_indices Indices of parameters allowed to differ from baseline.
-    /// @param[in] total_params Expected full parameter count.
-    /// @param[out] out Normal lower RFP destination Gram matrix.
-    /// @param[in,out] scratch Non-aliasing order-n RFP scratch view.
-    /// @param[in,out] nested Reusable nested workspace pool.
-    /// @param[in] commit_immediately True to commit accepted baseline state immediately.
-    /// @return Empty expected on success, or GprError on validation or evaluation failure.
+    /// @brief RFP 格納でダーティリーフを差分評価し、合成グラム行列を結合する。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] kernel コンパイル済みカーネル式木。
+    /// @param[in] x 列優先の n x d 学習座標行列。
+    /// @param[in] dist_cache オプションの事前計算済み距離キャッシュ。
+    /// @param[in] params 完全な候補パラメータベクトル。
+    /// @param[in] change_indices ベースラインからの変更が許容されるパラメータのインデックス。
+    /// @param[in] total_params 期待される全パラメータ数。
+    /// @param[out] out normal 下三角 RFP 出力先グラム行列。
+    /// @param[in,out] scratch 非エイリアスの次数 n RFP スクラッチビュー。
+    /// @param[in,out] nested 再利用可能なネストワークスペースプール。
+    /// @param[in] commit_immediately 採択済みベースライン状態を即座に確定する場合に true。
+    /// @return 成功時は空の expected、検証または評価失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> LeafCache<T>::evaluate_incremental(
         const CompiledKernel<T>& kernel,
@@ -317,16 +317,16 @@ namespace cxxgpr
         );
     }
 
-    /// @brief Primes all leaf RFP slots at `params` and combines the composite RFP Gram matrix.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] kernel Compiled kernel expression tree.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[in] dist_cache Optional precomputed distance cache.
-    /// @param[in] params Full initial parameter vector.
-    /// @param[out] out Normal lower RFP destination Gram matrix.
-    /// @param[in,out] scratch Non-aliasing order-n RFP scratch view.
-    /// @param[in,out] nested Reusable nested workspace pool.
-    /// @return Empty expected on success, or GprError on validation or evaluation failure.
+    /// @brief `params` で全リーフ RFP スロットを初期化し、合成 RFP グラム行列を結合する。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] kernel コンパイル済みカーネル式木。
+    /// @param[in] x 列優先の n x d 学習座標行列。
+    /// @param[in] dist_cache オプションの事前計算済み距離キャッシュ。
+    /// @param[in] params 完全な初期パラメータベクトル。
+    /// @param[out] out normal 下三角 RFP 出力先グラム行列。
+    /// @param[in,out] scratch 非エイリアスの次数 n RFP スクラッチビュー。
+    /// @param[in,out] nested 再利用可能なネストワークスペースプール。
+    /// @return 成功時は空の expected、検証または評価失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> LeafCache<T>::prime(
         const CompiledKernel<T>& kernel,
@@ -355,10 +355,10 @@ namespace cxxgpr
     }
 
 
-    /// @brief Returns a mutable normal lower RFP view of the cached Gram matrix for leaf_idx.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] leaf_idx Zero-based leaf index in [0, num_leaves()).
-    /// @return Mutable RfpMut<T> view, or empty view for an out-of-range index.
+    /// @brief leaf_idx に対するキャッシュ済みグラム行列の可変 normal 下三角 RFP ビューを返す。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] leaf_idx [0, num_leaves()) 内の 0 始まりリーフインデックス。
+    /// @return 可変 RfpMut<T> ビュー、または範囲外インデックスの場合は空ビュー。
     template <KernelScalarConcept T> RfpMut<T> LeafCache<T>::leaf_gram_rfp_mut(std::size_t leaf_idx) noexcept
     {
         if (leaf_idx >= n_leaves_)
@@ -369,10 +369,10 @@ namespace cxxgpr
         return {storage_.data() + (leaf_idx * mat_len), order_};
     }
 
-    /// @brief Returns an immutable normal lower RFP view of the cached Gram matrix for leaf_idx.
-    /// @tparam T Floating-point kernel scalar type satisfying KernelScalarConcept.
-    /// @param[in] leaf_idx Zero-based leaf index in [0, num_leaves()).
-    /// @return Immutable RfpRef<T> view, or empty view for an out-of-range index.
+    /// @brief leaf_idx に対するキャッシュ済みグラム行列の不変 normal 下三角 RFP ビューを返す。
+    /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
+    /// @param[in] leaf_idx [0, num_leaves()) 内の 0 始まりリーフインデックス。
+    /// @return 不変 RfpRef<T> ビュー、または範囲外インデックスの場合は空ビュー。
     template <KernelScalarConcept T> RfpRef<T> LeafCache<T>::leaf_gram_rfp(std::size_t leaf_idx) const noexcept
     {
         if (leaf_idx >= n_leaves_)

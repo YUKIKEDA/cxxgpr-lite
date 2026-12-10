@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file compiled.cpp
-/// @brief Execution-layer compiled kernel tree evaluation, differentiation, and adjoint walks.
-/// @details Implements `NestedBuffers`, associative sum/product flattening inside `CompiledKernel::Impl`, cached and
-/// uncached kernel Gram evaluation, analytical first and second log-hyperparameter derivatives, `keep_plan` factor Gram
-/// retention, and single-pass `weighted_grads` reverse contraction walks.
+/// @brief 実行層におけるコンパイル済みカーネル木の評価・微分・随伴走査。
+/// @details `NestedBuffers`、`CompiledKernel::Impl` 内の結合則に基づく和・積の平坦化、キャッシュあり・
+/// なしのカーネルグラム評価、解析的な対数ハイパーパラメータ 1 階・2 階微分、`keep_plan` による因数グラム
+/// 保持、およびシングルパス `weighted_grads` 逆伝播縮約走査を実装する。
 
 #include "cxxgpr/kernel/compiled.hpp"
 
@@ -27,18 +27,18 @@
 #    include <omp.h>
 #endif
 
-/// @brief Root namespace for the cxxgpr library.
+/// @brief cxxgpr ライブラリのルート名前空間。
 namespace cxxgpr
 {
 
     namespace
     {
 
-        /// @brief Returns true if evaluating `leaf` can consume a shared scalar squared-distance cache.
-        /// @details Isotropic distance leaves read scalar squared distances; coordinate-only and
-        /// constant/white leaves do not.
-        /// @param[in] leaf Kernel leaf variant.
-        /// @return True when `leaf` consumes scalar squared distances.
+        /// @brief `leaf` の評価が共有スカラー二乗距離キャッシュを利用できる場合 true を返す。
+        /// @details 等方性距離リーフはスカラー二乗距離を参照し、座標専用リーフおよび
+        /// 定数・ホワイトノイズリーフは参照しない。
+        /// @param[in] leaf カーネルリーフ variant。
+        /// @return `leaf` がスカラー二乗距離を消費する場合は true。
         [[nodiscard]] bool leaf_reads_distances(const KernelLeaf& leaf) noexcept
         {
             return std::holds_alternative<RbfKernel>(leaf) || std::holds_alternative<MaternKernel>(leaf)
@@ -46,25 +46,25 @@ namespace cxxgpr
 ;
         }
 
-        /// @brief Returns true if evaluating `leaf` can consume packed per-dimension ARD squared differences.
-        /// @details Matches `RbfArdKernel`, `MaternArdKernel`, and `RationalQuadraticArdKernel`.
-        /// @param[in] leaf Kernel leaf variant.
-        /// @return True when `leaf` consumes packed ARD squared differences.
+        /// @brief `leaf` の評価がパックド次元別 ARD 二乗差を利用できる場合 true を返す。
+        /// @details `RbfArdKernel`、`MaternArdKernel`、および `RationalQuadraticArdKernel` に一致する。
+        /// @param[in] leaf カーネルリーフ variant。
+        /// @return `leaf` がパックド ARD 二乗差を消費する場合は true。
         [[nodiscard]] bool leaf_needs_ard(const KernelLeaf& leaf) noexcept
         {
             return std::holds_alternative<RbfArdKernel>(leaf) || std::holds_alternative<MaternArdKernel>(leaf)
                 || std::holds_alternative<RationalQuadraticArdKernel>(leaf);
         }
 
-        /// @brief Combines two leaf or subtree `CoordMode` values across composition operators.
-        /// @details `Either` acts as an identity element, matching modes preserve themselves, and conflicting
-        /// `Dist` and `Points` requirements promote to `CoordMode::Mixed`.
-        /// @param[in] a First child coordinate mode.
-        /// @param[in] b Second child coordinate mode.
-        /// @return Combined `CoordMode` for the parent node.
+        /// @brief 合成演算子をまたいで 2 つのリーフまたは部分木の `CoordMode` 値を結合する。
+        /// @details `Either` は単位元として振る舞い、一致するモードはそのまま保持され、競合する
+        /// `Dist` と `Points` の要求は `CoordMode::Mixed` へ昇格される。
+        /// @param[in] a 第 1 子の座標モード。
+        /// @param[in] b 第 2 子の座標モード。
+        /// @return 親ノードに対する結合済み `CoordMode`。
         [[nodiscard]] CoordMode combine_coord_mode(CoordMode a, CoordMode b) noexcept
         {
-            // Either is neutral under + and *; distinct Dist and Points modes combine into Mixed.
+            // Either は + および * に関して中立であり、異なる Dist と Points モードは Mixed に結合される。
             if (a == b)
             {
                 return a;
@@ -80,10 +80,10 @@ namespace cxxgpr
             return CoordMode::Mixed;
         }
 
-        /// @brief Validates that every entry of a column-major matrix view is finite using branchless SSE2 scans.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] mat Matrix view whose entries are inspected in column-major order.
-        /// @return Empty expected when all entries are finite, or `GprErrorCode::NonFiniteInput`.
+        /// @brief 分岐なしの SSE2 走査を用いて、列優先行列ビューの全要素が有限であることを検証する。
+        /// @tparam T 格納浮動小数点スカラー型。
+        /// @param[in] mat 列優先順で要素を検査する行列ビュー。
+        /// @return 全要素が有限なら空の expected、そうでなければ `GprErrorCode::NonFiniteInput`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> require_matrix_finite_simd(MatrixRef<T> mat)
         {
@@ -105,14 +105,14 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Validates that a scratch matrix matches `out` shape and does not alias `out`.
-        /// @details Returns `WorkspaceTooSmall` if dimensions differ and `InvalidConfig` on pointer aliasing.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] out Reference output matrix view whose dimensions must be matched.
-        /// @param[in] scratch Mutable scratch matrix view to check.
-        /// @return Empty expected on success, or workspace/aliasing error.
-        /// @retval GprErrorCode::WorkspaceTooSmall If `scratch` rows or columns differ from `out`.
-        /// @retval GprErrorCode::InvalidConfig If `scratch.data() == out.data()`.
+        /// @brief スクラッチ行列が `out` と同一形状であり、`out` とエイリアスしていないことを検証する。
+        /// @details 次元が異なる場合は `WorkspaceTooSmall`、ポインタがエイリアスしている場合は `InvalidConfig` を返す。
+        /// @tparam T 格納浮動小数点スカラー型。
+        /// @param[in] out 一致すべき次元を持つ基準出力行列ビュー。
+        /// @param[in] scratch 検査対象のミュータブルなスクラッチ行列ビュー。
+        /// @return 成功時は空の expected、失敗時はワークスペースまたはエイリアスエラー。
+        /// @retval GprErrorCode::WorkspaceTooSmall `scratch` の行数または列数が `out` と異なる場合。
+        /// @retval GprErrorCode::InvalidConfig `scratch.data() == out.data()` の場合。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError>
             require_scratch(MatrixRef<T> out, MatrixMut<T> scratch, std::string_view /*label*/)
@@ -137,31 +137,31 @@ namespace cxxgpr
 
     // --- NestedBuffers ---
 
-    /// @brief Constructs `depth` contiguous intermediate matrix buffers of shape `rows x cols`.
-    /// @details Delegates capacity allocation to `resize`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] depth Number of nested buffer levels to allocate.
-    /// @param[in] rows Row capacity per buffer level.
-    /// @param[in] cols Column capacity per buffer level.
+    /// @brief 形状 `rows x cols` の連続した中間行列バッファを `depth` 階層分構築する。
+    /// @details 容量の確保は `resize` に委譲する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] depth 確保するネストバッファ階層数。
+    /// @param[in] rows 1 バッファ階層あたりの行容量。
+    /// @param[in] cols 1 バッファ階層あたりの列容量。
     template <KernelScalarConcept T>
     NestedBuffers<T>::NestedBuffers(std::size_t depth, std::size_t rows, std::size_t cols)
     {
         resize(depth, rows, cols);
     }
 
-    /// @brief Reconfigures nested buffer dimensions and grows backing storage monotonically if needed.
-    /// @details Never shrinks existing capacity so repeated resize calls for smaller subproblems avoid reallocations.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] depth Number of nested buffer levels.
-    /// @param[in] rows Row dimension per level.
-    /// @param[in] cols Column dimension per level.
+    /// @brief ネストバッファの次元を再構成し、必要であれば背面ストレージを単調に拡張する。
+    /// @details 既存容量を縮小しないため、より小さい部分問題に対する反復 resize 呼び出しでの再確保を避ける。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] depth ネストバッファ階層数。
+    /// @param[in] rows 1 階層あたりの行次元。
+    /// @param[in] cols 1 階層あたりの列次元。
     template <KernelScalarConcept T>
     void NestedBuffers<T>::resize(std::size_t depth, std::size_t rows, std::size_t cols)
     {
         depth_ = depth;
         rows_ = rows;
         cols_ = cols;
-        // Grow storage monotonically so smaller sub-problems reuse already allocated capacity.
+        // より小さい部分問題で既存確保容量を再利用できるよう、ストレージを単調に拡張する。
         const std::size_t needed = depth * rows * cols;
         if (storage_.size() < needed)
         {
@@ -169,14 +169,14 @@ namespace cxxgpr
         }
     }
 
-    /// @brief Returns a mutable column-major view into buffer level `index`.
-    /// @details Indexes into the contiguous slab at `index * rows_ * cols_` with shape `(rows, cols)` and stride
-    /// `rows`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] index Zero-based buffer level index (`< depth()`).
-    /// @param[in] rows Active view row count (`<= rows()`).
-    /// @param[in] cols Active view column count (`<= cols()`).
-    /// @return Mutable matrix view backed by level `index`.
+    /// @brief バッファ階層 `index` への列優先ミュータブルビューを返す。
+    /// @details 連続スラブの `index * rows_ * cols_` 位置に対し、形状 `(rows, cols)`・ストライド `rows` で
+    /// インデックス参照する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] index 0 始まりのバッファ階層インデックス（`< depth()`）。
+    /// @param[in] rows 有効ビューの行数（`<= rows()`）。
+    /// @param[in] cols 有効ビューの列数（`<= cols()`）。
+    /// @return 階層 `index` を背面とするミュータブル行列ビュー。
     template <KernelScalarConcept T>
     MatrixMut<T> NestedBuffers<T>::level(std::size_t index, std::size_t rows, std::size_t cols)
     {
@@ -184,10 +184,10 @@ namespace cxxgpr
         return {ptr, rows, cols, rows};
     }
 
-    /// @brief Allocates or resizes packed RFP nested scratch buffers for the specified depth and matrix order.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] depth Number of nested RFP levels required by composite terms.
-    /// @param[in] order Matrix order `n` determining per-level packed length `rfp_size(n)`.
+    /// @brief 指定された深さと行列次数に対して、パックド RFP ネストスクラッチバッファを確保・リサイズする。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] depth 合成項が必要とするネスト RFP 階層数。
+    /// @param[in] order 1 階層あたりのパック長 `rfp_size(n)` を決める行列次数 `n`。
     template <KernelScalarConcept T> void NestedBuffers<T>::resize_rfp(std::size_t depth, std::size_t order)
     {
         rfp_depth_ = depth;
@@ -199,101 +199,101 @@ namespace cxxgpr
         }
     }
 
-    /// @brief Returns a mutable normal lower RFP view for nested buffer `index`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] index Zero-based nested RFP slot index.
-    /// @param[in] order Matrix order `n` of the RFP view.
-    /// @return Mutable `RfpMut<T>` backed by level `index`.
+    /// @brief ネストバッファ `index` に対する通常下三角 RFP ミュータブルビューを返す。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] index 0 始まりのネスト RFP スロットインデックス。
+    /// @param[in] order RFP ビューの行列次数 `n`。
+    /// @return 階層 `index` を背面とするミュータブル `RfpMut<T>`。
     template <KernelScalarConcept T> RfpMut<T> NestedBuffers<T>::rfp_level(std::size_t index, std::size_t order)
     {
         T* ptr = rfp_storage_.data() + (index * rfp_stride_);
         return {ptr, order};
     }
 
-    /// @brief Internal flattened tree representation and evaluation engine for `CompiledKernel<T>`.
-    /// @details Compiles nested `KernelSpec` sum/product trees into associatively flattened `SumTerm` and
-    /// `ProductTerm` nodes, binds hyperparameters in depth-first left-to-right order, caches ARD lengthscales for
-    /// zero-allocation evaluation, and implements value, gradient, Hessian, `keep_plan`, and `weighted_grads` passes.
-    /// @tparam T Storage floating-point scalar type.
+    /// @brief `CompiledKernel<T>` の内部平坦化木表現および評価エンジン。
+    /// @details ネストされた `KernelSpec` の和・積木を結合則により平坦化した `SumTerm` と `ProductTerm` ノードへ
+    /// コンパイルし、深さ優先・左から右の順序でハイパーパラメータを束縛し、ゼロアロケーション評価のため ARD 長さスケールを
+    /// キャッシュし、値・勾配・ヘシアン・`keep_plan`・`weighted_grads` の各パスを実装する。
+    /// @tparam T 格納浮動小数点スカラー型。
     template <KernelScalarConcept T> struct CompiledKernel<T>::Impl
     {
-        /// @brief Flattened reference to a single compiled kernel leaf and its parameter slice.
-        /// @details Maps a leaf slot into the contiguous `leaves` vector and the global parameter vector range.
+        /// @brief 単一のコンパイル済みカーネルリーフとそのパラメータスライスへの平坦化参照。
+        /// @details リーフスロットを連続 `leaves` ベクタおよびグローバルパラメータベクタ範囲へ写像する。
         struct LeafRef
         {
-            /// @brief Zero-based index into `Impl::leaves`.
+            /// @brief `Impl::leaves` 内の 0 始まりインデックス。
             std::size_t leaf_idx = 0;
-            /// @brief Starting index of this leaf's hyperparameters in the global parameter vector.
+            /// @brief グローバルパラメータベクタ内でのこのリーフのハイパーパラメータ開始インデックス。
             std::size_t param_begin = 0;
-            /// @brief Number of hyperparameters owned by this leaf.
+            /// @brief このリーフが所有するハイパーパラメータ数。
             std::size_t param_count = 0;
         };
 
-        /// @brief Forward declaration of a flattened additive composite node.
+        /// @brief 平坦化された加算合成ノードの前方宣言。
         struct SumTerm;
-        /// @brief Forward declaration of a flattened multiplicative composite node.
+        /// @brief 平坦化された乗算合成ノードの前方宣言。
         struct ProductTerm;
-        /// @brief Variant representing a compiled kernel AST node (`LeafRef`, `SumTerm`, or `ProductTerm`).
+        /// @brief コンパイル済みカーネル AST ノードを表す variant（`LeafRef`、`SumTerm`、または `ProductTerm`）。
         using Term = std::variant<LeafRef, SumTerm, ProductTerm>;
 
-        /// @brief Associatively flattened additive composite kernel term.
-        /// @details Holds non-sum summands collected in left-to-right order along with the half-open global parameter
-        /// range `[param_begin, param_end)` covered by all summands.
+        /// @brief 結合則により平坦化された加算合成カーネル項。
+        /// @details 左から右の順序で収集された非和の被加数と、全被加数がカバーする半開グローバルパラメータ範囲
+        /// `[param_begin, param_end)` を保持する。
         struct SumTerm
         {
-            /// @brief Child terms to be summed element-wise.
+            /// @brief 要素ごとに加算される子項一覧。
             std::vector<Term> terms;
-            /// @brief Inclusive start index of hyperparameters owned by this subtree.
+            /// @brief この部分木が所有するハイパーパラメータの開始インデックス（含む）。
             std::size_t param_begin = 0;
-            /// @brief Exclusive end index of hyperparameters owned by this subtree.
+            /// @brief この部分木が所有するハイパーパラメータの終了インデックス（含まない）。
             std::size_t param_end = 0;
         };
 
-        /// @brief Associatively flattened multiplicative composite kernel term.
-        /// @details Holds non-product factors collected in left-to-right order along with the half-open global
-        /// parameter range `[param_begin, param_end)` covered by all factors.
+        /// @brief 結合則により平坦化された乗算合成カーネル項。
+        /// @details 左から右の順序で収集された非積の因数と、全因数がカバーする半開グローバルパラメータ範囲
+        /// `[param_begin, param_end)` を保持する。
         struct ProductTerm
         {
-            /// @brief Child terms to be multiplied element-wise.
+            /// @brief 要素ごとに乗算される子項一覧。
             std::vector<Term> terms;
-            /// @brief Inclusive start index of hyperparameters owned by this subtree.
+            /// @brief この部分木が所有するハイパーパラメータの開始インデックス（含む）。
             std::size_t param_begin = 0;
-            /// @brief Exclusive end index of hyperparameters owned by this subtree.
+            /// @brief この部分木が所有するハイパーパラメータの終了インデックス（含まない）。
             std::size_t param_end = 0;
         };
 
-        /// @brief Sentinel slot index denoting a non-ARD kernel leaf.
+        /// @brief 非 ARD カーネルリーフを示す番兵スロットインデックス。
         static constexpr std::size_t k_no_ard_slot = ~std::size_t{0};
 
-        /// @brief Compiled leaf kernels stored in depth-first left-to-right evaluation order.
+        /// @brief 深さ優先・左から右の評価順で格納されたコンパイル済みリーフカーネル群。
         std::vector<KernelLeaf> leaves;
-        /// @brief Pre-extracted ARD lengthscale vectors per leaf to avoid heap allocations in hot loops.
+        /// @brief ホットループでのヒープ確保を避けるため事前抽出されたリーフごとの ARD 長さスケールベクタ。
         std::vector<std::vector<double>> cached_ls;
-        /// @brief ARD leaf slot mapping in [0, ard_leaf_count) per leaf, or k_no_ard_slot if non-ARD.
+        /// @brief 各リーフに対する [0, ard_leaf_count) 内の ARD リーフスロット写像（非 ARD は k_no_ard_slot）。
         std::vector<std::size_t> leaf_ard_slots;
-        /// @brief Feature dimension count per leaf for ARD leaves, or 0 for non-ARD leaves.
+        /// @brief 各リーフの特徴次元数（ARD リーフは次元数、非 ARD リーフは 0）。
         std::vector<std::size_t> leaf_dims;
-        /// @brief Number of ARD kernel leaves in `leaves`.
+        /// @brief `leaves` 内の ARD カーネルリーフ数。
         std::size_t ard_leaf_count = 0;
-        /// @brief Global-to-leaf hyperparameter bindings in depth-first left-to-right order.
+        /// @brief 深さ優先・左から右の順序のグローバル対リーフハイパーパラメータ束縛。
         std::vector<ParameterBinding> bindings;
-        /// @brief Root compiled AST node.
+        /// @brief ルートのコンパイル済み AST ノード。
         Term root;
-        /// @brief Input coordinate requirement inferred across all leaves.
+        /// @brief 全リーフから推論された入力座標要件。
         CoordMode coord_mode = CoordMode::Either;
-        /// @brief Minimum number of nested `n x n` (or `n1 x n2`) buffers needed for tree evaluation.
+        /// @brief 木の評価に必要なネスト `n x n`（または `n1 x n2`）バッファの最小階層数。
         std::size_t nested_depth = 0;
-        /// @brief Exponential evaluation backend used by built-in leaves.
-        /// @brief True if at least one leaf can consume scalar squared-distance caches.
+        /// @brief 組み込みリーフが使用する指数関数評価バックエンド。
+        /// @brief 少なくとも 1 つのリーフがスカラー二乗距離キャッシュを利用できる場合 true。
         bool reads_dist = false;
-        /// @brief True if at least one leaf can consume packed per-dimension ARD squared differences.
+        /// @brief 少なくとも 1 つのリーフがパックド次元別 ARD 二乗差を利用できる場合 true。
         bool needs_ard = false;
 
-        /// @brief Default-constructs an empty compiled implementation.
+        /// @brief 空のコンパイル済み実装をデフォルト構築する。
         Impl() = default;
 
-        /// @brief Copy-constructs a compiled implementation iteratively so deep ASTs do not overflow the stack.
-        /// @param[in] other Source compiled implementation.
+        /// @brief 深い AST でスタックオーバーフローを起こさないよう、コンパイル済み実装を反復的にコピー構築する。
+        /// @param[in] other コピー元のコンパイル済み実装。
         Impl(const Impl& other) :
             leaves(other.leaves),
             cached_ls(other.cached_ls),
@@ -309,12 +309,12 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Move-constructs a compiled implementation.
+        /// @brief コンパイル済み実装をムーブ構築する。
         Impl(Impl&&) noexcept = default;
 
-        /// @brief Copy-assigns a compiled implementation iteratively.
-        /// @param[in] other Source compiled implementation.
-        /// @return Reference to *this.
+        /// @brief コンパイル済み実装を反復的にコピー代入する。
+        /// @param[in] other コピー元のコンパイル済み実装。
+        /// @return *this への参照。
         Impl& operator=(const Impl& other)
         {
             if (this == &other)
@@ -326,16 +326,16 @@ namespace cxxgpr
             return *this;
         }
 
-        /// @brief Move-assigns a compiled implementation.
-        /// @return Reference to *this.
+        /// @brief コンパイル済み実装をムーブ代入する。
+        /// @return *this への参照。
         Impl& operator=(Impl&&) noexcept = default;
 
-        /// @brief Destroys the compiled AST iteratively to keep stack depth O(1) on deep trees.
+        /// @brief 深い木でもスタック深さを O(1) に保つため、コンパイル済み AST を反復的に破棄する。
         ~Impl() noexcept { destroy_term_iterative(root); }
 
-        /// @brief Iteratively deep-copies a compiled Term tree without recursive calls.
-        /// @param[in] src Root compiled term to clone.
-        /// @return Cloned compiled term.
+        /// @brief 再帰呼び出しなしでコンパイル済み Term 木を反復的にディープコピーする。
+        /// @param[in] src 複製元のルートコンパイル済み項。
+        /// @return 複製されたコンパイル済み項。
         [[nodiscard]] static Term clone_term_iterative(const Term& src)
         {
             if (const auto* leaf = std::get_if<LeafRef>(&src))
@@ -426,8 +426,8 @@ namespace cxxgpr
             }
         }
 
-        /// @brief Iteratively destroys nested SumTerm/ProductTerm subtrees without recursive calls.
-        /// @param[in,out] target Root compiled term to drain.
+        /// @brief 再帰呼び出しなしでネストされた SumTerm/ProductTerm 部分木を反復的に破棄する。
+        /// @param[in,out] target 破棄対象のルートコンパイル済み項。
         static void destroy_term_iterative(Term& target) noexcept
         {
             std::vector<Term> pending;
@@ -458,24 +458,24 @@ namespace cxxgpr
             }
             catch (...)
             {
-                // Fallback to bounded cleanup if OOM occurs while draining; noexcept boundary must not throw.
+                // 破棄中に OOM が発生した場合は有界クリーンアップにフォールバックする（noexcept 境界は送出不可）。
                 return;
             }
         }
 
-        /// @brief Refreshes `cached_ls` snapshots from current ARD leaf hyperparameters.
-        /// @details Populates per-leaf vectors for ARD leaves and clears non-ARD entries so hot-path evaluation reads
-        /// contiguous spans without calling `lengthscales()` allocations.
+        /// @brief 現在の ARD リーフハイパーパラメータから `cached_ls` スナップショットを更新する。
+        /// @details ホットパス評価が `lengthscales()` のメモリ確保を行わず連続スパンを読み取れるよう、
+        /// ARD リーフにはリーフごとのベクタを充填し、非 ARD エントリはクリアする。
         void refresh_cached_ls() { detail::refresh_cached_ls_entries(leaves, cached_ls); }
 
-        /// @brief Validates that populated distance and ARD caches match the shape of point matrix `x`.
-        /// @details Checks square distance cache dimensions `(n, n)`, ARD point count `n`, ARD feature count `d`, and
-        /// packed triangular length `d * n * (n + 1) / 2`.
-        /// @param[in] x Input point matrix of shape `(n, d)`.
-        /// @param[in] cache Precomputed distance and ARD cache to validate.
-        /// @return Empty expected on compatibility, or length/dimension mismatch error.
-        /// @retval GprErrorCode::LengthMismatch If cached distance or ARD packed lengths disagree with `x.rows()`.
-        /// @retval GprErrorCode::DimensionMismatch If `cache.num_dims() != x.cols()`.
+        /// @brief 構築済みの距離および ARD キャッシュが点行列 `x` の形状と一致するか検証する。
+        /// @details 正方距離キャッシュの次元 `(n, n)`、ARD 点数 `n`、ARD 特徴数 `d`、および
+        /// パック三角長 `d * n * (n + 1) / 2` を検査する。
+        /// @param[in] x 形状 `(n, d)` の入力点行列。
+        /// @param[in] cache 検証対象の事前計算済み距離・ARD キャッシュ。
+        /// @return 互換なら空の expected、そうでなければ長さまたは次元不一致エラー。
+        /// @retval GprErrorCode::LengthMismatch キャッシュ済み距離または ARD パック長が `x.rows()` と一致しない場合。
+        /// @retval GprErrorCode::DimensionMismatch `cache.num_dims() != x.cols()` の場合。
         [[nodiscard]] std::expected<void, GprError> validate_cache_shape(
             MatrixRef<T> x, const DistanceCache<T>& cache
         ) const
@@ -507,11 +507,11 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Computes the nested intermediate buffer depth required to evaluate `term` without allocation.
-        /// @details Leaf terms require depth 0 (they evaluate directly into caller-provided `out` or `scratch`); each
-        /// non-leaf child adds one nested level above its own required depth.
-        /// @param[in] term Compiled AST node.
-        /// @return Maximum nested buffer depth required across all subtrees of `term`.
+        /// @brief メモリ確保なしで `term` を評価するために必要なネスト中間バッファ深さを計算する。
+        /// @details リーフ項は深さ 0 を要求し（呼び出し側提供の `out` または `scratch` へ直接評価）、
+        /// 各非リーフ子は自身の必要深さに 1 ネスト階層を加える。
+        /// @param[in] term コンパイル済み AST ノード。
+        /// @return `term` の全部分木にわたって必要なネストバッファ深さの最大値。
         static std::size_t compute_nested_depth(const Term& term) noexcept
         {
             struct DepthFrame
@@ -560,14 +560,14 @@ namespace cxxgpr
             return max_depth;
         }
 
-        /// @brief Iteratively compiles a `KernelSpec` AST into a flattened `Term` tree.
-        /// @details Uses explicit work and flatten stacks so deep alternating sum/product trees do not overflow
-        /// small thread stacks, while preserving strict depth-first left-to-right leaf and parameter ordering.
-        /// @param[in] spec Root kernel specification node.
-        /// @param[in,out] out_leaves Destination vector of compiled leaf objects.
-        /// @param[in,out] out_bindings Destination vector of global hyperparameter bindings.
-        /// @param[in,out] next_param_idx Running global parameter counter.
-        /// @return Compiled `Term` tree.
+        /// @brief `KernelSpec` AST を平坦化された `Term` 木へ反復的にコンパイルする。
+        /// @details 明示的な作業スタックと平坦化スタックを用い、厳密な深さ優先・左から右のリーフおよび
+        /// パラメータ順序を保ちながら、深い交互の和・積木でも小さいスレッドスタックを溢れさせない。
+        /// @param[in] spec ルートのカーネル仕様ノード。
+        /// @param[in,out] out_leaves コンパイル済みリーフオブジェクトの出力先ベクタ。
+        /// @param[in,out] out_bindings グローバルハイパーパラメータ束縛の出力先ベクタ。
+        /// @param[in,out] next_param_idx グローバルパラメータカウンタ。
+        /// @return コンパイル済み `Term` 木。
         static Term compile_node(
             const KernelSpec& spec,
             std::vector<KernelLeaf>& out_leaves,
@@ -651,7 +651,7 @@ namespace cxxgpr
                     const std::size_t p_begin = next_param_idx;
                     const std::size_t p_count = detail::leaf_num_params(*leaf);
                     out_leaves.push_back(*leaf);
-                    // Bind all hyperparameters of this leaf consecutively in depth-first left-to-right order.
+                    // このリーフの全ハイパーパラメータを深さ優先・左から右の順序で連続して束縛する。
                     for (std::size_t local = 0; local < p_count; ++local)
                     {
                         out_bindings.push_back(
@@ -676,7 +676,7 @@ namespace cxxgpr
                 );
                 work.push_back(WorkItem{.node = nullptr, .close_frame = true});
 
-                // Flatten nested binary sums/products into work in reverse order so popping visits left-to-right.
+                // ポップ時に左から右へ訪問されるよう、ネストされた二項和・積を逆順で work に平坦化する。
                 flatten.push_back(&cur);
                 while (!flatten.empty())
                 {
@@ -706,11 +706,11 @@ namespace cxxgpr
             return root;
         }
 
-        /// @brief Verifies that every ARD leaf in `leaves` expects `x_dim` input features.
-        /// @details Checks `RbfArdKernel`, `MaternArdKernel`, and `RationalQuadraticArdKernel` lengthscale counts.
-        /// @param[in] x_dim Feature dimensionality of the point coordinate matrix.
-        /// @return Empty expected on match, or dimension-mismatch error.
-        /// @retval GprErrorCode::DimensionMismatch If any ARD leaf expects a different feature count.
+        /// @brief `leaves` 内のすべての ARD リーフが `x_dim` 次元の入力特徴を期待しているか検証する。
+        /// @details `RbfArdKernel`、`MaternArdKernel`、および `RationalQuadraticArdKernel` の長さスケール数を検査する。
+        /// @param[in] x_dim 点座標行列の特徴次元数。
+        /// @return 一致すれば空の expected、そうでなければ次元不一致エラー。
+        /// @retval GprErrorCode::DimensionMismatch いずれかの ARD リーフが異なる特徴数を期待する場合。
         [[nodiscard]] std::expected<void, GprError> validate_ard_dims(std::size_t x_dim) const
         {
             for (const auto& leaf : leaves)
@@ -726,7 +726,7 @@ namespace cxxgpr
                 }
                 else if (const auto* k_rq = std::get_if<RationalQuadraticArdKernel>(&leaf))
                 {
-                    // Subtract the scalar alpha parameter without allocating lengthscales() on the hot path.
+                    // ホットパスで lengthscales() を確保しないよう、スカラー alpha パラメータ分を差し引く。
                     expected_dim = k_rq->num_params() - 1U;
                 }
                 if (expected_dim > 0 && x_dim != expected_dim)
@@ -737,10 +737,10 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Validates rectangular squared-distance matrix `dist` and output `out` before cross evaluation.
-        /// @param[in] dist Input squared-distance matrix.
-        /// @param[in] out Output matrix view.
-        /// @return Empty expected on success, or validation error.
+        /// @brief クロス評価の前に矩形二乗距離行列 `dist` と出力 `out` を検証する。
+        /// @param[in] dist 入力二乗距離行列。
+        /// @param[in] out 出力行列ビュー。
+        /// @return 成功時は空の expected、失敗時は検証エラー。
         [[nodiscard]] std::expected<void, GprError> validate_dist_call(MatrixRef<T> dist, MatrixRef<T> out) const
         {
             if (coord_mode == CoordMode::Points || coord_mode == CoordMode::Mixed)
@@ -779,16 +779,16 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Validates point matrices `x1` and `x2` and rectangular output `out` for cross-covariance evaluation.
-        /// @details Enforces empty -> output shape -> matching feature dimension -> ARD dimension -> finiteness checks.
-        /// @param[in] x1 First point matrix of shape `(n1, d)`.
-        /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-        /// @param[in] out Reference output matrix of shape `(n1, n2)`.
-        /// @return Empty expected on success, or validation error.
-        /// @retval GprErrorCode::EmptyInput If `x1` or `x2` has zero rows or columns.
-        /// @retval GprErrorCode::LengthMismatch If `out` is not `(x1.rows(), x2.rows())`.
-        /// @retval GprErrorCode::DimensionMismatch If `x1.cols() != x2.cols()` or ARD leaf dimension mismatches.
-        /// @retval GprErrorCode::NonFiniteInput If any entry in `x1` or `x2` is non-finite.
+        /// @brief クロス共分散評価のために点行列 `x1`・`x2` と矩形出力 `out` を検証する。
+        /// @details 空チェック -> 出力形状 -> 特徴次元一致 -> ARD 次元 -> 有限性チェックの順で強制する。
+        /// @param[in] x1 形状 `(n1, d)` の第 1 点行列。
+        /// @param[in] x2 形状 `(n2, d)` の第 2 点行列。
+        /// @param[in] out 形状 `(n1, n2)` の基準出力行列。
+        /// @return 成功時は空の expected、失敗時は検証エラー。
+        /// @retval GprErrorCode::EmptyInput `x1` または `x2` の行数・列数が 0 の場合。
+        /// @retval GprErrorCode::LengthMismatch `out` が `(x1.rows(), x2.rows())` でない場合。
+        /// @retval GprErrorCode::DimensionMismatch `x1.cols() != x2.cols()` または ARD リーフ次元が不一致の場合。
+        /// @retval GprErrorCode::NonFiniteInput `x1` または `x2` のいずれかの要素が非有限の場合。
         [[nodiscard]] std::expected<void, GprError> validate_cross_points_call(
             MatrixRef<T> x1, MatrixRef<T> x2, MatrixRef<T> out
         ) const
@@ -816,33 +816,33 @@ namespace cxxgpr
             return require_matrix_finite_simd(x2);
         }
 
-        // --- Evaluation helpers ---
+        // --- 評価ヘルパー ---
 
-        /// @brief Writes WorkspaceTooSmall into `err` out-of-line so recursive frames construct no `GprError`.
-        /// @param[out] err Destination error slot.
-        /// @return Always false.
+        /// @brief 再帰フレームで `GprError` を構築しないよう、アウトオブラインで `err` に WorkspaceTooSmall を書き込む。
+        /// @param[out] err 出力先エラースロット。
+        /// @return 常に false。
         [[nodiscard]] static CXXGPR_NOINLINE bool fail_workspace_too_small(std::optional<GprError>& err) noexcept
         {
             err = GprError::workspace_too_small();
             return false;
         }
 
-        /// @brief Writes UnsupportedKernelOperation for an empty composite into `err` out-of-line.
-        /// @param[out] err Destination error slot.
-        /// @return Always false.
+        /// @brief 空の合成ノードに対する UnsupportedKernelOperation をアウトオブラインで `err` に書き込む。
+        /// @param[out] err 出力先エラースロット。
+        /// @return 常に false。
         [[nodiscard]] static CXXGPR_NOINLINE bool fail_empty_composite(std::optional<GprError>& err)
         {
             err = GprError::unsupported_kernel_operation("composite kernel has no terms");
             return false;
         }
 
-        /// @brief Verifies that `nested` has enough buffer depth and element capacity without constructing expected.
-        /// @param[in,out] nested Caller-supplied nested buffer pool.
-        /// @param[in] level_idx Required zero-based buffer level index.
-        /// @param[in] rows Required row capacity.
-        /// @param[in] cols Required column capacity.
-        /// @param[out] err Populated with WorkspaceTooSmall on failure.
-        /// @return True when `nested` suffices, false otherwise.
+        /// @brief expected を構築せずに、`nested` が十分なバッファ深さと要素容量を持つか検証する。
+        /// @param[in,out] nested 呼び出し側提供のネストバッファプール。
+        /// @param[in] level_idx 必要な 0 始まりバッファ階層インデックス。
+        /// @param[in] rows 必要な行容量。
+        /// @param[in] cols 必要な列容量。
+        /// @param[out] err 失敗時に WorkspaceTooSmall を設定する。
+        /// @return `nested` が十分なら true、そうでなければ false。
         [[nodiscard]] bool ensure_nested_ok(
             NestedBuffers<T>& nested,
             std::size_t level_idx,
@@ -858,10 +858,10 @@ namespace cxxgpr
             return true;
         }
 
-        /// @brief Assigns an error into `err` from a failed `std::expected` in an out-of-line helper.
-        /// @param[in] res Failed expected result.
-        /// @param[out] err Destination error slot.
-        /// @return True if `res` succeeded, false after writing `err`.
+        /// @brief アウトオブラインヘルパー内で失敗した `std::expected` のエラーを `err` に代入する。
+        /// @param[in] res 失敗した expected 結果。
+        /// @param[out] err 出力先エラースロット。
+        /// @return `res` が成功していれば true、`err` 書き込み後は false。
         [[nodiscard]] static CXXGPR_NOINLINE bool capture_expected(
             std::expected<void, GprError>&& res, std::optional<GprError>& err
         ) noexcept
@@ -874,30 +874,30 @@ namespace cxxgpr
             return false;
         }
 
-        /// @brief Invariant context passed by single reference across `eval_term_rec` calls.
-        /// @tparam LeafEval Callable evaluating a single leaf term.
+        /// @brief `eval_term_rec` 呼び出し間で単一参照として渡される不変コンテキスト。
+        /// @tparam LeafEval 単一のリーフ項を評価する呼び出し可能オブジェクト。
         template <typename LeafEval> struct TermEvalCtx
         {
-            /// @brief Pre-allocated intermediate buffer pool for nested subtrees.
+            /// @brief ネスト部分木用に事前確保された中間バッファプール。
             NestedBuffers<T>& nested;
-            /// @brief Out-of-line error slot populated on failure.
+            /// @brief 失敗時に設定されるアウトオブラインエラースロット。
             std::optional<GprError>& err;
-            /// @brief Leaf evaluator invoked out-of-line at leaves.
+            /// @brief リーフ位置でアウトオブライン呼び出しされるリーフ評価器。
             const LeafEval& eval_leaf;
         };
 
-        /// @brief Shared iterative AST evaluator parameterized by a leaf evaluation callback.
-        /// @details Uses a compact inline frame stack (falling back to heap storage only beyond 16 levels) so deep
-        /// alternating kernel trees stay well within tight thread stack budgets in Debug builds while keeping zero
-        /// heap allocations on normal hot paths (including MSVC Debug).
-        /// @tparam LeafEval Callable invoked as `eval_leaf(std::size_t leaf_idx, const MatrixMut<T>& dst, std::size_t
-        /// depth, std::optional<GprError>& err)`.
-        /// @param[in] root_term Root AST node to evaluate.
-        /// @param[out] root_out Destination matrix view receiving the evaluation.
-        /// @param[in,out] root_scratch Reusable matrix view for sibling leaf evaluation.
-        /// @param[in] root_level_idx Initial nesting depth inside `ctx.nested`.
-        /// @param[in] ctx Invariant evaluation context.
-        /// @return True on success, false after writing `ctx.err`.
+        /// @brief リーフ評価コールバックでパラメータ化された共有の反復的 AST 評価器。
+        /// @details コンパクトなインラインフレームスタック（16 階層超のみヒープストレージへフォールバック）を使用し、
+        /// 通常のホットパス（MSVC Debug を含む）でのヒープ確保をゼロに保ちつつ、深い交互カーネル木でも
+        /// Debug ビルドの厳しいスレッドスタック上限内に収める。
+        /// @tparam LeafEval `eval_leaf(std::size_t leaf_idx, const MatrixMut<T>& dst, std::size_t
+        /// depth, std::optional<GprError>& err)` として呼び出されるコールバック。
+        /// @param[in] root_term 評価対象のルート AST ノード。
+        /// @param[out] root_out 評価結果を受け取る出力先行列ビュー。
+        /// @param[in,out] root_scratch 兄弟リーフ評価用の再利用可能行列ビュー。
+        /// @param[in] root_level_idx `ctx.nested` 内の初期ネスト深さ。
+        /// @param[in] ctx 不変の評価コンテキスト。
+        /// @return 成功時は true、`ctx.err` 書き込み後は false。
         template <typename LeafEval>
         [[nodiscard]] bool eval_term_rec(
             const Term& root_term,
@@ -957,12 +957,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Evaluates one cross-distance leaf out-of-line so recursive frames stay free of `std::expected`.
-        /// @param[in] leaf_idx Leaf index into `leaves`.
-        /// @param[in] dist Rectangular squared-distance matrix.
-        /// @param[out] out Destination cross-covariance matrix view.
-        /// @param[out] err Populated with the error on failure.
-        /// @return True on success, false after writing `err`.
+        /// @brief 再帰フレームに `std::expected` を置かないよう、クロス距離リーフ 1 つをアウトオブラインで評価する。
+        /// @param[in] leaf_idx `leaves` 内のリーフインデックス。
+        /// @param[in] dist 矩形二乗距離行列。
+        /// @param[out] out 出力先のクロス共分散行列ビュー。
+        /// @param[out] err 失敗時にエラーを設定する。
+        /// @return 成功時は true、`err` 書き込み後は false。
         [[nodiscard]] CXXGPR_NOINLINE bool eval_leaf_cross_dist_step(
             std::size_t leaf_idx, MatrixRef<T> dist, MatrixMut<T> out, std::optional<GprError>& err
         ) const
@@ -970,15 +970,15 @@ namespace cxxgpr
             return capture_expected(detail::leaf_apply_cross_dist(leaves[leaf_idx], dist, out), err);
         }
 
-        /// @brief Recursive body of `eval_term_cross_dist` using `bool` + out-of-line error slot.
-        /// @param[in] term Compiled AST node to evaluate.
-        /// @param[in] dist Rectangular squared-distance matrix.
-        /// @param[out] out Destination cross-covariance matrix view.
-        /// @param[in,out] scratch Reusable scratch matrix.
-        /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-        /// @param[in] level_idx Current nesting depth inside `nested`.
-        /// @param[out] err Populated with the error on failure.
-        /// @return True on success, false after writing `err`.
+        /// @brief `bool` とアウトオブラインエラースロットを用いる `eval_term_cross_dist` の再帰本体。
+        /// @param[in] term 評価対象のコンパイル済み AST ノード。
+        /// @param[in] dist 矩形二乗距離行列。
+        /// @param[out] out 出力先のクロス共分散行列ビュー。
+        /// @param[in,out] scratch 再利用可能スクラッチ行列。
+        /// @param[in,out] nested 事前確保済み中間バッファプール。
+        /// @param[in] level_idx `nested` 内の現在のネスト深さ。
+        /// @param[out] err 失敗時にエラーを設定する。
+        /// @return 成功時は true、`err` 書き込み後は false。
         [[nodiscard]] bool eval_term_cross_dist_rec(
             const Term& term,
             const MatrixRef<T>& dist,
@@ -1004,14 +1004,14 @@ namespace cxxgpr
             return eval_term_rec(term, out, scratch, level_idx, ctx);
         }
 
-        /// @brief Recursively evaluates a compiled `Term` cross-covariance from rectangular squared distances.
-        /// @param[in] term Compiled AST node to evaluate.
-        /// @param[in] dist Rectangular squared-distance matrix.
-        /// @param[out] out Destination cross-covariance matrix view.
-        /// @param[in,out] scratch Reusable scratch matrix.
-        /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-        /// @param[in] level_idx Current nesting depth inside `nested`.
-        /// @return Empty expected on success, or workspace/evaluation error.
+        /// @brief 矩形二乗距離からコンパイル済み `Term` のクロス共分散を再帰的に評価する。
+        /// @param[in] term 評価対象のコンパイル済み AST ノード。
+        /// @param[in] dist 矩形二乗距離行列。
+        /// @param[out] out 出力先のクロス共分散行列ビュー。
+        /// @param[in,out] scratch 再利用可能スクラッチ行列。
+        /// @param[in,out] nested 事前確保済み中間バッファプール。
+        /// @param[in] level_idx `nested` 内の現在のネスト深さ。
+        /// @return 成功時は空の expected、失敗時はワークスペースまたは評価エラー。
         [[nodiscard]] std::expected<void, GprError> eval_term_cross_dist(
             const Term& term,
             MatrixRef<T> dist,
@@ -1032,15 +1032,15 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Evaluates one cross-points leaf out-of-line so recursive frames stay free of `std::expected`.
-        /// @param[in] leaf_idx Leaf index into `leaves`.
-        /// @param[in] x1 First point matrix.
-        /// @param[in] x2 Second point matrix.
-        /// @param[out] out Destination cross-covariance matrix view.
-        /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-        /// @param[in] level_idx Current nesting depth inside `nested`.
-        /// @param[out] err Populated with the error on failure.
-        /// @return True on success, false after writing `err`.
+        /// @brief 再帰フレームに `std::expected` を置かないよう、クロス座標リーフ 1 つをアウトオブラインで評価する。
+        /// @param[in] leaf_idx `leaves` 内のリーフインデックス。
+        /// @param[in] x1 第 1 点行列。
+        /// @param[in] x2 第 2 点行列。
+        /// @param[out] out 出力先のクロス共分散行列ビュー。
+        /// @param[in,out] nested 事前確保済み中間バッファプール。
+        /// @param[in] level_idx `nested` 内の現在のネスト深さ。
+        /// @param[out] err 失敗時にエラーを設定する。
+        /// @return 成功時は true、`err` 書き込み後は false。
         [[nodiscard]] CXXGPR_NOINLINE bool eval_leaf_cross_points_step(
             std::size_t leaf_idx,
             MatrixRef<T> x1,
@@ -1057,16 +1057,16 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Recursive body of `eval_term_cross_points` using `bool` + out-of-line error slot.
-        /// @param[in] term Compiled AST node to evaluate.
-        /// @param[in] x1 First point matrix.
-        /// @param[in] x2 Second point matrix.
-        /// @param[out] out Destination cross-covariance matrix view.
-        /// @param[in,out] scratch Reusable scratch matrix.
-        /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-        /// @param[in] level_idx Current nesting depth inside `nested`.
-        /// @param[out] err Populated with the error on failure.
-        /// @return True on success, false after writing `err`.
+        /// @brief `bool` とアウトオブラインエラースロットを用いる `eval_term_cross_points` の再帰本体。
+        /// @param[in] term 評価対象のコンパイル済み AST ノード。
+        /// @param[in] x1 第 1 点行列。
+        /// @param[in] x2 第 2 点行列。
+        /// @param[out] out 出力先のクロス共分散行列ビュー。
+        /// @param[in,out] scratch 再利用可能スクラッチ行列。
+        /// @param[in,out] nested 事前確保済み中間バッファプール。
+        /// @param[in] level_idx `nested` 内の現在のネスト深さ。
+        /// @param[out] err 失敗時にエラーを設定する。
+        /// @return 成功時は true、`err` 書き込み後は false。
         [[nodiscard]] bool eval_term_cross_points_rec(
             const Term& term,
             const MatrixRef<T>& x1,
@@ -1093,15 +1093,15 @@ namespace cxxgpr
             return eval_term_rec(term, out, scratch, level_idx, ctx);
         }
 
-        /// @brief Recursively evaluates a compiled `Term` cross-covariance from two point coordinate matrices.
-        /// @param[in] term Compiled AST node to evaluate.
-        /// @param[in] x1 First point matrix.
-        /// @param[in] x2 Second point matrix.
-        /// @param[out] out Destination cross-covariance matrix view.
-        /// @param[in,out] scratch Reusable scratch matrix.
-        /// @param[in,out] nested Pre-allocated intermediate buffer pool.
-        /// @param[in] level_idx Current nesting depth inside `nested`.
-        /// @return Empty expected on success, or workspace/evaluation error.
+        /// @brief 2 つの点座標行列からコンパイル済み `Term` のクロス共分散を再帰的に評価する。
+        /// @param[in] term 評価対象のコンパイル済み AST ノード。
+        /// @param[in] x1 第 1 点行列。
+        /// @param[in] x2 第 2 点行列。
+        /// @param[out] out 出力先のクロス共分散行列ビュー。
+        /// @param[in,out] scratch 再利用可能スクラッチ行列。
+        /// @param[in,out] nested 事前確保済み中間バッファプール。
+        /// @param[in] level_idx `nested` 内の現在のネスト深さ。
+        /// @return 成功時は空の expected、失敗時はワークスペースまたは評価エラー。
         [[nodiscard]] std::expected<void, GprError> eval_term_cross_points(
             const Term& term,
             MatrixRef<T> x1,
@@ -1123,21 +1123,21 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Writes LengthMismatch for an undersized diagonal scratch buffer out-of-line.
-        /// @param[out] err Destination error slot.
-        /// @return Always false.
+        /// @brief サイズ不足の対角スクラッチバッファに対する LengthMismatch をアウトオブラインで書き込む。
+        /// @param[out] err 出力先エラースロット。
+        /// @return 常に false。
         [[nodiscard]] static CXXGPR_NOINLINE bool fail_diag_scratch_too_small(std::optional<GprError>& err)
         {
             err = GprError::length_mismatch("diagonal evaluation scratch buffer is too small");
             return false;
         }
 
-        /// @brief Evaluates one diagonal leaf out-of-line so recursive frames stay free of `std::expected`.
-        /// @param[in] leaf_idx Leaf index into `leaves`.
-        /// @param[in] x Input point coordinate matrix.
-        /// @param[out] out Output diagonal span.
-        /// @param[out] err Populated with the error on failure.
-        /// @return True on success, false after writing `err`.
+        /// @brief 再帰フレームに `std::expected` を置かないよう、対角リーフ 1 つをアウトオブラインで評価する。
+        /// @param[in] leaf_idx `leaves` 内のリーフインデックス。
+        /// @param[in] x 入力点座標行列。
+        /// @param[out] out 出力対角スパン。
+        /// @param[out] err 失敗時にエラーを設定する。
+        /// @return 成功時は true、`err` 書き込み後は false。
         [[nodiscard]] CXXGPR_NOINLINE bool fill_diag_leaf_step(
             std::size_t leaf_idx, const MatrixRef<T>& x, std::span<T> out, std::optional<GprError>& err
         ) const
@@ -1145,23 +1145,23 @@ namespace cxxgpr
             return capture_expected(detail::leaf_fill_diag(leaves[leaf_idx], x, out, cached_ls[leaf_idx]), err);
         }
 
-        /// @brief Invariant context for `eval_fill_diag_rec` to keep recursive stack frames minimal.
+        /// @brief 再帰スタックフレームを最小に保つための `eval_fill_diag_rec` 用不変コンテキスト。
         struct FillDiagCtx
         {
-            /// @brief Input point coordinate matrix.
+            /// @brief 入力点座標行列。
             MatrixRef<T> x;
-            /// @brief Caller-supplied scratch vector sliced by recursion level.
+            /// @brief 再帰階層ごとにスライスされる呼び出し側提供のスクラッチベクタ。
             std::span<T> scratch_vec;
-            /// @brief Out-of-line error slot.
+            /// @brief アウトオブラインエラースロット。
             std::optional<GprError>& err;
         };
 
-        /// @brief Iterative body of `eval_fill_diag` with bounded stack usage on deep kernel trees.
-        /// @param[in] root_term Root compiled AST node.
-        /// @param[out] root_out Output diagonal span of length `n`.
-        /// @param[in] root_level_idx Initial nesting depth into `ctx.scratch_vec`.
-        /// @param[in] ctx Invariant diagonal evaluation context.
-        /// @return True on success, false after writing `ctx.err`.
+        /// @brief 深いカーネル木でもスタック使用量を有界に保つ `eval_fill_diag` の反復本体。
+        /// @param[in] root_term ルートのコンパイル済み AST ノード。
+        /// @param[out] root_out 長さ `n` の出力対角スパン。
+        /// @param[in] root_level_idx `ctx.scratch_vec` 内の初期ネスト深さ。
+        /// @param[in] ctx 不変の対角評価コンテキスト。
+        /// @return 成功時は true、`ctx.err` 書き込み後は false。
         [[nodiscard]] bool eval_fill_diag_rec(
             const Term& root_term, std::span<T> root_out, std::size_t root_level_idx, const FillDiagCtx& ctx
         ) const
@@ -1196,14 +1196,14 @@ namespace cxxgpr
             return detail::eval_kernel_diag_tree(root_term, root_out, root_level_idx, Ops{this, &ctx});
         }
 
-        /// @brief Recursively evaluates the self-covariance diagonal $k(x_i, x_i)$ of a compiled `Term`.
-        /// @param[in] term Compiled AST node.
-        /// @param[in] x Input point coordinate matrix of shape `(n, d)`.
-        /// @param[out] out Output diagonal span of length `n`.
-        /// @param[in,out] scratch_vec Caller-supplied scratch vector sliced by recursion level.
-        /// @param[in] level_idx Current nesting depth into `scratch_vec`.
-        /// @return Empty expected on success, or workspace/evaluation error.
-        /// @retval GprErrorCode::LengthMismatch If `scratch_vec` is shorter than `(level_idx + 1) * out.size()`.
+        /// @brief コンパイル済み `Term` の自己共分散対角 $k(x_i, x_i)$ を再帰的に評価する。
+        /// @param[in] term コンパイル済み AST ノード。
+        /// @param[in] x 形状 `(n, d)` の入力点座標行列。
+        /// @param[out] out 長さ `n` の出力対角スパン。
+        /// @param[in,out] scratch_vec 再帰階層ごとにスライスされる呼び出し側提供のスクラッチベクタ。
+        /// @param[in] level_idx `scratch_vec` 内の現在のネスト深さ。
+        /// @return 成功時は空の expected、失敗時はワークスペースまたは評価エラー。
+        /// @retval GprErrorCode::LengthMismatch `scratch_vec` の長さが `(level_idx + 1) * out.size()` 未満の場合。
         [[nodiscard]] std::expected<void, GprError> eval_fill_diag(
             const Term& term, MatrixRef<T> x, std::span<T> out, std::span<T> scratch_vec, std::size_t level_idx
         ) const
@@ -1224,10 +1224,10 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Validates squared-distance matrix and destination RFP view before distance-only evaluation.
-        /// @param[in] dist Symmetric n x n lower-triangular squared-distance matrix.
-        /// @param[in] out Destination normal lower RFP view of order n.
-        /// @return Empty expected on success, or GprError on mode, shape, or finiteness failure.
+        /// @brief 距離専用評価の前に二乗距離行列と出力先 RFP ビューを検証する。
+        /// @param[in] dist 対称な n x n 下三角二乗距離行列。
+        /// @param[in] out 次数 n の出力先通常下三角 RFP ビュー。
+        /// @return 成功時は空の expected、モード・形状・有限性違反時は GprError。
         [[nodiscard]] bool is_constant_term(const Term& term) const noexcept
         {
             const auto* ref = std::get_if<LeafRef>(&term);
@@ -1285,10 +1285,10 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Validates coordinate matrix shape, RFP output order, and ARD dimensions without scanning entries.
-        /// @param[in] x Column-major n x d coordinate matrix.
-        /// @param[in] out Destination normal lower RFP view of order n.
-        /// @return Empty expected on success, or GprError on empty, order, or ARD dimension mismatch.
+        /// @brief 要素走査を行わずに、座標行列形状・RFP 出力次数・ARD 次元を検証する。
+        /// @param[in] x 列優先の n x d 座標行列。
+        /// @param[in] out 次数 n の出力先通常下三角 RFP ビュー。
+        /// @return 成功時は空の expected、空・次数・ARD 次元不一致時は GprError。
         [[nodiscard]] std::expected<void, GprError> validate_rfp_points_shape(MatrixRef<T> x, RfpRef<T> out) const
         {
             if (x.rows() == 0U || x.cols() == 0U || out.is_empty() || out.data() == nullptr)
@@ -1302,10 +1302,10 @@ namespace cxxgpr
             return validate_ard_dims(x.cols());
         }
 
-        /// @brief Validates coordinate matrix shape, ARD dimensions, and elementwise finiteness for RFP calls.
-        /// @param[in] x Column-major n x d coordinate matrix.
-        /// @param[in] out Destination normal lower RFP view of order n.
-        /// @return Empty expected on success, or GprError on shape or finiteness failure.
+        /// @brief RFP 呼び出し向けに座標行列形状・ARD 次元・要素ごとの有限性を検証する。
+        /// @param[in] x 列優先の n x d 座標行列。
+        /// @param[in] out 次数 n の出力先通常下三角 RFP ビュー。
+        /// @return 成功時は空の expected、形状または有限性違反時は GprError。
         [[nodiscard]] std::expected<void, GprError> validate_rfp_points_call(MatrixRef<T> x, RfpRef<T> out) const
         {
             if (auto shape = validate_rfp_points_shape(x, out); !shape.has_value())
@@ -1315,12 +1315,12 @@ namespace cxxgpr
             return require_matrix_finite_simd(x);
         }
 
-        /// @brief Checks that nested RFP buffer pool covers `level_idx` for matrix order `order`.
-        /// @param[in] nested Nested buffer pool to verify.
-        /// @param[in] level_idx Required nested slot index.
-        /// @param[in] order Matrix order `n`.
-        /// @param[out] err Error slot populated on insufficient capacity.
-        /// @return True when capacity suffices, false after setting `err`.
+        /// @brief ネスト RFP バッファプールが行列次数 `order` に対して `level_idx` をカバーするか検査する。
+        /// @param[in] nested 検証対象のネストバッファプール。
+        /// @param[in] level_idx 必要なネストスロットインデックス。
+        /// @param[in] order 行列次数 `n`。
+        /// @param[out] err 容量不足時に設定されるエラースロット。
+        /// @return 容量が十分なら true、`err` 設定後は false。
         [[nodiscard]] bool ensure_rfp_nested_ok(
             NestedBuffers<T>& nested, std::size_t level_idx, std::size_t order, std::optional<GprError>& err
         ) const noexcept
@@ -1332,29 +1332,29 @@ namespace cxxgpr
             return true;
         }
 
-        /// @brief Context bundle passed across recursive RFP kernel evaluation calls.
-        /// @tparam LeafEval Callable evaluating a single leaf into an RFP destination view.
+        /// @brief 再帰 RFP カーネル評価呼び出し間で渡されるコンテキストバンドル。
+        /// @tparam LeafEval 単一のリーフを RFP 出力ビューへ評価する呼び出し可能オブジェクト。
         template <typename LeafEval> struct RfpEvalCtx
         {
-            /// @brief Pre-allocated nested buffer pool.
+            /// @brief 事前確保済みのネストバッファプール。
             NestedBuffers<T>& nested;
-            /// @brief Shared optional error slot capturing the first failure.
+            /// @brief 最初の失敗を捕捉する共有オプショナルエラースロット。
             std::optional<GprError>& err;
-            /// @brief Leaf evaluation callback invoked for LeafRef nodes.
+            /// @brief LeafRef ノードに対して呼び出されるリーフ評価コールバック。
             const LeafEval& eval_leaf;
         };
 
-        /// @brief Iteratively evaluates a kernel term tree into normal lower RFP storage.
-        /// @details Uses a compact inline frame stack (falling back to heap storage only beyond 16 levels) so deep
-        /// alternating kernel trees stay well within tight thread stack budgets in Debug builds while keeping zero
-        /// heap allocations on normal hot paths (including MSVC Debug).
-        /// @tparam LeafEval Callable evaluating a leaf node into `out`.
-        /// @param[in] root_term Root AST term node.
-        /// @param[out] root_out Normal lower RFP destination buffer.
-        /// @param[in,out] root_scratch Temporary non-aliasing RFP buffer.
-        /// @param[in] root_level_idx Initial nested recursion depth.
-        /// @param[in] ctx Shared evaluation context.
-        /// @return True on success, false if `ctx.err` captured a failure.
+        /// @brief カーネル項木を通常下三角 RFP ストレージへ反復的に評価する。
+        /// @details コンパクトなインラインフレームスタック（16 階層超のみヒープストレージへフォールバック）を使用し、
+        /// 通常のホットパス（MSVC Debug を含む）でのヒープ確保をゼロに保ちつつ、深い交互カーネル木でも
+        /// Debug ビルドの厳しいスレッドスタック上限内に収める。
+        /// @tparam LeafEval リーフノードを `out` に評価する呼び出し可能オブジェクト。
+        /// @param[in] root_term ルートの AST 項ノード。
+        /// @param[out] root_out 通常下三角 RFP 出力先バッファ。
+        /// @param[in,out] root_scratch 非エイリアスな一時 RFP バッファ。
+        /// @param[in] root_level_idx 初期ネスト再帰深さ。
+        /// @param[in] ctx 共有評価コンテキスト。
+        /// @return 成功時は true、`ctx.err` が失敗を捕捉した場合は false。
         template <typename LeafEval>
         [[nodiscard]] bool eval_term_rfp_rec(
             const Term& root_term,
@@ -1403,13 +1403,13 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Evaluates one kernel leaf from squared distances into RFP storage.
-        /// @param[in] leaf_idx Leaf index.
-        /// @param[in] dist n x n squared-distance matrix.
-        /// @param[out] out Normal lower RFP destination view.
-        /// @param[in,out] nested Dense scratch pool used if the leaf is custom.
-        /// @param[out] err Shared error slot.
-        /// @return True on success, false when `err` records a failure.
+        /// @brief 二乗距離から 1 つのカーネルリーフを RFP ストレージへ評価する。
+        /// @param[in] leaf_idx リーフインデックス。
+        /// @param[in] dist n x n 二乗距離行列。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] nested カスタムリーフ時に使用される密スクラッチプール。
+        /// @param[out] err 共有エラースロット。
+        /// @return 成功時は true、`err` に失敗が記録された場合は false。
         [[nodiscard]] CXXGPR_NOINLINE bool eval_leaf_dist_rfp_step(
             std::size_t leaf_idx,
             MatrixRef<T> dist,
@@ -1422,13 +1422,13 @@ namespace cxxgpr
             return capture_expected(detail::leaf_apply_dist_rfp(kl, dist, out), err);
         }
 
-        /// @brief Evaluates one coordinate kernel leaf into RFP storage while optionally capturing ARD $s^2$.
-        /// @param[in] leaf_idx Leaf index.
-        /// @param[in] x Column-major n x d coordinate matrix.
-        /// @param[in] out Normal lower RFP destination view.
-        /// @param[in,out] nested Dense nested buffer pool used for custom leaves.
-        /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 座標カーネルリーフ 1 つを RFP ストレージへ評価し、必要に応じ ARD $s^2$ を捕捉する。
+        /// @param[in] leaf_idx リーフインデックス。
+        /// @param[in] x 列優先の n x d 座標行列。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] nested カスタムリーフ用に使用される密ネストバッファプール。
+        /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+        /// @return 成功時は空の expected、失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> eval_leaf_at_rfp(
             std::size_t leaf_idx,
             MatrixRef<T> x,
@@ -1450,14 +1450,14 @@ namespace cxxgpr
             return detail::leaf_apply_points_rfp(kl, x, out, cached_ls[leaf_idx]);
         }
 
-        /// @brief Evaluates one coordinate leaf in RFP mode and captures any error into `err`.
-        /// @param[in] leaf_idx Leaf index.
-        /// @param[in] x Coordinate matrix.
-        /// @param[out] out Normal lower RFP destination view.
-        /// @param[in,out] nested Dense nested scratch pool.
-        /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @param[out] err Error slot.
-        /// @return True on success, false on error.
+        /// @brief RFP モードで座標リーフ 1 つを評価し、エラーがあれば `err` に捕捉する。
+        /// @param[in] leaf_idx リーフインデックス。
+        /// @param[in] x 座標行列。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] nested 密ネストスクラッチプール。
+        /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+        /// @param[out] err エラースロット。
+        /// @return 成功時は true、エラー時は false。
         [[nodiscard]] CXXGPR_NOINLINE bool eval_leaf_points_rfp_step(
             std::size_t leaf_idx,
             MatrixRef<T> x,
@@ -1470,16 +1470,16 @@ namespace cxxgpr
             return capture_expected(eval_leaf_at_rfp(leaf_idx, x, out, nested, cache), err);
         }
 
-        /// @brief Recursively evaluates a coordinate kernel AST term into RFP storage.
-        /// @param[in] term AST term node.
-        /// @param[in] x Coordinate matrix.
-        /// @param[out] out Normal lower RFP destination view.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view.
-        /// @param[in,out] nested Nested buffer pool.
-        /// @param[in] level_idx Recursion depth index.
-        /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @param[out] err Shared error slot.
-        /// @return True on success, false when `err` records a failure.
+        /// @brief 座標カーネル AST 項を RFP ストレージへ再帰的に評価する。
+        /// @param[in] term AST 項ノード。
+        /// @param[in] x 座標行列。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] scratch 非エイリアスな RFP スクラッチビュー。
+        /// @param[in,out] nested ネストバッファプール。
+        /// @param[in] level_idx 再帰深さインデックス。
+        /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+        /// @param[out] err 共有エラースロット。
+        /// @return 成功時は true、`err` に失敗が記録された場合は false。
         [[nodiscard]] bool eval_term_points_rfp_rec(
             const Term& term,
             const MatrixRef<T>& x,
@@ -1506,13 +1506,13 @@ namespace cxxgpr
             return eval_term_rfp_rec(term, out, scratch, level_idx, ctx);
         }
 
-        /// @brief Evaluates a squared-distance kernel AST term into RFP storage.
-        /// @param[in] term Root AST term.
-        /// @param[in] dist Squared-distance matrix.
-        /// @param[out] out Normal lower RFP destination view.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view.
-        /// @param[in,out] nested Nested buffer pool.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 二乗距離カーネル AST 項を RFP ストレージへ評価する。
+        /// @param[in] term ルート AST 項。
+        /// @param[in] dist 二乗距離行列。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] scratch 非エイリアスな RFP スクラッチビュー。
+        /// @param[in,out] nested ネストバッファプール。
+        /// @return 成功時は空の expected、失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> eval_term_dist_rfp(
             const Term& term, MatrixRef<T> dist, RfpMut<T> out, RfpMut<T> scratch, NestedBuffers<T>& nested
         ) const
@@ -1536,15 +1536,15 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Evaluates a coordinate kernel AST term into RFP storage.
-        /// @param[in] term Root AST term.
-        /// @param[in] x Coordinate matrix.
-        /// @param[out] out Normal lower RFP destination view.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view.
-        /// @param[in,out] nested Nested buffer pool.
-        /// @param[in] level_idx Initial nested level index.
-        /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 座標カーネル AST 項を RFP ストレージへ評価する。
+        /// @param[in] term ルート AST 項。
+        /// @param[in] x 座標行列。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] scratch 非エイリアスな RFP スクラッチビュー。
+        /// @param[in,out] nested ネストバッファプール。
+        /// @param[in] level_idx 初期ネスト階層インデックス。
+        /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+        /// @return 成功時は空の expected、失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> eval_term_points_rfp(
             const Term& term,
             MatrixRef<T> x,
@@ -1568,18 +1568,18 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief Evaluates one coordinate leaf into RFP storage, incrementally updating ARD $s^2$ when enabled.
-        /// @param[in] leaf_idx Leaf index.
-        /// @param[in] x Coordinate matrix.
-        /// @param[in] cache Optional precomputed distance/ARD cache.
-        /// @param[out] out Normal lower RFP destination view.
-        /// @param[in,out] nested Dense nested buffer pool.
-        /// @param[in,out] ard_s2_cache Caller-owned RFP-ordered ARD $s^2$ buffer.
-        /// @param[in,out] prev_ls Baseline lengthscales matching `ard_s2_cache`.
-        /// @param[in,out] s2_valid True while `ard_s2_cache` matches `prev_ls`.
-        /// @param[in,out] inc_steps Consecutive incremental delta updates applied.
-        /// @param[in] commit_s2 True to commit accepted baseline updates into `ard_s2_cache`.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 座標リーフ 1 つを RFP ストレージへ評価し、有効時は ARD $s^2$ をインクリメンタルに更新する。
+        /// @param[in] leaf_idx リーフインデックス。
+        /// @param[in] x 座標行列。
+        /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+        /// @param[out] out 通常下三角 RFP 出力先ビュー。
+        /// @param[in,out] nested 密ネストバッファプール。
+        /// @param[in,out] ard_s2_cache 呼び出し側所有の RFP 順 ARD $s^2$ バッファ。
+        /// @param[in,out] prev_ls `ard_s2_cache` と一致するベースライン長さスケール。
+        /// @param[in,out] s2_valid `ard_s2_cache` が `prev_ls` と一致している間 true。
+        /// @param[in,out] inc_steps 適用された連続インクリメンタル差分更新回数。
+        /// @param[in] commit_s2 受理済みベースライン更新を `ard_s2_cache` にコミットする場合 true。
+        /// @return 成功時は空の expected、失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> eval_leaf_ard_incremental_rfp(
             std::size_t leaf_idx,
             MatrixRef<T> x,
@@ -1606,23 +1606,23 @@ namespace cxxgpr
             return eval_leaf_at_rfp(leaf_idx, x, out, nested, cache);
         }
 
-        /// @brief Context passed when combining precomputed per-leaf RFP Gram matrices.
+        /// @brief 事前計算済みリーフ別 RFP グラム行列を結合する際に渡されるコンテキスト。
         struct CombineRfpCtx
         {
-            /// @brief Span of immutable per-leaf RFP Gram views.
+            /// @brief 不変のリーフ別 RFP グラムビュースパン。
             std::span<const RfpRef<T>> leaf_grams;
-            /// @brief Pre-allocated nested RFP buffer pool.
+            /// @brief 事前確保済みのネスト RFP バッファプール。
             NestedBuffers<T>& nested;
-            /// @brief Error slot capturing the first composite combination failure.
+            /// @brief 最初の合成結合失敗を捕捉するエラースロット。
             std::optional<GprError>& err;
         };
 
-        /// @brief Iteratively combines precomputed leaf RFP Gram matrices according to sum/product AST nodes.
-        /// @param[in] root_term Root AST node to combine.
-        /// @param[out] root_out Normal lower RFP destination view.
-        /// @param[in] root_level_idx Initial nested recursion depth.
-        /// @param[in] ctx Combination context.
-        /// @return True on success, false if `ctx.err` records an error.
+        /// @brief 和・積 AST ノードに従い、事前計算済みリーフ RFP グラム行列を反復的に結合する。
+        /// @param[in] root_term 結合対象のルート AST ノード。
+        /// @param[out] root_out 通常下三角 RFP 出力先ビュー。
+        /// @param[in] root_level_idx 初期ネスト再帰深さ。
+        /// @param[in] ctx 結合コンテキスト。
+        /// @return 成功時は true、`ctx.err` にエラーが記録された場合は false。
         [[nodiscard]] bool eval_combine_rfp_rec(
             const Term& root_term, const RfpMut<T>& root_out, std::size_t root_level_idx, const CombineRfpCtx& ctx
         ) const
@@ -1764,50 +1764,50 @@ namespace cxxgpr
 
     };
 
-    // --- CompiledKernel<T> public methods ---
+    // --- CompiledKernel<T> 公開メソッド ---
 
-    /// @brief Constructs a compiled kernel from its private `Impl` state.
-    /// @details Internal constructor invoked by `CompiledKernel::from_spec`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] impl Owning pointer to compiled AST state.
+    /// @brief 非公開の `Impl` 状態からコンパイル済みカーネルを構築する。
+    /// @details `CompiledKernel::from_spec` から呼び出される内部コンストラクタ。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] impl コンパイル済み AST 状態への所有ポインタ。
     template <KernelScalarConcept T>
     CompiledKernel<T>::CompiledKernel(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl))
     {
     }
 
-    /// @brief Move-constructs a `CompiledKernel<T>`.
-    /// @details Transfers ownership of the internal `Impl` pointer without copying leaves or bindings.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] other Source compiled kernel moved from.
+    /// @brief `CompiledKernel<T>` をムーブ構築する。
+    /// @details リーフや束縛をコピーせず、内部 `Impl` ポインタの所有権を移譲する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] other ムーブ元のコンパイル済みカーネル。
     template <KernelScalarConcept T> CompiledKernel<T>::CompiledKernel(CompiledKernel&& other) noexcept = default;
 
-    /// @brief Move-assigns a `CompiledKernel<T>`.
-    /// @details Transfers ownership of the internal `Impl` pointer without copying leaves or bindings.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] other Source compiled kernel moved from.
-    /// @return Reference to `*this`.
+    /// @brief `CompiledKernel<T>` をムーブ代入する。
+    /// @details リーフや束縛をコピーせず、内部 `Impl` ポインタの所有権を移譲する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] other ムーブ元のコンパイル済みカーネル。
+    /// @return `*this` への参照。
     template <KernelScalarConcept T>
     CompiledKernel<T>& CompiledKernel<T>::operator=(CompiledKernel&& other) noexcept = default;
 
-    /// @brief Destroys the `CompiledKernel<T>` and its private `Impl`.
-    /// @details Defined out-of-line where `CompiledKernel<T>::Impl` is a complete type.
-    /// @tparam T Storage floating-point scalar type.
+    /// @brief `CompiledKernel<T>` とその非公開 `Impl` を破棄する。
+    /// @details `CompiledKernel<T>::Impl` が完全型である箇所でアウトオブライン定義される。
+    /// @tparam T 格納浮動小数点スカラー型。
     template <KernelScalarConcept T> CompiledKernel<T>::~CompiledKernel() = default;
 
-    /// @brief Copy-constructs a `CompiledKernel<T>` with independent mutable leaf state.
-    /// @details Deep-copies the compiled `Impl` AST, leaves, bindings, and cached lengthscales.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] other Compiled kernel instance to clone.
+    /// @brief 独立したミュータブルなリーフ状態を持つ `CompiledKernel<T>` をコピー構築する。
+    /// @details コンパイル済み `Impl` の AST・リーフ・束縛・キャッシュ済み長さスケールをディープコピーする。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] other 複製元のコンパイル済みカーネルインスタンス。
     template <KernelScalarConcept T>
     CompiledKernel<T>::CompiledKernel(const CompiledKernel& other) : impl_(std::make_unique<Impl>(*other.impl_))
     {
     }
 
-    /// @brief Copy-assigns a `CompiledKernel<T>` with independent mutable leaf state.
-    /// @details Deep-copies `other`'s `Impl` state while guarding against self-assignment.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] other Compiled kernel instance to clone.
-    /// @return Reference to `*this`.
+    /// @brief 独立したミュータブルなリーフ状態を持つ `CompiledKernel<T>` をコピー代入する。
+    /// @details 自己代入をガードしつつ、`other` の `Impl` 状態をディープコピーする。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] other 複製元のコンパイル済みカーネルインスタンス。
+    /// @return `*this` への参照。
     template <KernelScalarConcept T> CompiledKernel<T>& CompiledKernel<T>::operator=(const CompiledKernel& other)
     {
         if (this != &other)
@@ -1817,19 +1817,19 @@ namespace cxxgpr
         return *this;
     }
 
-    /// @brief Compiles a `KernelSpec` expression tree into a flattened `CompiledKernel<T>`.
-    /// @details Flattens associative sums and products, derives `CoordMode`, `reads_distances`, `needs_ard_sq_diff`,
-    /// `nested_depth`, and
-    /// populates cached ARD lengthscale vectors.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] spec Declaration-layer kernel expression tree.
-    /// @return Compiled execution-layer kernel instance.
+    /// @brief `KernelSpec` 式木を平坦化された `CompiledKernel<T>` へコンパイルする。
+    /// @details 結合則に基づく和・積を平坦化し、`CoordMode`、`reads_distances`、`needs_ard_sq_diff`、
+    /// `nested_depth` を導出し、
+    /// キャッシュ済み ARD 長さスケールベクタを充填する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] spec 宣言層のカーネル式木。
+    /// @return コンパイル済み実行層カーネルインスタンス。
     template <KernelScalarConcept T> CompiledKernel<T> CompiledKernel<T>::from_spec(const KernelSpec& spec)
     {
         auto impl = std::make_unique<Impl>();
         std::size_t next_param_idx = 0;
         impl->root = Impl::compile_node(spec, impl->leaves, impl->bindings, next_param_idx);
-        // Infer tree-wide coordinate mode and cache compatibility flags across all compiled leaves.
+        // 全コンパイル済みリーフにわたって木全体の座標モードとキャッシュ互換フラグを推論する。
         CoordMode mode = CoordMode::Either;
         bool reads_dist = false;
         bool needs_ard = false;
@@ -1867,82 +1867,82 @@ namespace cxxgpr
 
 
 
-    /// @brief Returns the total number of log-space hyperparameters in the compiled kernel.
-    /// @details Equals `parameter_bindings().size()`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Total hyperparameter count.
+    /// @brief コンパイル済みカーネル内の対数空間ハイパーパラメータ総数を返す。
+    /// @details `parameter_bindings().size()` と等しい。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return ハイパーパラメータ総数。
     template <KernelScalarConcept T> std::size_t CompiledKernel<T>::num_params() const noexcept
     {
         return impl_->bindings.size();
     }
 
-    /// @brief Returns the number of compiled kernel leaves in depth-first left-to-right order.
-    /// @details Counts every leaf occurrence in the flattened AST.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Number of leaf nodes.
+    /// @brief 深さ優先・左から右の順序でのコンパイル済みカーネルリーフ数を返す。
+    /// @details 平坦化 AST 内の全リーフ出現数を数える。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return リーフノード数。
     template <KernelScalarConcept T> std::size_t CompiledKernel<T>::num_leaves() const noexcept
     {
         return impl_->leaves.size();
     }
 
-    /// @brief Returns the input coordinate mode required by the compiled kernel tree.
-    /// @details Reflects the combined requirements across all leaf kernels (`Dist`, `Points`, `Either`, or `Mixed`).
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Combined `CoordMode`.
+    /// @brief コンパイル済みカーネル木が要求する入力座標モードを返す。
+    /// @details 全リーフカーネルの結合要件（`Dist`、`Points`、`Either`、または `Mixed`）を反映する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return 結合済み `CoordMode`。
     template <KernelScalarConcept T> CoordMode CompiledKernel<T>::coord_mode() const noexcept
     {
         return impl_->coord_mode;
     }
 
-    /// @brief Returns the minimum number of `NestedBuffers<T>` levels required for tree evaluation.
-    /// @details Callers allocating workspace ahead of time use this depth to guarantee zero hot-path allocations.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Required nested buffer count.
+    /// @brief 木の評価に必要な `NestedBuffers<T>` の最小階層数を返す。
+    /// @details 事前にワークスペースを確保する呼び出し側は、この深さを用いてホットパスでの確保ゼロを保証する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return 必要なネストバッファ階層数。
     template <KernelScalarConcept T> std::size_t CompiledKernel<T>::nested_depth() const noexcept
     {
         return impl_->nested_depth;
     }
 
-    /// @brief Returns true if any leaf in the tree can consume a scalar squared-distance cache.
-    /// @details Used by `DistanceCache` construction to skip allocating unused scalar distance buffers.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return True when scalar squared distances are read by at least one leaf.
+    /// @brief 木内のいずれかのリーフがスカラー二乗距離キャッシュを利用できる場合 true を返す。
+    /// @details `DistanceCache` 構築時に未使用のスカラー距離バッファ確保を省略するために使用する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return 少なくとも 1 つのリーフがスカラー二乗距離を読み取る場合は true。
     template <KernelScalarConcept T> bool CompiledKernel<T>::reads_distances() const noexcept
     {
         return impl_->reads_dist;
     }
 
-    /// @brief Returns true if any leaf in the tree can consume packed ARD squared-difference caches.
-    /// @details Used by `DistanceCache` construction to skip allocating unused ARD packed buffers.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return True when packed ARD squared differences are read by at least one leaf.
+    /// @brief 木内のいずれかのリーフがパックド ARD 二乗差キャッシュを利用できる場合 true を返す。
+    /// @details `DistanceCache` 構築時に未使用の ARD パックバッファ確保を省略するために使用する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return 少なくとも 1 つのリーフがパックド ARD 二乗差を読み取る場合は true。
     template <KernelScalarConcept T> bool CompiledKernel<T>::needs_ard_sq_diff() const noexcept
     {
         return impl_->needs_ard;
     }
 
-    /// @brief Returns the number of ARD kernel leaves in the compiled tree.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Count of ARD leaves.
+    /// @brief コンパイル済み木内の ARD カーネルリーフ数を返す。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return ARD リーフ数。
     template <KernelScalarConcept T> std::size_t CompiledKernel<T>::ard_leaf_count() const noexcept
     {
         return impl_->ard_leaf_count;
     }
 
-    /// @brief Returns per-leaf ARD dimension counts in depth-first leaf order (`0` for non-ARD leaves).
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Immutable span of length `num_leaves()`.
+    /// @brief 深さ優先のリーフ順で各リーフの ARD 次元数を返す（非 ARD リーフは `0`）。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return 長さ `num_leaves()` の不変スパン。
     template <KernelScalarConcept T> std::span<const std::size_t> CompiledKernel<T>::ard_dims_per_leaf() const noexcept
     {
         return impl_->leaf_dims;
     }
 
-    /// @brief Allocates a `NestedBuffers<T>` workspace sized for this compiled kernel and matrix shape `(rows, cols)`.
-    /// @details Pre-allocates `nested_depth()` contiguous matrices.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] rows Matrix row capacity.
-    /// @param[in] cols Matrix column capacity.
-    /// @return Pre-sized `NestedBuffers<T>` instance.
+    /// @brief このコンパイル済みカーネルと行列形状 `(rows, cols)` に合わせた `NestedBuffers<T>` ワークスペースを確保する。
+    /// @details `nested_depth()` 個の連続行列を事前確保する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] rows 行列の行容量。
+    /// @param[in] cols 行列の列容量。
+    /// @return 事前サイズ確保済みの `NestedBuffers<T>` インスタンス。
     template <KernelScalarConcept T>
     NestedBuffers<T> CompiledKernel<T>::make_nested_buffers(std::size_t rows, std::size_t cols) const
     {
@@ -1950,10 +1950,10 @@ namespace cxxgpr
     }
 
 
-    /// @brief Allocates packed RFP nested buffers for symmetric evaluation.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] order Matrix order `n`.
-    /// @return Pre-sized `NestedBuffers<T>` configured for RFP evaluation.
+    /// @brief 対称評価用のパックド RFP ネストバッファを確保する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] order 行列次数 `n`。
+    /// @return RFP 評価向けに構成・事前確保された `NestedBuffers<T>`。
     template <KernelScalarConcept T>
     NestedBuffers<T> CompiledKernel<T>::make_rfp_nested_buffers(std::size_t order) const
     {
@@ -1962,12 +1962,12 @@ namespace cxxgpr
         return nested;
     }
 
-    /// @brief Writes all flattened log-space hyperparameters into `out`.
-    /// @details Collects parameter slices across `leaves` in depth-first left-to-right order.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[out] out Destination span of length `num_params()`.
-    /// @return Empty expected on success, or length mismatch error.
-    /// @retval GprErrorCode::LengthMismatch If `out.size() != num_params()`.
+    /// @brief 平坦化されたすべての対数空間ハイパーパラメータを `out` に書き込む。
+    /// @details 深さ優先・左から右の順序で `leaves` 全体のパラメータスライスを収集する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[out] out 長さ `num_params()` の出力先スパン。
+    /// @return 成功時は空の expected、失敗時は長さ不一致エラー。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != num_params()` の場合。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::get_params(std::span<double> out) const
     {
@@ -1988,14 +1988,14 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Atomically updates all leaf hyperparameters from log-space `params`.
-    /// @details Validates and updates a staged copy of `leaves` first, committing `impl_->leaves` and refreshing
-    /// `cached_ls` only if every leaf accepts its parameter slice.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] params Log-space hyperparameter span of length `num_params()`.
-    /// @return Empty expected on success, or length/bounds error leaving state unchanged.
-    /// @retval GprErrorCode::LengthMismatch If `params.size() != num_params()`.
-    /// @retval GprErrorCode::InvalidHyperparameter If any value violates its open parameter interval.
+    /// @brief 対数空間の `params` から全リーフハイパーパラメータをアトミックに更新する。
+    /// @details まず `leaves` のステージングコピーを検証・更新し、すべてのリーフがパラメータスライスを受理した
+    /// 場合のみ `impl_->leaves` をコミットして `cached_ls` を更新する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] params 長さ `num_params()` の対数空間ハイパーパラメータスパン。
+    /// @return 成功時は空の expected、失敗時は状態を変更せず長さまたは境界エラー。
+    /// @retval GprErrorCode::LengthMismatch `params.size() != num_params()` の場合。
+    /// @retval GprErrorCode::InvalidHyperparameter いずれかの値が対応する開パラメータ区間に違反する場合。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::set_params(std::span<const double> params)
     {
@@ -2008,12 +2008,12 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Writes open hyperparameter intervals for all bound parameters into `out`.
-    /// @details Iterates over `leaves` in depth-first left-to-right order.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[out] out Destination span of length `num_params()`.
-    /// @return Empty expected on success, or length mismatch error.
-    /// @retval GprErrorCode::LengthMismatch If `out.size() != num_params()`.
+    /// @brief 束縛されたすべてのパラメータに対する開ハイパーパラメータ区間を `out` に書き込む。
+    /// @details 深さ優先・左から右の順序で `leaves` を走査する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[out] out 長さ `num_params()` の出力先スパン。
+    /// @return 成功時は空の expected、失敗時は長さ不一致エラー。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != num_params()` の場合。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::bounds_into(std::span<Interval> out) const
     {
@@ -2034,24 +2034,24 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Returns the flat list of parameter-to-leaf bindings for this compiled kernel.
-    /// @details Entries are ordered consecutively by global index `[0, num_params())`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @return Const reference to the parameter binding vector.
+    /// @brief このコンパイル済みカーネルの平坦化されたパラメータ対リーフ束縛一覧を返す。
+    /// @details エントリはグローバルインデックス `[0, num_params())` の連番順に並ぶ。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @return パラメータ束縛ベクタへの const 参照。
     template <KernelScalarConcept T>
     const std::vector<ParameterBinding>& CompiledKernel<T>::parameter_bindings() const noexcept
     {
         return impl_->bindings;
     }
 
-    /// @brief Evaluates the rectangular cross-covariance matrix from squared distances using caller buffers.
-    /// @details Checks scratch non-aliasing, validates distance compatibility and finiteness, and evaluates `root`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] dist Input rectangular squared-distance matrix of shape `(n1, n2)`.
-    /// @param[out] out Destination cross-covariance matrix of shape `(n1, n2)`.
-    /// @param[in,out] scratch Non-aliasing scratch matrix of shape `(n1, n2)`.
-    /// @param[in,out] nested Pre-allocated nested buffer pool.
-    /// @return Empty expected on success, or validation/workspace/evaluation error.
+    /// @brief 呼び出し側バッファを用いて二乗距離から矩形クロス共分散行列を評価する。
+    /// @details スクラッチの非エイリアス検査、距離の互換性・有限性検証を行い、`root` を評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] dist 形状 `(n1, n2)` の入力矩形二乗距離行列。
+    /// @param[out] out 形状 `(n1, n2)` の出力先クロス共分散行列。
+    /// @param[in,out] scratch 形状 `(n1, n2)` の非エイリアスなスクラッチ行列。
+    /// @param[in,out] nested 事前確保済みネストバッファプール。
+    /// @return 成功時は空の expected、失敗時は検証・ワークスペース・評価エラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_cross(
         MatrixRef<T> dist, MatrixMut<T> out, MatrixMut<T> scratch, NestedBuffers<T>& nested
@@ -2068,13 +2068,13 @@ namespace cxxgpr
         return impl_->eval_term_cross_dist(impl_->root, dist, out, scratch, nested, 0);
     }
 
-    /// @brief Evaluates the rectangular cross-covariance matrix from squared distances using temporary nested buffers.
-    /// @details Convenience overload allocating `make_nested_buffers(out.rows(), out.cols())`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] dist Input rectangular squared-distance matrix.
-    /// @param[out] out Destination cross-covariance matrix view.
-    /// @param[in,out] scratch Non-aliasing scratch matrix matching `out` shape.
-    /// @return Empty expected on success, or validation/evaluation error.
+    /// @brief 一時ネストバッファを用いて二乗距離から矩形クロス共分散行列を評価する。
+    /// @details `make_nested_buffers(out.rows(), out.cols())` を確保する利便オーバーロード。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] dist 入力矩形二乗距離行列。
+    /// @param[out] out 出力先クロス共分散行列ビュー。
+    /// @param[in,out] scratch `out` と同形状の非エイリアスなスクラッチ行列。
+    /// @return 成功時は空の expected、失敗時は検証または評価エラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_cross(
         MatrixRef<T> dist, MatrixMut<T> out, MatrixMut<T> scratch
@@ -2084,15 +2084,15 @@ namespace cxxgpr
         return apply_cross(dist, out, scratch, nested);
     }
 
-    /// @brief Evaluates the rectangular cross-covariance matrix from point matrices `x1` and `x2`.
-    /// @details Uses caller-supplied `scratch` and `nested` buffers with zero heap allocations.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x1 First point matrix of shape `(n1, d)`.
-    /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-    /// @param[out] out Destination cross-covariance matrix of shape `(n1, n2)`.
-    /// @param[in,out] scratch Non-aliasing scratch matrix of shape `(n1, n2)`.
-    /// @param[in,out] nested Pre-allocated nested buffer pool.
-    /// @return Empty expected on success, or validation/workspace/evaluation error.
+    /// @brief 点行列 `x1` と `x2` から矩形クロス共分散行列を評価する。
+    /// @details 呼び出し側提供の `scratch` と `nested` バッファを用い、ヒープ確保なしで実行する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x1 形状 `(n1, d)` の第 1 点行列。
+    /// @param[in] x2 形状 `(n2, d)` の第 2 点行列。
+    /// @param[out] out 形状 `(n1, n2)` の出力先クロス共分散行列。
+    /// @param[in,out] scratch 形状 `(n1, n2)` の非エイリアスなスクラッチ行列。
+    /// @param[in,out] nested 事前確保済みネストバッファプール。
+    /// @return 成功時は空の expected、失敗時は検証・ワークスペース・評価エラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_cross_points(
         MatrixRef<T> x1, MatrixRef<T> x2, MatrixMut<T> out, MatrixMut<T> scratch, NestedBuffers<T>& nested
@@ -2109,14 +2109,14 @@ namespace cxxgpr
         return impl_->eval_term_cross_points(impl_->root, x1, x2, out, scratch, nested, 0);
     }
 
-    /// @brief Evaluates the rectangular cross-covariance matrix from point matrices using temporary nested buffers.
-    /// @details Convenience overload allocating `make_nested_buffers(out.rows(), out.cols())`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x1 First point matrix of shape `(n1, d)`.
-    /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-    /// @param[out] out Destination cross-covariance matrix of shape `(n1, n2)`.
-    /// @param[in,out] scratch Non-aliasing scratch matrix of shape `(n1, n2)`.
-    /// @return Empty expected on success, or validation/evaluation error.
+    /// @brief 一時ネストバッファを用いて点行列から矩形クロス共分散行列を評価する。
+    /// @details `make_nested_buffers(out.rows(), out.cols())` を確保する利便オーバーロード。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x1 形状 `(n1, d)` の第 1 点行列。
+    /// @param[in] x2 形状 `(n2, d)` の第 2 点行列。
+    /// @param[out] out 形状 `(n1, n2)` の出力先クロス共分散行列。
+    /// @param[in,out] scratch 形状 `(n1, n2)` の非エイリアスなスクラッチ行列。
+    /// @return 成功時は空の expected、失敗時は検証または評価エラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_cross_points(
         MatrixRef<T> x1, MatrixRef<T> x2, MatrixMut<T> out, MatrixMut<T> scratch
@@ -2126,24 +2126,24 @@ namespace cxxgpr
         return apply_cross_points(x1, x2, out, scratch, nested);
     }
 
-    /// @brief Fills the diagonal $k(x_i, x_i)$ for query points `x` using caller-provided scratch.
-    /// @details Validates empty inputs, output span length, ARD feature count, scratch length `(nested_depth + 1) * n`,
-    /// and coordinate finiteness before running `eval_fill_diag` with zero heap allocations.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Input point matrix of shape `(n, d)`.
-    /// @param[out] out Output diagonal span of length `n`.
-    /// @param[in,out] scratch Scratch vector span of length at least `(nested_depth() + 1) * n`.
-    /// @return Empty expected on success, or validation/length/evaluation error.
-    /// @retval GprErrorCode::EmptyInput If `x` has zero rows or columns.
-    /// @retval GprErrorCode::LengthMismatch If `out` or `scratch` is improperly sized.
-    /// @retval GprErrorCode::DimensionMismatch If `x.cols()` mismatches an ARD leaf's dimension.
-    /// @retval GprErrorCode::NonFiniteInput If any entry of `x` is non-finite.
+    /// @brief 呼び出し側提供のスクラッチを用いてクエリ点 `x` の対角成分 $k(x_i, x_i)$ を計算する。
+    /// @details 空入力・出力スパン長・ARD 特徴数・スクラッチ長 `(nested_depth + 1) * n`・座標有限性を検証した後、
+    /// ヒープ確保なしで `eval_fill_diag` を実行する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x 形状 `(n, d)` の入力点行列。
+    /// @param[out] out 長さ `n` の出力対角スパン。
+    /// @param[in,out] scratch 長さ `(nested_depth() + 1) * n` 以上のスクラッチベクタスパン。
+    /// @return 成功時は空の expected、失敗時は検証・長さ・評価エラー。
+    /// @retval GprErrorCode::EmptyInput `x` の行数または列数が 0 の場合。
+    /// @retval GprErrorCode::LengthMismatch `out` または `scratch` のサイズが不正な場合。
+    /// @retval GprErrorCode::DimensionMismatch `x.cols()` が ARD リーフの次元と一致しない場合。
+    /// @retval GprErrorCode::NonFiniteInput `x` のいずれかの要素が非有限の場合。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::fill_diag(
         MatrixRef<T> x, std::span<T> out, std::span<T> scratch
     ) const
     {
-        // Enforce deterministic input checks: empty -> out length -> ARD dim -> scratch size -> finiteness.
+        // 決定的な入力検査順を強制する：空チェック -> out 長 -> ARD 次元 -> scratch サイズ -> 有限性。
         if (x.rows() == 0 || x.cols() == 0)
         {
             return std::unexpected(GprError::empty_input());
@@ -2168,12 +2168,12 @@ namespace cxxgpr
         return impl_->eval_fill_diag(impl_->root, x, out, scratch, 0);
     }
 
-    /// @brief Fills the diagonal $k(x_i, x_i)$ for query points `x` using a temporary scratch buffer.
-    /// @details Allocates `(nested_depth() + 1) * out.size()` elements and forwards to the zero-alloc `fill_diag`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Input point matrix of shape `(n, d)`.
-    /// @param[out] out Output diagonal span of length `n`.
-    /// @return Empty expected on success, or validation/evaluation error.
+    /// @brief 一時スクラッチバッファを用いてクエリ点 `x` の対角成分 $k(x_i, x_i)$ を計算する。
+    /// @details `(nested_depth() + 1) * out.size()` 要素を確保し、ゼロアロケーション版 `fill_diag` に転送する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x 形状 `(n, d)` の入力点行列。
+    /// @param[out] out 長さ `n` の出力対角スパン。
+    /// @return 成功時は空の expected、失敗時は検証または評価エラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::fill_diag(MatrixRef<T> x, std::span<T> out) const
     {
@@ -2182,12 +2182,12 @@ namespace cxxgpr
         return fill_diag(x, out, scratch_vec);
     }
 
-    /// @brief Returns the compiled leaf index owning flattened global parameter `param_idx`.
-    /// @details Used by incremental leaf-cache evaluators to map changed parameter indices to dirty leaves.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] param_idx Global hyperparameter index.
-    /// @return Zero-based leaf index in `[0, num_leaves())`, or `GprErrorCode::IndexOutOfRange`.
-    /// @retval GprErrorCode::IndexOutOfRange If `param_idx >= num_params()`.
+    /// @brief 平坦化されたグローバルパラメータ `param_idx` を所有するコンパイル済みリーフインデックスを返す。
+    /// @details インクリメンタルリーフキャッシュ評価器で、変更されたパラメータインデックスからダーティリーフを特定するために用いる。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] param_idx グローバルハイパーパラメータインデックス。
+    /// @return `[0, num_leaves())` 内の 0 始まりリーフインデックス、または `GprErrorCode::IndexOutOfRange`。
+    /// @retval GprErrorCode::IndexOutOfRange `param_idx >= num_params()` の場合。
     template <KernelScalarConcept T>
     std::expected<std::size_t, GprError> CompiledKernel<T>::leaf_index_for_param(std::size_t param_idx) const
     {
@@ -2198,13 +2198,13 @@ namespace cxxgpr
         return impl_->bindings[param_idx].leaf_id;
     }
 
-    /// @brief Evaluates the distance-based kernel matrix directly into normal lower RFP storage.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] dist Symmetric n x n lower-triangular squared-distance matrix.
-    /// @param[out] out Normal lower RFP destination matrix of order n.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view of order n.
-    /// @param[in,out] nested Reusable nested workspace pool.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 距離ベースのカーネル行列を通常下三角 RFP ストレージへ直接評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] dist 対称な n x n 下三角二乗距離行列。
+    /// @param[out] out 次数 n の通常下三角 RFP 出力先行列。
+    /// @param[in,out] scratch 次数 n の非エイリアスな RFP スクラッチビュー。
+    /// @param[in,out] nested 再利用可能ネストワークスペースプール。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply(
         MatrixRef<T> dist, RfpMut<T> out, RfpMut<T> scratch, NestedBuffers<T>& nested
@@ -2221,12 +2221,12 @@ namespace cxxgpr
         return impl_->eval_term_dist_rfp(impl_->root, dist, out, scratch, nested);
     }
 
-    /// @brief Evaluates the distance-based kernel matrix directly into RFP storage with local nested buffers.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] dist Symmetric n x n lower-triangular squared-distance matrix.
-    /// @param[out] out Normal lower RFP destination matrix of order n.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view of order n.
-    /// @return Empty expected on success, or GprError.
+    /// @brief ローカルネストバッファを用いて距離ベースカーネル行列を RFP ストレージへ直接評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] dist 対称な n x n 下三角二乗距離行列。
+    /// @param[out] out 次数 n の通常下三角 RFP 出力先行列。
+    /// @param[in,out] scratch 次数 n の非エイリアスな RFP スクラッチビュー。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply(MatrixRef<T> dist, RfpMut<T> out, RfpMut<T> scratch) const
     {
@@ -2234,13 +2234,13 @@ namespace cxxgpr
         return apply(dist, out, scratch, nested);
     }
 
-    /// @brief Evaluates the coordinate kernel matrix directly into normal lower RFP storage.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[out] out Normal lower RFP destination matrix of order n.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view of order n.
-    /// @param[in,out] nested Reusable nested workspace pool.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 座標カーネル行列を通常下三角 RFP ストレージへ直接評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x 列優先の n x d 訓練座標行列。
+    /// @param[out] out 次数 n の通常下三角 RFP 出力先行列。
+    /// @param[in,out] scratch 次数 n の非エイリアスな RFP スクラッチビュー。
+    /// @param[in,out] nested 再利用可能ネストワークスペースプール。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_points(
         MatrixRef<T> x, RfpMut<T> out, RfpMut<T> scratch, NestedBuffers<T>& nested
@@ -2257,12 +2257,12 @@ namespace cxxgpr
         return impl_->eval_term_points_rfp(impl_->root, x, out, scratch, nested, 0);
     }
 
-    /// @brief Evaluates the coordinate kernel matrix directly into RFP storage with local nested buffers.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[out] out Normal lower RFP destination matrix of order n.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view of order n.
-    /// @return Empty expected on success, or GprError.
+    /// @brief ローカルネストバッファを用いて座標カーネル行列を RFP ストレージへ直接評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x 列優先の n x d 訓練座標行列。
+    /// @param[out] out 次数 n の通常下三角 RFP 出力先行列。
+    /// @param[in,out] scratch 次数 n の非エイリアスな RFP スクラッチビュー。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_points(
         MatrixRef<T> x, RfpMut<T> out, RfpMut<T> scratch
@@ -2272,14 +2272,14 @@ namespace cxxgpr
         return apply_points(x, out, scratch, nested);
     }
 
-    /// @brief Evaluates the coordinate kernel matrix directly into RFP storage reusing a DistanceCache.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[in] cache Precomputed distance and ARD squared-difference cache.
-    /// @param[out] out Normal lower RFP destination matrix of order n.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view of order n.
-    /// @param[in,out] nested Reusable nested workspace pool.
-    /// @return Empty expected on success, or GprError.
+    /// @brief DistanceCache を再利用して座標カーネル行列を通常下三角 RFP ストレージへ直接評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x 列優先の n x d 訓練座標行列。
+    /// @param[in] cache 事前計算済みの距離および ARD 二乗差キャッシュ。
+    /// @param[out] out 次数 n の通常下三角 RFP 出力先行列。
+    /// @param[in,out] scratch 次数 n の非エイリアスな RFP スクラッチビュー。
+    /// @param[in,out] nested 再利用可能ネストワークスペースプール。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_cached(
         MatrixRef<T> x, const DistanceCache<T>& cache, RfpMut<T> out, RfpMut<T> scratch, NestedBuffers<T>& nested
@@ -2300,13 +2300,13 @@ namespace cxxgpr
         return impl_->eval_term_points_rfp(impl_->root, x, out, scratch, nested, 0, &cache);
     }
 
-    /// @brief Evaluates the coordinate kernel matrix into RFP storage using a DistanceCache and local nested buffers.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] x Column-major n x d training coordinate matrix.
-    /// @param[in] cache Precomputed distance and ARD squared-difference cache.
-    /// @param[out] out Normal lower RFP destination matrix of order n.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view of order n.
-    /// @return Empty expected on success, or GprError.
+    /// @brief DistanceCache とローカルネストバッファを用いて座標カーネル行列を RFP ストレージへ評価する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] x 列優先の n x d 訓練座標行列。
+    /// @param[in] cache 事前計算済みの距離および ARD 二乗差キャッシュ。
+    /// @param[out] out 次数 n の通常下三角 RFP 出力先行列。
+    /// @param[in,out] scratch 次数 n の非エイリアスな RFP スクラッチビュー。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_cached(
         MatrixRef<T> x, const DistanceCache<T>& cache, RfpMut<T> out, RfpMut<T> scratch
@@ -2316,19 +2316,19 @@ namespace cxxgpr
         return apply_cached(x, cache, out, scratch, nested);
     }
 
-    /// @brief Evaluates a single leaf into RFP storage, using incremental ARD delta updates when valid.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] leaf_idx Leaf index.
-    /// @param[in] x Column-major n x d coordinate matrix.
-    /// @param[in] cache Optional precomputed distance/ARD cache.
-    /// @param[out] out Normal lower RFP destination view.
-    /// @param[in,out] nested Reusable nested workspace pool.
-    /// @param[in,out] ard_s2_cache Caller-owned RFP-ordered ARD $s^2$ buffer.
-    /// @param[in,out] prev_ls Baseline lengthscales matching `ard_s2_cache`.
-    /// @param[in,out] s2_valid True while `ard_s2_cache` matches `prev_ls`.
-    /// @param[in,out] inc_steps Consecutive incremental delta updates applied.
-    /// @param[in] commit_s2 True to commit updates into `ard_s2_cache` and `prev_ls`.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 単一リーフを RFP ストレージへ評価する（有効時はインクリメンタル ARD 差分更新を使用）。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] leaf_idx リーフインデックス。
+    /// @param[in] x 列優先の n x d 座標行列。
+    /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+    /// @param[out] out 通常下三角 RFP 出力先ビュー。
+    /// @param[in,out] nested 再利用可能ネストワークスペースプール。
+    /// @param[in,out] ard_s2_cache 呼び出し側所有の RFP 順 ARD $s^2$ バッファ。
+    /// @param[in,out] prev_ls `ard_s2_cache` と一致するベースライン長さスケール。
+    /// @param[in,out] s2_valid `ard_s2_cache` が `prev_ls` と一致している間 true。
+    /// @param[in,out] inc_steps 適用された連続インクリメンタル差分更新回数。
+    /// @param[in] commit_s2 更新を `ard_s2_cache` と `prev_ls` にコミットする場合 true。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::apply_leaf_incremental(
         std::size_t leaf_idx,
@@ -2363,16 +2363,16 @@ namespace cxxgpr
         );
     }
 
-    /// @brief Commits accepted lengthscales of `leaf_idx` to its RFP-ordered `ard_s2_cache` baseline.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] leaf_idx Leaf index.
-    /// @param[in] x Column-major n x d coordinate matrix.
-    /// @param[in] cache Optional precomputed distance/ARD cache.
-    /// @param[in,out] ard_s2_cache Caller-owned RFP-ordered ARD $s^2$ buffer.
-    /// @param[in,out] prev_ls Baseline lengthscales updated upon commit.
-    /// @param[in,out] s2_valid Set true when the baseline cache is valid.
-    /// @param[in,out] inc_steps Reset incremental delta counter on commit.
-    /// @return Empty expected on success, or GprError.
+    /// @brief `leaf_idx` の受理済み長さスケールをその RFP 順 `ard_s2_cache` ベースラインにコミットする。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] leaf_idx リーフインデックス。
+    /// @param[in] x 列優先の n x d 座標行列。
+    /// @param[in] cache 任意の事前計算済み距離・ARD キャッシュ。
+    /// @param[in,out] ard_s2_cache 呼び出し側所有の RFP 順 ARD $s^2$ バッファ。
+    /// @param[in,out] prev_ls コミット時に更新されるベースライン長さスケール。
+    /// @param[in,out] s2_valid ベースラインキャッシュが有効な場合に true に設定する。
+    /// @param[in,out] inc_steps コミット時にインクリメンタル差分カウンタをリセットする。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::commit_leaf_ard_s2_rfp(
         std::size_t leaf_idx,
@@ -2411,13 +2411,13 @@ namespace cxxgpr
         );
     }
 
-    /// @brief Reconstructs the composite RFP Gram matrix by combining precomputed per-leaf RFP views.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] leaf_grams Span of immutable per-leaf RFP Gram views matching kernel leaves.
-    /// @param[out] out Normal lower RFP destination view.
-    /// @param[in,out] scratch Non-aliasing RFP scratch view.
-    /// @param[in,out] nested Nested RFP buffer pool.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 事前計算済みのリーフ別 RFP ビューを結合して合成 RFP グラム行列を再構築する。
+    /// @tparam T 格納浮動小数点スカラー型。
+    /// @param[in] leaf_grams カーネルリーフに対応する不変のリーフ別 RFP グラムビュースパン。
+    /// @param[out] out 通常下三角 RFP 出力先ビュー。
+    /// @param[in,out] scratch 非エイリアスな RFP スクラッチビュー。
+    /// @param[in,out] nested ネスト RFP バッファプール。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> CompiledKernel<T>::combine_from_leaf_grams(
         std::span<const RfpRef<T>> leaf_grams, RfpMut<T> out, RfpMut<T> scratch, NestedBuffers<T>& nested

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_store.hpp
-/// @brief Internal staged validation of supplied-distance tables and reusable stores for the model engines.
-/// @details The public prepare_square() and prepare_cross() validate a supply in one call and return a fresh store.
-/// The model engines need the same checks split into phases, so that the shape checks of every input precede the
-/// value checks of any table, and need to refill one store per fitted model without allocating after warm-up.
+/// @brief モデルエンジン向けの外部提供距離テーブル段階的検証および再利用可能ストアの内部宣言。
+/// @details 公開 API の prepare_square() と prepare_cross() は 1 回の呼び出しで供給データを検証し新規ストアを返す。
+/// モデルエンジンでは全入力の形状検査を任意のテーブル値検査より先に実行するため同じ検査を複数フェーズに分割し、
+/// ウォームアップ後はメモリ再確保なしで学習済みモデルごとに 1 つのストアを再充填する必要がある。
 
 #pragma once
 
@@ -19,67 +19,67 @@
 #include <span>
 #include <vector>
 
-/// @brief Internal implementation details of cxxgpr.
+/// @brief cxxgpr の内部実装詳細。
 namespace cxxgpr::detail
 {
 
-    /// @brief Common shape of the tables of a supply.
+    /// @brief 供給データ内の全テーブルに共通する形状。
     struct DistanceTableShape
     {
-        /// @brief Rows of every table.
+        /// @brief 各テーブルの行数。
         std::size_t rows{0};
-        /// @brief Columns of every table.
+        /// @brief 各テーブルの列数。
         std::size_t cols{0};
     };
 
-    /// @brief Checks the slots, emptiness, size products and shapes of a supply without reading table values.
-    /// @details Order: InvalidConfig (tidy tolerance), UnsupportedKernelOperation (foreign slot), DistanceSlot
-    /// (wrong kind, duplicate, missing), UnsupportedKernelOperation (kernel without slots), EmptyInput (empty table),
-    /// SizeOverflow, LengthMismatch (non-square training table or tables of different shapes). Allocates nothing.
-    /// @tparam T Storage scalar type of the compiled kernel.
-    /// @param[in] kernel Compiled kernel defining the expected slots.
-    /// @param[in] source Unchecked supply.
-    /// @param[in] is_square True for a training supply, false for a cross supply.
-    /// @return Common table shape, or the first violated GprError.
+    /// @brief テーブル値を読み取らずに、供給データのスロット・空チェック・サイズ積・形状を検証する。
+    /// @details 検査順：InvalidConfig（tidy 許容誤差）、UnsupportedKernelOperation（他カーネルのスロット）、DistanceSlot
+    /// （種別不一致・重複・欠落）、UnsupportedKernelOperation（スロットなしカーネル）、EmptyInput（空テーブル）、
+    /// SizeOverflow、LengthMismatch（非正方の訓練テーブル、または形状不一致のテーブル）。メモリ確保は一切行わない。
+    /// @tparam T コンパイル済みカーネルの格納スカラー型。
+    /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
+    /// @param[in] source 未検証の供給データ。
+    /// @param[in] is_square 訓練用供給データなら true、クロス用なら false。
+    /// @return 共通のテーブル形状、または最初に違反した GprError。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<DistanceTableShape, GprError> check_distance_structure(
         const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, bool is_square
     );
 
-    /// @brief Checks that every ARD entry supplies the number of per-dimension tables its slot declares.
-    /// @tparam T Storage scalar type of the compiled kernel.
-    /// @param[in] kernel Compiled kernel defining the expected slots.
-    /// @param[in] source Supply accepted by check_distance_structure().
-    /// @return Empty expected, or DimensionMismatch.
+    /// @brief 各 ARD エントリが、スロット宣言どおりの個数の次元別テーブルを提供しているかを検証する。
+    /// @tparam T コンパイル済みカーネルの格納スカラー型。
+    /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
+    /// @param[in] source check_distance_structure() を通過した供給データ。
+    /// @return 空の expected、または DimensionMismatch。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> check_distance_ard_counts(
         const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
     );
 
-    /// @brief Checks the column count of a point matrix against the coordinate leaves of a kernel.
-    /// @tparam T Storage scalar type of the compiled kernel.
-    /// @param[in] kernel Compiled kernel.
-    /// @param[in] cols Number of point columns.
-    /// @return Empty expected, or DimensionMismatch when an ARD coordinate leaf needs another dimension.
+    /// @brief 点行列の列数をカーネルの座標リーフに対して検証する。
+    /// @tparam T コンパイル済みカーネルの格納スカラー型。
+    /// @param[in] kernel コンパイル済みカーネル。
+    /// @param[in] cols 点行列の列数。
+    /// @return 空の expected。ARD 座標リーフが別の次元数を要求する場合は DimensionMismatch。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> check_distance_point_cols(
         const CompiledDistanceKernel<T>& kernel, std::size_t cols
     );
 
-    /// @brief Validates the table values of a supply into a reusable store.
-    /// @details Requires that check_distance_structure() returned @p shape and check_distance_ard_counts()
-    /// accepted @p source. The first call creates the store; later calls refill it in place and allocate only when
-    /// the tables grow. When @p allow_borrow is true and the bound input scalar matches @c T without @c tidy(),
-    /// scalar blocks (and cross ARD blocks) borrow caller views directly without copying. After a failure the store
-    /// holds partial data and must be refilled before use.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled kernel.
-    /// @param[in] source Supply to validate.
-    /// @param[in] shape Shape returned by check_distance_structure().
-    /// @param[in] is_square True for a training-shaped (square) store, false for a cross store.
-    /// @param[in,out] store Reusable store.
-    /// @param[in] allow_borrow True when zero-copy borrowing of matching caller views is permitted.
-    /// @return Pointer to the refilled store (never null), or InvalidDistance for the first invalid entry.
+    /// @brief 供給データのテーブル値を検証し、再利用可能ストアに格納する。
+    /// @details check_distance_structure() が @p shape を返し、check_distance_ard_counts() が @p source を
+    /// 受理していることが前提。初回呼び出しでストアを作成し、以降はインプレースで再充填してテーブル拡大時のみ
+    /// メモリ確保を行う。@p allow_borrow が true で束縛された入力スカラー型が @c T と一致し @c tidy() なしの場合、
+    /// スカラーブロック（およびクロス ARD ブロック）はコピーせず呼び出し側ビューを直接借用する。失敗後、ストアは
+    /// 部分的なデータを保持するため使用前に再充填が必要。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済みカーネル。
+    /// @param[in] source 検証対象の供給データ。
+    /// @param[in] shape check_distance_structure() が返した形状。
+    /// @param[in] is_square 訓練用（正方）ストアなら true、クロスストアなら false。
+    /// @param[in,out] store 再利用可能ストア。
+    /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
+    /// @return 再充填されたストアへのポインタ（非 null）、または最初の不正要素に対する InvalidDistance。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<const CheckedDistanceStore<T>*, GprError> fill_distance_store(
         const CompiledDistanceKernel<T>& kernel,
@@ -89,16 +89,16 @@ namespace cxxgpr::detail
         std::optional<CheckedDistanceStore<T>>& store
     );
 
-    /// @brief Validates the table values of a supply into a new store.
-    /// @details Requires that check_distance_structure() returned @p shape and check_distance_ard_counts()
-    /// accepted @p source; equivalent to the value phase of prepare_square() or prepare_cross().
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled kernel.
-    /// @param[in] source Supply to validate.
-    /// @param[in] shape Shape returned by check_distance_structure().
-    /// @param[in] is_square True for a training-shaped (square) store, false for a cross store.
-    /// @param[in] allow_borrow True when zero-copy borrowing of matching caller views is permitted for transient use.
-    /// @return New store, or InvalidDistance for the first invalid entry.
+    /// @brief 供給データのテーブル値を検証し、新規ストアに格納する。
+    /// @details check_distance_structure() が @p shape を返し、check_distance_ard_counts() が @p source を
+    /// 受理していることが前提。prepare_square() または prepare_cross() の値検証フェーズと等価。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済みカーネル。
+    /// @param[in] source 検証対象の供給データ。
+    /// @param[in] shape check_distance_structure() が返した形状。
+    /// @param[in] is_square 訓練用（正方）ストアなら true、クロスストアなら false。
+    /// @param[in] allow_borrow 一時利用のために一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
+    /// @return 新規ストア、または最初の不正要素に対する InvalidDistance。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> make_distance_store(
         const CompiledDistanceKernel<T>& kernel,
@@ -107,58 +107,58 @@ namespace cxxgpr::detail
         bool is_square
     );
 
-    /// @brief Validates that a caller-supplied pre-validated @c CheckedDistanceStore matches @p kernel and shape mode.
-    /// @details Returns EmptyInput for empty or moved-from stores and UnsupportedKernelOperation on slot/mode mismatch.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled kernel defining the expected slots.
-    /// @param[in] store Pre-validated store supplied by caller.
-    /// @param[in] is_square True for square training stores, false for cross stores.
-    /// @return Store dimensions on success, or GprError on empty or incompatible store.
+    /// @brief 呼び出し側提供の事前検証済み @c CheckedDistanceStore が @p kernel および形状モードと一致するか検証する。
+    /// @details 空またはムーブ済みストアには EmptyInput、スロットやモードの不一致には UnsupportedKernelOperation を返す。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
+    /// @param[in] store 呼び出し側が提供した事前検証済みストア。
+    /// @param[in] is_square 正方の訓練ストアなら true、クロスストアなら false。
+    /// @return 成功時はストアの次元、空または非互換ストアの場合は GprError。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<DistanceTableShape, GprError> validate_store_for_kernel(
         const CompiledDistanceKernel<T>& kernel, const CheckedDistanceStore<T>& store, bool is_square
     );
 
-    /// @brief Widens a pre-validated @c float store into a @c double store for mixed-precision residual refinement.
-    /// @details Preserves the packed lower-triangular layout across all distance slots.
-    /// @param[in] kernel64 Double-precision compiled kernel matching the store's slots.
-    /// @param[in] store32 Validated single-precision training store.
-    /// @return Double-precision store with identical validated entries, or GprError on empty/allocation error.
+    /// @brief 混合精度残差反復改良のため、事前検証済み @c float ストアを @c double ストアへ拡幅する。
+    /// @details 全距離スロットにわたって下三角パックレイアウトを保持する。
+    /// @param[in] kernel64 ストアのスロットに一致する倍精度コンパイル済みカーネル。
+    /// @param[in] store32 検証済みの単精度訓練ストア。
+    /// @return 同一の検証済み要素を持つ倍精度ストア。空または確保失敗時は GprError。
     [[nodiscard]] std::expected<CheckedDistanceStore<double>, GprError> promote_store_to_double(
         const CompiledDistanceKernel<double>& kernel64, const CheckedDistanceStore<float>& store32
     );
 
-    /// @brief Widens a pre-validated rectangular @c float cross store into a reusable @c double store.
-    /// @details Reuses @p dst's existing capacity without heap allocations once sized at least as large as @p store32.
-    /// @param[in] kernel64 Double-precision compiled kernel matching @p store32's slots.
-    /// @param[in] store32 Validated single-precision rectangular cross store.
-    /// @param[in,out] dst Reusable optional double store populated in place.
-    /// @return Pointer to the populated double store, or GprError on empty, mismatched, or square input.
+    /// @brief 事前検証済みの矩形 @c float クロスストアを再利用可能 @c double ストアへ拡幅する。
+    /// @details @p dst が @p store32 以上のサイズを確保済みであれば、ヒープ確保なしで既存容量を再利用する。
+    /// @param[in] kernel64 @p store32 のスロットに一致する倍精度コンパイル済みカーネル。
+    /// @param[in] store32 検証済みの単精度矩形クロスストア。
+    /// @param[in,out] dst インプレースで充填される再利用可能 optional double ストア。
+    /// @return 充填された倍精度ストアへのポインタ。空・不一致・正方入力時は GprError。
     [[nodiscard]] std::expected<const CheckedDistanceStore<double>*, GprError> promote_cross_store_into_double(
         const CompiledDistanceKernel<double>& kernel64,
         const CheckedDistanceStore<float>& store32,
         std::optional<CheckedDistanceStore<double>>& dst
     );
 
-    /// @brief Creates a shared handle referencing @p store's immutable validated state without copying tables.
-    /// @tparam T Storage scalar type.
-    /// @param[in] store Pre-validated store to share internally.
-    /// @return Shared handle referencing @p store's internal state, or null when @p store is moved-from.
+    /// @brief テーブルをコピーせず @p store の不変検証済み状態を参照する共有ハンドルを作成する。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] store 内部共有対象の事前検証済みストア。
+    /// @return @p store の内部状態を参照する共有ハンドル。@p store がムーブ済みの場合は null。
     template <KernelScalarConcept T>
     [[nodiscard]] std::shared_ptr<const CheckedDistanceStore<T>> share_distance_store(
         const CheckedDistanceStore<T>& store
     );
 
-    /// @brief Evaluates the kernel diagonal with a caller-owned, grow-only scratch vector.
-    /// @details Same contract as CompiledDistanceKernel::fill_diag(); repeated calls of the same or a smaller
-    /// @p n reuse @p scratch and allocate nothing.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled kernel.
-    /// @param[in] n Number of diagonal entries.
-    /// @param[in] x Optional point matrix of @p n rows.
-    /// @param[out] out Destination of length @p n.
-    /// @param[in,out] scratch Grow-only scratch storage.
-    /// @return Empty expected, or GprError.
+    /// @brief 呼び出し側所有の拡張専用スクラッチベクタを用いてカーネル対角成分を評価する。
+    /// @details CompiledDistanceKernel::fill_diag() と同一契約。同サイズ以下の @p n での反復呼び出しでは
+    /// @p scratch を再利用しメモリ確保を行わない。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済みカーネル。
+    /// @param[in] n 対角要素数。
+    /// @param[in] x @p n 行の任意の点行列。
+    /// @param[out] out 長さ @p n の出力先。
+    /// @param[in,out] scratch 拡張専用スクラッチ領域。
+    /// @return 空の expected、または GprError。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> fill_distance_diag(
         const CompiledDistanceKernel<T>& kernel,
@@ -168,54 +168,54 @@ namespace cxxgpr::detail
         std::vector<T>& scratch
     );
 
-    /// @brief Returns the number of flattened kernel leaves in @p kernel.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @return Total compiled leaf count.
+    /// @brief @p kernel 内の平坦化されたカーネルリーフ数を返す。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @return コンパイル済みリーフ総数。
     template <KernelScalarConcept T>
     [[nodiscard]] std::size_t distance_num_leaves(const CompiledDistanceKernel<T>& kernel) noexcept;
 
-    /// @brief Returns the number of ARD kernel leaves in @p kernel.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @return ARD leaf count (counting both supplied-ARD and coordinate ARD leaves).
+    /// @brief @p kernel 内の ARD カーネルリーフ数を返す。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @return ARD リーフ数（外部提供 ARD リーフと座標 ARD リーフの両方を計上）。
     template <KernelScalarConcept T>
     [[nodiscard]] std::size_t distance_ard_leaf_count(const CompiledDistanceKernel<T>& kernel) noexcept;
 
-    /// @brief Returns per-leaf ARD dimension counts (`0` for non-ARD leaves).
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @return Immutable span of length `distance_num_leaves(kernel)`.
+    /// @brief リーフごとの ARD 次元数を返す（非 ARD リーフは `0`）。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @return 長さ `distance_num_leaves(kernel)` の不変スパン。
     template <KernelScalarConcept T>
     [[nodiscard]] std::span<const std::size_t> distance_ard_dims_per_leaf(
         const CompiledDistanceKernel<T>& kernel
     ) noexcept;
 
-    /// @brief Maps a global kernel hyperparameter index to its owning leaf index.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @param[in] param_idx Global hyperparameter index in `[0, kernel.num_params())`.
-    /// @return Zero-based leaf index, or `IndexOutOfRange`.
+    /// @brief グローバルなカーネルハイパーパラメータインデックスを所有リーフインデックスへ写像する。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @param[in] param_idx `[0, kernel.num_params())` 内のグローバルハイパーパラメータインデックス。
+    /// @return 0 始まりのリーフインデックス、または `IndexOutOfRange`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<std::size_t, GprError> distance_leaf_index_for_param(
         const CompiledDistanceKernel<T>& kernel, std::size_t param_idx
     );
 
-    /// @brief Evaluates lower-triangle square columns `[col_begin, col_end)` over rows `[col_begin, n)` into @p out.
-    /// @details Reads only the lower triangle of @p store symmetrically, writes zero on upper corner entries
-    /// (`row < col`), writes `(col, col)` for `WhiteKernel` diagonals, and uses @p dist_block scratch so
-    /// repeated block evaluations perform zero extra allocations once sized.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @param[in] store Pre-validated square supplied-distance store.
-    /// @param[in] x Optional training coordinates for `WithPoints` trees.
-    /// @param[in] col_begin Inclusive starting column index in `[0, store.rows())`.
-    /// @param[in] col_end Exclusive ending column index in `(col_begin, store.rows()]`.
-    /// @param[out] out Destination `(n - col_begin) x (col_end - col_begin)` panel view.
-    /// @param[in,out] scratch Non-aliasing `(n - col_begin) x (col_end - col_begin)` scratch view.
-    /// @param[in,out] nested Pre-allocated intermediate buffer pool for composite/custom nodes.
-    /// @param[in,out] dist_block Grow-only scratch vector for contiguous squared-distance panel entries.
-    /// @return Empty expected on success, or `GprError` on validation or evaluation failure.
+    /// @brief 正方下三角の列 `[col_begin, col_end)`、行 `[col_begin, n)` を @p out に評価する。
+    /// @details @p store の下三角のみを対称的に読み取り、上三角隅要素（`row < col`）には 0 を書き込み、
+    /// `WhiteKernel` 対角には `(col, col)` を書き込む。また @p dist_block スクラッチを用いることで、
+    /// サイズ確保後の反復ブロック評価では追加メモリ確保を行わない。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @param[in] store 事前検証済みの正方外部提供距離ストア。
+    /// @param[in] x `WithPoints` 木用の任意の訓練座標。
+    /// @param[in] col_begin `[0, store.rows())` 内の開始列インデックス（含む）。
+    /// @param[in] col_end `(col_begin, store.rows()]` 内の終了列インデックス（含まない）。
+    /// @param[out] out 出力先の `(n - col_begin) x (col_end - col_begin)` パネルビュー。
+    /// @param[in,out] scratch 非エイリアスな `(n - col_begin) x (col_end - col_begin)` スクラッチビュー。
+    /// @param[in,out] nested 合成・カスタムノード用に事前確保された中間バッファプール。
+    /// @param[in,out] dist_block 連続した二乗距離パネル要素用の拡張専用スクラッチベクタ。
+    /// @return 成功時は空の expected、検証または評価失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> distance_apply_square_col_block(
         const CompiledDistanceKernel<T>& kernel,
@@ -229,20 +229,20 @@ namespace cxxgpr::detail
         std::vector<T>& dist_block
     );
 
-    /// @brief Evaluates columns `[col_begin, col_end)` of a rectangular cross Gram matrix into @p out.
-    /// @details Slices supplied cross distance tables cleanly across `[col_begin, col_end)` while taking
-    /// the already-sliced query coordinates @p x2_block of shape `(col_end - col_begin) x d` when points exist.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @param[in] store Pre-validated rectangular cross supplied-distance store (`!is_square()`).
-    /// @param[in] x1 Optional training coordinates `n x d` for `WithPoints` trees.
-    /// @param[in] x2_block Optional query coordinate slice `(col_end - col_begin) x d` for `WithPoints` trees.
-    /// @param[in] col_begin Inclusive starting column index in `[0, store.cols())`.
-    /// @param[in] col_end Exclusive ending column index in `(col_begin, store.cols()]`.
-    /// @param[out] out Destination `n x (col_end - col_begin)` cross-covariance block view.
-    /// @param[in,out] scratch Non-aliasing `n x (col_end - col_begin)` scratch view.
-    /// @param[in,out] nested Pre-allocated intermediate buffer pool for composite/custom nodes.
-    /// @return Empty expected on success, or `GprError` on validation or evaluation failure.
+    /// @brief 矩形クロスグラム行列の列 `[col_begin, col_end)` を @p out に評価する。
+    /// @details 外部提供クロス距離テーブルを `[col_begin, col_end)` で切り出し、点が存在する場合は
+    /// すでに切り出された形状 `(col_end - col_begin) x d` のクエリ座標 @p x2_block を受け取る。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @param[in] store 事前検証済みの矩形クロス外部提供距離ストア（`!is_square()`）。
+    /// @param[in] x1 `WithPoints` 木用の任意の訓練座標 `n x d`。
+    /// @param[in] x2_block `WithPoints` 木用の任意のクエリ座標スライス `(col_end - col_begin) x d`。
+    /// @param[in] col_begin `[0, store.cols())` 内の開始列インデックス（含む）。
+    /// @param[in] col_end `(col_begin, store.cols()]` 内の終了列インデックス（含まない）。
+    /// @param[out] out 出力先の `n x (col_end - col_begin)` クロス共分散ブロックビュー。
+    /// @param[in,out] scratch 非エイリアスな `n x (col_end - col_begin)` スクラッチビュー。
+    /// @param[in,out] nested 合成・カスタムノード用に事前確保された中間バッファプール。
+    /// @return 成功時は空の expected、検証または評価失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> distance_apply_cross_col_block(
         const CompiledDistanceKernel<T>& kernel,
@@ -257,17 +257,17 @@ namespace cxxgpr::detail
     );
 
 
-    /// @brief Commits accepted lengthscales of `leaf_idx` to its RFP-ordered `ard_s2_cache` baseline.
-    /// @tparam T Storage scalar type.
-    /// @param[in] kernel Compiled distance kernel.
-    /// @param[in] leaf_idx Zero-based leaf index in `[0, distance_num_leaves(kernel))`.
-    /// @param[in] store Pre-validated square supplied-distance store.
-    /// @param[in] x Optional coordinate matrix for `WithPoints` trees.
-    /// @param[in,out] ard_s2_cache Caller-owned RFP-ordered $s^2$ buffer of length `rfp_size(n)`.
-    /// @param[in,out] prev_ls Caller-owned baseline lengthscale snapshot.
-    /// @param[in,out] s2_valid True while `ard_s2_cache` matches `prev_ls`.
-    /// @param[in,out] inc_steps Consecutive incremental delta updates applied since last rebuild.
-    /// @return Empty expected on success or GprError.
+    /// @brief `leaf_idx` の受理済み長さスケールをその RFP 順 `ard_s2_cache` ベースラインにコミットする。
+    /// @tparam T 格納スカラー型。
+    /// @param[in] kernel コンパイル済み距離カーネル。
+    /// @param[in] leaf_idx `[0, distance_num_leaves(kernel))` 内の 0 始まりリーフインデックス。
+    /// @param[in] store 事前検証済みの正方外部提供距離ストア。
+    /// @param[in] x `WithPoints` 木用の任意の座標行列。
+    /// @param[in,out] ard_s2_cache 呼び出し側所有の長さ `rfp_size(n)` の RFP 順 $s^2$ バッファ。
+    /// @param[in,out] prev_ls 呼び出し側所有のベースライン長さスケールスナップショット。
+    /// @param[in,out] s2_valid `ard_s2_cache` が `prev_ls` と一致している間 true。
+    /// @param[in,out] inc_steps 前回再構築以降に適用された連続インクリメンタル差分更新回数。
+    /// @return 成功時は空の expected、失敗時は GprError。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> distance_commit_leaf_ard_s2_rfp(
         const CompiledDistanceKernel<T>& kernel,

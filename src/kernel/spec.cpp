@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file spec.cpp
-/// @brief Implementation of KernelSpec expression-tree composition and parameter traversal.
-/// @details Implements depth-first parameter flattening, copy-on-write atomic parameter updates,
-/// open interval aggregation, CoordMode lattice combination, and compilation dispatch.
+/// @brief KernelSpec 式木の合成およびパラメータ走査の実装。
+/// @details 深さ優先のパラメータ平坦化、コピーオンライトによるアトミックなパラメータ更新、
+/// 開区間の集約、CoordMode 束の合成、およびコンパイルディスパッチを実装します。
 #include "cxxgpr/kernel/spec.hpp"
 
 #include "cxxgpr/core/checked.hpp"
@@ -17,34 +17,34 @@
 namespace cxxgpr
 {
 
-// Out-of-line defaulted copy/move members avoid GCC 14 -O3 -Wmaybe-uninitialized false positives
-// on nested std::variant::_M_index in callers after ~KernelSpec() became user-declared.
+// ~KernelSpec() をユーザー宣言にした後、呼び出し元のネストされた std::variant::_M_index で発生する
+// GCC 14 -O3 -Wmaybe-uninitialized の誤検知を避けるため、default コピー／ムーブメンバをアウトオブライン定義します。
 #if defined(__GNUC__) && !defined(__clang__)
 #    pragma GCC diagnostic push
 #    pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
-    /// @brief Copy-constructs a kernel specification sharing child subtrees.
-    /// @param[in] other Source kernel specification.
+    /// @brief 子部分木を共有してカーネル仕様をコピー構築します。
+    /// @param[in] other コピー元のカーネル仕様。
     KernelSpec::KernelSpec(const KernelSpec& other) = default;
 
-    /// @brief Move-constructs a kernel specification.
-    /// @param[in,out] other Source kernel specification.
+    /// @brief カーネル仕様をムーブ構築します。
+    /// @param[in,out] other ムーブ元のカーネル仕様。
     KernelSpec::KernelSpec(KernelSpec&& other) noexcept = default;
 
-    /// @brief Copy-assigns a kernel specification.
-    /// @param[in] other Source kernel specification.
-    /// @return Reference to *this.
+    /// @brief カーネル仕様をコピー代入します。
+    /// @param[in] other コピー元のカーネル仕様。
+    /// @return `*this` への参照。
     KernelSpec& KernelSpec::operator=(const KernelSpec& other) = default;
 
-    /// @brief Move-assigns a kernel specification.
-    /// @param[in,out] other Source kernel specification.
-    /// @return Reference to *this.
+    /// @brief カーネル仕様をムーブ代入します。
+    /// @param[in,out] other ムーブ元のカーネル仕様。
+    /// @return `*this` への参照。
     KernelSpec& KernelSpec::operator=(KernelSpec&& other) noexcept = default;
 #if defined(__GNUC__) && !defined(__clang__)
 #    pragma GCC diagnostic pop
 #endif
 
-    /// @brief Destroys composite subtrees iteratively using an explicit queue so deep trees do not overflow.
+    /// @brief 深い木でスタックオーバーフローを起こさないよう、明示的なキューを用いて合成部分木を反復的に破棄します。
     KernelSpec::~KernelSpec() noexcept
     {
         if (!std::holds_alternative<SumNode>(node_) && !std::holds_alternative<ProductNode>(node_))
@@ -93,7 +93,7 @@ namespace cxxgpr
         }
         catch (...)
         {
-            // Best-effort iterative teardown; remaining links fall back to default member destruction.
+            // ベストエフォートの反復破棄。残存リンクはデフォルトのメンバ破棄にフォールバックします。
             return;
         }
     }
@@ -101,15 +101,15 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief Combines two child CoordMode requirements into their composite node requirement.
-        /// @details CoordMode::Either acts as the identity element; combining Dist with Points yields
-        /// CoordMode::Mixed.
-        /// @param[in] a Coordinate mode of the left child subtree.
-        /// @param[in] b Coordinate mode of the right child subtree.
-        /// @return Combined CoordMode covering both subtrees.
+        /// @brief 2つの子ノードの CoordMode 要件を合成ノードの要件へ結合します。
+        /// @details CoordMode::Either が単位元として機能し、Dist と Points を結合すると
+        /// CoordMode::Mixed になります。
+        /// @param[in] a 左の子部分木の座標モード。
+        /// @param[in] b 右の子部分木の座標モード。
+        /// @return 両部分木をカバーする結合後の CoordMode。
         [[nodiscard]] CoordMode combine_coord_mode(CoordMode a, CoordMode b) noexcept
         {
-            // Either (Constant/White) imposes no input representation constraint of its own.
+            // Either（Constant/White）は独自の入力表現制約を課しません。
             if (a == b)
             {
                 return a;
@@ -125,35 +125,35 @@ namespace cxxgpr
             return CoordMode::Mixed;
         }
 
-        /// @brief Delegates leaf log-space parameter extraction to detail::leaf_get_params.
-        /// @details Preserves uniform variant dispatch for KernelSpecAccess.
-        /// @param[in] leaf Kernel leaf variant to query.
-        /// @param[out] out Destination span sized to detail::leaf_num_params(leaf).
-        /// @return Empty expected on success or GprError from the leaf.
-        /// @retval GprErrorCode::LengthMismatch When out.size() does not match leaf parameter count.
+        /// @brief リーフの対数空間パラメータ取得を detail::leaf_get_params に委譲します。
+        /// @details KernelSpecAccess に対する一貫したバリアントディスパッチを維持します。
+        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
+        /// @param[out] out サイズ detail::leaf_num_params(leaf) の出力先スパン。
+        /// @return 成功時は空の `expected`、失敗時はリーフからの `GprError`。
+        /// @retval GprErrorCode::LengthMismatch `out.size()` がリーフのパラメータ数と一致しない場合。
         [[nodiscard]] std::expected<void, GprError> leaf_get_params(const KernelLeaf& leaf, std::span<double> out)
         {
             return detail::leaf_get_params(leaf, out);
         }
 
-        /// @brief Delegates leaf open-interval extraction to detail::leaf_bounds_into.
-        /// @details Preserves uniform variant dispatch for KernelSpecAccess.
-        /// @param[in] leaf Kernel leaf variant to query.
-        /// @param[out] out Destination span sized to detail::leaf_num_params(leaf).
-        /// @return Empty expected on success or GprError from the leaf.
-        /// @retval GprErrorCode::LengthMismatch When out.size() does not match leaf parameter count.
+        /// @brief リーフの開区間取得を detail::leaf_bounds_into に委譲します。
+        /// @details KernelSpecAccess に対する一貫したバリアントディスパッチを維持します。
+        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
+        /// @param[out] out サイズ detail::leaf_num_params(leaf) の出力先スパン。
+        /// @return 成功時は空の `expected`、失敗時はリーフからの `GprError`。
+        /// @retval GprErrorCode::LengthMismatch `out.size()` がリーフのパラメータ数と一致しない場合。
         [[nodiscard]] std::expected<void, GprError> leaf_bounds_into(const KernelLeaf& leaf, std::span<Interval> out)
         {
             return detail::leaf_bounds_into(leaf, out);
         }
 
-        /// @brief Writes the log-space parameters of one leaf at offset, in a stack frame of its own.
-        /// @details Keeps the std::expected temporary of the leaf query out of the frames of the recursive walk.
-        /// @param[in] leaf Kernel leaf variant to query.
-        /// @param[out] out Full flattened output parameter span.
-        /// @param[in] offset Index in out of the first parameter of leaf.
-        /// @param[out] status Set to the error of the leaf query when it fails.
-        /// @return Offset immediately following the parameters of leaf.
+        /// @brief 独立したスタックフレーム内で1つのリーフの対数空間パラメータを `offset` 位置に書き込みます。
+        /// @details リーフ照会の一時オブジェクト std::expected を再帰走査のスタックフレーム外に分離します。
+        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
+        /// @param[out] out 平坦化された全出力パラメータスパン。
+        /// @param[in] offset `out` における `leaf` 先頭パラメータのインデックス。
+        /// @param[out] status リーフ照会が失敗した際にエラーが設定されます。
+        /// @return `leaf` のパラメータ直後のオフセット。
         CXXGPR_NOINLINE std::size_t fill_leaf_params(
             const KernelLeaf& leaf, std::span<double> out, std::size_t offset, std::expected<void, GprError>& status
         )
@@ -163,13 +163,13 @@ namespace cxxgpr
             return offset + count;
         }
 
-        /// @brief Writes the open intervals of one leaf at offset, in a stack frame of its own.
-        /// @details Keeps the std::expected temporary of the leaf query out of the frames of the recursive walk.
-        /// @param[in] leaf Kernel leaf variant to query.
-        /// @param[out] out Full flattened output interval span.
-        /// @param[in] offset Index in out of the first interval of leaf.
-        /// @param[out] status Set to the error of the leaf query when it fails.
-        /// @return Offset immediately following the intervals of leaf.
+        /// @brief 独立したスタックフレーム内で1つのリーフの開区間を `offset` 位置に書き込みます。
+        /// @details リーフ照会の一時オブジェクト std::expected を再帰走査のスタックフレーム外に分離します。
+        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
+        /// @param[out] out 平坦化された全出力区間スパン。
+        /// @param[in] offset `out` における `leaf` 先頭区間のインデックス。
+        /// @param[out] status リーフ照会が失敗した際にエラーが設定されます。
+        /// @return `leaf` の区間直後のオフセット。
         CXXGPR_NOINLINE std::size_t fill_leaf_bounds(
             const KernelLeaf& leaf, std::span<Interval> out, std::size_t offset, std::expected<void, GprError>& status
         )
@@ -179,13 +179,13 @@ namespace cxxgpr
             return offset + count;
         }
 
-        /// @brief Copies one leaf with its log-space parameters replaced, in a stack frame of its own.
-        /// @details Clones the leaf before mutating it, so that a rejected slice leaves the shared tree untouched.
-        /// @param[in] leaf Source kernel leaf.
-        /// @param[in] params Full flattened input parameter span.
-        /// @param[in,out] offset Index in params of the first parameter of leaf; advanced past them on success.
-        /// @param[out] status Set to the error of the leaf when it rejects its slice.
-        /// @return Updated leaf specification, or std::nullopt when status holds the error.
+        /// @brief 独立したスタックフレーム内で対数空間パラメータを置き換えた1つのリーフのコピーを作成します。
+        /// @details 変更前にリーフを複製するため、スライスが拒否されても共有木は一切変更されません。
+        /// @param[in] leaf 元のカーネルリーフ。
+        /// @param[in] params 平坦化された全入力パラメータスパン。
+        /// @param[in,out] offset `params` における `leaf` 先頭パラメータのインデックス。成功時はその直後まで進めます。
+        /// @param[out] status リーフがスライスを拒否した際にエラーが設定されます。
+        /// @return 更新されたリーフ仕様。`status` にエラーが設定された場合は `std::nullopt`。
         [[nodiscard]] CXXGPR_NOINLINE std::optional<KernelSpec> update_leaf_params(
             const KernelLeaf& leaf,
             std::span<const double> params,
@@ -207,11 +207,11 @@ namespace cxxgpr
             return KernelSpec(std::move(copy));
         }
 
-        /// @brief Joins two updated subtrees into a sum or product, in a stack frame of its own.
-        /// @param[in] sum True for a sum node, false for a product node.
-        /// @param[in] lhs Updated left subtree, moved from.
-        /// @param[in] rhs Updated right subtree, moved from.
-        /// @return The composite specification.
+        /// @brief 独立したスタックフレーム内で2つの更新済み部分木を和または積ノードへ結合します。
+        /// @param[in] sum 和ノードなら `true`、積ノードなら `false`。
+        /// @param[in] lhs ムーブ元となる更新済みの左部分木。
+        /// @param[in] rhs ムーブ元となる更新済みの右部分木。
+        /// @return 合成されたカーネル仕様。
         [[nodiscard]] CXXGPR_NOINLINE std::optional<KernelSpec> join_updated(
             bool sum, KernelSpec&& lhs, KernelSpec&& rhs
         )
@@ -222,18 +222,18 @@ namespace cxxgpr
 
     }  // namespace
 
-    /// @brief Internal friend helper traversing KernelSpec trees for parameter and binding queries.
-    /// @details Encapsulates recursive depth-first AST walkers without exposing internal tree nodes in
-    /// the public header.
+    /// @brief パラメータおよびバインディング照会のために KernelSpec 木を走査する内部フレンドヘルパー。
+    /// @details 公開ヘッダに内部木ノードを露出させずに、再帰的な深さ優先ASTウォーカーを
+    /// カプセル化します。
     struct KernelSpecAccess
     {
-        /// @brief Recursively writes flattened log-space parameters starting at offset.
-        /// @details Short-circuits subsequent subtrees once status enters an error state.
-        /// @param[in] spec Subtree root specification to traverse.
-        /// @param[out] out Full flattened output parameter span.
-        /// @param[in] offset Starting index in out for this subtree.
-        /// @param[in,out] status In-out status updated if any leaf parameter query fails.
-        /// @return Updated offset immediately following this subtree's parameters.
+        /// @brief `offset` から平坦化された対数空間パラメータを再帰的に書き込みます。
+        /// @details `status` がエラー状態になった時点で後続の部分木を短絡スキップします。
+        /// @param[in] spec 走査対象の部分木ルート仕様。
+        /// @param[out] out 平坦化された全出力パラメータスパン。
+        /// @param[in] offset この部分木に対する `out` 内の開始インデックス。
+        /// @param[in,out] status いずれかのリーフパラメータ照会が失敗した場合に更新される入出力ステータス。
+        /// @return この部分木のパラメータ直後の更新済みオフセット。
         static std::size_t fill_params(
             const KernelSpec& spec, std::span<double> out, std::size_t offset, std::expected<void, GprError>& status
         )
@@ -242,7 +242,7 @@ namespace cxxgpr
             {
                 return offset;
             }
-            // Traverse depth-first left-to-right so parameter offsets stay canonical.
+            // パラメータオフセットが正規順序を保つよう、深さ優先・左から右の順で走査します。
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
             {
                 return fill_leaf_params(*leaf, out, offset, status);
@@ -257,13 +257,13 @@ namespace cxxgpr
             return fill_params(*p.rhs, out, offset, status);
         }
 
-        /// @brief Recursively writes flattened open parameter intervals starting at offset.
-        /// @details Short-circuits subsequent subtrees once status enters an error state.
-        /// @param[in] spec Subtree root specification to traverse.
-        /// @param[out] out Full flattened output interval span.
-        /// @param[in] offset Starting index in out for this subtree.
-        /// @param[in,out] status In-out status updated if any leaf bounds query fails.
-        /// @return Updated offset immediately following this subtree's intervals.
+        /// @brief `offset` から平坦化されたパラメータ開区間を再帰的に書き込みます。
+        /// @details `status` がエラー状態になった時点で後続の部分木を短絡スキップします。
+        /// @param[in] spec 走査対象の部分木ルート仕様。
+        /// @param[out] out 平坦化された全出力区間スパン。
+        /// @param[in] offset この部分木に対する `out` 内の開始インデックス。
+        /// @param[in,out] status いずれかのリーフ境界照会が失敗した場合に更新される入出力ステータス。
+        /// @return この部分木の区間直後の更新済みオフセット。
         static std::size_t fill_bounds(
             const KernelSpec& spec, std::span<Interval> out, std::size_t offset, std::expected<void, GprError>& status
         )
@@ -272,7 +272,7 @@ namespace cxxgpr
             {
                 return offset;
             }
-            // Traverse depth-first left-to-right to match flattened parameter indices.
+            // 平坦化パラメータインデックスと一致するよう、深さ優先・左から右の順で走査します。
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
             {
                 return fill_leaf_bounds(*leaf, out, offset, status);
@@ -287,15 +287,15 @@ namespace cxxgpr
             return fill_bounds(*p.rhs, out, offset, status);
         }
 
-        /// @brief Constructs a new KernelSpec subtree with updated log-space leaf parameters.
-        /// @details Performs copy-on-write traversal so any validation failure aborts without mutating
-        /// the original shared AST nodes.
-        /// @param[in] spec Source subtree root specification.
-        /// @param[in] params Full flattened input parameter span.
-        /// @param[in,out] offset In-out cursor tracking the current position in params.
-        /// @return Updated KernelSpec subtree or GprError if any leaf rejects its slice.
-        /// @retval GprErrorCode::NonFiniteInput When any log-space parameter is NaN or infinite.
-        /// @retval GprErrorCode::InvalidInterval When any exponentiated value falls outside leaf bounds.
+        /// @brief 更新された対数空間リーフパラメータを持つ新しい KernelSpec 部分木を構築します。
+        /// @details コピーオンライト走査を行うため、検証失敗時は元の共有ASTノードを変更せずに
+        /// 中断します。
+        /// @param[in] spec 元の部分木ルート仕様。
+        /// @param[in] params 平坦化された全入力パラメータスパン。
+        /// @param[in,out] offset `params` 内の現在位置を追跡する入出力カーソル。
+        /// @return 更新された KernelSpec 部分木、またはいずれかのリーフがスライスを拒否した場合は `GprError`。
+        /// @retval GprErrorCode::NonFiniteInput いずれかの対数空間パラメータがNaNまたは無限大の場合。
+        /// @retval GprErrorCode::InvalidInterval 指数変換後のいずれかの値がリーフの境界外に出た場合。
         static std::expected<KernelSpec, GprError> with_updated_params(
             const KernelSpec& spec, std::span<const double> params, std::size_t& offset
         )
@@ -309,15 +309,15 @@ namespace cxxgpr
             return std::move(*updated);
         }
 
-        /// @brief Recursively constructs a KernelSpec subtree with updated log-space leaf parameters.
-        /// @details A nesting level keeps only its two updated subtrees on the stack: the leaf update, the join,
-        /// and the error run in frames of their own. Each visited leaf is cloned before it is mutated, so that a
-        /// failure leaves the original shared nodes untouched.
-        /// @param[in] spec Source subtree root specification.
-        /// @param[in] params Full flattened input parameter span.
-        /// @param[in,out] offset In-out cursor tracking the current position in params.
-        /// @param[out] status Set to the error of the first leaf that rejects its slice.
-        /// @return Updated subtree, or std::nullopt exactly when status holds the error.
+        /// @brief 更新された対数空間リーフパラメータを持つ KernelSpec 部分木を再帰的に構築します。
+        /// @details 各ネスト階層はスタック上に2つの更新済み部分木のみを保持し、リーフ更新・結合・エラー処理は
+        /// それぞれ独立したフレームで実行します。訪問した各リーフは変更前に複製されるため、
+        /// 失敗時も元の共有ノードは変更されません。
+        /// @param[in] spec 元の部分木ルート仕様。
+        /// @param[in] params 平坦化された全入力パラメータスパン。
+        /// @param[in,out] offset `params` 内の現在位置を追跡する入出力カーソル。
+        /// @param[out] status スライスを拒否した最初のリーフのエラーが設定されます。
+        /// @return 更新された部分木。`status` がエラーを保持する場合に限り `std::nullopt`。
         static std::optional<KernelSpec> update_params_node(
             const KernelSpec& spec,
             std::span<const double> params,
@@ -346,12 +346,12 @@ namespace cxxgpr
             return join_updated(s != nullptr, std::move(*lhs), std::move(*rhs));
         }
 
-        /// @brief Recursively emits ParameterBinding entries in depth-first left-to-right leaf order.
-        /// @details Assigns monotonically increasing leaf_id and global parameter index values.
-        /// @param[in] spec Subtree root specification.
-        /// @param[in,out] next_leaf_id In-out leaf counter incremented once per visited leaf.
-        /// @param[in,out] next_param_idx In-out global parameter counter incremented once per parameter.
-        /// @param[in,out] out Destination vector receiving ParameterBinding descriptors.
+        /// @brief 深さ優先・左から右のリーフ順で ParameterBinding エントリを再帰的に出力します。
+        /// @details 単調増加する `leaf_id` とグローバルパラメータインデックスを割り当てます。
+        /// @param[in] spec 部分木ルート仕様。
+        /// @param[in,out] next_leaf_id リーフを1つ訪問するごとにインクリメントされる入出力リーフカウンタ。
+        /// @param[in,out] next_param_idx パラメータ1つごとにインクリメントされる入出力グローバルパラメータカウンタ。
+        /// @param[in,out] out ParameterBinding 記述子を受け取る出力先ベクタ。
         static void collect_bindings(
             const KernelSpec& spec,
             std::size_t& next_leaf_id,
@@ -359,7 +359,7 @@ namespace cxxgpr
             std::vector<ParameterBinding>& out
         )
         {
-            // Assign canonical depth-first leaf IDs and contiguous local parameter indices.
+            // 正規の深さ優先リーフIDおよび連続したローカルパラメータインデックスを割り当てます。
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
             {
                 const std::size_t count = detail::leaf_num_params(*leaf);
@@ -388,17 +388,17 @@ namespace cxxgpr
         }
     };
 
-    /// @brief Constructs a leaf specification from any built-in or custom kernel leaf.
-    /// @details Moves leaf into the underlying NodeVariant.
-    /// @param[in] leaf Built-in or custom kernel leaf value.
+    /// @brief 任意の組み込みまたはカスタムカーネルリーフからリーフ仕様を構築します。
+    /// @details `leaf` を基底の `NodeVariant` へムーブします。
+    /// @param[in] leaf 組み込みまたはカスタムカーネルリーフ値。
     KernelSpec::KernelSpec(KernelLeaf leaf) : node_(std::move(leaf)) {}
 
 
-    /// @brief Constructs a sum of two kernel specifications.
-    /// @details Allocates shared immutable child nodes and wraps them in SumNode.
-    /// @param[in] lhs Left kernel addend.
-    /// @param[in] rhs Right kernel addend.
-    /// @return Composite KernelSpec representing lhs + rhs.
+    /// @brief 2つのカーネル仕様の和を構築します。
+    /// @details 共有不変の子ノードを確保し、`SumNode` でラップします。
+    /// @param[in] lhs 左辺の加数カーネル。
+    /// @param[in] rhs 右辺の加数カーネル。
+    /// @return `lhs + rhs` を表す合成 KernelSpec。
     KernelSpec KernelSpec::sum(KernelSpec lhs, KernelSpec rhs)
     {
         auto lhs_ptr = std::make_shared<const KernelSpec>(std::move(lhs));
@@ -407,11 +407,11 @@ namespace cxxgpr
         return {InternalTag{}, std::move(node)};
     }
 
-    /// @brief Constructs a product of two kernel specifications.
-    /// @details Allocates shared immutable child nodes and wraps them in ProductNode.
-    /// @param[in] lhs Left kernel factor.
-    /// @param[in] rhs Right kernel factor.
-    /// @return Composite KernelSpec representing lhs * rhs.
+    /// @brief 2つのカーネル仕様の積を構築します。
+    /// @details 共有不変の子ノードを確保し、`ProductNode` でラップします。
+    /// @param[in] lhs 左辺の因数カーネル。
+    /// @param[in] rhs 右辺の因数カーネル。
+    /// @return `lhs * rhs` を表す合成 KernelSpec。
     KernelSpec KernelSpec::product(KernelSpec lhs, KernelSpec rhs)
     {
         auto lhs_ptr = std::make_shared<const KernelSpec>(std::move(lhs));
@@ -420,9 +420,9 @@ namespace cxxgpr
         return {InternalTag{}, std::move(node)};
     }
 
-    /// @brief Returns the total number of log-space hyperparameters in the tree.
-    /// @details Sums parameter counts recursively across leaves, sums, and products.
-    /// @return Total number of hyperparameters.
+    /// @brief 木全体に含まれる対数空間ハイパーパラメータの総数を返します。
+    /// @details リーフ、和ノード、積ノードにわたって再帰的にパラメータ数を合計します。
+    /// @return ハイパーパラメータ総数。
     std::size_t KernelSpec::num_params() const noexcept
     {
         if (const auto* leaf = std::get_if<KernelLeaf>(&node_))
@@ -440,11 +440,11 @@ namespace cxxgpr
         return 0;
     }
 
-    /// @brief Writes flattened log-space hyperparameters in depth-first left-to-right leaf order.
-    /// @details Validates out length before dispatching recursive depth-first traversal.
-    /// @param[out] out Destination span of length num_params().
-    /// @return Empty expected on success or GprError on length mismatch or leaf failure.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != num_params().
+    /// @brief 深さ優先・左から右のリーフ順で平坦化された対数空間ハイパーパラメータを書き込みます。
+    /// @details 再帰的な深さ優先走査をディスパッチする前に `out` の長さを検証します。
+    /// @param[out] out 長さ `num_params()` の出力先スパン。
+    /// @return 成功時は空の `expected`、長さ不一致またはリーフ失敗時は `GprError`。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != num_params()` の場合。
     std::expected<void, GprError> KernelSpec::get_params(std::span<double> out) const
     {
         if (auto cnt = require_count(out.size(), num_params(), "out"); !cnt.has_value())
@@ -456,21 +456,21 @@ namespace cxxgpr
         return status;
     }
 
-    /// @brief Atomically updates all leaf parameters from log-space params.
-    /// @details Validates input length, builds a complete replacement tree via copy-on-write, and
-    /// commits *this only when all leaves accept their new values.
-    /// @param[in] params Input span of unconstrained log-space parameters of length num_params().
-    /// @return Empty expected on success or GprError if any validation step fails.
-    /// @retval GprErrorCode::LengthMismatch When params.size() != num_params().
-    /// @retval GprErrorCode::NonFiniteInput When any log-space parameter is NaN or infinite.
-    /// @retval GprErrorCode::InvalidInterval When any exponentiated parameter falls outside its leaf interval.
+    /// @brief 対数空間 `params` から全リーフパラメータをアトミックに更新します。
+    /// @details 入力長を検証し、コピーオンライトで完全な置換木を構築した上で、
+    /// すべてのリーフが新しい値を受理した場合のみ `*this` にコミットします。
+    /// @param[in] params 長さ `num_params()` の無制約対数空間パラメータ入力スパン。
+    /// @return 成功時は空の `expected`、いずれかの検証ステップが失敗した場合は `GprError`。
+    /// @retval GprErrorCode::LengthMismatch `params.size() != num_params()` の場合。
+    /// @retval GprErrorCode::NonFiniteInput いずれかの対数空間パラメータがNaNまたは無限大の場合。
+    /// @retval GprErrorCode::InvalidInterval 指数変換後のいずれかのパラメータがリーフの開区間外に出た場合。
     std::expected<void, GprError> KernelSpec::set_params(std::span<const double> params)
     {
         if (auto cnt = require_count(params.size(), num_params(), "params"); !cnt.has_value())
         {
             return std::unexpected(std::move(cnt).error());
         }
-        // Build a complete updated tree before replacing *this to guarantee atomic rollback on failure.
+        // 失敗時のアトミックなロールバックを保証するため、`*this` を置き換える前に完全な更新木を構築します。
         std::size_t offset = 0;
         auto updated = KernelSpecAccess::with_updated_params(*this, params, offset);
         if (!updated.has_value())
@@ -481,11 +481,11 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief Writes flattened open intervals in depth-first left-to-right leaf order.
-    /// @details Validates out length before traversing the tree in canonical parameter order.
-    /// @param[out] out Destination span of length num_params().
-    /// @return Empty expected on success or GprError on length mismatch or leaf failure.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != num_params().
+    /// @brief 深さ優先・左から右のリーフ順で平坦化された開区間を書き込みます。
+    /// @details 正規パラメータ順で木を走査する前に `out` の長さを検証します。
+    /// @param[out] out 長さ `num_params()` の出力先スパン。
+    /// @return 成功時は空の `expected`、長さ不一致またはリーフ失敗時は `GprError`。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != num_params()` の場合。
     std::expected<void, GprError> KernelSpec::bounds_into(std::span<Interval> out) const
     {
         if (auto cnt = require_count(out.size(), num_params(), "out"); !cnt.has_value())
@@ -497,9 +497,9 @@ namespace cxxgpr
         return status;
     }
 
-    /// @brief Returns flattened parameter-to-leaf bindings in depth-first left-to-right order.
-    /// @details Pre-allocates the exact vector capacity num_params() before collecting bindings.
-    /// @return Vector of ParameterBinding descriptors matching the flattened parameter order.
+    /// @brief 深さ優先・左から右の順で平坦化されたパラメータ対リーフのバインディングを返します。
+    /// @details バインディングを収集する前に、厳密なベクタ容量 `num_params()` を事前確保します。
+    /// @return 平坦化パラメータ順に一致する ParameterBinding 記述子のベクタ。
     std::vector<ParameterBinding> KernelSpec::parameter_bindings() const
     {
         std::vector<ParameterBinding> bindings;
@@ -510,9 +510,9 @@ namespace cxxgpr
         return bindings;
     }
 
-    /// @brief Returns the input coordinate mode required by the tree.
-    /// @details Combines left and right subtree CoordMode requirements recursively.
-    /// @return Aggregate CoordMode of the expression tree.
+    /// @brief 木全体が必要とする入力座標モードを返します。
+    /// @details 左右の部分木の CoordMode 要件を再帰的に結合します。
+    /// @return 式木全体の集約 CoordMode。
     CoordMode KernelSpec::coord_mode() const noexcept
     {
         if (const auto* leaf = std::get_if<KernelLeaf>(&node_))
@@ -530,10 +530,10 @@ namespace cxxgpr
         return CoordMode::Either;
     }
 
-    /// @brief Compiles this specification into an associative-flattened execution kernel for scalar T.
-    /// @details Delegates to CompiledKernel<T>::from_spec(*this).
-    /// @tparam T Kernel evaluation scalar type (double or float).
-    /// @return Execution-layer CompiledKernel<T>.
+    /// @brief この仕様をスカラー型 `T` 向けの結合平坦化済み実行カーネルへコンパイルします。
+    /// @details `CompiledKernel<T>::from_spec(*this)` に委譲します。
+    /// @tparam T カーネル評価スカラー型（`double` または `float`）。
+    /// @return 実行層の `CompiledKernel<T>`。
     template <KernelScalarConcept T> CompiledKernel<T> KernelSpec::compile() const
     {
         return CompiledKernel<T>::from_spec(*this);
@@ -542,21 +542,21 @@ namespace cxxgpr
     template CompiledKernel<double> KernelSpec::compile<double>() const;
     template CompiledKernel<float> KernelSpec::compile<float>() const;
 
-    /// @brief Combines two kernel specifications by addition.
-    /// @details Moves both operands into KernelSpec::sum().
-    /// @param[in] lhs Left kernel addend.
-    /// @param[in] rhs Right kernel addend.
-    /// @return Composite sum KernelSpec.
+    /// @brief 2つのカーネル仕様を加算により結合します。
+    /// @details 両オペランドを `KernelSpec::sum()` へムーブします。
+    /// @param[in] lhs 左辺の加数カーネル。
+    /// @param[in] rhs 右辺の加数カーネル。
+    /// @return 合成和 KernelSpec。
     KernelSpec operator+(KernelSpec lhs, KernelSpec rhs)
     {
         return KernelSpec::sum(std::move(lhs), std::move(rhs));
     }
 
-    /// @brief Combines two kernel specifications by multiplication.
-    /// @details Moves both operands into KernelSpec::product().
-    /// @param[in] lhs Left kernel factor.
-    /// @param[in] rhs Right kernel factor.
-    /// @return Composite product KernelSpec.
+    /// @brief 2つのカーネル仕様を乗算により結合します。
+    /// @details 両オペランドを `KernelSpec::product()` へムーブします。
+    /// @param[in] lhs 左辺の因数カーネル。
+    /// @param[in] rhs 右辺の因数カーネル。
+    /// @return 合成積 KernelSpec。
     KernelSpec operator*(KernelSpec lhs, KernelSpec rhs)
     {
         return KernelSpec::product(std::move(lhs), std::move(rhs));

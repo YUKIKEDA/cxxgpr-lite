@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-01, REQ-02, REQ-04, DES-06
 /// @file spec_test.cpp
-/// @brief Unit tests for KernelSpec AST composition, parameter bindings, and atomic updates.
-/// @details Verifies depth-first parameter index assignment and CoordMode classification across
-/// Sum/Product kernel compositions, compilation parity, and atomic set_params rollback on both
-/// KernelSpec and CompiledKernel.
+/// @brief KernelSpec AST 合成、パラメータ束縛、および原子的更新の単体テスト。
+/// @details Sum/Product カーネル合成における深さ優先パラメータ添字割り当てと CoordMode 分類、
+/// コンパイル一致、および KernelSpec と CompiledKernel 双方での原子的 set_params ロールバックを検証する。
+///
 
 #include "cxxgpr/kernel/spec.hpp"
 
@@ -22,9 +22,9 @@
 namespace
 {
 
-    /// @brief Verifies depth-first parameter bindings and CoordMode classification on KernelSpec trees.
-    /// @details Confirms Either, Dist, Points, and Mixed classification across leaf/composite nodes and
-    /// verifies compiled kernels preserve parameter count, leaf count, and parameter bindings.
+    /// @brief KernelSpec ツリーにおける深さ優先パラメータ束縛と CoordMode 分類を検証する。
+    /// @details 葉および合成ノードでの Either、Dist、Points、Mixed 分類を確認し、
+    /// コンパイル済みカーネルがパラメータ数、葉数、パラメータ束縛を保持することを検証する。
     TEST(KernelSpecTest, AssignsDepthFirstBindingsAndClassifiesCoordModes)
     {
         const auto c = cxxgpr::ConstantKernel::create(2.0);
@@ -36,7 +36,7 @@ namespace
         ASSERT_TRUE(white.has_value());
         ASSERT_TRUE(linear.has_value());
 
-        // Verify CoordMode propagation from Either/Dist/Points leaves into composite nodes.
+        // Either/Dist/Points 葉から合成ノードへの CoordMode 伝播を検証する。
         EXPECT_EQ(cxxgpr::KernelSpec(*c).coord_mode(), cxxgpr::CoordMode::Either);
         EXPECT_EQ((cxxgpr::KernelSpec(*c) * cxxgpr::KernelSpec(*rbf)).coord_mode(), cxxgpr::CoordMode::Dist);
         EXPECT_EQ((cxxgpr::KernelSpec(*c) + cxxgpr::KernelSpec(*linear)).coord_mode(), cxxgpr::CoordMode::Points);
@@ -61,9 +61,9 @@ namespace
         EXPECT_GE(compiled.nested_depth(), 1U);
     }
 
-    /// @brief Verifies atomic parameter updates and interval queries across KernelSpec and CompiledKernel.
-    /// @details Confirms failing on the last parameter preserves all earlier leaves on both KernelSpec
-    /// and CompiledKernel, and validates successful updates and bounds_into() extraction.
+    /// @brief KernelSpec と CompiledKernel における原子的パラメータ更新と区間問い合わせを検証する。
+    /// @details 最後のパラメータでの失敗時に KernelSpec・CompiledKernel 双方で先行するすべての葉が保持されることを
+    /// 確認し、有効な更新と bounds_into() 抽出を検証する。
     TEST(KernelSpecTest, SetParamsIsAtomicAcrossSpecAndCompiled)
     {
         const auto rbf = cxxgpr::RbfKernel::create(1.0);
@@ -77,7 +77,7 @@ namespace
         std::array<double, 3> orig{};
         ASSERT_TRUE(spec.get_params(orig).has_value());
 
-        // Fail on the last parameter; earlier leaves must stay unchanged.
+        // 最後のパラメータで失敗させる。先行する葉は未変更のまま残る必要がある。
         const std::array<double, 3> bad{std::log(5.0), std::log(6.0), std::log(1e6)};
         EXPECT_EQ(spec.set_params(bad).error().code(), cxxgpr::GprErrorCode::InvalidInterval);
         EXPECT_EQ(compiled.set_params(bad).error().code(), cxxgpr::GprErrorCode::InvalidInterval);
@@ -100,8 +100,8 @@ namespace
         EXPECT_EQ(bounds[0], cxxgpr::Interval::default_positive());
     }
 
-    /// @brief Verifies deep KernelSpec (depth 128) construction, shared-subtree copy, and iterative destruction fit
-    /// within a small stack.
+    /// @brief 深い KernelSpec（深さ 128）の構築、共有部分木コピー、反復破棄が小さなスタック内に
+    /// 収まることを検証する。
     TEST(KernelSpecTest, DeepTreeDestructionFitsInSmallStack)
     {
         // Spec: REQ-02

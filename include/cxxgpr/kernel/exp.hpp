@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file exp.hpp
-/// @brief Fast-approximate (1-2 ULP) kernel exponential evaluation.
-/// @details Declares inline eval_kernel_exp() using 1-2 ULP range-reduced Estrin minimax evaluation
-/// with Cody-Waite subtraction and IEEE-754 magic bias.
+/// @brief 高速近似（1〜2 ULP）によるカーネル指数関数評価。
+/// @details Cody-Waite 減算と IEEE-754 マジックバイアスを用いた 1〜2 ULP の範囲縮小 Estrin ミニマックス評価による
+/// インライン eval_kernel_exp() を宣言する。
 
 #pragma once
 
@@ -17,15 +17,15 @@
 #include <limits>
 #include <numbers>
 
-/// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのルート名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Internal implementation helpers for inline fast exponential approximation.
+    /// @brief インライン高速指数近似のための内部実装ヘルパ。
     namespace detail
     {
 
-        /// @brief Compile-time pinned degree-11 minimax polynomial coefficients on `[-ln(2)/2, ln(2)/2]` in binary64.
+        /// @brief binary64 の区間 `[-ln(2)/2, ln(2)/2]` 上でコンパイル時に固定された 11 次ミニマックス多項式係数。
         inline constexpr std::array<double, 12U> k_fast_exp_poly_f64{
             1.0,
             1.0,
@@ -41,7 +41,7 @@ namespace cxxgpr
             2.51052070646442396e-08,
         };
 
-        /// @brief Compile-time pinned degree-6 minimax polynomial coefficients on `[-ln(2)/2, ln(2)/2]` in binary32.
+        /// @brief binary32 の区間 `[-ln(2)/2, ln(2)/2]` 上でコンパイル時に固定された 6 次ミニマックス多項式係数。
         inline constexpr std::array<float, 7U> k_fast_exp_poly_f32{
             1.0F,
             1.0F,
@@ -52,22 +52,22 @@ namespace cxxgpr
             1.393364393e-03F,
         };
 
-        /// @brief High part of `ln(2)` in binary64 with 11 trailing zero mantissa bits so `n * hi` is exact for `|n| <
-        /// 2048`.
+        /// @brief `|n| < 2048` に対して `n * hi` が厳密になるよう下位 11 ビットの仮数部を 0 にした binary64 の `ln(2)` 上位部。
+        /// 
         inline constexpr double k_fast_exp_ln2_hi_f64 = std::bit_cast<double>(0x3fe62e42fefa3800ULL);
-        /// @brief Low correction part of `ln(2)` in binary64 paired with `k_fast_exp_ln2_hi_f64`.
+        /// @brief `k_fast_exp_ln2_hi_f64` と対になる binary64 の `ln(2)` 下位補正部。
         inline constexpr double k_fast_exp_ln2_lo_f64 = std::bit_cast<double>(0x3d2ef35793c76730ULL);
-        /// @brief Single-precision `1 / ln(2)` multiplier for integer-power range reduction.
+        /// @brief 整数べき範囲縮小用の単精度 `1 / ln(2)` 乗数。
         inline constexpr float k_fast_exp_log2e_f32 = std::bit_cast<float>(0x3fb8aa3bU);
-        /// @brief High part of `ln(2)` in binary32 with 8 trailing zero mantissa bits so `n * hi` is exact for `|n| <
-        /// 256`.
+        /// @brief `|n| < 256` に対して `n * hi` が厳密になるよう下位 8 ビットの仮数部を 0 にした binary32 の `ln(2)` 上位部。
+        /// 
         inline constexpr float k_fast_exp_ln2_hi_f32 = std::bit_cast<float>(0x3f317200U);
-        /// @brief Low correction part of `ln(2)` in binary32 paired with `k_fast_exp_ln2_hi_f32`.
+        /// @brief `k_fast_exp_ln2_hi_f32` と対になる binary32 の `ln(2)` 下位補正部。
         inline constexpr float k_fast_exp_ln2_lo_f32 = std::bit_cast<float>(0x35bfbe8eU);
 
-        /// @brief Evaluates full-accuracy (<= 2 ULP) fast approximate `exp(x)` in binary64.
-        /// @param[in] x Input exponent value.
-        /// @return Approximate exp(x) within <= 2 ULP.
+        /// @brief binary64 において高精度（<= 2 ULP）の高速近似 `exp(x)` を評価する。
+        /// @param[in] x 入力の指数値。
+        /// @return 誤差 <= 2 ULP 以内の近似 exp(x)。
         [[nodiscard]] inline double fast_exp_f64(double x) noexcept
         {
             if (x >= -708.0 && x <= 709.0)
@@ -113,9 +113,9 @@ namespace cxxgpr
             return std::exp(x);
         }
 
-        /// @brief Evaluates full-accuracy (<= 2 ULP) fast approximate `exp(x)` in binary32.
-        /// @param[in] x Input exponent value.
-        /// @return Approximate exp(x) within <= 2 ULP.
+        /// @brief binary32 において高精度（<= 2 ULP）の高速近似 `exp(x)` を評価する。
+        /// @param[in] x 入力の指数値。
+        /// @return 誤差 <= 2 ULP 以内の近似 exp(x)。
         [[nodiscard]] inline float fast_exp_f32(float x) noexcept
         {
             if (x >= -87.0F && x <= 88.0F)
@@ -157,10 +157,10 @@ namespace cxxgpr
 
     }  // namespace detail
 
-    /// @brief Evaluates fast-approximate exp(x) (1-2 ULP) in scalar T.
-    /// @tparam T Storage floating-point scalar type (`double` or `float`).
-    /// @param[in] x Scalar exponent argument.
-    /// @return Evaluated kernel exponential exp(x).
+    /// @brief スカラ型 T において高速近似 exp(x)（1〜2 ULP）を評価する。
+    /// @tparam T 格納用の浮動小数点スカラ型（`double` または `float`）。
+    /// @param[in] x スカラの指数引数。
+    /// @return 評価されたカーネル指数値 exp(x)。
     template <KernelScalarConcept T> [[nodiscard]] inline T eval_kernel_exp(T x) noexcept
     {
         if constexpr (std::same_as<T, double>)

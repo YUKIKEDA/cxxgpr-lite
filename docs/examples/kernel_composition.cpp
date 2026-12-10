@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: compose kernels with + and *, inspect the parameter vector, evaluate RFP Gram matrices,
-// and hand the kernel to Gpr. Every printed value is checked against a formula written out by hand.
+// ハウツー: + と * でカーネルを合成し、パラメータベクトルを検査し、RFP グラム行列を評価して
+// Gpr に渡す。出力されるすべての値を手計算の式と照合する。
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/transform/target.hpp>
@@ -75,7 +75,7 @@ int main()
     KernelSpec spec = KernelSpec(signal) * KernelSpec(rbf) + KernelSpec(white);
     // [end]
 
-    // The same tree through the named factories: sum(product(signal, rbf), white).
+    // 名前付きファクトリによる同じツリー: sum(product(signal, rbf), white)。
     const KernelSpec same = KernelSpec::sum(KernelSpec::product(KernelSpec(signal), KernelSpec(rbf)), KernelSpec(white));
     std::array<double, 3> theta{};
     std::array<double, 3> theta_same{};
@@ -101,7 +101,7 @@ int main()
            "parameters are stored as logarithms in depth-first order");
     expect(spec.coord_mode() == CoordMode::Dist, "constant * rbf + white needs only distances");
 
-    // set_params is atomic: log(0.1) -> 100 pushes the white variance to e^100, far outside (1e-5, 1e5).
+    // set_params は原子的である: log(0.1) -> 100 は白色ノイズ分散を e^100 に押し上げ、(1e-5, 1e5) の範囲外となる。
     const std::array<double, 3> bad{std::log(3.0), std::log(1.5), 100.0};
     const auto rejected = spec.set_params(bad);
     std::array<double, 3> after{};
@@ -110,7 +110,7 @@ int main()
     expect(!rejected && rejected.error().code() == GprErrorCode::InvalidInterval && after == theta,
            "failed set_params leaves every leaf unchanged");
 
-    // Compile for double precision and look at the execution-layer properties.
+    // 倍精度向けにコンパイルし、実行層のプロパティを確認する。
     // [compile]
     CompiledKernel<double> kernel = spec.compile<double>();
     std::cout << "leaves = " << kernel.num_leaves() << ", nested_depth = " << kernel.nested_depth()
@@ -119,7 +119,7 @@ int main()
     // [end]
     expect(kernel.num_leaves() == 3 && kernel.reads_distances() && !kernel.needs_ard_sq_diff(), "compiled properties");
 
-    // Three one-dimensional training points and their pairwise squared distances.
+    // 1 次元の学習点 3 点と、そのペアごとの二乗距離。
     const std::array<double, 3> x_data{0.0, 1.0, 2.0};
     const std::array<double, 9> d2_data{0, 1, 4, 1, 0, 1, 4, 1, 0};
     const MatrixRef<double> x(x_data.data(), 3, 1);
@@ -131,7 +131,7 @@ int main()
     const RfpMut<double> gram_mut(gram_rfp.data(), 3);
     const RfpMut<double> scratch_mut(scratch_rfp.data(), 3);
     check(kernel.apply(d2, gram_mut, scratch_mut));
-    // The same matrix from coordinates instead of precomputed distances.
+    // 事前計算済み距離ではなく座標から求めた同じ行列。
     std::vector<double> gram_pts_rfp(rfp_size(3), 0.0);
     check(kernel.apply_points(x, RfpMut<double>(gram_pts_rfp.data(), 3), scratch_mut));
     std::cout << "K(0,0) = " << gram_mut.as_ref()(0, 0) << "  K(1,0) = " << gram_mut.as_ref()(1, 0)
@@ -144,22 +144,22 @@ int main()
            "off-diagonal = 2 exp(-d2 / 2l^2)");
     expect(gram_rfp == gram_pts_rfp, "distance and coordinate paths agree");
 
-    // Cross-covariance with two query points: white noise contributes nothing between distinct point sets.
+    // クエリ点 2 点との交差共分散: 白色ノイズは異なる点集合間では寄与しない。
     const std::array<double, 2> q_data{0.5, 1.5};
     std::array<double, 6> cross{};
     std::array<double, 6> cross_scratch{};
     check(kernel.apply_cross_points(MatrixRef<double>(q_data.data(), 2, 1), x, MatrixMut<double>(cross.data(), 2, 3),
                                     MatrixMut<double>(cross_scratch.data(), 2, 3)));
-    // Column-major 2 x 3: cross(i, j) = cross[i + 2 j]; entry (0, 0) is k(0.5, 0).
+    // 列優先 2 x 3: cross(i, j) = cross[i + 2 j]。要素 (0, 0) は k(0.5, 0)。
     expect(std::abs(cross[0] - 2.0 * std::exp(-0.25 / 4.5)) < 1e-5, "cross-covariance k(0.5, 0)");
     expect(std::abs(cross[1] - 2.0 * std::exp(-2.25 / 4.5)) < 1e-5, "cross-covariance k(1.5, 0)");
 
-    // Prior variance at the training points: signal + noise.
+    // 学習点における事前分散: 信号分散 + ノイズ分散。
     std::array<double, 3> diag{};
     check(kernel.fill_diag(x, diag));
     expect(diag[0] == diag[1] && std::abs(diag[0] - 2.1) < 1e-14, "fill_diag");
 
-    // A tree that needs coordinates: an ARD leaf makes the kernel Points-only, so apply() with distances fails.
+    // 座標を必要とするツリー: ARD 葉を含むとカーネルは Points 専用になり、距離指定の apply() は失敗する。
     const auto ard = unwrap(RbfArdKernel::create(std::array<double, 3>{1.0, 2.0, 3.0}));
     const KernelSpec ard_spec(ard);
     const auto ard_kernel = ard_spec.compile<double>();
@@ -167,11 +167,11 @@ int main()
     std::cout << "ARD kernel coord_mode = " << to_string(ard_kernel.coord_mode())
               << ", apply(distances) -> " << (no_dist ? "ok" : std::string(no_dist.error().message())) << '\n';
     expect(!no_dist && no_dist.error().code() == GprErrorCode::UnsupportedKernelOperation, "ARD needs coordinates");
-    // x has one column, the ARD leaf three lengthscales.
+    // x は 1 列だが、ARD 葉は 3 つの長さスケールを持つ。
     const auto wrong_dims = ard_kernel.apply_points(x, gram_mut, scratch_mut);
     expect(!wrong_dims && wrong_dims.error().code() == GprErrorCode::DimensionMismatch, "ARD dimension check");
 
-    // Single precision: the same tree compiled for float agrees closely.
+    // 単精度: float 向けにコンパイルした同じツリーも高精度で一致する。
     const auto kernel_f = spec.compile<float>();
     const std::array<float, 3> xf_data{0.0F, 1.0F, 2.0F};
     std::vector<float> gram_f(rfp_size(3), 0.0F);
@@ -182,14 +182,14 @@ int main()
     expect(std::abs(static_cast<double>(gram_f_mut.as_ref()(1, 0)) - k10) < 1e-4, "float kernel");
 
     // [leaf-level]
-    // Inspect which leaf owns each parameter and recombine RFP leaf matrices.
+    // 各パラメータをどの葉が所有しているかを検査し、RFP 葉行列を再結合する。
     const std::size_t owner = unwrap(kernel.leaf_index_for_param(2));
     std::cout << "parameter 2 belongs to leaf " << owner << '\n';
     // [end]
     expect(owner == 2, "leaf_index_for_param identifies the white-noise leaf");
 
     // [fit]
-    // Hand the composite to a trainer: Gpr adds its own observation noise, so the white leaf is left out here.
+    // 合成カーネルをトレーナーに渡す: Gpr が独自の観測ノイズを加えるため、ここでは白色ノイズ葉を省いている。
     const KernelSpec model_kernel = KernelSpec(unwrap(ConstantKernel::create(1.0))) *
                                     KernelSpec(unwrap(RbfKernel::create(1.0)));
     std::vector<double> x_train;

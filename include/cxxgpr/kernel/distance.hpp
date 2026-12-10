@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance.hpp
-/// @brief Supplied squared-distance kernel expression trees, slot descriptors, and validated stores.
-/// @details Declares DistanceOnly and WithPoints mode tags, SlotId and SlotDescriptor, ScalarDistance
-/// and ArdDistance slot factories, DistanceKernel<Mode>, DistanceSource, CheckedDistanceStore<T>,
-/// and CompiledDistanceKernel<T> for zero-allocation evaluation over caller-supplied squared-distance
-/// tables with optional tidy validation/repair.
+/// @brief 外部提供二乗距離カーネル式ツリー、スロット記述子、および検証済みストア。
+/// @details 任意の tidy 検証・修復付きで呼び出し側提供の二乗距離テーブルをゼロアロケーション評価するための
+/// DistanceOnly / WithPoints モードタグ、SlotId / SlotDescriptor、ScalarDistance / ArdDistance スロットファクトリ、
+/// DistanceKernel<Mode>、DistanceSource、CheckedDistanceStore<T>、および CompiledDistanceKernel<T> を
+/// 宣言する。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -24,329 +24,329 @@
 #include <variant>
 #include <vector>
 
-/// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのルート名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Tag marking a distance kernel that reads only supplied squared distances (plus Constant/White).
-    /// @details DistanceKernel<DistanceOnly> expressions require no point coordinate matrix x at
-    /// evaluation time because all distance-dependent leaves read DistanceSource slots.
+    /// @brief 外部提供二乗距離（および Constant / White）のみを読み取る距離カーネルを示すタグ。
+    /// @details DistanceKernel<DistanceOnly> 式ではすべての距離依存リーフが DistanceSource スロットを
+    /// 読み取るため、評価時に点座標行列 x を必要としない。
     struct DistanceOnly
     {
     };
 
-    /// @brief Tag marking a distance kernel that may mix supplied squared distances with coordinate leaves.
-    /// @details DistanceKernel<WithPoints> allows mixing supplied distance leaves with KernelSpec
-    /// subtrees evaluated directly from point coordinates x.
+    /// @brief 外部提供二乗距離と座標リーフを混在させ得る距離カーネルを示すタグ。
+    /// @details DistanceKernel<WithPoints> は外部提供距離リーフと、点座標 x から直接評価される
+    /// KernelSpec 部分木の混在を許容する。
     struct WithPoints
     {
     };
 
-    /// @brief Constrains mode tags valid for DistanceKernel.
-    /// @details Satisfied exclusively by DistanceOnly and WithPoints.
-    /// @tparam C Candidate distance mode tag type.
+    /// @brief DistanceKernel で有効なモードタグを制約するコンセプト。
+    /// @details DistanceOnly および WithPoints のみが満たす。
+    /// @tparam C 候補となる距離モードタグ型。
     template <typename C>
     concept DistanceModeConcept = std::same_as<C, DistanceOnly> || std::same_as<C, WithPoints>;
 
-    /// @brief Process-unique identifier of a supplied squared-distance slot.
-    /// @details Generated monotonically via atomic counter by ScalarDistance and ArdDistance so
-    /// supplied distance tables bind unambiguously across composed kernel trees.
+    /// @brief 外部提供二乗距離スロットのプロセス一意な識別子。
+    /// @details 合成カーネルツリー全体で外部提供距離テーブルを一意にバインドできるよう、
+    /// ScalarDistance および ArdDistance によりアトミックカウンタから単調生成される。
     class SlotId
     {
     public:
-        /// @brief Returns the numeric identifier value.
-        /// @details Useful for diagnostics or associative lookup keys.
-        /// @return Process-unique 64-bit slot identifier.
+        /// @brief 数値識別子値を返す。
+        /// @details 診断出力や連想コンテナの検索キーに有用。
+        /// @return プロセス一意な 64 ビットスロット識別子。
         [[nodiscard]] constexpr std::uint64_t value() const noexcept { return value_; }
 
-        /// @brief Compares two slot identifiers for equality.
-        /// @details Compares underlying numeric slot identifiers.
-        /// @param[in] lhs Left-hand SlotId operand.
-        /// @param[in] rhs Right-hand SlotId operand.
-        /// @return True if both SlotId instances refer to the same slot.
+        /// @brief 2 つのスロット識別子の等価性を比較する。
+        /// @details 基盤となる数値スロット識別子を比較する。
+        /// @param[in] lhs 左辺の SlotId オペランド。
+        /// @param[in] rhs 右辺の SlotId オペランド。
+        /// @return 両 SlotId インスタンスが同一スロットを指す場合は true。
         [[nodiscard]] friend constexpr bool operator==(const SlotId& lhs, const SlotId& rhs) noexcept = default;
 
-        /// @brief Three-way comparison between two slot identifiers.
-        /// @details Orders SlotId instances deterministically by numeric identifier value.
-        /// @param[in] lhs Left-hand SlotId operand.
-        /// @param[in] rhs Right-hand SlotId operand.
-        /// @return Strong ordering result comparing numeric values.
+        /// @brief 2 つのスロット識別子間の三方比較を行う。
+        /// @details 数値識別子値により SlotId インスタンスを決定的に順序付ける。
+        /// @param[in] lhs 左辺の SlotId オペランド。
+        /// @param[in] rhs 右辺の SlotId オペランド。
+        /// @return 数値の比較に基づく強順序結果。
         [[nodiscard]] friend constexpr auto operator<=>(const SlotId& lhs, const SlotId& rhs) noexcept = default;
 
     private:
         friend class ScalarDistance;
         friend class ArdDistance;
 
-        /// @brief Constructs a SlotId wrapping an assigned unique integer value.
-        /// @details Private so callers can obtain SlotId values only through ScalarDistance or ArdDistance.
-        /// @param[in] value Monotonically assigned process-unique identifier.
+        /// @brief 割り当てられた一意の整数値をラップして SlotId を構築する。
+        /// @details 呼び出し側が ScalarDistance または ArdDistance 経由でのみ SlotId を取得できるよう非公開。
+        /// @param[in] value 単調に割り当てられたプロセス一意な識別子。
         explicit constexpr SlotId(std::uint64_t value) noexcept : value_(value) {}
 
-        /// @brief Monotonic process-unique numeric identifier.
+        /// @brief 単調増加するプロセス一意な数値識別子。
         std::uint64_t value_ = 0;
     };
 
-    /// @brief Describes one distance slot registered in a DistanceKernel in depth-first first-appearance order.
-    /// @details Records the unique SlotId, optional ARD feature count, and zero-based table index `at`
-    /// partitioned separately across scalar slots (ard_dims == std::nullopt) and ARD slots.
+    /// @brief DistanceKernel に登録された 1 つの距離スロットを深さ優先初出順で記述する。
+    /// @details 一意の SlotId、任意の ARD 特徴量数、およびスカラスロット（ard_dims == std::nullopt）と
+    /// ARD スロットで個別に割り振られた 0 始まりのテーブルインデックス `at` を記録する。
     struct SlotDescriptor
     {
-        /// @brief Unique slot identifier matching the ScalarDistance or ArdDistance handle.
+        /// @brief ScalarDistance または ArdDistance ハンドルと一致する一意のスロット識別子。
         SlotId id;
-        /// @brief Feature dimensionality for ARD slots, or std::nullopt for scalar slots.
+        /// @brief ARD スロットの特徴量次元数、またはスカラスロットの場合は std::nullopt。
         std::optional<std::size_t> ard_dims;
-        /// @brief Zero-based index among slots of the same shape (scalar or ARD).
+        /// @brief 同一形状（スカラまたは ARD）のスロット内における 0 始まりインデックス。
         std::size_t at = 0;
 
-        /// @brief Checks value equality between two SlotDescriptor instances.
-        /// @details Compares id, ard_dims, and shape-local index at.
-        /// @param[in] lhs Left-hand SlotDescriptor operand.
-        /// @param[in] rhs Right-hand SlotDescriptor operand.
-        /// @return True if all fields match.
+        /// @brief 2 つの SlotDescriptor インスタンス間の値等価性を判定する。
+        /// @details id、ard_dims、および形状ローカルインデックス at を比較する。
+        /// @param[in] lhs 左辺の SlotDescriptor オペランド。
+        /// @param[in] rhs 右辺の SlotDescriptor オペランド。
+        /// @return すべてのフィールドが一致する場合は true。
         [[nodiscard]] friend constexpr bool operator==(
             const SlotDescriptor& lhs, const SlotDescriptor& rhs
         ) noexcept = default;
     };
 
-    /// @brief Forward declaration of the declaration-layer distance kernel expression tree.
-    /// @details Parameterized by DistanceModeConcept (DistanceOnly or WithPoints).
-    /// @tparam Mode Distance kernel mode tag.
+    /// @brief 宣言レイヤの距離カーネル式ツリーの前方宣言。
+    /// @details DistanceModeConcept（DistanceOnly または WithPoints）でパラメータ化される。
+    /// @tparam Mode 距離カーネルモードタグ。
     template <DistanceModeConcept Mode> class DistanceKernel;
 
-    /// @brief Forward declaration of the execution-layer compiled distance kernel.
-    /// @details Evaluates validated CheckedDistanceStore<T> tables (and optional coordinate leaves).
-    /// @tparam T Kernel evaluation scalar type (double or float).
+    /// @brief 実行レイヤのコンパイル済み距離カーネルの前方宣言。
+    /// @details 検証済みの CheckedDistanceStore<T> テーブル（および任意の座標リーフ）を評価する。
+    /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CompiledDistanceKernel;
 
-    /// @brief Supplied isotropic squared-distance slot binding isotropic built-in or custom kernel leaves.
-    /// @details Each ScalarDistance instance owns a distinct SlotId and acts as a factory for
-    /// single-leaf DistanceKernel<DistanceOnly> expressions reading that scalar distance table.
+    /// @brief 等方性の組み込みまたはカスタムカーネルリーフをバインドする外部提供等方性二乗距離スロット。
+    /// @details 各 ScalarDistance インスタンスは固有の SlotId を所有し、そのスカラ距離テーブルを読み取る
+    /// 単一リーフ DistanceKernel<DistanceOnly> 式のファクトリとして機能する。
     class ScalarDistance
     {
     public:
-        /// @brief Creates a new scalar distance slot with a process-unique SlotId.
-        /// @details Atomically allocates a fresh identifier from the global slot counter.
+        /// @brief プロセス一意な SlotId を持つ新しいスカラ距離スロットを生成する。
+        /// @details グローバルスロットカウンタから新しい識別子をアトミックに割り当てる。
         ScalarDistance();
 
-        /// @brief Returns the slot identifier.
-        /// @details Used with DistanceSource::bind_scalar() to supply the n x n or n x m matrix for this slot.
-        /// @return Process-unique SlotId of this scalar distance slot.
+        /// @brief スロット識別子を返す。
+        /// @details DistanceSource::bind_scalar() と組み合わせて、このスロット用の n x n または n x m 行列を提供するために使用する。
+        /// @return このスカラ距離スロットのプロセス一意な SlotId。
         [[nodiscard]] constexpr SlotId slot() const noexcept { return id_; }
 
-        /// @brief Binds an isotropic RBF leaf to this scalar distance slot.
-        /// @details Evaluates exp(-d^2 / (2 * l^2)) over the supplied squared distances d^2.
-        /// @param[in] leaf Configured RbfKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> reading this slot.
+        /// @brief 等方性 RBF リーフをこのスカラ距離スロットにバインドする。
+        /// @details 提供された二乗距離 d^2 上で exp(-d^2 / (2 * l^2)) を評価する。
+        /// @param[in] leaf 設定済みの RbfKernel リーフ。
+        /// @return このスロットを読み取る単一リーフ DistanceKernel<DistanceOnly>。
         [[nodiscard]] DistanceKernel<DistanceOnly> rbf(RbfKernel leaf) const;
 
-        /// @brief Binds an isotropic Matern leaf to this scalar distance slot.
-        /// @details Evaluates Matern(nu) over sqrt(d^2) from the supplied squared distances.
-        /// @param[in] leaf Configured MaternKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> reading this slot.
+        /// @brief 等方性 Matern リーフをこのスカラ距離スロットにバインドする。
+        /// @details 提供された二乗距離の平方根 sqrt(d^2) 上で Matern(nu) を評価する。
+        /// @param[in] leaf 設定済みの MaternKernel リーフ。
+        /// @return このスロットを読み取る単一リーフ DistanceKernel<DistanceOnly>。
         [[nodiscard]] DistanceKernel<DistanceOnly> matern(MaternKernel leaf) const;
 
-        /// @brief Binds an isotropic Periodic leaf to this scalar distance slot.
-        /// @details Evaluates exp(-2 * sin^2(pi * sqrt(d^2) / p) / l^2) over the supplied squared distances.
-        /// @param[in] leaf Configured PeriodicKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> reading this slot.
+        /// @brief 等方性 Periodic リーフをこのスカラ距離スロットにバインドする。
+        /// @details 提供された二乗距離上で exp(-2 * sin^2(pi * sqrt(d^2) / p) / l^2) を評価する。
+        /// @param[in] leaf 設定済みの PeriodicKernel リーフ。
+        /// @return このスロットを読み取る単一リーフ DistanceKernel<DistanceOnly>。
         [[nodiscard]] DistanceKernel<DistanceOnly> periodic(PeriodicKernel leaf) const;
 
-        /// @brief Binds an isotropic RationalQuadratic leaf to this scalar distance slot.
-        /// @details Evaluates (1 + d^2 / (2 * alpha * l^2))^(-alpha) over the supplied squared distances.
-        /// @param[in] leaf Configured RationalQuadraticKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> reading this slot.
+        /// @brief 等方性 RationalQuadratic リーフをこのスカラ距離スロットにバインドする。
+        /// @details 提供された二乗距離上で (1 + d^2 / (2 * alpha * l^2))^(-alpha) を評価する。
+        /// @param[in] leaf 設定済みの RationalQuadraticKernel リーフ。
+        /// @return このスロットを読み取る単一リーフ DistanceKernel<DistanceOnly>。
         [[nodiscard]] DistanceKernel<DistanceOnly> rational_quadratic(RationalQuadraticKernel leaf) const;
 
 
     private:
-        /// @brief Assigned process-unique slot identifier.
+        /// @brief 割り当てられたプロセス一意なスロット識別子。
         SlotId id_;
     };
 
-    /// @brief Supplied ARD per-dimension squared-distance slot binding ARD built-in kernel leaves.
-    /// @details Enforces that any bound ARD leaf has dimensionality matching dims().
+    /// @brief ARD 組み込みカーネルリーフをバインドする外部提供 ARD 次元別二乗距離スロット。
+    /// @details バインドされるすべての ARD リーフの次元数が dims() と一致することを強制する。
     class ArdDistance
     {
     public:
-        /// @brief Creates an ARD distance slot for dims > 0 dimensions.
-        /// @details Rejects dims == 0 with EmptyInput and assigns a fresh process-unique SlotId.
-        /// @param[in] dims Expected number of per-dimension squared-distance tables.
-        /// @return Validated ArdDistance handle or GprError if dims == 0.
-        /// @retval GprErrorCode::EmptyInput When dims == 0.
+        /// @brief dims > 0 次元用の ARD 距離スロットを生成する。
+        /// @details dims == 0 を EmptyInput で拒否し、新しいプロセス一意な SlotId を割り当てる。
+        /// @param[in] dims 期待される次元別二乗距離テーブルの個数。
+        /// @return 検証済みの ArdDistance ハンドル、または dims == 0 の場合は GprError。
+        /// @retval GprErrorCode::EmptyInput dims == 0 の場合。
         [[nodiscard]] static std::expected<ArdDistance, GprError> create(std::size_t dims);
 
-        /// @brief Returns the slot identifier.
-        /// @details Used with DistanceSource::bind_ard() to supply dims per-dimension distance tables.
-        /// @return Process-unique SlotId of this ARD distance slot.
+        /// @brief スロット識別子を返す。
+        /// @details DistanceSource::bind_ard() と組み合わせて dims 個の次元別距離テーブルを提供するために使用する。
+        /// @return この ARD 距離スロットのプロセス一意な SlotId。
         [[nodiscard]] constexpr SlotId slot() const noexcept { return id_; }
 
-        /// @brief Returns the expected feature dimensionality of this slot.
-        /// @details All bound ARD leaves and supplied DistanceSource arrays must match this count.
-        /// @return Positive feature dimension count dims_.
+        /// @brief このスロットが期待する特徴量次元数を返す。
+        /// @details バインドされるすべての ARD リーフおよび提供される DistanceSource 配列はこの個数と一致する必要がある。
+        /// @return 正の特徴量次元数 dims_。
         [[nodiscard]] constexpr std::size_t dims() const noexcept { return dims_; }
 
-        /// @brief Binds an ARD RBF leaf whose dimensionality matches dims().
-        /// @details Rejects leaves whose lengthscale count differs from dims().
-        /// @param[in] leaf Configured RbfArdKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> or GprError on dimension mismatch.
-        /// @retval GprErrorCode::DimensionMismatch When leaf.num_params() != dims().
+        /// @brief 次元数が dims() と一致する ARD RBF リーフをバインドする。
+        /// @details 長さスケールの個数が dims() と異なるリーフは拒否する。
+        /// @param[in] leaf 設定済みの RbfArdKernel リーフ。
+        /// @return 単一リーフ DistanceKernel<DistanceOnly>、または次元不一致時は GprError。
+        /// @retval GprErrorCode::DimensionMismatch leaf.num_params() != dims() の場合。
         [[nodiscard]] std::expected<DistanceKernel<DistanceOnly>, GprError> rbf_ard(RbfArdKernel leaf) const;
 
-        /// @brief Binds an ARD Matern leaf whose dimensionality matches dims().
-        /// @details Rejects leaves whose lengthscale count differs from dims().
-        /// @param[in] leaf Configured MaternArdKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> or GprError on dimension mismatch.
-        /// @retval GprErrorCode::DimensionMismatch When leaf.num_params() != dims().
+        /// @brief 次元数が dims() と一致する ARD Matern リーフをバインドする。
+        /// @details 長さスケールの個数が dims() と異なるリーフは拒否する。
+        /// @param[in] leaf 設定済みの MaternArdKernel リーフ。
+        /// @return 単一リーフ DistanceKernel<DistanceOnly>、または次元不一致時は GprError。
+        /// @retval GprErrorCode::DimensionMismatch leaf.num_params() != dims() の場合。
         [[nodiscard]] std::expected<DistanceKernel<DistanceOnly>, GprError> matern_ard(MaternArdKernel leaf) const;
 
-        /// @brief Binds an ARD RationalQuadratic leaf whose dimensionality matches dims().
-        /// @details Rejects leaves whose lengthscale count differs from dims().
-        /// @param[in] leaf Configured RationalQuadraticArdKernel leaf.
-        /// @return Single-leaf DistanceKernel<DistanceOnly> or GprError on dimension mismatch.
-        /// @retval GprErrorCode::DimensionMismatch When leaf.lengthscales().size() != dims().
+        /// @brief 次元数が dims() と一致する ARD RationalQuadratic リーフをバインドする。
+        /// @details 長さスケールの個数が dims() と異なるリーフは拒否する。
+        /// @param[in] leaf 設定済みの RationalQuadraticArdKernel リーフ。
+        /// @return 単一リーフ DistanceKernel<DistanceOnly>、または次元不一致時は GprError。
+        /// @retval GprErrorCode::DimensionMismatch leaf.lengthscales().size() != dims() の場合。
         [[nodiscard]] std::expected<DistanceKernel<DistanceOnly>, GprError> rational_quadratic_ard(
             RationalQuadraticArdKernel leaf
         ) const;
 
     private:
-        /// @brief Constructs an ArdDistance handle from a validated SlotId and dimension count.
-        /// @details Invoked by ArdDistance::create() after verifying dims > 0.
-        /// @param[in] id Assigned process-unique SlotId.
-        /// @param[in] dims Positive feature dimensionality.
+        /// @brief 検証済みの SlotId と次元数から ArdDistance ハンドルを構築する。
+        /// @details dims > 0 の検証後に ArdDistance::create() から呼び出される。
+        /// @param[in] id 割り当てられたプロセス一意な SlotId。
+        /// @param[in] dims 正の特徴量次元数。
         ArdDistance(SlotId id, std::size_t dims) noexcept : id_(id), dims_(dims) {}
 
-        /// @brief Assigned process-unique slot identifier.
+        /// @brief 割り当てられたプロセス一意なスロット識別子。
         SlotId id_;
-        /// @brief Required number of per-dimension squared-distance blocks.
+        /// @brief 必要な次元別二乗距離ブロックの個数。
         std::size_t dims_ = 0;
     };
 
-    /// @brief Declaration-layer kernel expression supporting supplied squared-distance slots.
-    /// @details Composes supplied-distance leaves, ConstantKernel, WhiteKernel, and (in WithPoints mode)
-    /// coordinate-evaluated KernelSpec subtrees with atomic log-space updates and compilation into
-    /// CompiledDistanceKernel<T>.
-    /// @tparam Mode Distance mode tag (DistanceOnly or WithPoints).
+    /// @brief 外部提供二乗距離スロットをサポートする宣言レイヤのカーネル式。
+    /// @details 外部提供距離リーフ、ConstantKernel、WhiteKernel、および（WithPoints モードでは）
+    /// 座標評価 KernelSpec 部分木を合成し、アトミックな対数空間更新および CompiledDistanceKernel<T> への
+    /// コンパイルを提供する。
+    /// @tparam Mode 距離モードタグ（DistanceOnly または WithPoints）。
     template <DistanceModeConcept Mode = DistanceOnly> class DistanceKernel
     {
     public:
-        /// @brief Copy-constructs a DistanceKernel.
-        /// @details Shares the underlying immutable AST root node.
+        /// @brief DistanceKernel をコピー構築する。
+        /// @details 基盤となる不変 AST ルートノードを共有する。
         DistanceKernel(const DistanceKernel&) = default;
 
-        /// @brief Copy-assigns a DistanceKernel.
-        /// @details Shares the underlying immutable AST root node.
-        /// @return Reference to this DistanceKernel.
+        /// @brief DistanceKernel をコピー代入する。
+        /// @details 基盤となる不変 AST ルートノードを共有する。
+        /// @return この DistanceKernel への参照。
         DistanceKernel& operator=(const DistanceKernel&) = default;
 
-        /// @brief Move-constructs a DistanceKernel.
-        /// @details Transfers ownership of the root node pointer.
+        /// @brief DistanceKernel をムーブ構築する。
+        /// @details ルートノードポインタの所有権を移転する。
         DistanceKernel(DistanceKernel&&) noexcept = default;
 
-        /// @brief Move-assigns a DistanceKernel.
-        /// @details Transfers ownership of the root node pointer.
-        /// @return Reference to this DistanceKernel.
+        /// @brief DistanceKernel をムーブ代入する。
+        /// @details ルートノードポインタの所有権を移転する。
+        /// @return この DistanceKernel への参照。
         DistanceKernel& operator=(DistanceKernel&&) noexcept = default;
 
-        /// @brief Destroys a DistanceKernel iteratively so deep trees do not overflow the stack.
-        /// @details Releases the shared AST node reference.
+        /// @brief 深いツリーでスタックオーバーフローを起こさないよう DistanceKernel を反復的に破棄する。
+        /// @details 共有 AST ノード参照を解放する。
         ~DistanceKernel() noexcept;
 
-        /// @brief Constructs a DistanceKernel from a ConstantKernel leaf.
-        /// @details Available in both DistanceOnly and WithPoints modes because ConstantKernel requires
-        /// neither supplied distances nor coordinates.
-        /// @param[in] leaf ConstantKernel amplitude leaf.
+        /// @brief ConstantKernel リーフから DistanceKernel を構築する。
+        /// @details ConstantKernel は外部提供距離も座標も必要としないため、DistanceOnly と WithPoints の
+        /// 両モードで利用できる。
+        /// @param[in] leaf ConstantKernel 振幅リーフ。
         /* implicit */ DistanceKernel(ConstantKernel leaf);
 
-        /// @brief Constructs a DistanceKernel from a WhiteKernel leaf.
-        /// @details Available in both DistanceOnly and WithPoints modes because WhiteKernel applies
-        /// only to the square training diagonal.
-        /// @param[in] leaf WhiteKernel noise leaf.
+        /// @brief WhiteKernel リーフから DistanceKernel を構築する。
+        /// @details WhiteKernel は正方学習対角成分のみに適用されるため、DistanceOnly と WithPoints の
+        /// 両モードで利用できる。
+        /// @param[in] leaf WhiteKernel ノイズリーフ。
         /* implicit */ DistanceKernel(WhiteKernel leaf);
 
-        /// @brief Promotes a DistanceKernel<DistanceOnly> into DistanceKernel<WithPoints>.
-        /// @details Deeply converts internal AST nodes to the WithPoints specialization.
-        /// @param[in] other Source DistanceOnly distance kernel expression.
+        /// @brief DistanceKernel<DistanceOnly> を DistanceKernel<WithPoints> へ昇格する。
+        /// @details 内部 AST ノードを WithPoints 特殊化へ深く変換する。
+        /// @param[in] other 変換元の DistanceOnly 距離カーネル式。
         /* implicit */ DistanceKernel(const DistanceKernel<DistanceOnly>& other)
             requires std::same_as<Mode, WithPoints>;
 
-        /// @brief Constructs a DistanceKernel<WithPoints> from a coordinate KernelSpec.
-        /// @details Wraps all leaves in coord_spec as coordinate-evaluated subtrees.
-        /// @param[in] coord_spec Coordinate-evaluated kernel expression tree.
+        /// @brief 座標ベースの KernelSpec から DistanceKernel<WithPoints> を構築する。
+        /// @details coord_spec 内の全リーフを座標評価部分木としてラップする。
+        /// @param[in] coord_spec 座標評価のカーネル式ツリー。
         /* implicit */ DistanceKernel(const KernelSpec& coord_spec)
             requires std::same_as<Mode, WithPoints>;
 
-        /// @brief Promotes this kernel to WithPoints mode.
-        /// @details Returns a copy if already in WithPoints mode, or promotes from DistanceOnly.
-        /// @return Equivalent kernel expression typed as DistanceKernel<WithPoints>.
+        /// @brief このカーネルを WithPoints モードへ昇格する。
+        /// @details すでに WithPoints モードであればコピーを返し、DistanceOnly であれば昇格する。
+        /// @return DistanceKernel<WithPoints> 型として表される等価なカーネル式。
         [[nodiscard]] DistanceKernel<WithPoints> with_points() const;
 
-        /// @brief Returns the total number of log-space hyperparameters in the tree.
-        /// @details Sums parameter counts across all supplied-distance and coordinate leaves.
-        /// @return Total number of hyperparameters.
+        /// @brief ツリー内の対数空間ハイパーパラメータの総数を返す。
+        /// @details すべての外部提供距離リーフおよび座標リーフのパラメータ数を合計する。
+        /// @return ハイパーパラメータの総数。
         [[nodiscard]] std::size_t num_params() const noexcept;
 
-        /// @brief Writes flattened log-space hyperparameters in depth-first left-to-right order.
-        /// @details Validates out.size() == num_params() before traversing the tree.
-        /// @param[out] out Destination span of length num_params().
-        /// @return Empty expected on success or GprError on length mismatch or leaf error.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != num_params().
+        /// @brief 深さ優先・左から右の順で平坦化された対数空間ハイパーパラメータを書き込む。
+        /// @details ツリーを走査する前に out.size() == num_params() を検証する。
+        /// @param[out] out 長さ num_params() の出力先スパン。
+        /// @return 成功時は空の expected、長さ不一致またはリーフエラー時は GprError。
+        /// @retval GprErrorCode::LengthMismatch out.size() != num_params() の場合。
         [[nodiscard]] std::expected<void, GprError> get_params(std::span<double> out) const;
 
-        /// @brief Atomically updates all leaf parameters from log-space params.
-        /// @details Rebuilds a validated immutable AST and swaps root_ only when every leaf succeeds,
-        /// leaving *this unchanged on failure.
-        /// @param[in] params Input span of unconstrained log-space parameters of length num_params().
-        /// @return Empty expected on success or GprError on count mismatch, non-finite value, or bound error.
-        /// @retval GprErrorCode::LengthMismatch When params.size() != num_params().
-        /// @retval GprErrorCode::NonFiniteInput When any log-space parameter is NaN or infinite.
-        /// @retval GprErrorCode::InvalidInterval When any exponentiated value falls outside leaf bounds.
+        /// @brief 対数空間の params から全リーフのパラメータをアトミックに更新する。
+        /// @details 検証済みの不変 AST を再構築し、全リーフが成功した場合にのみ root_ を入れ替えるため、
+        /// 失敗時は *this を変更しない。
+        /// @param[in] params 長さ num_params() の制約なし対数空間パラメータの入力スパン。
+        /// @return 成功時は空の expected、個数不一致・非有限値・範囲エラー時は GprError。
+        /// @retval GprErrorCode::LengthMismatch params.size() != num_params() の場合。
+        /// @retval GprErrorCode::NonFiniteInput いずれかの対数空間パラメータが NaN または無限大の場合。
+        /// @retval GprErrorCode::InvalidInterval 指数変換後のいずれかの値がリーフの境界外となる場合。
         [[nodiscard]] std::expected<void, GprError> set_params(std::span<const double> params);
 
-        /// @brief Writes flattened open intervals in depth-first left-to-right order.
-        /// @details Order matches get_params() and set_params().
-        /// @param[out] out Destination span of length num_params().
-        /// @return Empty expected on success or GprError on length mismatch or leaf error.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != num_params().
+        /// @brief 深さ優先・左から右の順で平坦化された開区間を書き込む。
+        /// @details 順序は get_params() および set_params() と一致する。
+        /// @param[out] out 長さ num_params() の出力先スパン。
+        /// @return 成功時は空の expected、長さ不一致またはリーフエラー時は GprError。
+        /// @retval GprErrorCode::LengthMismatch out.size() != num_params() の場合。
         [[nodiscard]] std::expected<void, GprError> bounds_into(std::span<Interval> out) const;
 
-        /// @brief Returns flattened parameter-to-leaf bindings in depth-first left-to-right order.
-        /// @details Maps each flat parameter index to its depth-first leaf ID and leaf-local slot.
-        /// @return Vector of ParameterBinding descriptors of length num_params().
+        /// @brief 深さ優先・左から右の順で平坦化されたパラメータとリーフのバインディングを返す。
+        /// @details 各平坦化パラメータインデックスを深さ優先リーフ ID とリーフローカルスロットへ対応付ける。
+        /// @return 長さ num_params() の ParameterBinding 記述子ベクタ。
         [[nodiscard]] std::vector<ParameterBinding> parameter_bindings() const;
 
-        /// @brief Returns unique distance slots referenced by this kernel in depth-first first-appearance order.
-        /// @details Deduplicates repeated references to the same SlotId while assigning separate zero-based
-        /// indices `at` across scalar and ARD slots.
-        /// @return Vector of unique SlotDescriptor entries.
+        /// @brief このカーネルが参照する一意の距離スロットを深さ優先初出順で返す。
+        /// @details 同一 SlotId への重複参照を排除しつつ、スカラスロットと ARD スロットで個別の 0 始まり
+        /// インデックス `at` を割り当てる。
+        /// @return 一意な SlotDescriptor エントリのベクタ。
         [[nodiscard]] std::vector<SlotDescriptor> slots() const;
 
-        /// @brief Returns the number of scalar distance slots referenced by this kernel.
-        /// @details Counts entries in slots() where ard_dims is std::nullopt.
-        /// @return Number of unique scalar distance slots.
+        /// @brief このカーネルが参照するスカラ距離スロットの個数を返す。
+        /// @details slots() 内で ard_dims が std::nullopt であるエントリを数える。
+        /// @return 一意なスカラ距離スロットの個数。
         [[nodiscard]] std::size_t num_scalar_slots() const;
 
-        /// @brief Returns the number of ARD distance slots referenced by this kernel.
-        /// @details Counts entries in slots() where ard_dims has a value.
-        /// @return Number of unique ARD distance slots.
+        /// @brief このカーネルが参照する ARD 距離スロットの個数を返す。
+        /// @details slots() 内で ard_dims が値を持つエントリを数える。
+        /// @return 一意な ARD 距離スロットの個数。
         [[nodiscard]] std::size_t num_ard_slots() const;
 
-        /// @brief Compiles this specification into an execution-layer CompiledDistanceKernel<T>.
-        /// @details Flattens sums and products associatively, caches ARD lengthscales, and records unique
-        /// SlotDescriptor mappings.
-        /// @tparam T Kernel evaluation scalar type (double or float).
-        /// @return Compiled execution-layer CompiledDistanceKernel<T>.
+        /// @brief この仕様を実行レイヤの CompiledDistanceKernel<T> へコンパイルする。
+        /// @details 和と積を結合則に従って平坦化し、ARD 長さスケールをキャッシュし、一意な
+        /// SlotDescriptor マッピングを記録する。
+        /// @tparam T カーネル評価のスカラ型（double または float）。
+        /// @return コンパイル済み実行レイヤの CompiledDistanceKernel<T>。
         template <KernelScalarConcept T> [[nodiscard]] CompiledDistanceKernel<T> compile() const;
 
     private:
-        /// @brief Internal immutable AST node variant (supplied scalar, supplied ARD, coord leaf, sum, product).
+        /// @brief 内部不変 AST ノードの variant（外部提供スカラ、外部提供 ARD、座標リーフ、和、積）。
         struct InternalNode;
 
-        /// @brief Private constructor initializing DistanceKernel from a shared immutable root node.
-        /// @details Used internally by factories, composition operators, and promotion constructors.
-        /// @param[in] root Shared immutable root AST node.
+        /// @brief 共有不変ルートノードから DistanceKernel を初期化する非公開コンストラクタ。
+        /// @details ファクトリ、合成演算子、および昇格コンストラクタで内部的に使用される。
+        /// @param[in] root 共有不変ルート AST ノード。
         explicit DistanceKernel(std::shared_ptr<const InternalNode> root) noexcept : root_(std::move(root)) {}
 
-        /// @brief Shared immutable root node of the distance kernel AST.
+        /// @brief 距離カーネル AST の共有不変ルートノード。
         std::shared_ptr<const InternalNode> root_;
 
         friend class ScalarDistance;
@@ -356,219 +356,219 @@ namespace cxxgpr
         friend struct DistanceKernelAccess;
     };
 
-    /// @brief Combines two DistanceOnly kernels by addition.
-    /// @details Produces a composite sum node k_lhs + k_rhs in DistanceOnly mode.
-    /// @param[in] lhs Left DistanceOnly addend.
-    /// @param[in] rhs Right DistanceOnly addend.
-    /// @return Composite DistanceKernel<DistanceOnly>.
+    /// @brief 2 つの DistanceOnly カーネルを加算で合成する。
+    /// @details DistanceOnly モードの合成和ノード k_lhs + k_rhs を生成する。
+    /// @param[in] lhs 左辺の DistanceOnly 加算項。
+    /// @param[in] rhs 右辺の DistanceOnly 加算項。
+    /// @return 合成された DistanceKernel<DistanceOnly>。
     [[nodiscard]] DistanceKernel<DistanceOnly> operator+(
         DistanceKernel<DistanceOnly> lhs, DistanceKernel<DistanceOnly> rhs
     );
 
-    /// @brief Combines two DistanceOnly kernels by multiplication.
-    /// @details Produces a composite product node k_lhs * k_rhs in DistanceOnly mode.
-    /// @param[in] lhs Left DistanceOnly factor.
-    /// @param[in] rhs Right DistanceOnly factor.
-    /// @return Composite DistanceKernel<DistanceOnly>.
+    /// @brief 2 つの DistanceOnly カーネルを乗算で合成する。
+    /// @details DistanceOnly モードの合成積ノード k_lhs * k_rhs を生成する。
+    /// @param[in] lhs 左辺の DistanceOnly 乗算因子。
+    /// @param[in] rhs 右辺の DistanceOnly 乗算因子。
+    /// @return 合成された DistanceKernel<DistanceOnly>。
     [[nodiscard]] DistanceKernel<DistanceOnly> operator*(
         DistanceKernel<DistanceOnly> lhs, DistanceKernel<DistanceOnly> rhs
     );
 
-    /// @brief Combines two WithPoints kernels by addition.
-    /// @details Produces a composite sum node k_lhs + k_rhs in WithPoints mode.
-    /// @param[in] lhs Left WithPoints addend.
-    /// @param[in] rhs Right WithPoints addend.
-    /// @return Composite DistanceKernel<WithPoints>.
+    /// @brief 2 つの WithPoints カーネルを加算で合成する。
+    /// @details WithPoints モードの合成和ノード k_lhs + k_rhs を生成する。
+    /// @param[in] lhs 左辺の WithPoints 加算項。
+    /// @param[in] rhs 右辺の WithPoints 加算項。
+    /// @return 合成された DistanceKernel<WithPoints>。
     [[nodiscard]] DistanceKernel<WithPoints> operator+(DistanceKernel<WithPoints> lhs, DistanceKernel<WithPoints> rhs);
 
-    /// @brief Combines two WithPoints kernels by multiplication.
-    /// @details Produces a composite product node k_lhs * k_rhs in WithPoints mode.
-    /// @param[in] lhs Left WithPoints factor.
-    /// @param[in] rhs Right WithPoints factor.
-    /// @return Composite DistanceKernel<WithPoints>.
+    /// @brief 2 つの WithPoints カーネルを乗算で合成する。
+    /// @details WithPoints モードの合成積ノード k_lhs * k_rhs を生成する。
+    /// @param[in] lhs 左辺の WithPoints 乗算因子。
+    /// @param[in] rhs 右辺の WithPoints 乗算因子。
+    /// @return 合成された DistanceKernel<WithPoints>。
     [[nodiscard]] DistanceKernel<WithPoints> operator*(DistanceKernel<WithPoints> lhs, DistanceKernel<WithPoints> rhs);
 
-    /// @brief Combines a DistanceKernel and a coordinate KernelSpec by addition in WithPoints mode.
-    /// @details Promotes lhs and converts rhs into WithPoints subtrees before summing.
-    /// @param[in] lhs Supplied-distance kernel addend.
-    /// @param[in] rhs Coordinate-evaluated KernelSpec addend.
-    /// @return Composite DistanceKernel<WithPoints>.
+    /// @brief DistanceKernel と座標 KernelSpec を WithPoints モードで加算合成する。
+    /// @details 加算前に lhs を昇格し rhs を WithPoints 部分木へ変換する。
+    /// @param[in] lhs 外部提供距離カーネルの加算項。
+    /// @param[in] rhs 座標評価 KernelSpec の加算項。
+    /// @return 合成された DistanceKernel<WithPoints>。
     [[nodiscard]] DistanceKernel<WithPoints> operator+(const DistanceKernel<DistanceOnly>& lhs, const KernelSpec& rhs);
 
-    /// @brief Combines a coordinate KernelSpec and a DistanceKernel by addition in WithPoints mode.
-    /// @details Converts lhs and promotes rhs into WithPoints subtrees before summing.
-    /// @param[in] lhs Coordinate-evaluated KernelSpec addend.
-    /// @param[in] rhs Supplied-distance kernel addend.
-    /// @return Composite DistanceKernel<WithPoints>.
+    /// @brief 座標 KernelSpec と DistanceKernel を WithPoints モードで加算合成する。
+    /// @details 加算前に lhs を変換し rhs を WithPoints 部分木へ昇格する。
+    /// @param[in] lhs 座標評価 KernelSpec の加算項。
+    /// @param[in] rhs 外部提供距離カーネルの加算項。
+    /// @return 合成された DistanceKernel<WithPoints>。
     [[nodiscard]] DistanceKernel<WithPoints> operator+(const KernelSpec& lhs, const DistanceKernel<DistanceOnly>& rhs);
 
-    /// @brief Combines a DistanceKernel and a coordinate KernelSpec by multiplication in WithPoints mode.
-    /// @details Promotes lhs and converts rhs into WithPoints subtrees before multiplying.
-    /// @param[in] lhs Supplied-distance kernel factor.
-    /// @param[in] rhs Coordinate-evaluated KernelSpec factor.
-    /// @return Composite DistanceKernel<WithPoints>.
+    /// @brief DistanceKernel と座標 KernelSpec を WithPoints モードで乗算合成する。
+    /// @details 乗算前に lhs を昇格し rhs を WithPoints 部分木へ変換する。
+    /// @param[in] lhs 外部提供距離カーネルの乗算因子。
+    /// @param[in] rhs 座標評価 KernelSpec の乗算因子。
+    /// @return 合成された DistanceKernel<WithPoints>。
     [[nodiscard]] DistanceKernel<WithPoints> operator*(const DistanceKernel<DistanceOnly>& lhs, const KernelSpec& rhs);
 
-    /// @brief Combines a coordinate KernelSpec and a DistanceKernel by multiplication in WithPoints mode.
-    /// @details Converts lhs and promotes rhs into WithPoints subtrees before multiplying.
-    /// @param[in] lhs Coordinate-evaluated KernelSpec factor.
-    /// @param[in] rhs Supplied-distance kernel factor.
-    /// @return Composite DistanceKernel<WithPoints>.
+    /// @brief 座標 KernelSpec と DistanceKernel を WithPoints モードで乗算合成する。
+    /// @details 乗算前に lhs を変換し rhs を WithPoints 部分木へ昇格する。
+    /// @param[in] lhs 座標評価 KernelSpec の乗算因子。
+    /// @param[in] rhs 外部提供距離カーネルの乗算因子。
+    /// @return 合成された DistanceKernel<WithPoints>。
     [[nodiscard]] DistanceKernel<WithPoints> operator*(const KernelSpec& lhs, const DistanceKernel<DistanceOnly>& rhs);
 
-    /// @brief Binds caller-supplied squared-distance tables to slots for a single preparation call.
-    /// @details Collects non-owning double- or float-precision MatrixRef views paired with SlotIds plus optional
-    /// tidy tolerance or validation-skip controls prior to CheckedDistanceStore preparation.
+    /// @brief 単一の準備呼び出しに向けて、呼び出し側提供の二乗距離テーブルをスロットへバインドする。
+    /// @details CheckedDistanceStore 準備前に、SlotId と対になる非所有の倍精度または単精度 MatrixRef ビューと
+    /// 任意の tidy 許容誤差または検証スキップ制御を収集する。
     class DistanceSource
     {
     public:
-        /// @brief Binds a single double-precision scalar squared-distance table (n x n for square, n x m for cross).
-        /// @details Appends a scalar slot binding validated later during prepare_square() or prepare_cross().
-        /// @param[in] slot Target scalar SlotId obtained from ScalarDistance::slot().
-        /// @param[in] d2 Column-major squared-distance matrix view in double precision.
-        /// @return Reference to *this for fluent chaining.
+        /// @brief 単一の倍精度スカラ二乗距離テーブル（正方時は n x n、相互時は n x m）をバインドする。
+        /// @details 後続の prepare_square() または prepare_cross() 時に検証されるスカラスロットバインディングを追加する。
+        /// @param[in] slot ScalarDistance::slot() から取得した対象スカラ SlotId。
+        /// @param[in] d2 倍精度の列優先二乗距離行列ビュー。
+        /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& bind_scalar(SlotId slot, MatrixRef<double> d2);
 
-        /// @brief Binds a single float-precision scalar squared-distance table (n x n for square, n x m for cross).
-        /// @details Stored as float for RFP Cholesky and widened to double for iterative refinement and prediction.
-        /// @param[in] slot Target scalar SlotId obtained from ScalarDistance::slot().
-        /// @param[in] d2 Column-major squared-distance matrix view in single precision.
-        /// @return Reference to *this for fluent chaining.
+        /// @brief 単一の単精度スカラ二乗距離テーブル（正方時は n x n、相互時は n x m）をバインドする。
+        /// @details RFP コレスキー分解用に float で格納され、反復改良および予測時には double へ拡張される。
+        /// @param[in] slot ScalarDistance::slot() から取得した対象スカラ SlotId。
+        /// @param[in] d2 単精度の列優先二乗距離行列ビュー。
+        /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& bind_scalar(SlotId slot, MatrixRef<float> d2);
 
-        /// @brief Binds per-dimension double-precision ARD squared-distance tables (length dims) to slot.
-        /// @details Copies the span of MatrixRef<double> views into internal entry storage.
-        /// @param[in] slot Target ARD SlotId obtained from ArdDistance::slot().
-        /// @param[in] d2_per_dim Span of column-major squared-distance matrices in double precision, one per ARD dim.
-        /// @return Reference to *this for fluent chaining.
+        /// @brief 次元別の倍精度 ARD 二乗距離テーブル（長さ dims）をスロットにバインドする。
+        /// @details MatrixRef<double> ビューのスパンを内部エントリストレージへコピーする。
+        /// @param[in] slot ArdDistance::slot() から取得した対象 ARD SlotId。
+        /// @param[in] d2_per_dim ARD 次元ごとに 1 つずつ用意された倍精度列優先二乗距離行列のスパン。
+        /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& bind_ard(SlotId slot, std::span<const MatrixRef<double>> d2_per_dim);
 
-        /// @brief Binds per-dimension float-precision ARD squared-distance tables (length dims) to slot.
-        /// @details Stored as float for RFP Cholesky and widened to double for iterative refinement and prediction.
-        /// @param[in] slot Target ARD SlotId obtained from ArdDistance::slot().
-        /// @param[in] d2_per_dim Span of column-major squared-distance matrices in float precision, one per ARD dim.
-        /// @return Reference to *this for fluent chaining.
+        /// @brief 次元別の単精度 ARD 二乗距離テーブル（長さ dims）をスロットにバインドする。
+        /// @details RFP コレスキー分解用に float で格納され、反復改良および予測時には double へ拡張される。
+        /// @param[in] slot ArdDistance::slot() から取得した対象 ARD SlotId。
+        /// @param[in] d2_per_dim ARD 次元ごとに 1 つずつ用意された単精度列優先二乗距離行列のスパン。
+        /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& bind_ard(SlotId slot, std::span<const MatrixRef<float>> d2_per_dim);
 
-        /// @brief Enables repair of minor negative/diagonal/asymmetry violations within relative tolerance.
-        /// @details Permits negative entries >= -rel_tol * max_abs, diagonal |d2(i,i)| <= rel_tol * max_abs,
-        /// and asymmetry |d2(i,j) - d2(j,i)| <= rel_tol * max_abs, clamping negative values to 0, zeroing
-        /// square diagonals, and symmetrizing off-diagonal pairs by averaging. Cannot be combined with
-        /// assume_valid(true).
-        /// @param[in] rel_tol Non-negative finite relative tolerance multiplier against max_abs.
-        /// @return Reference to *this for fluent chaining.
+        /// @brief 相対許容誤差内の軽微な負値・対角誤差・非対称違反の修復を有効化する。
+        /// @details 負要素 >= -rel_tol * max_abs、対角 |d2(i,i)| <= rel_tol * max_abs、および
+        /// 非対称性 |d2(i,j) - d2(j,i)| <= rel_tol * max_abs を許容し、負値を 0 にクランプ、正方対角を 0 に設定、
+        /// 非対角ペアを平均化して対称化する。assume_valid(true) との併用は不可。
+        /// 
+        /// @param[in] rel_tol max_abs に対する非負の有限相対許容誤差乗数。
+        /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& tidy(double rel_tol);
 
-        /// @brief Opts in to skipping element-level value checks when the caller guarantees table validity.
-        /// @details Skips only the element scan (finiteness, non-negativity, zero diagonal, symmetry, and
-        /// storage-range checks) while keeping all O(1) slot, emptiness, length, and dimension checks intact.
-        /// Combining assume_valid(true) with tidy() is rejected with GprErrorCode::InvalidConfig.
-        /// @param[in] skip True to skip element-level validation, false to keep validation enabled.
-        /// @return Reference to *this for fluent chaining.
+        /// @brief 呼び出し側がテーブルの妥当性を保証する場合に要素レベルの値検証スキップを選択する。
+        /// @details 要素スキャン（有限性、非負性、ゼロ対角、対称性、および格納範囲チェック）のみをスキップし、
+        /// すべての O(1) スロット・空チェック・長さ・次元チェックは維持する。
+        /// assume_valid(true) と tidy() の併用は GprErrorCode::InvalidConfig で拒否される。
+        /// @param[in] skip 要素レベル検証をスキップする場合は true、有効のままにする場合は false。
+        /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& assume_valid(bool skip = true) noexcept;
 
-        /// @brief Returns the configured tidy relative tolerance, if enabled.
-        /// @details Returns std::nullopt when strict exact validation is in effect.
-        /// @return Configured relative tolerance or std::nullopt.
+        /// @brief 設定されている tidy 相対許容誤差を返す（有効な場合）。
+        /// @details 厳密な検証が有効な場合は std::nullopt を返す。
+        /// @return 設定された相対許容誤差または std::nullopt。
         [[nodiscard]] std::optional<double> tidy_tolerance() const noexcept { return tidy_rel_tol_; }
 
-        /// @brief Returns true when element-level validation is skipped by assume_valid().
-        /// @details Structural, slot, length, and dimension checks still run when assumes_valid() is true.
-        /// @return True if assume_valid(true) is set on this source.
+        /// @brief assume_valid() により要素レベル検証がスキップされている場合に true を返す。
+        /// @details assumes_valid() が true の場合でも構造・スロット・長さ・次元チェックは実行される。
+        /// @return このソースで assume_valid(true) が設定されている場合は true。
         [[nodiscard]] bool assumes_valid() const noexcept { return assume_valid_; }
 
     private:
-        /// @brief Binding entry associating one scalar slot ID with a supplied double or float squared-distance view.
+        /// @brief 1 つのスカラスロット ID と提供された double または float 二乗距離ビューを関連付けるバインディングエントリ。
         struct ScalarEntry
         {
-            /// @brief Bound scalar slot identifier.
+            /// @brief バインドされたスカラスロット識別子。
             SlotId slot;
-            /// @brief Non-owning column-major view of supplied squared distances in double or float precision.
+            /// @brief 倍精度または単精度の外部提供二乗距離への非所有列優先ビュー。
             std::variant<MatrixRef<double>, MatrixRef<float>> d2;
         };
 
-        /// @brief Binding entry associating one ARD slot ID with per-dimension double or float squared-distance views.
+        /// @brief 1 つの ARD スロット ID と次元別の double または float 二乗距離ビューを関連付けるバインディングエントリ。
         struct ArdEntry
         {
-            /// @brief Bound ARD slot identifier.
+            /// @brief バインドされた ARD スロット識別子。
             SlotId slot;
-            /// @brief Per-dimension non-owning squared-distance views in double or float precision.
+            /// @brief 倍精度または単精度の次元別非所有二乗距離ビュー。
             std::variant<std::vector<MatrixRef<double>>, std::vector<MatrixRef<float>>> d2_per_dim;
         };
 
-        /// @brief Registered scalar slot bindings.
+        /// @brief 登録済みのスカラスロットバインディング。
         std::vector<ScalarEntry> scalars_;
-        /// @brief Registered ARD slot bindings.
+        /// @brief 登録済みの ARD スロットバインディング。
         std::vector<ArdEntry> ards_;
-        /// @brief Optional relative tolerance enabling tidy repair during store preparation.
+        /// @brief ストア準備時の tidy 修復を有効化する任意の相対許容誤差。
         std::optional<double> tidy_rel_tol_;
-        /// @brief True when caller opted in to skipping element-level value validation.
+        /// @brief 呼び出し側が要素レベルの値検証スキップを選択している場合は true。
         bool assume_valid_{false};
 
         friend struct DistanceStoreBuilder;
     };
 
-    /// @brief Validated (and optionally repaired) supplied squared-distance store ready for zero-alloc eval.
-    /// @details Shares an immutable internal payload holding packed lower-triangular or borrowed scalar and ARD
-    /// squared-distance tables in scalar T. Copying is $O(1)$ and shares the immutable validated state cleanly.
-    /// @tparam T Kernel evaluation scalar type (double or float).
+    /// @brief ゼロアロケーション評価の準備が整った検証済み（および任意修復済み）外部提供二乗距離ストア。
+    /// @details スカラ型 T のパック済み下三角または借用スカラ・ARD 二乗距離テーブルを保持する不変な内部ペイロードを共有する。
+    /// コピーは $O(1)$ であり、不変の検証済み状態を安全に共有する。
+    /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CheckedDistanceStore
     {
     public:
-        /// @brief Copy-constructs a checked distance store sharing immutable internal storage in $O(1)$.
-        /// @param[in] other CheckedDistanceStore instance to share state with.
+        /// @brief 不変の内部ストレージを $O(1)$ で共有して検証済み距離ストアをコピー構築する。
+        /// @param[in] other 状態を共有する元の CheckedDistanceStore インスタンス。
         CheckedDistanceStore(const CheckedDistanceStore& other) noexcept;
 
-        /// @brief Copy-assigns a checked distance store sharing immutable internal storage in $O(1)$.
-        /// @param[in] other CheckedDistanceStore instance to share state with.
-        /// @return Reference to this CheckedDistanceStore.
+        /// @brief 不変の内部ストレージを $O(1)$ で共有して検証済み距離ストアをコピー代入する。
+        /// @param[in] other 状態を共有する元の CheckedDistanceStore インスタンス。
+        /// @return この CheckedDistanceStore への参照。
         CheckedDistanceStore& operator=(const CheckedDistanceStore& other) noexcept;
 
-        /// @brief Move-constructs a checked distance store.
-        /// @details Transfers ownership of the internal validated store state. Defined out of line, where the
-        /// implementation type is complete, so the store can be moved out of std::expected.
-        /// @param[in] other CheckedDistanceStore instance to move from.
+        /// @brief 検証済み距離ストアをムーブ構築する。
+        /// @details 内部の検証済みストア状態の所有権を移転する。std::expected からムーブできるよう、
+        /// 実装型が完全となるアウトオブラインで定義される。
+        /// @param[in] other ムーブ元の CheckedDistanceStore インスタンス。
         CheckedDistanceStore(CheckedDistanceStore&& other) noexcept;
 
-        /// @brief Move-assigns a checked distance store.
-        /// @details Transfers ownership of the internal validated store state. Defined out of line, where the
-        /// implementation type is complete.
-        /// @param[in] other CheckedDistanceStore instance to move from.
-        /// @return Reference to this CheckedDistanceStore.
+        /// @brief 検証済み距離ストアをムーブ代入する。
+        /// @details 内部の検証済みストア状態の所有権を移転する。実装型が完全となる
+        /// アウトオブラインで定義される。
+        /// @param[in] other ムーブ元の CheckedDistanceStore インスタンス。
+        /// @return この CheckedDistanceStore への参照。
         CheckedDistanceStore& operator=(CheckedDistanceStore&& other) noexcept;
 
-        /// @brief Destroys the checked distance store.
-        /// @details Releases the shared internal distance store out of line where Impl is complete.
+        /// @brief 検証済み距離ストアを破棄する。
+        /// @details Impl が完全型となるアウトオブラインで共有内部距離ストアを解放する。
         ~CheckedDistanceStore();
 
-        /// @brief Returns the row count of each distance block.
-        /// @details Equals the number of training points for square stores or query rows for cross stores,
-        /// or 0 for moved-from stores.
-        /// @return Block row count.
+        /// @brief 各距離ブロックの行数を返す。
+        /// @details 正方ストアでは学習点数、相互ストアではクエリ行数、
+        /// ムーブ済みストアでは 0 と等しい。
+        /// @return ブロックの行数。
         [[nodiscard]] std::size_t rows() const noexcept;
 
-        /// @brief Returns the column count of each distance block.
-        /// @details Equals rows() for square stores or target point count for cross stores,
-        /// or 0 for moved-from stores.
-        /// @return Block column count.
+        /// @brief 各距離ブロックの列数を返す。
+        /// @details 正方ストアでは rows()、相互ストアでは対象点数、
+        /// ムーブ済みストアでは 0 と等しい。
+        /// @return ブロックの列数。
         [[nodiscard]] std::size_t cols() const noexcept;
 
-        /// @brief Returns true if this store holds square training blocks (as opposed to cross blocks).
-        /// @details Distinguishes stores produced by prepare_square() from prepare_cross(); returns false when
-        /// moved-from.
-        /// @return True for square training distance stores, false for rectangular cross stores.
+        /// @brief このストアが（相互ブロックではなく）正方学習ブロックを保持している場合に true を返す。
+        /// @details prepare_square() で生成されたストアと prepare_cross() のものを区別する。ムーブ済みでは
+        /// false を返す。
+        /// @return 正方学習距離ストアの場合は true、矩形相互ストアの場合は false。
         [[nodiscard]] bool is_square() const noexcept;
 
     private:
-        /// @brief Pimpl state storing validated scalar blocks, packed/rect ARD blocks, and slot layout.
+        /// @brief 検証済みスカラブロック、パック/矩形 ARD ブロック、およびスロットレイアウトを保持する Pimpl 状態。
         struct Impl;
 
-        /// @brief Private constructor taking ownership of a built Impl state.
-        /// @details Invoked by DistanceStoreBuilder after validation succeeds.
-        /// @param[in] impl Reference-counted validated store state.
+        /// @brief 構築済み Impl 状態の所有権を取得する非公開コンストラクタ。
+        /// @details 検証成功後に DistanceStoreBuilder から呼び出される。
+        /// @param[in] impl 参照カウント管理された検証済みストア状態。
         explicit CheckedDistanceStore(std::shared_ptr<Impl> impl) noexcept;
 
-        /// @brief Reference-counted pointer to the validated distance store implementation.
+        /// @brief 検証済み距離ストア実装への参照カウントポインタ。
         std::shared_ptr<Impl> impl_;
 
         template <KernelScalarConcept U> friend class CompiledDistanceKernel;
@@ -576,157 +576,157 @@ namespace cxxgpr
         friend struct DistanceStoreExport;
     };
 
-    /// @brief Flattened execution-layer kernel reading validated DistanceSource slots (and optional points).
-    /// @details Compiles a DistanceKernel<Mode> into an associatively flattened execution tree supporting
-    /// distance-only and mixed distance-plus-coordinate evaluation, gradients, and Hessians.
-    /// @tparam T Kernel evaluation scalar type (double or float).
+    /// @brief 検証済み DistanceSource スロット（および任意の点座標）を読み取る平坦化済み実行レイヤカーネル。
+    /// @details DistanceKernel<Mode> を結合則平坦化済みの実行ツリーへコンパイルし、
+    /// 距離のみおよび距離・座標混在の評価、勾配、ヘッセ行列をサポートする。
+    /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CompiledDistanceKernel
     {
     public:
-        /// @brief Copy-constructs a compiled distance kernel with independent mutable leaf state.
-        /// @details Deep-copies flattened execution AST, leaves, slot descriptors, and cached lengthscales.
-        /// @param[in] other CompiledDistanceKernel instance to copy.
+        /// @brief 独立した可変リーフ状態を持つコンパイル済み距離カーネルをコピー構築する。
+        /// @details 平坦化実行 AST、リーフ、スロット記述子、およびキャッシュ済み長さスケールをディープコピーする。
+        /// @param[in] other コピー元の CompiledDistanceKernel インスタンス。
         CompiledDistanceKernel(const CompiledDistanceKernel& other);
 
-        /// @brief Copy-assigns a compiled distance kernel with independent mutable leaf state.
-        /// @details Deep-copies flattened execution AST and leaves when not self-assigned.
-        /// @param[in] other CompiledDistanceKernel instance to copy.
-        /// @return Reference to this CompiledDistanceKernel.
+        /// @brief 独立した可変リーフ状態を持つコンパイル済み距離カーネルをコピー代入する。
+        /// @details 自己代入でない場合に平坦化実行 AST とリーフをディープコピーする。
+        /// @param[in] other コピー元の CompiledDistanceKernel インスタンス。
+        /// @return この CompiledDistanceKernel への参照。
         CompiledDistanceKernel& operator=(const CompiledDistanceKernel& other);
 
-        /// @brief Move-constructs a compiled distance kernel.
-        /// @details Transfers ownership of the internal compiled implementation pointer. Defined out of line,
-        /// where the implementation type is complete, so the kernel can be moved out of compile().
-        /// @param[in] other CompiledDistanceKernel instance to move from.
+        /// @brief コンパイル済み距離カーネルをムーブ構築する。
+        /// @details 内部のコンパイル済み実装ポインタの所有権を移転する。compile() からムーブできるよう、
+        /// 実装型が完全となるアウトオブラインで定義される。
+        /// @param[in] other ムーブ元の CompiledDistanceKernel インスタンス。
         CompiledDistanceKernel(CompiledDistanceKernel&& other) noexcept;
 
-        /// @brief Move-assigns a compiled distance kernel.
-        /// @details Transfers ownership of the internal compiled implementation pointer. Defined out of line,
-        /// where the implementation type is complete.
-        /// @param[in] other CompiledDistanceKernel instance to move from.
-        /// @return Reference to this CompiledDistanceKernel.
+        /// @brief コンパイル済み距離カーネルをムーブ代入する。
+        /// @details 内部のコンパイル済み実装ポインタの所有権を移転する。実装型が完全となる
+        /// アウトオブラインで定義される。
+        /// @param[in] other ムーブ元の CompiledDistanceKernel インスタンス。
+        /// @return この CompiledDistanceKernel への参照。
         CompiledDistanceKernel& operator=(CompiledDistanceKernel&& other) noexcept;
 
-        /// @brief Destroys the compiled distance kernel.
-        /// @details Releases the internal Pimpl state out of line where Impl is complete.
+        /// @brief コンパイル済み距離カーネルを破棄する。
+        /// @details Impl が完全型となるアウトオブラインで内部 Pimpl 状態を解放する。
         ~CompiledDistanceKernel();
 
-        /// @brief Returns the total number of log-space hyperparameters.
-        /// @details Equals parameter_bindings().size().
-        /// @return Total number of hyperparameters across all leaves.
+        /// @brief 対数空間ハイパーパラメータの総数を返す。
+        /// @details parameter_bindings().size() と等しい。
+        /// @return 全リーフにわたるハイパーパラメータの総数。
         [[nodiscard]] std::size_t num_params() const noexcept;
 
-        /// @brief Returns the number of leaf nodes in depth-first left-to-right order.
-        /// @details Includes supplied scalar/ARD leaves and any coordinate or Constant/White leaves.
-        /// @return Number of leaves in the flattened tree.
+        /// @brief 深さ優先・左から右の順におけるリーフノードの個数を返す。
+        /// @details 外部提供スカラ/ARD リーフおよび任意の座標または Constant / White リーフを含む。
+        /// @return 平坦化ツリー内のリーフ数。
         [[nodiscard]] std::size_t num_leaves() const noexcept;
 
-        /// @brief Returns true if the kernel contains coordinate-dependent (non-supplied) leaves.
-        /// @details When true, evaluation calls require a valid point matrix x (and x1/x2 for cross).
-        /// @return True when coordinate-evaluated leaves are present.
+        /// @brief カーネルが座標依存（非外部提供）リーフを含む場合に true を返す。
+        /// @details true の場合、評価呼び出しには有効な点行列 x（相互評価では x1 / x2）が必要。
+        /// @return 座標評価リーフが存在する場合は true。
         [[nodiscard]] bool requires_points() const noexcept;
 
-        /// @brief Returns the number of nested intermediate buffers required for tree evaluation.
-        /// @details Matches the depth passed to NestedBuffers<T> by make_nested_buffers().
-        /// @return Required NestedBuffers depth.
+        /// @brief ツリー評価に必要なネスト中間バッファの階層数を返す。
+        /// @details make_nested_buffers() により NestedBuffers<T> へ渡される depth と一致する。
+        /// @return 必要な NestedBuffers の深度。
         [[nodiscard]] std::size_t nested_depth() const noexcept;
 
 
 
-        /// @brief Allocates NestedBuffers sized for this kernel and an output matrix of shape rows x cols.
-        /// @details Allocates nested_depth() intermediate matrices of dimensions rows x cols.
-        /// @param[in] rows Target matrix row count.
-        /// @param[in] cols Target matrix column count.
-        /// @return Pre-sized NestedBuffers<T> ready for zero-allocation evaluation calls.
+        /// @brief このカーネルおよび形状 rows x cols の出力行列向けにサイズ設定された NestedBuffers を確保する。
+        /// @details 形状 rows x cols の中間行列を nested_depth() 個確保する。
+        /// @param[in] rows 対象行列の行数。
+        /// @param[in] cols 対象行列の列数。
+        /// @return ゼロアロケーションの評価呼び出しに使用可能な事前サイズ済み NestedBuffers<T>。
         [[nodiscard]] NestedBuffers<T> make_nested_buffers(std::size_t rows, std::size_t cols) const;
 
 
-        /// @brief Allocates a reusable `NestedBuffers<T>` pool sized for normal lower RFP evaluation of order `order`.
-        /// @details Sizes RFP levels to `nested_depth()`.
-        /// @param[in] order Matrix order `n`.
-        /// @return Pre-sized `NestedBuffers<T>` workspace for RFP calls.
+        /// @brief 次数 `order` の通常下三角 RFP 評価向けにサイズ設定された再利用可能な `NestedBuffers<T>` プールを確保する。
+        /// @details RFP 階層数を `nested_depth()` に設定する。
+        /// @param[in] order 行列次数 `n`。
+        /// @return RFP 呼び出し向けに事前サイズ設定された `NestedBuffers<T>` ワークスペース。
         [[nodiscard]] NestedBuffers<T> make_rfp_nested_buffers(std::size_t order) const;
 
-        /// @brief Writes flattened log-space hyperparameters into out.
-        /// @details Traverses leaves in depth-first left-to-right order.
-        /// @param[out] out Destination span of length num_params().
-        /// @return Empty expected on success or GprError on span length mismatch.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != num_params().
+        /// @brief 平坦化された対数空間ハイパーパラメータを out へ書き込む。
+        /// @details 深さ優先・左から右の順でリーフを走査する。
+        /// @param[out] out 長さ num_params() の出力先スパン。
+        /// @return 成功時は空の expected、スパン長不一致時は GprError。
+        /// @retval GprErrorCode::LengthMismatch out.size() != num_params() の場合。
         [[nodiscard]] std::expected<void, GprError> get_params(std::span<double> out) const;
 
-        /// @brief Atomically updates all leaf parameters from log-space params.
-        /// @details Stages all leaf updates and refreshes cached ARD lengthscales before committing;
-        /// failed updates leave parameters unchanged.
-        /// @param[in] params Input span of unconstrained log-space parameters of length num_params().
-        /// @return Empty expected on success or GprError on count mismatch, non-finite input, or bound error.
-        /// @retval GprErrorCode::LengthMismatch When params.size() != num_params().
-        /// @retval GprErrorCode::NonFiniteInput When any parameter is NaN or infinite.
-        /// @retval GprErrorCode::InvalidInterval When any exponentiated value exits its leaf interval.
+        /// @brief 対数空間の params から全リーフのパラメータをアトミックに更新する。
+        /// @details コミット前に全リーフ更新をステージングしキャッシュ済み ARD 長さスケールを更新する。
+        /// 更新に失敗した場合、パラメータは変更されない。
+        /// @param[in] params 長さ num_params() の制約なし対数空間パラメータの入力スパン。
+        /// @return 成功時は空の expected、個数不一致・非有限入力・範囲エラー時は GprError。
+        /// @retval GprErrorCode::LengthMismatch params.size() != num_params() の場合。
+        /// @retval GprErrorCode::NonFiniteInput いずれかのパラメータが NaN または無限大の場合。
+        /// @retval GprErrorCode::InvalidInterval 指数変換後のいずれかの値がリーフの区間外となる場合。
         [[nodiscard]] std::expected<void, GprError> set_params(std::span<const double> params);
 
-        /// @brief Writes flattened open intervals into out.
-        /// @details Populates intervals in depth-first left-to-right parameter order.
-        /// @param[out] out Destination span of length num_params().
-        /// @return Empty expected on success or GprError on span length mismatch.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != num_params().
+        /// @brief 平坦化された開区間を out へ書き込む。
+        /// @details 深さ優先・左から右のパラメータ順で区間を格納する。
+        /// @param[out] out 長さ num_params() の出力先スパン。
+        /// @return 成功時は空の expected、スパン長不一致時は GprError。
+        /// @retval GprErrorCode::LengthMismatch out.size() != num_params() の場合。
         [[nodiscard]] std::expected<void, GprError> bounds_into(std::span<Interval> out) const;
 
-        /// @brief Returns flattened parameter-to-leaf bindings.
-        /// @details Ordered identically to get_params() and set_params().
-        /// @return Const reference to the vector of ParameterBinding descriptors.
+        /// @brief 平坦化されたパラメータとリーフのバインディングを返す。
+        /// @details get_params() および set_params() と同一の順序で並ぶ。
+        /// @return ParameterBinding 記述子ベクタへの const 参照。
         [[nodiscard]] const std::vector<ParameterBinding>& parameter_bindings() const noexcept;
 
-        /// @brief Returns unique distance slots referenced by this kernel in depth-first order.
-        /// @details Matches the slot descriptors required by prepare_square() and prepare_cross().
-        /// @return Const reference to the vector of SlotDescriptor entries.
+        /// @brief このカーネルが参照する一意の距離スロットを深さ優先順で返す。
+        /// @details prepare_square() および prepare_cross() が要求するスロット記述子と一致する。
+        /// @return SlotDescriptor エントリのベクタへの const 参照。
         [[nodiscard]] const std::vector<SlotDescriptor>& slots() const noexcept;
 
-        /// @brief Validates (and optionally repairs via tidy) square training distance supplies and packs ARD tables.
-        /// @details Verifies slot coverage, shapes, finiteness, non-negativity, zero diagonals, and symmetry,
-        /// packs square ARD blocks in lower-triangular order, and converts values to scalar T.
-        /// @param[in] source Bound DistanceSource tables and optional tidy relative tolerance.
-        /// @return Validated CheckedDistanceStore<T> or GprError if slots, shapes, or distances are invalid.
-        /// @retval GprErrorCode::InvalidConfig When tidy relative tolerance is negative or non-finite.
-        /// @retval GprErrorCode::UnsupportedKernelOperation When source binds an unknown slot or kernel has no slots.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated, or mismatched (scalar vs ARD).
-        /// @retval GprErrorCode::EmptyInput When any supplied matrix or ARD span is empty.
-        /// @retval GprErrorCode::LengthMismatch When distance blocks are non-square or differ in shape.
-        /// @retval GprErrorCode::DimensionMismatch When ARD table count differs from slot ard_dims.
-        /// @retval GprErrorCode::InvalidDistance When values are non-finite, negative, asymmetric, nonzero on diag,
-        /// or overflow float precision.
-        /// @retval GprErrorCode::SizeOverflow When packed buffer size overflows std::size_t.
+        /// @brief 正方学習距離の供給を検証（および任意で tidy 修復）し、ARD テーブルをパックする。
+        /// @details スロット網羅性、形状、有限性、非負性、ゼロ対角、および対称性を検証し、
+        /// 正方 ARD ブロックを下三角順にパックしてスカラ型 T へ変換する。
+        /// @param[in] source バインドされた DistanceSource テーブルと任意の tidy 相対許容誤差。
+        /// @return 検証済みの CheckedDistanceStore<T>、またはスロット・形状・距離が不正な場合は GprError。
+        /// @retval GprErrorCode::InvalidConfig tidy 相対許容誤差が負または非有限の場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation source が未知スロットをバインドしている、またはカーネルにスロットがない場合。
+        /// @retval GprErrorCode::DistanceSlot スロットの欠落、重複、または種別不一致（スカラ対 ARD）がある場合。
+        /// @retval GprErrorCode::EmptyInput 供給されたいずれかの行列または ARD スパンが空の場合。
+        /// @retval GprErrorCode::LengthMismatch 距離ブロックが正方でない、または形状が一致しない場合。
+        /// @retval GprErrorCode::DimensionMismatch ARD テーブル数がスロットの ard_dims と異なる場合。
+        /// @retval GprErrorCode::InvalidDistance 値が非有限・負・非対称・非ゼロ対角、
+        /// または float 精度をオーバーフローする場合。
+        /// @retval GprErrorCode::SizeOverflow パック済みバッファサイズが std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> prepare_square(
             const DistanceSource& source
         ) const;
 
-        /// @brief Validates (and optionally repairs via tidy) rectangular cross-distance supplies.
-        /// @details Verifies slot coverage, matching n1 x n2 block shapes, finiteness, and non-negativity
-        /// (with optional tidy clamping), converting blocks into scalar T.
-        /// @param[in] source Bound DistanceSource tables and optional tidy relative tolerance.
-        /// @return Validated rectangular CheckedDistanceStore<T> or GprError on invalid source.
-        /// @retval GprErrorCode::InvalidConfig When tidy relative tolerance is negative or non-finite.
-        /// @retval GprErrorCode::UnsupportedKernelOperation When source binds an unknown slot or kernel has no slots.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated, or mismatched (scalar vs ARD).
-        /// @retval GprErrorCode::EmptyInput When any supplied matrix or ARD span is empty.
-        /// @retval GprErrorCode::LengthMismatch When block shapes differ across bound slots.
-        /// @retval GprErrorCode::DimensionMismatch When ARD table count differs from slot ard_dims.
-        /// @retval GprErrorCode::InvalidDistance When values are non-finite, negative beyond tolerance,
-        /// or overflow float precision.
-        /// @retval GprErrorCode::SizeOverflow When buffer size overflows std::size_t.
+        /// @brief 矩形相互距離の供給を検証（および任意で tidy 修復）する。
+        /// @details スロット網羅性、一致する n1 x n2 ブロック形状、有限性、および非負性
+        /// （任意の tidy クランプ付き）を検証し、ブロックをスカラ型 T へ変換する。
+        /// @param[in] source バインドされた DistanceSource テーブルと任意の tidy 相対許容誤差。
+        /// @return 検証済みの矩形 CheckedDistanceStore<T>、または不正なソース時は GprError。
+        /// @retval GprErrorCode::InvalidConfig tidy 相対許容誤差が負または非有限の場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation source が未知スロットをバインドしている、またはカーネルにスロットがない場合。
+        /// @retval GprErrorCode::DistanceSlot スロットの欠落、重複、または種別不一致（スカラ対 ARD）がある場合。
+        /// @retval GprErrorCode::EmptyInput 供給されたいずれかの行列または ARD スパンが空の場合。
+        /// @retval GprErrorCode::LengthMismatch バインドされたスロット間でブロック形状が異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch ARD テーブル数がスロットの ard_dims と異なる場合。
+        /// @retval GprErrorCode::InvalidDistance 値が非有限、許容誤差を超える負値、
+        /// または float 精度をオーバーフローする場合。
+        /// @retval GprErrorCode::SizeOverflow バッファサイズが std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> prepare_cross(
             const DistanceSource& source
         ) const;
 
 
 
-        /// @brief Evaluates the symmetric training Gram matrix directly into normal lower RFP storage.
-        /// @details Uses caller-supplied RFP scratch and pre-allocated RFP nested buffers without full-matrix padding.
-        /// @param[in] store Pre-validated square `CheckedDistanceStore` matching this kernel's slots.
-        /// @param[in] x Optional point coordinate matrix (required when `requires_points()` is true).
-        /// @param[out] out Normal lower RFP destination Gram matrix view of order `store.rows()`.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view of order `store.rows()`.
-        /// @param[in,out] nested Pre-allocated NestedBuffers sized via `resize_rfp(nested_depth(), n)`.
-        /// @return Empty expected value on success, or a structured `GprError` on validation or buffer failure.
+        /// @brief 対称学習グラム行列を通常下三角 RFP ストレージへ直接評価する。
+        /// @details 全行列パディングを行わず、呼び出し側提供の RFP スクラッチと事前確保済み RFP ネストバッファを使用する。
+        /// @param[in] store このカーネルのスロットと一致する事前検証済み正方 `CheckedDistanceStore`。
+        /// @param[in] x 任意の点座標行列（`requires_points()` が true の場合に必須）。
+        /// @param[out] out 次数 `store.rows()` の通常下三角 RFP 出力先グラム行列ビュー。
+        /// @param[in,out] scratch 次数 `store.rows()` の非エイリアスな RFP スクラッチビュー。
+        /// @param[in,out] nested `resize_rfp(nested_depth(), n)` でサイズ設定済みの事前確保 NestedBuffers。
+        /// @return 成功時は空の expected、検証またはバッファ失敗時は構造化された `GprError`。
         [[nodiscard]] std::expected<void, GprError> apply(
             const CheckedDistanceStore<T>& store,
             std::optional<MatrixRef<T>> x,
@@ -735,33 +735,33 @@ namespace cxxgpr
             NestedBuffers<T>& nested
         ) const;
 
-        /// @brief Evaluates the symmetric training Gram matrix into RFP storage using temporary nested buffers.
-        /// @details Convenience overload allocating temporary NestedBuffers via `make_rfp_nested_buffers()`.
-        /// @param[in] store Pre-validated square `CheckedDistanceStore` matching this kernel's slots.
-        /// @param[in] x Optional point coordinate matrix (required when `requires_points()` is true).
-        /// @param[out] out Normal lower RFP destination Gram matrix view of order `store.rows()`.
-        /// @param[in,out] scratch Non-aliasing RFP scratch view of order `store.rows()`.
-        /// @return Empty expected value on success, or a structured `GprError` on validation or buffer failure.
+        /// @brief 一時ネストバッファを用いて対称学習グラム行列を RFP ストレージへ評価する。
+        /// @details `make_rfp_nested_buffers()` で一時 NestedBuffers を確保する簡易オーバーロード。
+        /// @param[in] store このカーネルのスロットと一致する事前検証済み正方 `CheckedDistanceStore`。
+        /// @param[in] x 任意の点座標行列（`requires_points()` が true の場合に必須）。
+        /// @param[out] out 次数 `store.rows()` の通常下三角 RFP 出力先グラム行列ビュー。
+        /// @param[in,out] scratch 次数 `store.rows()` の非エイリアスな RFP スクラッチビュー。
+        /// @return 成功時は空の expected、検証またはバッファ失敗時は構造化された `GprError`。
         [[nodiscard]] std::expected<void, GprError> apply(
             const CheckedDistanceStore<T>& store, std::optional<MatrixRef<T>> x, RfpMut<T> out, RfpMut<T> scratch
         ) const;
 
-        /// @brief Evaluates the cross-covariance matrix from a validated rectangular store.
-        /// @details Uses caller-supplied scratch and nested buffers for zero-allocation execution.
-        /// @param[in] store Validated rectangular CheckedDistanceStore<T> matching this kernel's slots.
-        /// @param[in] x1 Optional n1 x d first point matrix (required when requires_points() is true).
-        /// @param[in] x2 Optional n2 x d second point matrix (required when requires_points() is true).
-        /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.
-        /// @param[in,out] scratch Non-aliasing n1 x n2 scratch matrix buffer.
-        /// @param[in,out] nested Pre-allocated NestedBuffers with depth >= nested_depth() and shape >= n1 x n2.
-        /// @return Empty expected on success or GprError on store, point, or buffer validation failure.
-        /// @retval GprErrorCode::WorkspaceTooSmall When scratch or nested buffers are undersized.
-        /// @retval GprErrorCode::InvalidConfig When scratch aliases out.
-        /// @retval GprErrorCode::UnsupportedKernelOperation When store slots/mode disagree or x1/x2 are missing.
-        /// @retval GprErrorCode::EmptyInput When store, x1, or x2 is empty.
-        /// @retval GprErrorCode::LengthMismatch When out or point row counts disagree with store.
-        /// @retval GprErrorCode::DimensionMismatch When x1/x2 columns mismatch each other or coordinate ARD dims.
-        /// @retval GprErrorCode::NonFiniteInput When any entry of x1 or x2 is non-finite.
+        /// @brief 検証済み矩形ストアから相互共分散行列を評価する。
+        /// @details ゼロアロケーション実行のため、呼び出し側提供のスクラッチおよびネストバッファを使用する。
+        /// @param[in] store このカーネルのスロットと一致する検証済み矩形 CheckedDistanceStore<T>。
+        /// @param[in] x1 任意の n1 x d 第 1 点行列（requires_points() が true の場合に必須）。
+        /// @param[in] x2 任意の n2 x d 第 2 点行列（requires_points() が true の場合に必須）。
+        /// @param[out] out 列優先の n1 x n2 出力先相互共分散行列。
+        /// @param[in,out] scratch 非エイリアスな n1 x n2 スクラッチ行列バッファ。
+        /// @param[in,out] nested depth >= nested_depth() かつ形状 >= n1 x n2 の事前確保済み NestedBuffers。
+        /// @return 成功時は空の expected、ストア・点・バッファ検証失敗時は GprError。
+        /// @retval GprErrorCode::WorkspaceTooSmall scratch または nested バッファのサイズが不足している場合。
+        /// @retval GprErrorCode::InvalidConfig scratch が out とエイリアスしている場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation ストアのスロット/モードが不一致、または x1/x2 が欠落している場合。
+        /// @retval GprErrorCode::EmptyInput store、x1、または x2 が空の場合。
+        /// @retval GprErrorCode::LengthMismatch out または点の行数が store と一致しない場合。
+        /// @retval GprErrorCode::DimensionMismatch x1/x2 の列数が互いに不一致、または座標 ARD 次元数と一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput x1 または x2 のいずれかの要素が非有限の場合。
         [[nodiscard]] std::expected<void, GprError> apply_cross(
             const CheckedDistanceStore<T>& store,
             std::optional<MatrixRef<T>> x1,
@@ -771,21 +771,21 @@ namespace cxxgpr
             NestedBuffers<T>& nested
         ) const;
 
-        /// @brief Evaluates the cross-covariance matrix from a validated rectangular store.
-        /// @details Convenience overload allocating temporary NestedBuffers via make_nested_buffers().
-        /// @param[in] store Validated rectangular CheckedDistanceStore<T> matching this kernel's slots.
-        /// @param[in] x1 Optional n1 x d first point matrix (required when requires_points() is true).
-        /// @param[in] x2 Optional n2 x d second point matrix (required when requires_points() is true).
-        /// @param[out] out Column-major n1 x n2 destination cross-covariance matrix.
-        /// @param[in,out] scratch Non-aliasing n1 x n2 scratch matrix buffer.
-        /// @return Empty expected on success or GprError on store, point, or buffer validation failure.
-        /// @retval GprErrorCode::WorkspaceTooSmall When scratch is undersized.
-        /// @retval GprErrorCode::InvalidConfig When scratch aliases out.
-        /// @retval GprErrorCode::UnsupportedKernelOperation When store slots/mode disagree or x1/x2 are missing.
-        /// @retval GprErrorCode::EmptyInput When store, x1, or x2 is empty.
-        /// @retval GprErrorCode::LengthMismatch When out or point row counts disagree with store.
-        /// @retval GprErrorCode::DimensionMismatch When x1/x2 columns mismatch each other or coordinate ARD dims.
-        /// @retval GprErrorCode::NonFiniteInput When any entry of x1 or x2 is non-finite.
+        /// @brief 検証済み矩形ストアから相互共分散行列を評価する。
+        /// @details make_nested_buffers() により一時的な NestedBuffers を確保する簡易オーバーロード。
+        /// @param[in] store このカーネルのスロットと一致する検証済み矩形 CheckedDistanceStore<T>。
+        /// @param[in] x1 任意の n1 x d 第 1 点行列（requires_points() が true の場合に必須）。
+        /// @param[in] x2 任意の n2 x d 第 2 点行列（requires_points() が true の場合に必須）。
+        /// @param[out] out 列優先の n1 x n2 出力先相互共分散行列。
+        /// @param[in,out] scratch 非エイリアスな n1 x n2 スクラッチ行列バッファ。
+        /// @return 成功時は空の expected、ストア・点・バッファ検証失敗時は GprError。
+        /// @retval GprErrorCode::WorkspaceTooSmall scratch のサイズが不足している場合。
+        /// @retval GprErrorCode::InvalidConfig scratch が out とエイリアスしている場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation ストアのスロット/モードが不一致、または x1/x2 が欠落している場合。
+        /// @retval GprErrorCode::EmptyInput store、x1、または x2 が空の場合。
+        /// @retval GprErrorCode::LengthMismatch out または点の行数が store と一致しない場合。
+        /// @retval GprErrorCode::DimensionMismatch x1/x2 の列数が互いに不一致、または座標 ARD 次元数と一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput x1 または x2 のいずれかの要素が非有限の場合。
         [[nodiscard]] std::expected<void, GprError> apply_cross(
             const CheckedDistanceStore<T>& store,
             std::optional<MatrixRef<T>> x1,
@@ -794,18 +794,18 @@ namespace cxxgpr
             MatrixMut<T> scratch
         ) const;
 
-        /// @brief Fills the diagonal k(x_i, x_i) for n points.
-        /// @details Requires x when coordinate leaves are present; supplied stationary leaves evaluate at
-        /// zero distance without requiring a CheckedDistanceStore.
-        /// @param[in] n Number of diagonal entries to evaluate.
-        /// @param[in] x Optional n x d coordinate matrix (required when requires_points() is true).
-        /// @param[out] out Destination span of length n receiving k(x_i, x_i).
-        /// @return Empty expected on success or GprError on invalid count, missing x, or invalid coordinates.
-        /// @retval GprErrorCode::EmptyInput When n == 0 or x is empty.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != n or x.rows() != n.
-        /// @retval GprErrorCode::UnsupportedKernelOperation When requires_points() is true and x is std::nullopt.
-        /// @retval GprErrorCode::DimensionMismatch When x.cols() disagrees with a coordinate ARD leaf.
-        /// @retval GprErrorCode::NonFiniteInput When any entry of x is non-finite.
+        /// @brief n 点に対する対角要素 k(x_i, x_i) を計算する。
+        /// @details 座標リーフが存在する場合は x を必要とする。外部提供の定常リーフは
+        /// CheckedDistanceStore を必要とせず距離 0 で評価される。
+        /// @param[in] n 評価する対角要素の個数。
+        /// @param[in] x 任意の n x d 座標行列（requires_points() が true の場合に必須）。
+        /// @param[out] out k(x_i, x_i) を受け取る長さ n の出力先スパン。
+        /// @return 成功時は空の expected、不正な個数・x の欠落・不正な座標時は GprError。
+        /// @retval GprErrorCode::EmptyInput n == 0 または x が空の場合。
+        /// @retval GprErrorCode::LengthMismatch out.size() != n または x.rows() != n の場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation requires_points() が true かつ x が std::nullopt の場合。
+        /// @retval GprErrorCode::DimensionMismatch x.cols() が座標 ARD リーフと一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が非有限の場合。
         [[nodiscard]] std::expected<void, GprError> fill_diag(
             std::size_t n, std::optional<MatrixRef<T>> x, std::span<T> out
         ) const;
@@ -815,15 +815,15 @@ namespace cxxgpr
 
 
     private:
-        /// @brief Pimpl state storing the flattened execution AST, leaves, slot descriptors, and bindings.
+        /// @brief 平坦化実行 AST、リーフ、スロット記述子、およびバインディングを保持する Pimpl 状態。
         struct Impl;
 
-        /// @brief Private constructor taking ownership of a compiled Impl state.
-        /// @details Invoked by DistanceKernel<Mode>::compile<T>().
-        /// @param[in] impl Heap-allocated compiled distance kernel implementation.
+        /// @brief コンパイル済み Impl 状態の所有権を取得する非公開コンストラクタ。
+        /// @details DistanceKernel<Mode>::compile<T>() から呼び出される。
+        /// @param[in] impl ヒープ確保されたコンパイル済み距離カーネル実装。
         explicit CompiledDistanceKernel(std::unique_ptr<Impl> impl) noexcept;
 
-        /// @brief Owning pointer to the compiled distance kernel implementation.
+        /// @brief コンパイル済み距離カーネル実装への所有ポインタ。
         std::unique_ptr<Impl> impl_;
 
         template <DistanceModeConcept Mode> friend class DistanceKernel;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file nelder_mead.cpp
-/// @brief Implementation of Nelder-Mead simplex optimization over logit-transformed parameter bounds.
-/// @details Implements derivative-free simplex initialization, reflection, expansion, outside/inside
-/// contraction, and shrink steps in unconstrained logit coordinates with multi-start restarts.
+/// @brief ロジット変換パラメータ境界上での Nelder-Mead 単体法最適化の実装。
+/// @details 無制約ロジット座標における微分不要な単体初期化、反射、拡大、外側/内側収縮、
+/// 縮小ステップ、およびマルチスタート再起動を実装する。
 
 #include "cxxgpr/optimizer/nelder_mead.hpp"
 
@@ -20,20 +20,20 @@ namespace cxxgpr::optimizer
     namespace
     {
 
-        /// @brief Evaluates obj in constrained log-theta space from unconstrained logit coordinates z.
-        /// @details Guards finiteness of z, maps z to theta_buf via bounds.to_constrained(), calls
-        /// obj.value(theta_buf), and rejects non-finite scalar outputs.
-        /// @param[in,out] obj Objective evaluated in log-theta space.
-        /// @param[in] bounds Log-space bounds governing the z -> theta transform.
-        /// @param[in] z Unconstrained logit coordinate vector of length bounds.dim().
-        /// @param[in,out] theta_buf Caller-supplied scratch span of length bounds.dim().
-        /// @return Finite objective value at z, or GprError if evaluation fails or returns non-finite value.
-        /// @retval GprErrorCode::NonFiniteInput When z or the evaluated objective value is non-finite.
+        /// @brief 無制約ロジット座標 z から制約付き log-theta 空間の obj を評価する。
+        /// @details z の有限性をガードし、bounds.to_constrained() で z を theta_buf へ写像して
+        /// obj.value(theta_buf) を呼び出し、非有限スカラー出力を拒否する。
+        /// @param[in,out] obj log-theta 空間で評価される目的関数。
+        /// @param[in] bounds z -> theta 変換を規定する対数空間境界。
+        /// @param[in] z 長さ bounds.dim() の無制約ロジット座標ベクトル。
+        /// @param[in,out] theta_buf 長さ bounds.dim() の呼び出し元提供スクラッチスパン。
+        /// @return z における有限の目的関数値、評価失敗または非有限値返却時は GprError。
+        /// @retval GprErrorCode::NonFiniteInput z または評価された目的関数値が非有限の場合。
         [[nodiscard]] std::expected<double, GprError> eval_logit(
             Objective& obj, const LogBounds& bounds, std::span<const double> z, std::span<double> theta_buf
         )
         {
-            // Reject non-finite unconstrained coordinates before transforming into open log-theta bounds.
+            // 対数 theta 開区間境界へ変換する前に、非有限の無制約座標を拒否する。
             for (const double val : z)
             {
                 if (!std::isfinite(val))
@@ -54,18 +54,18 @@ namespace cxxgpr::optimizer
             return res;
         }
 
-        /// @brief Runs one single-start Nelder-Mead simplex optimization from initial_theta.
-        /// @details Converts initial_theta to logit z0, builds d + 1 simplex vertices via axis-aligned
-        /// perturbations, and iteratively updates the worst vertex via reflection (alpha = 1), expansion
-        /// (gamma = 2), outside/inside contraction (rho = 0.5), or full simplex shrink (sigma = 0.5)
-        /// until both objective spread and simplex diameter satisfy tolerance or max_iterations is reached.
-        /// @param[in,out] obj Objective evaluated in log-theta space.
-        /// @param[in] bounds Log-space bounds governing the z <-> theta transform.
-        /// @param[in] initial_theta Starting log-space parameter vector strictly inside bounds.
-        /// @param[in] max_iterations Maximum number of simplex iterations.
-        /// @param[in] tolerance Convergence tolerance on simplex value spread and vertex infinity-norm distance.
-        /// @return OptimizerResult holding best vertex mapped back to log-theta space, or GprError on failure.
-        /// @retval GprErrorCode::NonFiniteInput When any simplex evaluation produces non-finite values.
+        /// @brief initial_theta から単一スタートの Nelder-Mead 単体最適化を 1 回実行する。
+        /// @details initial_theta をロジット z0 に変換し、軸方向摂動で d + 1 個の単体頂点を構築し、
+        /// 目的値幅と単体直径の双方が tolerance を満たすか max_iterations に達するまで、
+        /// 反射 (alpha = 1)・拡大 (gamma = 2)・外側/内側収縮 (rho = 0.5)・全単体縮小 (sigma = 0.5)
+        /// により最悪頂点を反復更新する。
+        /// @param[in,out] obj log-theta 空間で評価される目的関数。
+        /// @param[in] bounds z <-> theta 変換を規定する対数空間境界。
+        /// @param[in] initial_theta bounds 内に厳密に収まる初期対数空間パラメータベクトル。
+        /// @param[in] max_iterations 最大単体反復回数。
+        /// @param[in] tolerance 単体値幅および頂点無限大ノルム距離に対する収束許容誤差。
+        /// @return log-theta 空間へ逆写像した最良頂点を持つ OptimizerResult、失敗時は GprError。
+        /// @retval GprErrorCode::NonFiniteInput いずれかの単体評価が非有限値を生成した場合。
         [[nodiscard]] std::expected<OptimizerResult, GprError> run_nelder_mead_single(
             Objective& obj,
             const LogBounds& bounds,
@@ -81,7 +81,7 @@ namespace cxxgpr::optimizer
                 return std::unexpected(std::move(u).error());
             }
 
-            // Initialize d + 1 simplex vertices around z0 using relative 5% steps (or 0.25 near 0).
+            // 相対 5% ステップ (0 近傍では 0.25) を用いて z0 の周囲に d + 1 個の単体頂点を初期化する。
             const std::size_t n_verts = d + 1U;
             std::vector<std::vector<double>> verts(n_verts, z0);
             for (std::size_t k = 1; k < n_verts; ++k)
@@ -110,7 +110,7 @@ namespace cxxgpr::optimizer
                 std::ranges::sort(order, [&](std::size_t a, std::size_t b) { return vals[a] < vals[b]; });
             };
 
-            // Standard Nelder-Mead simplex coefficients: reflection, expansion, contraction, shrink.
+            // 標準 Nelder-Mead 単体系数: 反射・拡大・収縮・縮小。
             constexpr double k_alpha = 1.0;
             constexpr double k_gamma = 2.0;
             constexpr double k_rho = 0.5;
@@ -131,7 +131,7 @@ namespace cxxgpr::optimizer
                 const std::size_t second_worst_idx = order[n_verts - 2U];
                 const std::size_t worst_idx = order[n_verts - 1U];
 
-                // Terminate only when both objective spread and simplex diameter fall below tolerance.
+                // 目的値幅と単体直径の双方が tolerance を下回ったときにのみ終了する。
                 const double f_diff = vals[worst_idx] - vals[best_idx];
                 double max_dist = 0.0;
                 for (std::size_t k = 1; k < n_verts; ++k)
@@ -149,7 +149,7 @@ namespace cxxgpr::optimizer
                     break;
                 }
 
-                // Compute centroid of the best d vertices excluding the worst vertex.
+                // 最悪頂点を除く上位 d 個の頂点の重心を計算する。
                 std::ranges::fill(centroid, 0.0);
                 for (std::size_t k = 0; k < n_verts - 1U; ++k)
                 {
@@ -165,7 +165,7 @@ namespace cxxgpr::optimizer
                     centroid[i] *= inv_d;
                 }
 
-                // Reflection across the centroid away from the worst vertex.
+                // 最悪頂点から遠ざかる方向へ重心に関して反射する。
                 for (std::size_t i = 0; i < d; ++i)
                 {
                     xr[i] = centroid[i] + (k_alpha * (centroid[i] - verts[worst_idx][i]));
@@ -185,7 +185,7 @@ namespace cxxgpr::optimizer
 
                 if (*fr < vals[best_idx])
                 {
-                    // Expansion when reflection achieves a strict new simplex minimum.
+                    // 反射が単体の厳密な新最小値を達成した場合に拡大する。
                     for (std::size_t i = 0; i < d; ++i)
                     {
                         xe[i] = centroid[i] + (k_gamma * (xr[i] - centroid[i]));
@@ -204,7 +204,7 @@ namespace cxxgpr::optimizer
                     continue;
                 }
 
-                // Outside contraction if reflection improved on worst; otherwise inside contraction.
+                // 反射が最悪頂点より改善した場合は外側収縮、そうでなければ内側収縮を行う。
                 if (*fr < vals[worst_idx])
                 {
                     for (std::size_t i = 0; i < d; ++i)
@@ -234,7 +234,7 @@ namespace cxxgpr::optimizer
                     }
                 }
 
-                // Shrink all non-best vertices halfway toward the best vertex if contraction failed.
+                // 収縮に失敗した場合、最良以外の全頂点を最良頂点へ向かって半分縮小する。
                 const auto& v_best = verts[best_idx];
                 for (std::size_t k = 1; k < n_verts; ++k)
                 {
@@ -265,17 +265,17 @@ namespace cxxgpr::optimizer
 
     }  // namespace
 
-    /// @brief Minimizes obj starting from log-space initial_params.
-    /// @details Validates tolerance_ >= 0 and delegates to detail::run_with_restarts() with
-    /// run_nelder_mead_single().
-    /// @param[in,out] obj Objective evaluated in log-theta space.
-    /// @param[in] initial_params Starting log-space parameter vector strictly inside objective bounds.
-    /// @return Best OptimizerResult across initial run and restarts, or GprError on invalid config/input.
-    /// @retval GprErrorCode::InvalidConfig When tolerance is non-finite or negative.
-    /// @retval GprErrorCode::EmptyInput When obj.dim() == 0 or initial_params is empty.
-    /// @retval GprErrorCode::LengthMismatch When initial_params.size() != obj.dim().
-    /// @retval GprErrorCode::NonFiniteInput When initial_params or simplex evaluation yields non-finite values.
-    /// @retval GprErrorCode::InvalidInterval When objective intervals or initial_params are out of bounds.
+    /// @brief 対数空間の initial_params から開始して obj を最小化する。
+    /// @details tolerance_ >= 0 を検証し、run_nelder_mead_single() を用いて
+    /// detail::run_with_restarts() に委譲する。
+    /// @param[in,out] obj log-theta 空間で評価される目的関数。
+    /// @param[in] initial_params 目的関数境界内に厳密に収まる初期対数空間パラメータベクトル。
+    /// @return 初回実行と再起動全体で最良の OptimizerResult、設定/入力不正時は GprError。
+    /// @retval GprErrorCode::InvalidConfig tolerance が非有限または負の場合。
+    /// @retval GprErrorCode::EmptyInput obj.dim() == 0 または initial_params が空の場合。
+    /// @retval GprErrorCode::LengthMismatch initial_params.size() != obj.dim() の場合。
+    /// @retval GprErrorCode::NonFiniteInput initial_params または単体評価が非有限値を返す場合。
+    /// @retval GprErrorCode::InvalidInterval 目的関数区間または initial_params が境界外の場合。
     std::expected<OptimizerResult, GprError> NelderMead::optimize(
         Objective& obj, std::span<const double> initial_params
     ) const

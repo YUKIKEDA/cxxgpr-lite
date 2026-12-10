@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file safetensors.cpp
-/// @brief Implementation of read-only memory-mapped Safetensors reader and aligned binary writer.
-/// @details Implements platform-specific file mapping (Win32 CreateFileMappingW / POSIX mmap),
-/// strict header alignment and bounds validation, finite F64/F32 tensor views, and 8-byte aligned
-/// Safetensors file emission.
+/// @brief 読み取り専用メモリマップド Safetensors リーダーおよびアライメント済みバイナリライターの実装。
+/// @details プラットフォーム固有のファイルマッピング（Win32 CreateFileMappingW / POSIX mmap）、
+/// 厳格なヘッダアライメントと境界検証、有限 F64/F32 テンソルビュー、および 8 バイトアライメント済み
+/// Safetensors ファイル出力を実装する。
 
 #include "safetensors.hpp"
 
@@ -43,25 +43,25 @@ namespace cxxgpr::persist::detail
             std::endian::native == std::endian::little, "safetensors persistence requires little-endian byte order"
         );
 
-        /// @brief Rounds v upward to the nearest 8-byte boundary.
-        /// @param[in] v Input byte size or offset.
-        /// @return Smallest multiple of 8 greater than or equal to v.
+        /// @brief v を最も近い 8 バイト境界へ切り上げる。
+        /// @param[in] v 入力のバイトサイズまたはオフセット。
+        /// @return v 以上の最小の 8 の倍数。
         [[nodiscard]] constexpr std::size_t align_up_8(std::size_t v) noexcept
         {
             return (v + 7U) & ~std::size_t{7U};
         }
 
-        /// @brief Returns element byte width for TensorDtype.
-        /// @param[in] dt Tensor scalar type tag.
-        /// @return 8 for F64, 4 for F32.
+        /// @brief TensorDtype の 1 要素あたりのバイト幅を返す。
+        /// @param[in] dt テンソルスカラー型タグ。
+        /// @return F64 なら 8、F32 なら 4。
         [[nodiscard]] constexpr std::size_t dtype_size(TensorDtype dt) noexcept
         {
             return (dt == TensorDtype::F64) ? sizeof(double) : sizeof(float);
         }
 
-        /// @brief Maps TensorDtype to its canonical Safetensors JSON dtype string.
-        /// @param[in] dt Tensor scalar type tag.
-        /// @return "F64" or "F32" string view.
+        /// @brief TensorDtype を正規の Safetensors JSON dtype 文字列へ変換する。
+        /// @param[in] dt テンソルスカラー型タグ。
+        /// @return "F64" または "F32" の文字列ビュー。
         [[nodiscard]] std::string_view dtype_name(TensorDtype dt) noexcept
         {
             return (dt == TensorDtype::F64) ? "F64" : "F32";
@@ -69,8 +69,8 @@ namespace cxxgpr::persist::detail
 
     }  // namespace
 
-    /// @brief Move-constructs a MappedFile while clearing source handles and pointers.
-    /// @param[in] other Source MappedFile whose handles are transferred and reset.
+    /// @brief 移動元のハンドルとポインタをクリアしながら MappedFile をムーブ構築する。
+    /// @param[in] other ハンドルが移譲・リセットされる移動元の MappedFile。
     MappedFile::MappedFile(MappedFile&& other) noexcept :
         data_(std::exchange(other.data_, nullptr)),
         size_(std::exchange(other.size_, 0U))
@@ -85,14 +85,14 @@ namespace cxxgpr::persist::detail
     {
     }
 
-    /// @brief Move-assigns a MappedFile after releasing any existing mapping.
-    /// @param[in] other Source MappedFile whose handles are transferred and reset.
-    /// @return Reference to this MappedFile.
+    /// @brief 既存のマッピングを解放した後に MappedFile をムーブ代入する。
+    /// @param[in] other ハンドルが移譲・リセットされる移動元の MappedFile。
+    /// @return この MappedFile への参照。
     MappedFile& MappedFile::operator=(MappedFile&& other) noexcept
     {
         if (this != &other)
         {
-            // Release currently mapped view and OS handles before taking ownership from other.
+            // other から所有権を受け取る前に、現在マップ中のビューと OS ハンドルを解放する。
             close();
             data_ = std::exchange(other.data_, nullptr);
             size_ = std::exchange(other.size_, 0U);
@@ -106,16 +106,16 @@ namespace cxxgpr::persist::detail
         return *this;
     }
 
-    /// @brief Unmaps the read-only memory view and closes underlying OS handles.
+    /// @brief 読み取り専用メモリビューをアンマップし、下層の OS ハンドルを閉じる。
     MappedFile::~MappedFile()
     {
         close();
     }
 
-    /// @brief Releases any active OS memory mapping and closes file handles or descriptors.
+    /// @brief 有効な OS メモリマッピングを解放し、ファイルハンドルまたは記述子を閉じる。
     void MappedFile::close() noexcept
     {
-        // Unmap view first, then close mapping and file handles in reverse acquisition order.
+        // まずビューをアンマップし、続いて取得とは逆順でマッピングハンドルとファイルハンドルを閉じる。
 #ifdef _WIN32
         if (data_ != nullptr)
         {
@@ -147,17 +147,17 @@ namespace cxxgpr::persist::detail
         size_ = 0U;
     }
 
-    /// @brief Opens path read-only and maps the entire file into process memory.
-    /// @details Uses Win32 CreateFileW / CreateFileMappingW / MapViewOfFile on Windows and POSIX
-    /// open / fstat / mmap(PROT_READ, MAP_PRIVATE) on Unix-like systems. Rejects files smaller than 8 bytes.
-    /// @param[in] path Filesystem path to model.safetensors.
-    /// @return MappedFile owning the read-only memory mapping, or PersistFailed(Io/Tensor) on failure.
-    /// @retval GprErrorCode::PersistFailed When opening, statting, size checking, or mapping fails.
+    /// @brief path を読み取り専用で開き、ファイル全体をプロセスメモリへマップする。
+    /// @details Windows では Win32 CreateFileW / CreateFileMappingW / MapViewOfFile、Unix 系では POSIX
+    /// open / fstat / mmap(PROT_READ, MAP_PRIVATE) を使用する。8 バイト未満のファイルは拒否する。
+    /// @param[in] path model.safetensors のファイルシステムパス。
+    /// @return 読み取り専用メモリマッピングを所有する MappedFile。失敗時は PersistFailed(Io/Tensor)。
+    /// @retval GprErrorCode::PersistFailed オープン、stat、サイズ検査、またはマッピングに失敗した場合。
     std::expected<MappedFile, GprError> MappedFile::open_read(const std::filesystem::path& path)
     {
         MappedFile out;
 #ifdef _WIN32
-        // Open shared read-only file handle and establish PAGE_READONLY file mapping on Windows.
+        // Windows で共有読み取り専用ファイルハンドルを開き、PAGE_READONLY ファイルマッピングを確立する。
         const std::wstring wpath = path.wstring();
         HANDLE fh = CreateFileW(
             wpath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr
@@ -190,7 +190,7 @@ namespace cxxgpr::persist::detail
         out.data_ = static_cast<const std::byte*>(view);
         out.size_ = static_cast<std::size_t>(file_size.QuadPart);
 #else
-        // Open read-only descriptor and map file read-only private on POSIX platforms.
+        // POSIX プラットフォームで読み取り専用記述子を開き、ファイルを読み取り専用プライベートマップする。
         const int fd = ::open(path.c_str(), O_RDONLY);
         if (fd < 0)
         {
@@ -216,13 +216,13 @@ namespace cxxgpr::persist::detail
         return out;
     }
 
-    /// @brief Maps and validates a Safetensors file, indexing all F64/F32 tensor records.
-    /// @details Verifies the 8-byte header size prefix, 8-byte alignment of data_base, JSON nesting depth
-    /// via MAX_JSON_NESTING_DEPTH, overflow-checked shape products, and bounds/alignment of data_offsets.
-    /// @param[in] path Filesystem path to model.safetensors.
-    /// @return Shared handle to MappedSafetensors, or GprError on I/O, header, or bounds error.
-    /// @retval GprErrorCode::PersistFailed When header size, alignment, JSON, dtype, or offsets are invalid.
-    /// @retval GprErrorCode::SizeOverflow When tensor shape element product or byte size overflows std::size_t.
+    /// @brief Safetensors ファイルをマップおよび検証し、すべての F64/F32 テンソルレコードを索引化する。
+    /// @details 8 バイトヘッダサイズプレフィックス、data_base の 8 バイトアライメント、MAX_JSON_NESTING_DEPTH による
+    /// JSON ネスト深度、オーバーフロー検査付きシェイプ積、および data_offsets の境界・アライメントを検証する。
+    /// @param[in] path model.safetensors のファイルシステムパス。
+    /// @return MappedSafetensors への共有ハンドル。I/O・ヘッダ・境界エラー時は GprError。
+    /// @retval GprErrorCode::PersistFailed ヘッダサイズ、アライメント、JSON、dtype、またはオフセットが不正な場合。
+    /// @retval GprErrorCode::SizeOverflow テンソルシェイプの要素積またはバイトサイズが std::size_t をオーバーフローした場合。
     std::expected<std::shared_ptr<const MappedSafetensors>, GprError> MappedSafetensors::open(
         const std::filesystem::path& path
     )
@@ -237,7 +237,7 @@ namespace cxxgpr::persist::detail
             return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "safetensors header truncated"));
         }
 
-        // Read little-endian uint64 header byte length and verify 8-byte alignment of the data section.
+        // リトルエンディアンの uint64 ヘッダバイト長を読み込み、データセクションの 8 バイトアライメントを検証する。
         std::uint64_t header_len_u64 = 0U;
         std::memcpy(&header_len_u64, file->data(), sizeof(std::uint64_t));
         if (header_len_u64 > file->size() - 8U)
@@ -255,7 +255,7 @@ namespace cxxgpr::persist::detail
             );
         }
 
-        // Guard against deeply nested header JSON before invoking nlohmann::json::parse.
+        // nlohmann::json::parse を呼び出す前に過剰にネストされたヘッダ JSON を防ぐ。
         const std::string_view header_sv(reinterpret_cast<const char*>(file->data() + 8U), header_len);
         if (auto depth_ok = check_json_max_depth(header_sv, MAX_JSON_NESTING_DEPTH, PersistErrorKind::Tensor);
             !depth_ok.has_value())
@@ -284,7 +284,7 @@ namespace cxxgpr::persist::detail
         std::unordered_map<std::string, TensorRecord> records;
         std::optional<std::string> parsed_save_id;
 
-        // Validate every tensor descriptor entry for dtype, overflow-safe shape, alignment, and byte bounds.
+        // すべてのテンソル記述子エントリについて dtype、オーバーフロー安全なシェイプ、アライメント、およびバイト境界を検証する。
         for (const auto& [name, meta] : header_json.items())
         {
             if (name == "__metadata__")
@@ -390,7 +390,7 @@ namespace cxxgpr::persist::detail
                     GprError::persist_failed(PersistErrorKind::Tensor, "tensor data_offsets out of bounds")
                 );
             }
-            // Enforce 8-byte alignment for every tensor start offset so mmap zero-copy F64 reads are valid.
+            // mmap によるゼロコピー F64 読み取りを有効にするため、すべてのテンソル開始オフセットに 8 バイトアライメントを強制する。
             if (((data_base + off_begin) % 8U) != 0U)
             {
                 return std::unexpected(
@@ -419,17 +419,17 @@ namespace cxxgpr::persist::detail
         return result;
     }
 
-    /// @brief Checks whether a tensor named name exists in the Safetensors header index.
-    /// @param[in] name Tensor key name to query.
-    /// @return True when name is present in records_.
+    /// @brief Safetensors ヘッダインデックスに name という名前のテンソルが存在するかを判定する。
+    /// @param[in] name 問い合わせるテンソルキー名。
+    /// @return records_ に name が存在する場合は true。
     bool MappedSafetensors::contains(std::string_view name) const
     {
         return records_.contains(std::string(name));
     }
 
-    /// @brief Returns the declared dtype of tensor @p name when present in the Safetensors index.
-    /// @param[in] name Tensor key name to query.
-    /// @return Declared TensorDtype or std::nullopt when missing.
+    /// @brief Safetensors インデックスにテンソル @p name が存在する場合、その宣言済み dtype を返す。
+    /// @param[in] name 問い合わせるテンソルキー名。
+    /// @return 宣言済みの TensorDtype、存在しない場合は std::nullopt。
     std::optional<TensorDtype> MappedSafetensors::dtype_of(std::string_view name) const
     {
         const auto it = records_.find(std::string(name));
@@ -440,12 +440,12 @@ namespace cxxgpr::persist::detail
         return it->second.dtype;
     }
 
-    /// @brief Returns a validated, zero-copy F64 span directly referencing mapped memory.
-    /// @details Checks tensor existence, dtype F64, shape equality, 8-byte alignment, and finiteness of all elements.
-    /// @param[in] name Tensor key name to look up.
-    /// @param[in] expected_shape Expected tensor dimension extents.
-    /// @return Read-only span of double values backed by the mmap view, or PersistFailed(Tensor).
-    /// @retval GprErrorCode::PersistFailed When tensor is missing, mismatched, misaligned, or contains NaN/Inf.
+    /// @brief マップ済みメモリを直接参照する検証済みのゼロコピー F64 スパンを返す。
+    /// @details テンソルの存在、dtype F64、シェイプ一致、8 バイトアライメント、および全要素の有限性を検査する。
+    /// @param[in] name 検索するテンソルキー名。
+    /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
+    /// @return mmap ビューに裏付けられた double 値の読み取り専用スパン、または PersistFailed(Tensor)。
+    /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または NaN/Inf を含む場合。
     std::expected<std::span<const double>, GprError> MappedSafetensors::read_f64(
         std::string_view name, std::span<const std::size_t> expected_shape
     ) const
@@ -468,7 +468,7 @@ namespace cxxgpr::persist::detail
         {
             return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "tensor shape mismatch"));
         }
-        // Verify runtime pointer alignment before creating a typed std::span<const double> view.
+        // 型付き std::span<const double> ビューを作成する前に実行時ポインタアライメントを検証する。
         const std::byte* ptr = file_.data() + data_base_offset_ + rec.byte_offset;
         if ((reinterpret_cast<std::uintptr_t>(ptr) % alignof(double)) != 0U)
         {
@@ -478,7 +478,7 @@ namespace cxxgpr::persist::detail
         }
         const auto count = rec.byte_length / sizeof(double);
         const std::span<const double> view(reinterpret_cast<const double*>(ptr), count);
-        // Reject any NaN or +/-Inf scalar before exposing the zero-copy view to inference routines.
+        // ゼロコピービューを推論ルーチンへ公開する前に NaN または +/-Inf スカラーを拒否する。
         for (const double v : view)
         {
             if (!std::isfinite(v))
@@ -491,12 +491,12 @@ namespace cxxgpr::persist::detail
         return view;
     }
 
-    /// @brief Returns a validated, zero-copy F32 span directly referencing mapped memory.
-    /// @details Checks tensor existence, dtype F32, shape equality, 4-byte alignment, and finiteness of all elements.
-    /// @param[in] name Tensor key name to look up.
-    /// @param[in] expected_shape Expected tensor dimension extents.
-    /// @return Read-only span of float values backed by the mmap view, or PersistFailed(Tensor).
-    /// @retval GprErrorCode::PersistFailed When tensor is missing, mismatched, misaligned, or contains NaN/Inf.
+    /// @brief マップ済みメモリを直接参照する検証済みのゼロコピー F32 スパンを返す。
+    /// @details テンソルの存在、dtype F32、シェイプ一致、4 バイトアライメント、および全要素の有限性を検査する。
+    /// @param[in] name 検索するテンソルキー名。
+    /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
+    /// @return mmap ビューに裏付けられた float 値の読み取り専用スパン、または PersistFailed(Tensor)。
+    /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または NaN/Inf を含む場合。
     std::expected<std::span<const float>, GprError> MappedSafetensors::read_f32(
         std::string_view name, std::span<const std::size_t> expected_shape
     ) const
@@ -519,7 +519,7 @@ namespace cxxgpr::persist::detail
         {
             return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "tensor shape mismatch"));
         }
-        // Verify runtime pointer alignment before creating a typed std::span<const float> view.
+        // 型付き std::span<const float> ビューを作成する前に実行時ポインタアライメントを検証する。
         const std::byte* ptr = file_.data() + data_base_offset_ + rec.byte_offset;
         if ((reinterpret_cast<std::uintptr_t>(ptr) % alignof(float)) != 0U)
         {
@@ -541,22 +541,22 @@ namespace cxxgpr::persist::detail
         return view;
     }
 
-    /// @brief Serializes a sequence of tensors into an 8-byte aligned Safetensors binary file.
-    /// @details Computes 8-byte aligned data offsets, pads the JSON header with spaces so data_base is a
-    /// multiple of 8, writes the uint64 header length prefix and header JSON, and writes each tensor payload
-    /// preceded by zero-byte alignment padding.
-    /// @param[in] path Destination binary file path.
-    /// @param[in] tensors Tensor descriptors and little-endian byte spans to write.
-    /// @param[in] save_id Optional pairing identifier written under `__metadata__["cxxgpr.save_id"]`.
-    /// @return Empty expected on success, or PersistFailed(Io) on stream open or write failure.
-    /// @retval GprErrorCode::PersistFailed When opening, writing, or flushing path fails.
+    /// @brief テンソル列を 8 バイトアライメントされた Safetensors バイナリファイルへシリアライズする。
+    /// @details 8 バイトアライメントされたデータオフセットを計算し、data_base が 8 の倍数になるよう JSON ヘッダを
+    /// スペースでパディングして、uint64 ヘッダ長プレフィックスとヘッダ JSON を書き込み、各テンソルペイロードを
+    /// ゼロバイトのアライメントパディングに続けて書き込む。
+    /// @param[in] path 出力先のバイナリファイルパス。
+    /// @param[in] tensors 書き込むテンソル記述子とリトルエンディアンバイトスパン。
+    /// @param[in] save_id `__metadata__["cxxgpr.save_id"]` に書き込む省略可能なペアリング識別子。
+    /// @return 成功時は空の expected、ストリームのオープンまたは書き込み失敗時は PersistFailed(Io)。
+    /// @retval GprErrorCode::PersistFailed path のオープン、書き込み、またはフラッシュに失敗した場合。
     std::expected<void, GprError> write_safetensors_file(
         const std::filesystem::path& path,
         std::span<const TensorWriteView> tensors,
         std::optional<std::string_view> save_id
     )
     {
-        // Plan 8-byte aligned offsets for every tensor and construct the JSON header map.
+        // すべてのテンソルに対して 8 バイトアライメント済みオフセットを計画し、JSON ヘッダマップを構築する。
         nlohmann::json header = nlohmann::json::object();
         if (save_id.has_value())
         {
@@ -582,7 +582,7 @@ namespace cxxgpr::persist::detail
             header[std::string(t.name)] = std::move(meta);
         }
 
-        // Pad JSON header string with spaces to keep (8 + header_len) 8-byte aligned.
+        // (8 + header_len) を 8 バイトアライメントに保つため、JSON ヘッダ文字列をスペースでパディングする。
         std::string header_str = header.dump();
         const std::size_t padded_header_len = align_up_8(header_str.size());
         header_str.append(padded_header_len - header_str.size(), ' ');
@@ -598,7 +598,7 @@ namespace cxxgpr::persist::detail
         ofs.write(reinterpret_cast<const char*>(&header_len_u64), sizeof(header_len_u64));
         ofs.write(header_str.data(), static_cast<std::streamsize>(header_str.size()));
 
-        // Emit alignment zero-padding followed by raw tensor bytes for each entry.
+        // 各エントリについてアライメント用のゼロパディングに続けて生のテンソルバイト列を出力する。
         std::size_t written = 0U;
         static constexpr std::array<char, 8> k_zero_pad{};
         for (std::size_t idx = 0; idx < tensors.size(); ++idx)

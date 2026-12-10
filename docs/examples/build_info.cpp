@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Inspect the build provenance of the cxxgpr library you linked against.
+// リンクされた cxxgpr ライブラリのビルド来歴を確認する。
 #include <cxxgpr/core/build_info.hpp>
 
 #include <iostream>
@@ -23,12 +23,12 @@ int main()
     // [end]
 
     // [json]
-    // The same data as one JSON document, handy for logs and bug reports.
+    // 同じデータを単一の JSON ドキュメントとして出力（ログやバグ報告に便利）。
     const std::string json = cxxgpr::build_info_json();
     std::cout << '\n' << json;
     // [end]
 
-    // The program fails if the library reports no version or the JSON does not carry it.
+    // ライブラリがバージョンを返さない場合、または JSON にそれが含まれない場合は失敗とする。
     const bool ok = !info.version.empty() && json.find(info.version) != std::string::npos;
     return ok ? 0 : 1;
 }

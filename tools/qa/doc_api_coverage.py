@@ -24,7 +24,7 @@ from pathlib import Path
 XML_DIR = Path("out/docs/doxygen/xml")
 INCLUDE_DIR = Path("include/cxxgpr")
 DOCS_DIR = Path("docs")
-LANGS = ("en", "ja")
+LANGS = ("ja",)
 GUIDE_SECTIONS = ("tutorials", "how-to", "explanation")
 
 CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file target.cpp
-/// @brief Implementations of built-in target variable transforms and Jacobian scaling rules.
-/// @details Implements IdentityTarget, StandardizeTarget, MinMaxTarget, their fitted counterparts, and base class
-/// out-of-place and persistence helpers.
+/// @brief 組み込みターゲット変数変換およびヤコビアンスケーリング規則の実装。
+/// @details IdentityTarget、StandardizeTarget、MinMaxTarget、それぞれの学習済み版、および基底クラスの
+/// アウトオブプレース変換・永続化ヘルパーを実装する。
 
 #include "cxxgpr/transform/target.hpp"
 
@@ -24,14 +24,14 @@ namespace cxxgpr::transform
     namespace
     {
 
-        /// @brief Validates a target or prediction span and applies fn element-wise in place.
-        /// @details Enforces canonical vector validation before updating each element v = fn(v).
-        /// @tparam Fn Callable mapping double -> double.
-        /// @param[in,out] values Mutable span updated in place.
-        /// @param[in] fn Element-wise scalar transformation callable.
-        /// @return Empty expected on success, or GprError on empty or non-finite values.
-        /// @retval GprErrorCode::EmptyInput When values is empty.
-        /// @retval GprErrorCode::NonFiniteInput When any element of values is NaN or infinite.
+        /// @brief ターゲットまたは予測スパンを検証し、要素ごとに fn をインプレース適用する。
+        /// @details 各要素 v = fn(v) を更新する前に正規のベクトル検証を強制する。
+        /// @tparam Fn double -> double へ写像する呼び出し可能型。
+        /// @param[in,out] values インプレース更新される可変スパン。
+        /// @param[in] fn 要素ごとのスカラー変換呼び出し可能オブジェクト。
+        /// @return 成功時は空の expected、空または非有限値時は GprError。
+        /// @retval GprErrorCode::EmptyInput values が空の場合。
+        /// @retval GprErrorCode::NonFiniteInput values のいずれかの要素が NaN または無限大の場合。
         template <typename Fn> std::expected<void, GprError> apply_vec_in_place(std::span<double> values, Fn&& fn)
         {
             if (auto check = detail::validate_target_vector(values); !check)
@@ -45,16 +45,16 @@ namespace cxxgpr::transform
             return {};
         }
 
-        /// @brief Validates target and output spans and writes fn(values[i]) into out[i].
-        /// @details Enforces canonical vector validation with output length parity before element-wise evaluation.
-        /// @tparam Fn Callable mapping double -> double.
-        /// @param[in] values Read-only input span.
-        /// @param[out] out Preallocated mutable output span of matching length.
-        /// @param[in] fn Element-wise scalar transformation callable.
-        /// @return Empty expected on success, or GprError on invalid length or non-finite values.
-        /// @retval GprErrorCode::EmptyInput When values is empty.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != values.size().
-        /// @retval GprErrorCode::NonFiniteInput When any element of values is NaN or infinite.
+        /// @brief ターゲットスパンと出力スパンを検証し、fn(values[i]) を out[i] へ書き込む。
+        /// @details 要素ごとの評価の前に出力長一致を含む正規のベクトル検証を強制する。
+        /// @tparam Fn double -> double へ写像する呼び出し可能型。
+        /// @param[in] values 読み取り専用の入力スパン。
+        /// @param[out] out 一致する長さの事前確保済み可変出力スパン。
+        /// @param[in] fn 要素ごとのスカラー変換呼び出し可能オブジェクト。
+        /// @return 成功時は空の expected、不正な長さまたは非有限値時は GprError。
+        /// @retval GprErrorCode::EmptyInput values が空の場合。
+        /// @retval GprErrorCode::LengthMismatch out.size() != values.size() の場合。
+        /// @retval GprErrorCode::NonFiniteInput values のいずれかの要素が NaN または無限大の場合。
         template <typename Fn>
         std::expected<void, GprError> apply_vec_into(std::span<const double> values, std::span<double> out, Fn&& fn)
         {
@@ -71,14 +71,14 @@ namespace cxxgpr::transform
 
     }  // namespace
 
-    /// @brief Applies the forward transform into a preallocated output buffer.
-    /// @details Validates input and output sizes, copies y when non-aliasing, and delegates to transform(out).
-    /// @param[in] y Read-only span of target values.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != y.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 順変換を事前確保済みの出力バッファへ適用する。
+    /// @details 入力および出力サイズを検証し、エイリアスしていなければ y をコピーして transform(out) へ委譲する。
+    /// @param[in] y ターゲット値の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != y.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedTargetTransform::transform_into(
         std::span<const double> y, std::span<double> out
     ) const
@@ -87,7 +87,7 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // Avoid self-copy when out already aliases y.
+        // out がすでに y とエイリアスしている場合は自己コピーを回避する。
         if (out.data() != y.data())
         {
             std::ranges::copy(y, out.begin());
@@ -95,15 +95,15 @@ namespace cxxgpr::transform
         return transform(out);
     }
 
-    /// @brief Maps predictive means back to the original target scale into out.
-    /// @details Validates input and output sizes, copies mean when non-aliasing, and delegates to
-    /// inverse_transform_mean(out).
-    /// @param[in] mean Read-only span of transformed predictive means.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != mean.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief 予測平均を元のターゲットスケールへ戻して out へ書き込む。
+    /// @details 入力および出力サイズを検証し、エイリアスしていなければ mean をコピーして
+    /// inverse_transform_mean(out) へ委譲する。
+    /// @param[in] mean 変換済み予測平均の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != mean.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedTargetTransform::inverse_transform_mean_into(
         std::span<const double> mean, std::span<double> out
     ) const
@@ -119,15 +119,15 @@ namespace cxxgpr::transform
         return inverse_transform_mean(out);
     }
 
-    /// @brief Maps predictive variances back to the original target scale into out.
-    /// @details Validates input and output sizes, copies var when non-aliasing, and delegates to
-    /// inverse_transform_variance(out).
-    /// @param[in] var Read-only span of transformed predictive variances.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != var.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief 予測分散を元のターゲットスケールへ戻して out へ書き込む。
+    /// @details 入力および出力サイズを検証し、エイリアスしていなければ var をコピーして
+    /// inverse_transform_variance(out) へ委譲する。
+    /// @param[in] var 変換済み予測分散の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != var.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedTargetTransform::inverse_transform_variance_into(
         std::span<const double> var, std::span<double> out
     ) const
@@ -143,27 +143,27 @@ namespace cxxgpr::transform
         return inverse_transform_variance(out);
     }
 
-    /// @brief Maps a query-query covariance matrix from transformed space back to the original scale.
-    /// @details For affine target transforms y = a * z + b, every covariance entry scales by the constant squared
-    /// Jacobian (dy/dz)^2 = a^2, matching inverse_transform_variance.
-    /// @param[in,out] cov Mutable flattened m x m covariance buffer updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When cov is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of cov is NaN or infinite.
+    /// @brief クエリ間共分散行列を変換後空間から元のスケールへ戻す。
+    /// @details アフィンターゲット変換 y = a * z + b では、すべての共分散要素が定数の二乗ヤコビアン
+    /// (dy/dz)^2 = a^2 倍されるため、inverse_transform_variance と一致する。
+    /// @param[in,out] cov インプレース更新される平坦化済み m x m 共分散バッファ。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput cov が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput cov のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedTargetTransform::inverse_transform_covariance(std::span<double> cov) const
     {
-        // Affine maps y = a*z + b scale Cov(y_i, y_j) = a^2 * Cov(z_i, z_j), identical to entrywise variance scaling.
+        // アフィン写像 y = a*z + b では Cov(y_i, y_j) = a^2 * Cov(z_i, z_j) となり、要素ごとの分散スケーリングと一致する。
         return inverse_transform_variance(cov);
     }
 
-    /// @brief Maps a query-query covariance matrix back to the original scale into out.
-    /// @details Delegates to inverse_transform_variance_into(cov, out), exact for affine target transforms.
-    /// @param[in] cov Read-only flattened m x m transformed covariance buffer.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When cov is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != cov.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of cov is NaN or infinite.
+    /// @brief クエリ間共分散行列を元のスケールへ戻して out へ書き込む。
+    /// @details inverse_transform_variance_into(cov, out) へ委譲する（アフィンターゲット変換では厳密）。
+    /// @param[in] cov 読み取り専用の平坦化済み m x m 変換後共分散バッファ。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput cov が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != cov.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput cov のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedTargetTransform::inverse_transform_covariance_into(
         std::span<const double> cov, std::span<double> out
     ) const
@@ -171,10 +171,10 @@ namespace cxxgpr::transform
         return inverse_transform_variance_into(cov, out);
     }
 
-    /// @brief Returns the JSON state string paired with persist_id.
-    /// @details Base fallback reporting NotPersistable for target transforms without custom JSON serialization.
-    /// @return Unexpected GprErrorCode::PersistFailed with PersistErrorKind::NotPersistable.
-    /// @retval GprErrorCode::PersistFailed Always returned unless overridden by a persistable subclass.
+    /// @brief persist_id と対になる JSON 状態文字列を返す。
+    /// @details カスタム JSON シリアライズを持たないターゲット変換に対して NotPersistable を返す基底フォールバック。
+    /// @return PersistErrorKind::NotPersistable を持つ unexpected GprErrorCode::PersistFailed。
+    /// @retval GprErrorCode::PersistFailed 永続化可能なサブクラスでオーバーライドされない限り常に返される。
     std::expected<std::string, GprError> FittedTargetTransform::persist_state_json() const
     {
         return std::unexpected(
@@ -184,10 +184,10 @@ namespace cxxgpr::transform
         );
     }
 
-    /// @brief Returns the JSON state string paired with persist_id.
-    /// @details Base fallback reporting NotPersistable for target transforms without custom JSON serialization.
-    /// @return Unexpected GprErrorCode::PersistFailed with PersistErrorKind::NotPersistable.
-    /// @retval GprErrorCode::PersistFailed Always returned unless overridden by a persistable subclass.
+    /// @brief persist_id と対になる JSON 状態文字列を返す。
+    /// @details カスタム JSON シリアライズを持たないターゲット変換に対して NotPersistable を返す基底フォールバック。
+    /// @return PersistErrorKind::NotPersistable を持つ unexpected GprErrorCode::PersistFailed。
+    /// @retval GprErrorCode::PersistFailed 永続化可能なサブクラスでオーバーライドされない限り常に返される。
     std::expected<std::string, GprError> UnfittedTargetTransform::persist_state_json() const
     {
         return std::unexpected(
@@ -199,25 +199,25 @@ namespace cxxgpr::transform
 
     // --- IdentityTarget / FittedIdentityTarget ---
 
-    /// @brief Validates non-emptiness and finiteness without modifying y.
-    /// @details Delegates to detail::validate_target_vector.
-    /// @param[in,out] y Mutable span of target values validated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief y を変更せずに非空性と有限性を検証する。
+    /// @details detail::validate_target_vector へ委譲する。
+    /// @param[in,out] y インプレース検証されるターゲット値の可変スパン。
+    /// @return 成功時は空の expected、空または非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedIdentityTarget::transform(std::span<double> y) const
     {
         return detail::validate_target_vector(y);
     }
 
-    /// @brief Validates non-emptiness and finiteness and copies y into out.
-    /// @details Guards aliasing via out.data() != y.data() before copying.
-    /// @param[in] y Read-only span of target values.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != y.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 非空性と有限性を検証し、y を out へコピーする。
+    /// @details コピー前に out.data() != y.data() でエイリアシングをガードする。
+    /// @param[in] y ターゲット値の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != y.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedIdentityTarget::transform_into(
         std::span<const double> y, std::span<double> out
     ) const
@@ -233,25 +233,25 @@ namespace cxxgpr::transform
         return {};
     }
 
-    /// @brief Validates non-emptiness and finiteness without modifying mean.
-    /// @details Delegates to detail::validate_target_vector.
-    /// @param[in,out] mean Mutable span of predictive means validated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief mean を変更せずに非空性と有限性を検証する。
+    /// @details detail::validate_target_vector へ委譲する。
+    /// @param[in,out] mean インプレース検証される予測平均の可変スパン。
+    /// @return 成功時は空の expected、空または非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedIdentityTarget::inverse_transform_mean(std::span<double> mean) const
     {
         return detail::validate_target_vector(mean);
     }
 
-    /// @brief Validates non-emptiness and finiteness and copies mean into out.
-    /// @details Delegates directly to transform_into(mean, out).
-    /// @param[in] mean Read-only span of predictive means.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != mean.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief 非空性と有限性を検証し、mean を out へコピーする。
+    /// @details transform_into(mean, out) へ直接委譲する。
+    /// @param[in] mean 予測平均の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != mean.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedIdentityTarget::inverse_transform_mean_into(
         std::span<const double> mean, std::span<double> out
     ) const
@@ -259,25 +259,25 @@ namespace cxxgpr::transform
         return transform_into(mean, out);
     }
 
-    /// @brief Validates non-emptiness and finiteness without modifying var.
-    /// @details Delegates to detail::validate_target_vector.
-    /// @param[in,out] var Mutable span of predictive variances validated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief var を変更せずに非空性と有限性を検証する。
+    /// @details detail::validate_target_vector へ委譲する。
+    /// @param[in,out] var インプレース検証される予測分散の可変スパン。
+    /// @return 成功時は空の expected、空または非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedIdentityTarget::inverse_transform_variance(std::span<double> var) const
     {
         return detail::validate_target_vector(var);
     }
 
-    /// @brief Validates non-emptiness and finiteness and copies var into out.
-    /// @details Delegates directly to transform_into(var, out).
-    /// @param[in] var Read-only span of predictive variances.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != var.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief 非空性と有限性を検証し、var を out へコピーする。
+    /// @details transform_into(var, out) へ直接委譲する。
+    /// @param[in] var 予測分散の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != var.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedIdentityTarget::inverse_transform_variance_into(
         std::span<const double> var, std::span<double> out
     ) const
@@ -285,20 +285,20 @@ namespace cxxgpr::transform
         return transform_into(var, out);
     }
 
-    /// @brief Returns a polymorphic deep copy of this fitted identity target transform.
-    /// @details Allocates a new FittedIdentityTarget copy.
-    /// @return Unique pointer owning a copy of *this.
+    /// @brief この学習済み恒等ターゲット変換の多相ディープコピーを返す。
+    /// @details 新しい FittedIdentityTarget のコピーを確保する。
+    /// @return *this のコピーを所有する unique_ptr。
     std::unique_ptr<FittedTargetTransform> FittedIdentityTarget::clone() const
     {
         return std::make_unique<FittedIdentityTarget>(*this);
     }
 
-    /// @brief Validates non-emptiness and finiteness and returns a typed fitted identity transform.
-    /// @details Validates training targets before returning a stateless FittedIdentityTarget.
-    /// @param[in] y Read-only span of training target values.
-    /// @return FittedIdentityTarget on success, or GprError on invalid training targets.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 非空性と有限性を検証し、型付きの学習済み恒等変換を返す。
+    /// @details 状態を持たない FittedIdentityTarget を返す前に学習ターゲットを検証する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時は FittedIdentityTarget、不正な学習ターゲット時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<FittedIdentityTarget, GprError> IdentityTarget::fit_typed(std::span<const double> y) const
     {
         if (auto check = detail::validate_target_vector(y); !check)
@@ -308,12 +308,12 @@ namespace cxxgpr::transform
         return FittedIdentityTarget{};
     }
 
-    /// @brief Validates non-emptiness and finiteness and returns a boxed fitted identity transform.
-    /// @details Delegates to fit_typed and boxes the typed result.
-    /// @param[in] y Read-only span of training target values.
-    /// @return Boxed FittedIdentityTarget on success, or GprError on invalid training targets.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 非空性と有限性を検証し、ボックス化された学習済み恒等変換を返す。
+    /// @details fit_typed へ委譲し、型付き結果をボックス化する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時はボックス化された FittedIdentityTarget、不正な学習ターゲット時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<std::unique_ptr<FittedTargetTransform>, GprError> IdentityTarget::fit(std::span<const double> y) const
     {
         auto typed = fit_typed(y);
@@ -324,9 +324,9 @@ namespace cxxgpr::transform
         return std::make_unique<FittedIdentityTarget>(std::move(*typed));
     }
 
-    /// @brief Returns a polymorphic deep copy of this unfitted identity target transform.
-    /// @details Allocates a new IdentityTarget copy.
-    /// @return Unique pointer owning a copy of *this.
+    /// @brief この未学習恒等ターゲット変換の多相ディープコピーを返す。
+    /// @details 新しい IdentityTarget のコピーを確保する。
+    /// @return *this のコピーを所有する unique_ptr。
     std::unique_ptr<UnfittedTargetTransform> IdentityTarget::clone() const
     {
         return std::make_unique<IdentityTarget>(*this);
@@ -334,16 +334,16 @@ namespace cxxgpr::transform
 
     // --- StandardizeTarget / FittedStandardizeTarget ---
 
-    /// @brief Constructs a FittedStandardizeTarget from finite mean and positive finite std.
-    /// @details Enforces finiteness of both parameters before checking std > 0.
-    /// @param[in] mean Finite target mean offset.
-    /// @param[in] std Strictly positive finite target scale divisor.
-    /// @return Validated FittedStandardizeTarget on success, or GprError on invalid parameters.
-    /// @retval GprErrorCode::NonFiniteInput When mean or std is NaN or infinite.
-    /// @retval GprErrorCode::InvalidHyperparameter When std <= 0.
+    /// @brief 有限の mean と正の有限 std から FittedStandardizeTarget を構築する。
+    /// @details std > 0 を検査する前に両パラメータの有限性を強制する。
+    /// @param[in] mean 有限のターゲット平均オフセット。
+    /// @param[in] std 厳密に正の有限ターゲットスケール除数。
+    /// @return 成功時は検証済み FittedStandardizeTarget、不正なパラメータ時は GprError。
+    /// @retval GprErrorCode::NonFiniteInput mean または std が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidHyperparameter std <= 0 の場合。
     std::expected<FittedStandardizeTarget, GprError> FittedStandardizeTarget::from_parts(double mean, double std)
     {
-        // Reject non-finite parameters before checking strict positivity of scale.
+        // スケールの厳密な正値性を検査する前に非有限パラメータを拒否する。
         if (!std::isfinite(mean) || !std::isfinite(std))
         {
             return std::unexpected(GprError::non_finite_input());
@@ -359,12 +359,12 @@ namespace cxxgpr::transform
         return FittedStandardizeTarget(mean, std);
     }
 
-    /// @brief Standardizes targets in place: (y - mean) / std.
-    /// @details Applies affine centering and scaling element-wise in place.
-    /// @param[in,out] y Mutable span of target values updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief ターゲットをインプレースで標準化する: (y - mean) / std。
+    /// @details アフィン中心化およびスケーリングを要素ごとにインプレース適用する。
+    /// @param[in,out] y インプレース更新されるターゲット値の可変スパン。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedStandardizeTarget::transform(std::span<double> y) const
     {
         const double m = mean_;
@@ -372,14 +372,14 @@ namespace cxxgpr::transform
         return apply_vec_in_place(y, [m, s](double v) noexcept { return (v - m) / s; });
     }
 
-    /// @brief Standardizes targets into out: (y - mean) / std.
-    /// @details Writes standardized targets directly into out without allocation.
-    /// @param[in] y Read-only span of target values.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != y.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief ターゲットを標準化して out へ書き込む: (y - mean) / std。
+    /// @details メモリ確保を行わずに標準化済みターゲットを直接 out へ書き込む。
+    /// @param[in] y ターゲット値の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != y.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedStandardizeTarget::transform_into(
         std::span<const double> y, std::span<double> out
     ) const
@@ -389,12 +389,12 @@ namespace cxxgpr::transform
         return apply_vec_into(y, out, [m, s](double v) noexcept { return (v - m) / s; });
     }
 
-    /// @brief Restores predictive means in place: mean + std * z.
-    /// @details Inverts standardization on transformed predictive means in place.
-    /// @param[in,out] mean Mutable span of standardized predictive means updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief 予測平均をインプレースで復元する: mean + std * z。
+    /// @details 変換済み予測平均に対して標準化の逆変換をインプレース適用する。
+    /// @param[in,out] mean インプレース更新される標準化済み予測平均の可変スパン。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedStandardizeTarget::inverse_transform_mean(std::span<double> mean) const
     {
         const double m = mean_;
@@ -402,14 +402,14 @@ namespace cxxgpr::transform
         return apply_vec_in_place(mean, [m, s](double v) noexcept { return m + (s * v); });
     }
 
-    /// @brief Restores predictive means into out: mean + std * z.
-    /// @details Writes unscaled predictive means directly into out without allocation.
-    /// @param[in] mean Read-only span of standardized predictive means.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != mean.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief 予測平均を復元して out へ書き込む: mean + std * z。
+    /// @details メモリ確保を行わずに逆スケーリング済み予測平均を直接 out へ書き込む。
+    /// @param[in] mean 標準化済み予測平均の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != mean.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedStandardizeTarget::inverse_transform_mean_into(
         std::span<const double> mean, std::span<double> out
     ) const
@@ -419,50 +419,50 @@ namespace cxxgpr::transform
         return apply_vec_into(mean, out, [m, s](double v) noexcept { return m + (s * v); });
     }
 
-    /// @brief Scales predictive variances in place by std^2.
-    /// @details For y = mean + std * z, Var(y) = (dy/dz)^2 * Var(z) = std^2 * Var(z).
-    /// @param[in,out] var Mutable span of standardized predictive variances updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief 予測分散をインプレースで std^2 倍にスケーリングする。
+    /// @details y = mean + std * z に対して、Var(y) = (dy/dz)^2 * Var(z) = std^2 * Var(z) となる。
+    /// @param[in,out] var インプレース更新される標準化済み予測分散の可変スパン。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedStandardizeTarget::inverse_transform_variance(std::span<double> var) const
     {
-        // Inverse Jacobian dy/dz = std_, so predictive variances scale by (dy/dz)^2 = std_^2.
+        // 逆ヤコビアン dy/dz = std_ であるため、予測分散は (dy/dz)^2 = std_^2 倍される。
         const double scale2 = std_ * std_;
         return apply_vec_in_place(var, [scale2](double v) noexcept { return v * scale2; });
     }
 
-    /// @brief Scales predictive variances into out by std^2.
-    /// @details Writes original-scale predictive variances directly into out without allocation.
-    /// @param[in] var Read-only span of standardized predictive variances.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != var.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief 予測分散を std^2 倍にスケーリングして out へ書き込む。
+    /// @details メモリ確保を行わずに元のスケールの予測分散を直接 out へ書き込む。
+    /// @param[in] var 標準化済み予測分散の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != var.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedStandardizeTarget::inverse_transform_variance_into(
         std::span<const double> var, std::span<double> out
     ) const
     {
-        // Inverse Jacobian dy/dz = std_, so predictive variances scale by (dy/dz)^2 = std_^2.
+        // 逆ヤコビアン dy/dz = std_ であるため、予測分散は (dy/dz)^2 = std_^2 倍される。
         const double scale2 = std_ * std_;
         return apply_vec_into(var, out, [scale2](double v) noexcept { return v * scale2; });
     }
 
-    /// @brief Returns a polymorphic deep copy of this fitted standardize target transform.
-    /// @details Allocates a copy preserving stored mean and standard deviation.
-    /// @return Unique pointer owning a copy of *this.
+    /// @brief この学習済み標準化ターゲット変換の多相ディープコピーを返す。
+    /// @details 保持している平均および標準偏差を保ったコピーを確保する。
+    /// @return *this のコピーを所有する unique_ptr。
     std::unique_ptr<FittedTargetTransform> FittedStandardizeTarget::clone() const
     {
         return std::make_unique<FittedStandardizeTarget>(*this);
     }
 
-    /// @brief Estimates training mean and population std, using 1.0 for constant targets.
-    /// @details Validates y before computing two-pass population statistics.
-    /// @param[in] y Read-only span of training target values.
-    /// @return FittedStandardizeTarget on success, or GprError on invalid targets.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 学習平均および母標準偏差を推定する（定数ターゲットの場合は 1.0 を使用）。
+    /// @details 2 パス母統計量を計算する前に y を検証する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時は FittedStandardizeTarget、不正なターゲット時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<FittedStandardizeTarget, GprError> StandardizeTarget::fit_typed(std::span<const double> y) const
     {
         if (auto check = detail::validate_target_vector(y); !check)
@@ -473,12 +473,12 @@ namespace cxxgpr::transform
         return FittedStandardizeTarget::from_parts(mean, std_dev);
     }
 
-    /// @brief Estimates training mean and population std and returns a boxed fitted transform.
-    /// @details Delegates to fit_typed and boxes the typed result.
-    /// @param[in] y Read-only span of training target values.
-    /// @return Boxed FittedStandardizeTarget on success, or GprError on invalid targets.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 学習平均および母標準偏差を推定し、ボックス化された学習済み変換を返す。
+    /// @details fit_typed へ委譲し、型付き結果をボックス化する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時はボックス化された FittedStandardizeTarget、不正なターゲット時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<std::unique_ptr<FittedTargetTransform>, GprError> StandardizeTarget::fit(
         std::span<const double> y
     ) const
@@ -491,9 +491,9 @@ namespace cxxgpr::transform
         return std::make_unique<FittedStandardizeTarget>(std::move(*typed));
     }
 
-    /// @brief Returns a polymorphic deep copy of this unfitted standardize target transform.
-    /// @details Allocates a new StandardizeTarget copy.
-    /// @return Unique pointer owning a copy of *this.
+    /// @brief この未学習標準化ターゲット変換の多相ディープコピーを返す。
+    /// @details 新しい StandardizeTarget のコピーを確保する。
+    /// @return *this のコピーを所有する unique_ptr。
     std::unique_ptr<UnfittedTargetTransform> StandardizeTarget::clone() const
     {
         return std::make_unique<StandardizeTarget>(*this);
@@ -501,21 +501,21 @@ namespace cxxgpr::transform
 
     // --- MinMaxTarget / FittedMinMaxTarget ---
 
-    /// @brief Constructs a FittedMinMaxTarget from validated extrema and finite range [range_lo, range_hi].
-    /// @details Validates output interval bounds first, then extremum finiteness and ordering data_min <= data_max.
-    /// @param[in] data_min Minimum training target value.
-    /// @param[in] data_max Maximum training target value (must be >= data_min).
-    /// @param[in] range_lo Finite lower endpoint of the target interval.
-    /// @param[in] range_hi Finite upper endpoint of the target interval (must exceed range_lo).
-    /// @return Validated FittedMinMaxTarget on success, or GprError on invalid range or extrema.
-    /// @retval GprErrorCode::InvalidConfig When range_lo or range_hi is non-finite or range_hi <= range_lo.
-    /// @retval GprErrorCode::NonFiniteInput When data_min or data_max is NaN or infinite.
-    /// @retval GprErrorCode::InvalidHyperparameter When data_min > data_max.
+    /// @brief 検証済みの極値と有限範囲 [range_lo, range_hi] から FittedMinMaxTarget を構築する。
+    /// @details まず出力区間境界を検証し、続いて極値の有限性と順序 data_min <= data_max を検証する。
+    /// @param[in] data_min 学習ターゲットの最小値。
+    /// @param[in] data_max 学習ターゲットの最大値（>= data_min でなければならない）。
+    /// @param[in] range_lo ターゲット区間の有限下端。
+    /// @param[in] range_hi ターゲット区間の有限上端（range_lo より大きくなければならない）。
+    /// @return 成功時は検証済み FittedMinMaxTarget、不正な範囲または極値時は GprError。
+    /// @retval GprErrorCode::InvalidConfig range_lo または range_hi が非有限、または range_hi <= range_lo の場合。
+    /// @retval GprErrorCode::NonFiniteInput data_min または data_max が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidHyperparameter data_min > data_max の場合。
     std::expected<FittedMinMaxTarget, GprError> FittedMinMaxTarget::from_parts(
         double data_min, double data_max, double range_lo, double range_hi
     )
     {
-        // Enforce validation order: target interval range -> extremum finiteness -> data_min <= data_max.
+        // 検証順序を強制する: ターゲット区間範囲 -> 極値の有限性 -> data_min <= data_max。
         if (auto range_res = detail::validate_feature_range(range_lo, range_hi); !range_res)
         {
             return std::unexpected(std::move(range_res).error());
@@ -535,28 +535,28 @@ namespace cxxgpr::transform
         return FittedMinMaxTarget(data_min, data_max, range_lo, range_hi);
     }
 
-    /// @brief Returns the safe training data span (data_max_ - data_min_, or 1.0 when constant).
-    /// @details Delegates to detail::safe_span so zero-span targets do not divide by zero.
-    /// @return Positive finite data span.
+    /// @brief 安全な学習データスパン（data_max_ - data_min_、定数時は 1.0）を返す。
+    /// @details ゼロスパンのターゲットでゼロ除算が起きないよう detail::safe_span へ委譲する。
+    /// @return 正の有限データスパン。
     double FittedMinMaxTarget::data_span() const noexcept
     {
         return detail::safe_span(data_max_, data_min_);
     }
 
-    /// @brief Returns the configured output interval width range_hi_ - range_lo_.
-    /// @details Strictly positive because range_hi_ > range_lo_ is validated on construction.
-    /// @return Positive interval width.
+    /// @brief 設定された出力区間幅 range_hi_ - range_lo_ を返す。
+    /// @details 構築時に range_hi_ > range_lo_ が検証されているため厳密に正。
+    /// @return 正の区間幅。
     double FittedMinMaxTarget::out_span() const noexcept
     {
         return range_hi_ - range_lo_;
     }
 
-    /// @brief Scales targets in place onto [range_lo, range_hi].
-    /// @details Applies range_lo + out_span * (y - data_min) / data_span element-wise in place.
-    /// @param[in,out] y Mutable span of target values updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief ターゲットを [range_lo, range_hi] 上へインプレーススケーリングする。
+    /// @details range_lo + out_span * (y - data_min) / data_span を要素ごとにインプレース適用する。
+    /// @param[in,out] y インプレース更新されるターゲット値の可変スパン。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedMinMaxTarget::transform(std::span<double> y) const
     {
         const double min_v = data_min_;
@@ -568,14 +568,14 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Scales targets into out onto [range_lo, range_hi].
-    /// @details Writes scaled targets directly into out without allocation.
-    /// @param[in] y Read-only span of target values.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != y.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief ターゲットを [range_lo, range_hi] 上へスケーリングして out へ書き込む。
+    /// @details メモリ確保を行わずにスケーリング済みターゲットを直接 out へ書き込む。
+    /// @param[in] y ターゲット値の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != y.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedMinMaxTarget::transform_into(
         std::span<const double> y, std::span<double> out
     ) const
@@ -589,12 +589,12 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Restores predictive means in place to the original target scale.
-    /// @details Applies data_min + data_span * (z - range_lo) / out_span element-wise in place.
-    /// @param[in,out] mean Mutable span of transformed predictive means updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief 予測平均を元のターゲットスケールへインプレース復元する。
+    /// @details data_min + data_span * (z - range_lo) / out_span を要素ごとにインプレース適用する。
+    /// @param[in,out] mean インプレース更新される変換済み予測平均の可変スパン。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedMinMaxTarget::inverse_transform_mean(std::span<double> mean) const
     {
         const double min_v = data_min_;
@@ -606,14 +606,14 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Restores predictive means into out on the original target scale.
-    /// @details Writes original-scale predictive means directly into out without allocation.
-    /// @param[in] mean Read-only span of transformed predictive means.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != mean.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
+    /// @brief 予測平均を元のターゲットスケールへ復元して out へ書き込む。
+    /// @details メモリ確保を行わずに元のスケールの予測平均を直接 out へ書き込む。
+    /// @param[in] mean 変換済み予測平均の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != mean.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedMinMaxTarget::inverse_transform_mean_into(
         std::span<const double> mean, std::span<double> out
     ) const
@@ -627,53 +627,53 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Scales predictive variances in place by (data_span / (range_hi - range_lo))^2.
-    /// @details For y = data_min + (data_span / out_span) * (z - range_lo), the squared Jacobian factor is (dy/dz)^2 =
-    /// (data_span / out_span)^2.
-    /// @param[in,out] var Mutable span of transformed predictive variances updated in place.
-    /// @return Empty expected on success, or GprError on empty or non-finite input.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief 予測分散をインプレースで (data_span / (range_hi - range_lo))^2 倍にスケーリングする。
+    /// @details y = data_min + (data_span / out_span) * (z - range_lo) に対して、二乗ヤコビアン係数は (dy/dz)^2 =
+    /// (data_span / out_span)^2 となる。
+    /// @param[in,out] var インプレース更新される変換済み予測分散の可変スパン。
+    /// @return 成功時は空の expected、空または非有限入力時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedMinMaxTarget::inverse_transform_variance(std::span<double> var) const
     {
-        // Inverse Jacobian dy/dz = data_span() / out_span(), so variances scale by (dy/dz)^2.
+        // 逆ヤコビアン dy/dz = data_span() / out_span() であるため、分散は (dy/dz)^2 倍される。
         const double scale = data_span() / out_span();
         const double scale2 = scale * scale;
         return apply_vec_in_place(var, [scale2](double v) noexcept { return v * scale2; });
     }
 
-    /// @brief Scales predictive variances into out on the original target scale.
-    /// @details Writes original-scale predictive variances directly into out without allocation using (dy/dz)^2.
-    /// @param[in] var Read-only span of transformed predictive variances.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on empty input, length mismatch, or non-finite values.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != var.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
+    /// @brief 予測分散を元のターゲットスケールへスケーリングして out へ書き込む。
+    /// @details (dy/dz)^2 を用いてメモリ確保を行わずに元のスケールの予測分散を直接 out へ書き込む。
+    /// @param[in] var 変換済み予測分散の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、空入力・長さ不一致・非有限値時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != var.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedMinMaxTarget::inverse_transform_variance_into(
         std::span<const double> var, std::span<double> out
     ) const
     {
-        // Inverse Jacobian dy/dz = data_span() / out_span(), so variances scale by (dy/dz)^2.
+        // 逆ヤコビアン dy/dz = data_span() / out_span() であるため、分散は (dy/dz)^2 倍される。
         const double scale = data_span() / out_span();
         const double scale2 = scale * scale;
         return apply_vec_into(var, out, [scale2](double v) noexcept { return v * scale2; });
     }
 
-    /// @brief Returns a polymorphic deep copy of this fitted min-max target transform.
-    /// @details Allocates a copy preserving stored extrema and target interval bounds.
-    /// @return Unique pointer owning a copy of *this.
+    /// @brief この学習済み最小最大ターゲット変換の多相ディープコピーを返す。
+    /// @details 保持している極値とターゲット区間境界を保ったコピーを確保する。
+    /// @return *this のコピーを所有する unique_ptr。
     std::unique_ptr<FittedTargetTransform> FittedMinMaxTarget::clone() const
     {
         return std::make_unique<FittedMinMaxTarget>(*this);
     }
 
-    /// @brief Creates a MinMaxTarget mapping onto [lo, hi], rejecting non-finite bounds or hi <= lo.
-    /// @details Validates target interval bounds via detail::validate_feature_range.
-    /// @param[in] lo Finite lower endpoint of the target output interval.
-    /// @param[in] hi Finite upper endpoint of the target output interval (must exceed lo).
-    /// @return Validated MinMaxTarget on success, or GprErrorCode::InvalidConfig on invalid bounds.
-    /// @retval GprErrorCode::InvalidConfig When lo or hi is non-finite or hi <= lo.
+    /// @brief [lo, hi] へ写像する MinMaxTarget を生成する（非有限境界または hi <= lo は拒否）。
+    /// @details detail::validate_feature_range によりターゲット区間境界を検証する。
+    /// @param[in] lo ターゲット出力区間の有限下端。
+    /// @param[in] hi ターゲット出力区間の有限上端（lo より大きくなければならない）。
+    /// @return 成功時は検証済み MinMaxTarget、不正な境界時は GprErrorCode::InvalidConfig。
+    /// @retval GprErrorCode::InvalidConfig lo または hi が非有限、または hi <= lo の場合。
     std::expected<MinMaxTarget, GprError> MinMaxTarget::create(double lo, double hi)
     {
         if (auto range_res = detail::validate_feature_range(lo, hi); !range_res)
@@ -683,29 +683,29 @@ namespace cxxgpr::transform
         return MinMaxTarget(lo, hi);
     }
 
-    /// @brief Estimates training minimum and maximum and returns a typed fitted transform.
-    /// @details Validates y before finding target extrema with std::ranges::minmax_element.
-    /// @param[in] y Read-only span of training target values.
-    /// @return FittedMinMaxTarget on success, or GprError on invalid training targets.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 学習データの最小値と最大値を推定し、型付きの学習済み変換を返す。
+    /// @details std::ranges::minmax_element でターゲット極値を求める前に y を検証する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時は FittedMinMaxTarget、不正な学習ターゲット時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<FittedMinMaxTarget, GprError> MinMaxTarget::fit_typed(std::span<const double> y) const
     {
         if (auto check = detail::validate_target_vector(y); !check)
         {
             return std::unexpected(std::move(check).error());
         }
-        // Record target min and max extrema across the validated training span.
+        // 検証済み学習スパン全体からターゲットの最小・最大極値を記録する。
         const auto [min_it, max_it] = std::ranges::minmax_element(y);
         return FittedMinMaxTarget::from_parts(*min_it, *max_it, range_lo_, range_hi_);
     }
 
-    /// @brief Estimates training minimum and maximum and returns a boxed fitted transform.
-    /// @details Delegates to fit_typed and boxes the typed result.
-    /// @param[in] y Read-only span of training target values.
-    /// @return Boxed FittedMinMaxTarget on success, or GprError on invalid training targets.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
+    /// @brief 学習データの最小値と最大値を推定し、ボックス化された学習済み変換を返す。
+    /// @details fit_typed へ委譲し、型付き結果をボックス化する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時はボックス化された FittedMinMaxTarget、不正な学習ターゲット時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
     std::expected<std::unique_ptr<FittedTargetTransform>, GprError> MinMaxTarget::fit(std::span<const double> y) const
     {
         auto typed = fit_typed(y);
@@ -716,9 +716,9 @@ namespace cxxgpr::transform
         return std::make_unique<FittedMinMaxTarget>(std::move(*typed));
     }
 
-    /// @brief Returns a polymorphic deep copy of this unfitted min-max target transform.
-    /// @details Allocates a new MinMaxTarget copy preserving feature_range().
-    /// @return Unique pointer owning a copy of *this.
+    /// @brief この未学習最小最大ターゲット変換の多相ディープコピーを返す。
+    /// @details feature_range() を保った新しい MinMaxTarget のコピーを確保する。
+    /// @return *this のコピーを所有する unique_ptr。
     std::unique_ptr<UnfittedTargetTransform> MinMaxTarget::clone() const
     {
         return std::make_unique<MinMaxTarget>(*this);

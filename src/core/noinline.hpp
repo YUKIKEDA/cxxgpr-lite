@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file noinline.hpp
-/// @brief Portable attribute that keeps a function body out of the stack frames of its callers.
-/// @details Recursive tree walks (the kernel specification walkers and the config.json encoders and decoders) run
-/// every non-recursive step, such as leaf work, object construction, and error construction, in a function marked
-/// CXXGPR_NOINLINE. The locals and temporaries of such a step then occupy the stack once, on top of the deepest
-/// frame, instead of once per nesting level of the recursion that calls it.
+/// @brief 関数本体を呼び出し元のスタックフレーム外に保つためのポータブル属性。
+/// @details 再帰的な木走査 (カーネル仕様ウォーカーや config.json のエンコーダ/デコーダ) では、
+/// 葉の処理・オブジェクト構築・エラー構築といった非再帰ステップをすべて CXXGPR_NOINLINE 指定の関数で実行する。
+/// これにより、当該ステップのローカル変数や一時オブジェクトは呼び出し側再帰の各ネスト階層ごとではなく、
+/// 最深フレームの上に 1 度だけスタックを占有するようになる。
 
 #pragma once
 
 #if defined(_MSC_VER)
-/// @brief Forbids the compiler from inlining the function it precedes into its callers.
+/// @brief コンパイラに対し、直後の関数を呼び出し元へインライン展開することを禁止する。
 #    define CXXGPR_NOINLINE __declspec(noinline)
 #else
-/// @brief Forbids the compiler from inlining the function it precedes into its callers.
+/// @brief コンパイラに対し、直後の関数を呼び出し元へインライン展開することを禁止する。
 #    define CXXGPR_NOINLINE __attribute__((noinline))
 #endif

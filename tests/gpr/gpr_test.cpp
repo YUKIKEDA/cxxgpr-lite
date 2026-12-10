@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file gpr_test.cpp
-/// @brief End-to-end tests for Gpr / FittedGpr with MixedPrecision<ReevaluateKernel> and derivative-free optimizers.
+/// @brief MixedPrecision<ReevaluateKernel> および勾配不要最適化器を用いた Gpr / FittedGpr のエンドツーエンドテスト。
 
 #include "cxxgpr/gpr/gpr.hpp"
 
@@ -33,14 +33,14 @@ namespace
         const auto spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(0.5).value())
             * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.4).value());
 
-        // Factor at initial parameters (no optimization).
+        // 初期パラメータでの分解（最適化なし）。
         auto fixed_trainer = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(0.1).value();
         auto fixed_fitted = fixed_trainer.factor(x_ref, y_train);
         ASSERT_TRUE(fixed_fitted.has_value()) << fixed_fitted.error().message();
         const double init_nmll = fixed_fitted->neg_log_marginal_likelihood();
         EXPECT_TRUE(fixed_fitted->refinement_summary().has_value());
 
-        // Optimize with NelderMead.
+        // NelderMead による最適化。
         auto nm_trainer = cxxgpr::Gpr(spec)
                               .with_optimizer(
                                   cxxgpr::optimizer::NelderMead{}.with_restarts(2U, 42ULL).with_max_iterations(300U)
@@ -56,7 +56,7 @@ namespace
         ASSERT_TRUE(nm_fitted.has_value()) << nm_fitted.error().message();
         EXPECT_LT(nm_fitted->neg_log_marginal_likelihood(), init_nmll);
 
-        // Optimize with FastSimulatedAnnealing (exercises incremental LeafCache path).
+        // FastSimulatedAnnealing による最適化（増分 LeafCache 経路を実行）。
         auto fsa_trainer =
             cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec)
                 .with_optimizer(
@@ -68,7 +68,7 @@ namespace
         ASSERT_TRUE(fsa_fitted.has_value()) << fsa_fitted.error().message();
         EXPECT_LT(fsa_fitted->neg_log_marginal_likelihood(), init_nmll);
 
-        // Predict at training & test points.
+        // 学習点およびテスト点での予測。
         const std::vector<double> x_query{-2.5, -1.0, 0.0, 1.0, 2.5};
         const cxxgpr::MatrixRef<double> xq_ref(x_query.data(), x_query.size(), 1U, x_query.size());
         auto pred_obs = nm_fitted->predict(xq_ref, cxxgpr::PredictOptions{cxxgpr::VarianceKind::Observation});
@@ -87,7 +87,7 @@ namespace
             EXPECT_GE(pred_lat->variance[j], 0.0);
         }
 
-        // Zero-allocation predict_into after warmup.
+        // ウォームアップ後の predict_into のゼロアロケーション検証。
         cxxgpr::Prediction<double> out_buf;
         ASSERT_TRUE(nm_fitted->predict_into(xq_ref, out_buf).has_value());
         {
@@ -136,13 +136,13 @@ namespace
             EXPECT_GT(loo->variance[i], 0.0);
         }
 
-        // Refit on slightly perturbed targets.
+        // わずかに摂動した目的変数での再学習。
         std::vector<double> y_train2 = y_train;
         y_train2[0] += 1.0;
         auto refitted = fitted->refit(x_ref, y_train2);
         ASSERT_TRUE(refitted.has_value()) << refitted.error().message();
 
-        // Convert back into trainer and factor again.
+        // トレーナーへ戻して再度分解する。
         auto recovered = refitted->into_trainer();
         auto factored_again = recovered.factor(x_ref, y_train2);
         ASSERT_TRUE(factored_again.has_value());
@@ -170,7 +170,7 @@ namespace
         ASSERT_TRUE(loo.has_value());
         EXPECT_EQ(loo->mean.size(), 4U);
 
-        // Negative controls.
+        // 負の対照。
         const std::vector<double> bad_y{1.0, 2.0};
         EXPECT_EQ(trainer.factor(x_ref, bad_y).error().code(), cxxgpr::GprErrorCode::LengthMismatch);
 

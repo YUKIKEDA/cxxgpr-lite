@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file pipeline.cpp
-/// @brief Implementations of sequential input and target transform pipelines.
-/// @details Implements Pipeline, FittedPipeline, TargetPipeline, and FittedTargetPipeline including forward sequential
-/// application, reverse-order inverse transformation, out-of-place zero-allocation execution, and stagewise fitting.
+/// @brief 逐次的な入力およびターゲット変換パイプラインの実装。
+/// @details Pipeline、FittedPipeline、TargetPipeline、および FittedTargetPipeline を実装し、順方向の逐次適用、
+/// 逆順の逆変換、アウトオブプレースのゼロアロケーション実行、および段階的学習を提供する。
 
 #include "cxxgpr/transform/pipeline.hpp"
 
@@ -20,25 +20,25 @@
 namespace cxxgpr::transform
 {
 
-    /// @brief Internal friend accessor for iterative pipeline traversal, flattening, and teardown.
+    /// @brief 反復的なパイプライン走査、平坦化、および破棄を行うための内部 friend アクセサ。
     struct PipelineAccess
     {
-        /// @brief Returns mutable reference to a pipeline's internal step vector.
-        /// @tparam PipeT Concrete pipeline type.
-        /// @param[in,out] pipe Target pipeline instance.
-        /// @return Reference to `pipe.steps_`.
+        /// @brief パイプライン内部のステップベクタへの可変参照を返す。
+        /// @tparam PipeT 具象パイプライン型。
+        /// @param[in,out] pipe 対象のパイプラインインスタンス。
+        /// @return `pipe.steps_` への参照。
         template <typename PipeT> static auto& steps(PipeT& pipe) noexcept { return pipe.steps_; }
 
-        /// @brief Returns read-only reference to a pipeline's internal step vector.
-        /// @tparam PipeT Concrete pipeline type.
-        /// @param[in] pipe Target pipeline instance.
-        /// @return Const reference to `pipe.steps_`.
+        /// @brief パイプライン内部のステップベクタへの読み取り専用参照を返す。
+        /// @tparam PipeT 具象パイプライン型。
+        /// @param[in] pipe 対象のパイプラインインスタンス。
+        /// @return `pipe.steps_` への const 参照。
         template <typename PipeT> static const auto& steps(const PipeT& pipe) noexcept { return pipe.steps_; }
 
-        /// @brief Iteratively destroys nested pipeline steps without stack recursion.
-        /// @tparam PipeT Concrete pipeline class.
-        /// @tparam BaseT Base transform interface stored in `root_steps`.
-        /// @param[in,out] root_steps Top-level step vector to drain and destroy.
+        /// @brief スタック再帰を使わずにネストされたパイプラインステップを反復的に破棄する。
+        /// @tparam PipeT 具象パイプラインクラス。
+        /// @tparam BaseT `root_steps` に格納されている基底変換インターフェース。
+        /// @param[in,out] root_steps 排出・破棄するトップレベルのステップベクタ。
         template <typename PipeT, typename BaseT>
         static void destroy_steps(std::vector<std::unique_ptr<BaseT>>& root_steps) noexcept
         {
@@ -73,7 +73,7 @@ namespace cxxgpr::transform
             }
             catch (...)
             {
-                // Best-effort iterative teardown; remaining links fall back to default vector destruction.
+                // ベストエフォートの反復破棄。残存リンクは通常のベクタ破棄へフォールバックする。
                 return;
             }
         }
@@ -82,11 +82,11 @@ namespace cxxgpr::transform
     namespace
     {
 
-        /// @brief Deep-clones a vector of polymorphic transform unique pointers.
-        /// @details Skips null pointers while cloning each transform step into a newly reserved vector.
-        /// @tparam Ptr Smart pointer type exposing clone().
-        /// @param[in] src Source vector of polymorphic transform pointers.
-        /// @return Vector holding deep copies of all non-null elements in src.
+        /// @brief 多相変換 unique_ptr のベクタをディープクローンする。
+        /// @details 各変換ステップを事前予約済みベクタへクローンする際、ヌルポインタはスキップする。
+        /// @tparam Ptr clone() を公開するスマートポインタ型。
+        /// @param[in] src 多相変換ポインタのコピー元ベクタ。
+        /// @return src 内の非ヌル要素すべてのディープコピーを保持するベクタ。
         template <typename Ptr> std::vector<Ptr> clone_ptr_vec(const std::vector<Ptr>& src)
         {
             std::vector<Ptr> out;
@@ -101,13 +101,13 @@ namespace cxxgpr::transform
             return out;
         }
 
-        /// @brief Iteratively flattens nested fitted pipelines into leaf steps and validation boundaries.
-        /// @tparam PipeT Concrete fitted pipeline class (`FittedPipeline` or `FittedTargetPipeline`).
-        /// @tparam BaseT Base fitted transform interface (`FittedInputTransform` or `FittedTargetTransform`).
-        /// @tparam FlatStepT Flattened entry struct holding `step` pointer and `is_boundary` flag.
-        /// @param[in] root_steps Top-level fitted step vector.
-        /// @param[out] out Destination vector receiving flattened leaf entries and collapsed nested boundaries.
-        /// @return True on success, false if memory allocation failed while materializing the flat step list.
+        /// @brief ネストされた学習済みパイプラインをリーフステップと検証境界へ反復的に平坦化する。
+        /// @tparam PipeT 具象学習済みパイプラインクラス（`FittedPipeline` または `FittedTargetPipeline`）。
+        /// @tparam BaseT 基底学習済み変換インターフェース（`FittedInputTransform` または `FittedTargetTransform`）。
+        /// @tparam FlatStepT `step` ポインタと `is_boundary` フラグを保持する平坦化エントリ構造体。
+        /// @param[in] root_steps トップレベルの学習済みステップベクタ。
+        /// @param[out] out 平坦化されたリーフエントリと統合されたネスト境界を受け取る出力先ベクタ。
+        /// @return 成功時は true、平坦ステップ列の構築中にメモリ確保に失敗した場合は false。
         template <typename PipeT, typename BaseT, typename FlatStepT>
         [[nodiscard]] bool rebuild_flat_steps_impl(
             const std::vector<std::unique_ptr<BaseT>>& root_steps, std::vector<FlatStepT>& out
@@ -171,33 +171,33 @@ namespace cxxgpr::transform
 
     // --- FittedPipeline ---
 
-    /// @brief Rebuilds flat_steps_ iteratively from steps_.
+    /// @brief steps_ から flat_steps_ を反復的に再構築する。
     void FittedPipeline::rebuild_flat_steps() noexcept
     {
         flat_steps_ready_ = rebuild_flat_steps_impl<FittedPipeline>(steps_, flat_steps_);
     }
 
-    /// @brief Constructs a fitted input pipeline from an ordered list of fitted steps.
-    /// @details Takes ownership of steps in forward application order.
-    /// @param[in] steps Ordered vector of fitted input transform steps.
+    /// @brief 学習済みステップの順序付きリストから学習済み入力パイプラインを構築する。
+    /// @details 順方向適用順に steps の所有権を受け取る。
+    /// @param[in] steps 学習済み入力変換ステップの順序付きベクタ。
     FittedPipeline::FittedPipeline(std::vector<std::unique_ptr<FittedInputTransform>> steps) noexcept :
         steps_(std::move(steps))
     {
         rebuild_flat_steps();
     }
 
-    /// @brief Deep-copies the fitted input pipeline.
-    /// @details Clones each non-null step preserving forward order.
-    /// @param[in] other Source FittedPipeline to copy.
+    /// @brief 学習済み入力パイプラインをディープコピーする。
+    /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
+    /// @param[in] other コピー元の FittedPipeline。
     FittedPipeline::FittedPipeline(const FittedPipeline& other) : steps_(clone_ptr_vec(other.steps_))
     {
         rebuild_flat_steps();
     }
 
-    /// @brief Deep-copy assigns the fitted input pipeline.
-    /// @details Replaces owned steps with deep clones of other's steps when &other != this.
-    /// @param[in] other Source FittedPipeline to copy from.
-    /// @return Reference to *this.
+    /// @brief 学習済み入力パイプラインをディープコピー代入する。
+    /// @details &other != this のとき、所有するステップを other のステップのディープクローンで置き換える。
+    /// @param[in] other コピー元の FittedPipeline。
+    /// @return *this への参照。
     FittedPipeline& FittedPipeline::operator=(const FittedPipeline& other)
     {
         if (this != &other)
@@ -208,29 +208,29 @@ namespace cxxgpr::transform
         return *this;
     }
 
-    /// @brief Destroys nested fitted pipeline steps iteratively without call-stack recursion.
+    /// @brief コールスタック再帰を使わずにネストされた学習済みパイプラインステップを反復的に破棄する。
     FittedPipeline::~FittedPipeline()
     {
         PipelineAccess::destroy_steps<FittedPipeline>(steps_);
     }
 
-    /// @brief Applies all steps in forward order to x in place.
-    /// @details Empty pipelines delegate to FittedIdentityInput so validation matches identity behavior.
-    /// @param[in,out] x Mutable column-major feature buffer of size n_rows * n_cols.
-    /// @param[in] n_rows Number of sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @return Empty expected on success, or GprError from validation, null step, or step execution.
-    /// @retval GprErrorCode::EmptyInput When x, n_rows, or n_cols is empty/zero.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() != n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When any step rejects n_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 全ステップを順方向に x へインプレース適用する。
+    /// @details 空のパイプラインは検証動作を恒等変換と一致させるため FittedIdentityInput へ委譲する。
+    /// @param[in,out] x サイズ n_rows * n_cols の可変列優先特徴量バッファ。
+    /// @param[in] n_rows サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @return 成功時は空の expected、検証・ヌルステップ・ステップ実行失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x、n_rows、または n_cols が空／0 の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() != n_rows * n_cols の場合。
+    /// @retval GprErrorCode::DimensionMismatch いずれかのステップが n_cols を拒否した場合。
+    /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedPipeline::apply(
         std::span<double> x, std::size_t n_rows, std::size_t n_cols
     ) const
     {
-        // Delegate empty pipelines to identity so validation semantics remain uniform.
+        // 検証セマンティクスを一貫させるため、空のパイプラインは恒等変換へ委譲する。
         if (!flat_steps_ready_)
         {
             return std::unexpected(GprError::invalid_config("flattened pipeline cache unavailable"));
@@ -265,19 +265,19 @@ namespace cxxgpr::transform
         return {};
     }
 
-    /// @brief Applies all steps in forward order from x into out without allocation.
-    /// @details Executes step 0 out of place into out, then executes steps 1..k-1 in place on out.
-    /// @param[in] x Read-only column-major feature buffer of size n_rows * n_cols.
-    /// @param[in] n_rows Number of sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @param[out] out Preallocated mutable output buffer of size n_rows * n_cols.
-    /// @return Empty expected on success, or GprError from validation, null step, or step execution.
-    /// @retval GprErrorCode::EmptyInput When x, n_rows, or n_cols is empty/zero.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() or out.size() differs from n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When any step rejects n_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief メモリ確保を行わずに全ステップを順方向に x から out へ適用する。
+    /// @details ステップ 0 を out へアウトオブプレース実行し、続くステップ 1..k-1 を out 上でインプレース実行する。
+    /// @param[in] x サイズ n_rows * n_cols の読み取り専用列優先特徴量バッファ。
+    /// @param[in] n_rows サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @param[out] out サイズ n_rows * n_cols の事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、検証・ヌルステップ・ステップ実行失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x、n_rows、または n_cols が空／0 の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() または out.size() が n_rows * n_cols と異なる場合。
+    /// @retval GprErrorCode::DimensionMismatch いずれかのステップが n_cols を拒否した場合。
+    /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedPipeline::apply_into(
         std::span<const double> x, std::size_t n_rows, std::size_t n_cols, std::span<double> out
     ) const
@@ -294,8 +294,8 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // Run the first leaf out-of-place into `out`, then mutate `out` in place for subsequent leaves (zero
-        // allocation), validating `out` at each nested pipeline boundary.
+        // 最初のリーフを `out` へアウトオブプレース実行し、後続のリーフは `out` をインプレース更新する（ゼロ
+        // アロケーション）。各ネストパイプライン境界では `out` を検証する。
         bool wrote_out = false;
         for (const FlatStep& entry : flat_steps_)
         {
@@ -334,18 +334,18 @@ namespace cxxgpr::transform
         return {};
     }
 
-    /// @brief Applies all steps in reverse order to invert the transform in place.
-    /// @details Empty pipelines delegate to FittedIdentityInput; non-empty pipelines traverse steps_ in reverse.
-    /// @param[in,out] x Mutable column-major transformed feature buffer of size n_rows * n_cols.
-    /// @param[in] n_rows Number of sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @return Empty expected on success, or GprError from validation, null step, or step execution.
-    /// @retval GprErrorCode::EmptyInput When x, n_rows, or n_cols is empty/zero.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() != n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When any step rejects n_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 全ステップを逆順に適用して変換をインプレース逆変換する。
+    /// @details 空のパイプラインは FittedIdentityInput へ委譲し、非空のパイプラインは steps_ を逆順に走査する。
+    /// @param[in,out] x サイズ n_rows * n_cols の可変列優先変換済み特徴量バッファ。
+    /// @param[in] n_rows サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @return 成功時は空の expected、検証・ヌルステップ・ステップ実行失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x、n_rows、または n_cols が空／0 の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() != n_rows * n_cols の場合。
+    /// @retval GprErrorCode::DimensionMismatch いずれかのステップが n_cols を拒否した場合。
+    /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedPipeline::inverse_apply(
         std::span<double> x, std::size_t n_rows, std::size_t n_cols
     ) const
@@ -362,7 +362,7 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // Invert in reverse composition order: (T_k o ... o T_1)^-1 = T_1^-1 o ... o T_k^-1.
+        // 合成の逆順に逆変換を適用する: (T_k o ... o T_1)^-1 = T_1^-1 o ... o T_k^-1。
         for (const FlatStep& entry : std::ranges::reverse_view(flat_steps_))
         {
             if (entry.is_boundary)
@@ -385,20 +385,20 @@ namespace cxxgpr::transform
         return {};
     }
 
-    /// @brief Applies all steps in reverse order from x into out without allocation.
-    /// @details Executes the last step out of place into out via inverse_apply_into and preceding steps in place on
-    /// out.
-    /// @param[in] x Read-only column-major transformed feature buffer of size n_rows * n_cols.
-    /// @param[in] n_rows Number of sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @param[out] out Preallocated mutable output buffer of size n_rows * n_cols.
-    /// @return Empty expected on success, or GprError from validation, null step, or step execution.
-    /// @retval GprErrorCode::EmptyInput When x, n_rows, or n_cols is empty/zero.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() or out.size() differs from n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When any step rejects n_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief メモリ確保を行わずに全ステップを逆順に x から out へ適用する。
+    /// @details 最後のステップを inverse_apply_into で out へアウトオブプレース実行し、先行ステップを out 上で
+    /// インプレース実行する。
+    /// @param[in] x サイズ n_rows * n_cols の読み取り専用列優先変換済み特徴量バッファ。
+    /// @param[in] n_rows サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @param[out] out サイズ n_rows * n_cols の事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、検証・ヌルステップ・ステップ実行失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput x、n_rows、または n_cols が空／0 の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() または out.size() が n_rows * n_cols と異なる場合。
+    /// @retval GprErrorCode::DimensionMismatch いずれかのステップが n_cols を拒否した場合。
+    /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedPipeline::inverse_apply_into(
         std::span<const double> x, std::size_t n_rows, std::size_t n_cols, std::span<double> out
     ) const
@@ -415,8 +415,8 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // Start reverse chain out-of-place at the final leaf, then invert remaining leaves in place on `out`,
-        // validating `out` at each nested pipeline boundary.
+        // 最後のリーフからアウトオブプレースで逆変換チェーンを開始し、残りのリーフは `out` 上でインプレース逆変換する。
+        // 各ネストパイプライン境界では `out` を検証する。
         bool wrote_out = false;
         for (const FlatStep& entry : std::ranges::reverse_view(flat_steps_))
         {
@@ -455,9 +455,9 @@ namespace cxxgpr::transform
         return {};
     }
 
-    /// @brief Returns a polymorphic deep copy of this fitted input pipeline.
-    /// @details Allocates a new FittedPipeline copy.
-    /// @return Unique pointer owning a deep copy of *this.
+    /// @brief この学習済み入力パイプラインの多相ディープコピーを返す。
+    /// @details 新しい FittedPipeline のコピーを確保する。
+    /// @return *this のディープコピーを所有する unique_ptr。
     std::unique_ptr<FittedInputTransform> FittedPipeline::clone() const
     {
         return std::make_unique<FittedPipeline>(*this);
@@ -465,22 +465,22 @@ namespace cxxgpr::transform
 
     // --- Pipeline ---
 
-    /// @brief Constructs an input pipeline from an ordered list of unfitted steps.
-    /// @details Takes ownership of steps in forward application order.
-    /// @param[in] steps Ordered vector of unfitted input transform steps.
+    /// @brief 未学習ステップの順序付きリストから入力パイプラインを構築する。
+    /// @details 順方向適用順に steps の所有権を受け取る。
+    /// @param[in] steps 未学習入力変換ステップの順序付きベクタ。
     Pipeline::Pipeline(std::vector<std::unique_ptr<UnfittedInputTransform>> steps) noexcept : steps_(std::move(steps))
     {
     }
 
-    /// @brief Deep-copies the unfitted input pipeline.
-    /// @details Clones each non-null step preserving forward order.
-    /// @param[in] other Source Pipeline to copy.
+    /// @brief 未学習入力パイプラインをディープコピーする。
+    /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
+    /// @param[in] other コピー元の Pipeline。
     Pipeline::Pipeline(const Pipeline& other) : steps_(clone_ptr_vec(other.steps_)) {}
 
-    /// @brief Deep-copy assigns the unfitted input pipeline.
-    /// @details Replaces owned steps with deep clones of other's steps when &other != this.
-    /// @param[in] other Source Pipeline to copy from.
-    /// @return Reference to *this.
+    /// @brief 未学習入力パイプラインをディープコピー代入する。
+    /// @details &other != this のとき、所有するステップを other のステップのディープクローンで置き換える。
+    /// @param[in] other コピー元の Pipeline。
+    /// @return *this への参照。
     Pipeline& Pipeline::operator=(const Pipeline& other)
     {
         if (this != &other)
@@ -490,36 +490,36 @@ namespace cxxgpr::transform
         return *this;
     }
 
-    /// @brief Destroys nested unfitted pipeline steps iteratively without call-stack recursion.
+    /// @brief コールスタック再帰を使わずにネストされた未学習パイプラインステップを反復的に破棄する。
     Pipeline::~Pipeline()
     {
         PipelineAccess::destroy_steps<Pipeline>(steps_);
     }
 
-    /// @brief Appends a step by cloning it onto the end of this pipeline.
-    /// @details Lvalue overload cloning step onto steps_.
-    /// @param[in] step Unfitted input transform to clone and append.
-    /// @return Reference to *this.
+    /// @brief ステップをクローンしてこのパイプラインの末尾に追加する。
+    /// @details step をクローンして steps_ へ追加する左辺値オーバーロード。
+    /// @param[in] step クローンして追加する未学習入力変換。
+    /// @return *this への参照。
     Pipeline& Pipeline::then(const UnfittedInputTransform& step) &
     {
         steps_.push_back(step.clone());
         return *this;
     }
 
-    /// @brief Appends a step by cloning it onto the end of this rvalue pipeline.
-    /// @details Rvalue overload cloning step onto steps_ and forwarding *this.
-    /// @param[in] step Unfitted input transform to clone and append.
-    /// @return Rvalue reference to *this.
+    /// @brief ステップをクローンしてこの右辺値パイプラインの末尾に追加する。
+    /// @details step をクローンして steps_ へ追加し *this を転送する右辺値オーバーロード。
+    /// @param[in] step クローンして追加する未学習入力変換。
+    /// @return *this への右辺値参照。
     Pipeline&& Pipeline::then(const UnfittedInputTransform& step) &&
     {
         steps_.push_back(step.clone());
         return std::move(*this);
     }
 
-    /// @brief Appends an owned step onto the end of this pipeline.
-    /// @details Moves non-null step into steps_ and ignores null pointers.
-    /// @param[in] step Owned unfitted input transform to append.
-    /// @return Reference to *this.
+    /// @brief 所有ステップをこのパイプラインの末尾に追加する。
+    /// @details 非ヌルの step を steps_ へムーブし、ヌルポインタは無視する。
+    /// @param[in] step 追加する所有未学習入力変換。
+    /// @return *this への参照。
     Pipeline& Pipeline::then(std::unique_ptr<UnfittedInputTransform> step) &
     {
         if (step != nullptr)
@@ -529,10 +529,10 @@ namespace cxxgpr::transform
         return *this;
     }
 
-    /// @brief Appends an owned step onto the end of this rvalue pipeline.
-    /// @details Moves non-null step into steps_ and forwards *this.
-    /// @param[in] step Owned unfitted input transform to append.
-    /// @return Rvalue reference to *this.
+    /// @brief 所有ステップをこの右辺値パイプラインの末尾に追加する。
+    /// @details 非ヌルの step を steps_ へムーブし *this を転送する。
+    /// @param[in] step 追加する所有未学習入力変換。
+    /// @return *this への右辺値参照。
     Pipeline&& Pipeline::then(std::unique_ptr<UnfittedInputTransform> step) &&
     {
         if (step != nullptr)
@@ -542,19 +542,19 @@ namespace cxxgpr::transform
         return std::move(*this);
     }
 
-    /// @brief Fits each step sequentially on the output of the preceding step.
-    /// @details Validates training features once upfront, then copies x into a mutable scratch buffer transformed
-    /// stagewise after fitting each step.
-    /// @param[in] x Read-only column-major training feature matrix.
-    /// @param[in] n_rows Number of training sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @return FittedPipeline on success, or GprError on validation failure, null step, or step fitting error.
-    /// @retval GprErrorCode::EmptyInput When x, n_rows, or n_cols is empty/zero.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() != n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When any step rejects n_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x or an intermediate output is non-finite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 各ステップを前段ステップの出力に対して逐次学習する。
+    /// @details 学習特徴量を最初に一度検証した後、x を可変作業バッファへコピーし、各ステップを学習するたびに
+    /// 段階的に変換する。
+    /// @param[in] x 読み取り専用の列優先学習特徴量行列。
+    /// @param[in] n_rows 学習サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @return 成功時は FittedPipeline、検証失敗・ヌルステップ・ステップ学習エラー時は GprError。
+    /// @retval GprErrorCode::EmptyInput x、n_rows、または n_cols が空／0 の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() != n_rows * n_cols の場合。
+    /// @retval GprErrorCode::DimensionMismatch いずれかのステップが n_cols を拒否した場合。
+    /// @retval GprErrorCode::NonFiniteInput x または中間出力のいずれかの要素が非有限の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<FittedPipeline, GprError> Pipeline::fit_typed(
         std::span<const double> x, std::size_t n_rows, std::size_t n_cols
     ) const
@@ -567,7 +567,7 @@ namespace cxxgpr::transform
         {
             return FittedPipeline{};
         }
-        // Maintain a single mutable working buffer and an explicit frame stack so nested pipelines do not recurse.
+        // ネストされたパイプラインが再帰しないよう、単一の可変作業バッファと明示的なフレームスタックを維持する。
         std::vector<double> buf(x.begin(), x.end());
 
         struct FitFrame
@@ -624,18 +624,18 @@ namespace cxxgpr::transform
         }
     }
 
-    /// @brief Fits each step sequentially and returns a boxed fitted pipeline.
-    /// @details Delegates to fit_typed and boxes the typed result.
-    /// @param[in] x Read-only column-major training feature matrix.
-    /// @param[in] n_rows Number of training sample rows.
-    /// @param[in] n_cols Number of feature columns.
-    /// @return Boxed FittedPipeline on success, or GprError on validation failure, null step, or step fitting error.
-    /// @retval GprErrorCode::EmptyInput When x, n_rows, or n_cols is empty/zero.
-    /// @retval GprErrorCode::SizeOverflow When n_rows * n_cols overflows std::size_t.
-    /// @retval GprErrorCode::LengthMismatch When x.size() != n_rows * n_cols.
-    /// @retval GprErrorCode::DimensionMismatch When any step rejects n_cols.
-    /// @retval GprErrorCode::NonFiniteInput When any element of x or an intermediate output is non-finite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 各ステップを逐次学習し、ボックス化された学習済みパイプラインを返す。
+    /// @details fit_typed へ委譲し、型付き結果をボックス化する。
+    /// @param[in] x 読み取り専用の列優先学習特徴量行列。
+    /// @param[in] n_rows 学習サンプル行数。
+    /// @param[in] n_cols 特徴量列数。
+    /// @return 成功時はボックス化された FittedPipeline、検証失敗・ヌルステップ・ステップ学習エラー時は GprError。
+    /// @retval GprErrorCode::EmptyInput x、n_rows、または n_cols が空／0 の場合。
+    /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::LengthMismatch x.size() != n_rows * n_cols の場合。
+    /// @retval GprErrorCode::DimensionMismatch いずれかのステップが n_cols を拒否した場合。
+    /// @retval GprErrorCode::NonFiniteInput x または中間出力のいずれかの要素が非有限の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<std::unique_ptr<FittedInputTransform>, GprError> Pipeline::fit(
         std::span<const double> x, std::size_t n_rows, std::size_t n_cols
     ) const
@@ -648,9 +648,9 @@ namespace cxxgpr::transform
         return std::make_unique<FittedPipeline>(std::move(*typed));
     }
 
-    /// @brief Returns a polymorphic deep copy of this unfitted input pipeline.
-    /// @details Allocates a new Pipeline copy.
-    /// @return Unique pointer owning a deep copy of *this.
+    /// @brief この未学習入力パイプラインの多相ディープコピーを返す。
+    /// @details 新しい Pipeline のコピーを確保する。
+    /// @return *this のディープコピーを所有する unique_ptr。
     std::unique_ptr<UnfittedInputTransform> Pipeline::clone() const
     {
         return std::make_unique<Pipeline>(*this);
@@ -658,33 +658,33 @@ namespace cxxgpr::transform
 
     // --- FittedTargetPipeline ---
 
-    /// @brief Rebuilds flat_steps_ iteratively from steps_.
+    /// @brief steps_ から flat_steps_ を反復的に再構築する。
     void FittedTargetPipeline::rebuild_flat_steps() noexcept
     {
         flat_steps_ready_ = rebuild_flat_steps_impl<FittedTargetPipeline>(steps_, flat_steps_);
     }
 
-    /// @brief Constructs a fitted target pipeline from an ordered list of fitted steps.
-    /// @details Takes ownership of steps in forward application order.
-    /// @param[in] steps Ordered vector of fitted target transform steps.
+    /// @brief 学習済みステップの順序付きリストから学習済みターゲットパイプラインを構築する。
+    /// @details 順方向適用順に steps の所有権を受け取る。
+    /// @param[in] steps 学習済みターゲット変換ステップの順序付きベクタ。
     FittedTargetPipeline::FittedTargetPipeline(std::vector<std::unique_ptr<FittedTargetTransform>> steps) noexcept :
         steps_(std::move(steps))
     {
         rebuild_flat_steps();
     }
 
-    /// @brief Deep-copies the fitted target pipeline.
-    /// @details Clones each non-null step preserving forward order.
-    /// @param[in] other Source FittedTargetPipeline to copy.
+    /// @brief 学習済みターゲットパイプラインをディープコピーする。
+    /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
+    /// @param[in] other コピー元の FittedTargetPipeline。
     FittedTargetPipeline::FittedTargetPipeline(const FittedTargetPipeline& other) : steps_(clone_ptr_vec(other.steps_))
     {
         rebuild_flat_steps();
     }
 
-    /// @brief Deep-copy assigns the fitted target pipeline.
-    /// @details Replaces owned steps with deep clones of other's steps when &other != this.
-    /// @param[in] other Source FittedTargetPipeline to copy from.
-    /// @return Reference to *this.
+    /// @brief 学習済みターゲットパイプラインをディープコピー代入する。
+    /// @details &other != this のとき、所有するステップを other のステップのディープクローンで置き換える。
+    /// @param[in] other コピー元の FittedTargetPipeline。
+    /// @return *this への参照。
     FittedTargetPipeline& FittedTargetPipeline::operator=(const FittedTargetPipeline& other)
     {
         if (this != &other)
@@ -695,20 +695,20 @@ namespace cxxgpr::transform
         return *this;
     }
 
-    /// @brief Destroys nested fitted target pipeline steps iteratively without call-stack recursion.
+    /// @brief コールスタック再帰を使わずにネストされた学習済みターゲットパイプラインステップを反復的に破棄する。
     FittedTargetPipeline::~FittedTargetPipeline()
     {
         PipelineAccess::destroy_steps<FittedTargetPipeline>(steps_);
     }
 
-    /// @brief Applies all steps in forward order to y in place.
-    /// @details Empty pipelines delegate to FittedIdentityTarget; non-empty pipelines apply steps_[0..k-1]
-    /// sequentially.
-    /// @param[in,out] y Mutable span of target values updated in place.
-    /// @return Empty expected on success, or GprError on empty/non-finite input or null step.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 全ステップを順方向に y へインプレース適用する。
+    /// @details 空のパイプラインは FittedIdentityTarget へ委譲し、非空のパイプラインは steps_[0..k-1] を
+    /// 逐次適用する。
+    /// @param[in,out] y インプレース更新されるターゲット値の可変スパン。
+    /// @return 成功時は空の expected、空／非有限入力またはヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::transform(std::span<double> y) const
     {
         if (!flat_steps_ready_)
@@ -745,15 +745,15 @@ namespace cxxgpr::transform
         return {};
     }
 
-    /// @brief Applies all steps in forward order from y into out without allocation.
-    /// @details Executes step 0 out of place into out via transform_into, then executes steps 1..k-1 in place on out.
-    /// @param[in] y Read-only span of target values.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on invalid input, length mismatch, or null step.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != y.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of y is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief メモリ確保を行わずに全ステップを順方向に y から out へ適用する。
+    /// @details ステップ 0 を transform_into で out へアウトオブプレース実行し、ステップ 1..k-1 を out 上でインプレース実行する。
+    /// @param[in] y ターゲット値の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、不正入力・長さ不一致・ヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != y.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput y のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::transform_into(
         std::span<const double> y, std::span<double> out
     ) const
@@ -770,8 +770,8 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // The first leaf writes into `out`, and remaining leaves mutate `out` in place without extra buffers,
-        // validating `out` at each nested pipeline boundary.
+        // 最初のリーフが `out` へ書き込み、残りのリーフは追加バッファなしで `out` をインプレース更新する。
+        // 各ネストパイプライン境界では `out` を検証する。
         bool wrote_out = false;
         for (const FlatStep& entry : flat_steps_)
         {
@@ -813,18 +813,18 @@ namespace cxxgpr::transform
     namespace
     {
 
-        /// @brief Applies an inverse target operation across non-empty steps in reverse order in place.
-        /// @details Validates values before executing fn(*step, values) from the final step back to step 0 so chained
-        /// affine/Jacobian scalings compose correctly.
-        /// @tparam FlatStepT Flattened entry struct holding `step` pointer and `is_boundary` flag.
-        /// @tparam InPlaceFn Callable invocable as fn(const FittedTargetTransform&, std::span<double>).
-        /// @param[in] steps Non-empty vector of flattened target pipeline steps and boundaries.
-        /// @param[in,out] values Mutable prediction or covariance span updated in place.
-        /// @param[in] fn Step-wise inverse operation callback.
-        /// @return Empty expected on success, or GprError on invalid values, null step, or step failure.
-        /// @retval GprErrorCode::EmptyInput When values is empty.
-        /// @retval GprErrorCode::NonFiniteInput When any element of values is NaN or infinite.
-        /// @retval GprErrorCode::InvalidConfig When any step pointer in steps is null.
+        /// @brief 非空ステップ列に対してターゲット逆演算を逆順にインプレース適用する。
+        /// @details 連鎖したアフィン／ヤコビアンスケーリングが正しく合成されるよう、values を検証したうえで
+        /// 最終ステップからステップ 0 へ向かって fn(*step, values) を実行する。
+        /// @tparam FlatStepT `step` ポインタと `is_boundary` フラグを保持する平坦化エントリ構造体。
+        /// @tparam InPlaceFn fn(const FittedTargetTransform&, std::span<double>) として呼び出し可能な型。
+        /// @param[in] steps 平坦化されたターゲットパイプラインステップおよび境界の非空ベクタ。
+        /// @param[in,out] values インプレース更新される予測または共分散の可変スパン。
+        /// @param[in] fn ステップごとの逆演算コールバック。
+        /// @return 成功時は空の expected、不正値・ヌルステップ・ステップ失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput values が空の場合。
+        /// @retval GprErrorCode::NonFiniteInput values のいずれかの要素が NaN または無限大の場合。
+        /// @retval GprErrorCode::InvalidConfig steps のいずれかのステップポインタがヌルの場合。
         template <typename FlatStepT, typename InPlaceFn>
         std::expected<void, GprError> reverse_target_in_place(
             const std::vector<FlatStepT>& steps, std::span<double> values, InPlaceFn&& fn
@@ -834,7 +834,7 @@ namespace cxxgpr::transform
             {
                 return check;
             }
-            // Apply inverse mean/variance/covariance maps from outer-most step back to raw target space.
+            // 最外ステップから生ターゲット空間へ向かって平均／分散／共分散の逆写像を適用する。
             for (const FlatStepT& entry : std::ranges::reverse_view(steps))
             {
                 if (entry.is_boundary)
@@ -857,24 +857,24 @@ namespace cxxgpr::transform
             return {};
         }
 
-        /// @brief Applies an inverse target operation in reverse order from values into out without allocation.
-        /// @details Executes the last step out of place via into_fn and preceding steps in reverse order in place on
-        /// out via inplace_fn.
-        /// @tparam FlatStepT Flattened entry struct holding `step` pointer and `is_boundary` flag.
-        /// @tparam IntoFn Callable invocable as into_fn(const FittedTargetTransform&, std::span<const double>,
-        /// std::span<double>).
-        /// @tparam InPlaceFn Callable invocable as inplace_fn(const FittedTargetTransform&, std::span<double>).
-        /// @param[in] steps Non-empty vector of flattened target pipeline steps and boundaries.
-        /// @param[in] values Read-only prediction or covariance span.
-        /// @param[out] out Preallocated mutable output buffer of matching length.
-        /// @param[in] into_fn Out-of-place inverse callback for the last step.
-        /// @param[in] inplace_fn In-place inverse callback for preceding steps.
-        /// @return Empty expected on success, or GprError on invalid values, length mismatch, null step, or step
-        /// failure.
-        /// @retval GprErrorCode::EmptyInput When values is empty.
-        /// @retval GprErrorCode::LengthMismatch When out.size() != values.size().
-        /// @retval GprErrorCode::NonFiniteInput When any element of values is NaN or infinite.
-        /// @retval GprErrorCode::InvalidConfig When any step pointer in steps is null.
+        /// @brief メモリ確保を行わずにターゲット逆演算を逆順に values から out へ適用する。
+        /// @details 最後のステップを into_fn でアウトオブプレース実行し、先行ステップを逆順に inplace_fn で
+        /// out 上へインプレース実行する。
+        /// @tparam FlatStepT `step` ポインタと `is_boundary` フラグを保持する平坦化エントリ構造体。
+        /// @tparam IntoFn into_fn(const FittedTargetTransform&, std::span<const double>, std::span<double>) として
+        /// 呼び出し可能な型。
+        /// @tparam InPlaceFn inplace_fn(const FittedTargetTransform&, std::span<double>) として呼び出し可能な型。
+        /// @param[in] steps 平坦化されたターゲットパイプラインステップおよび境界の非空ベクタ。
+        /// @param[in] values 予測または共分散の読み取り専用スパン。
+        /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+        /// @param[in] into_fn 最後のステップ用のアウトオブプレース逆演算コールバック。
+        /// @param[in] inplace_fn 先行ステップ用のインプレース逆演算コールバック。
+        /// @return 成功時は空の expected、不正値・長さ不一致・ヌルステップ・ステップ失敗時は
+        /// GprError。
+        /// @retval GprErrorCode::EmptyInput values が空の場合。
+        /// @retval GprErrorCode::LengthMismatch out.size() != values.size() の場合。
+        /// @retval GprErrorCode::NonFiniteInput values のいずれかの要素が NaN または無限大の場合。
+        /// @retval GprErrorCode::InvalidConfig steps のいずれかのステップポインタがヌルの場合。
         template <typename FlatStepT, typename IntoFn, typename InPlaceFn>
         std::expected<void, GprError> reverse_target_into(
             const std::vector<FlatStepT>& steps,
@@ -888,8 +888,8 @@ namespace cxxgpr::transform
             {
                 return check;
             }
-            // Start reverse chain out-of-place at the final leaf, then compose earlier inverse leaves in place on
-            // `out`, validating `out` at each nested pipeline boundary.
+            // 最後のリーフからアウトオブプレースで逆変換チェーンを開始し、先行の逆変換リーフを `out` 上で
+            // インプレース合成する。各ネストパイプライン境界では `out` を検証する。
             bool wrote_out = false;
             for (const FlatStepT& entry : std::ranges::reverse_view(steps))
             {
@@ -930,13 +930,13 @@ namespace cxxgpr::transform
 
     }  // namespace
 
-    /// @brief Applies inverse mean transforms in reverse order in place.
-    /// @details Empty pipelines delegate to FittedIdentityTarget.
-    /// @param[in,out] mean Mutable span of transformed predictive means updated in place.
-    /// @return Empty expected on success, or GprError on empty/non-finite input or null step.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 平均逆変換を逆順にインプレース適用する。
+    /// @details 空のパイプラインは FittedIdentityTarget へ委譲する。
+    /// @param[in,out] mean インプレース更新される変換済み予測平均の可変スパン。
+    /// @return 成功時は空の expected、空／非有限入力またはヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::inverse_transform_mean(std::span<double> mean) const
     {
         if (!flat_steps_ready_)
@@ -952,15 +952,15 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Applies inverse mean transforms in reverse order from mean into out without allocation.
-    /// @details Empty pipelines delegate to FittedIdentityTarget.
-    /// @param[in] mean Read-only span of transformed predictive means.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on invalid input, length mismatch, or null step.
-    /// @retval GprErrorCode::EmptyInput When mean is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != mean.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of mean is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief メモリ確保を行わずに平均逆変換を逆順に mean から out へ適用する。
+    /// @details 空のパイプラインは FittedIdentityTarget へ委譲する。
+    /// @param[in] mean 変換済み予測平均の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、不正入力・長さ不一致・ヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput mean が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != mean.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput mean のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::inverse_transform_mean_into(
         std::span<const double> mean, std::span<double> out
     ) const
@@ -981,13 +981,13 @@ namespace cxxgpr::transform
         );
     }
 
-    /// @brief Applies inverse variance transforms in reverse order in place.
-    /// @details Composes squared derivative scalings across all steps from step k-1 down to 0.
-    /// @param[in,out] var Mutable span of transformed predictive variances updated in place.
-    /// @return Empty expected on success, or GprError on empty/non-finite input or null step.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 分散逆変換を逆順にインプレース適用する。
+    /// @details ステップ k-1 から 0 へ向かって全ステップの二乗微分スケーリングを合成する。
+    /// @param[in,out] var インプレース更新される変換済み予測分散の可変スパン。
+    /// @return 成功時は空の expected、空／非有限入力またはヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::inverse_transform_variance(std::span<double> var) const
     {
         if (!flat_steps_ready_)
@@ -1003,15 +1003,15 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Applies inverse variance transforms in reverse order from var into out without allocation.
-    /// @details Empty pipelines delegate to FittedIdentityTarget.
-    /// @param[in] var Read-only span of transformed predictive variances.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on invalid input, length mismatch, or null step.
-    /// @retval GprErrorCode::EmptyInput When var is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != var.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of var is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief メモリ確保を行わずに分散逆変換を逆順に var から out へ適用する。
+    /// @details 空のパイプラインは FittedIdentityTarget へ委譲する。
+    /// @param[in] var 変換済み予測分散の読み取り専用スパン。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、不正入力・長さ不一致・ヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput var が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != var.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput var のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::inverse_transform_variance_into(
         std::span<const double> var, std::span<double> out
     ) const
@@ -1032,13 +1032,13 @@ namespace cxxgpr::transform
         );
     }
 
-    /// @brief Applies inverse covariance transforms in reverse order in place.
-    /// @details Empty pipelines delegate to FittedIdentityTarget.
-    /// @param[in,out] cov Mutable flattened m x m covariance buffer updated in place.
-    /// @return Empty expected on success, or GprError on empty/non-finite input or null step.
-    /// @retval GprErrorCode::EmptyInput When cov is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of cov is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 共分散逆変換を逆順にインプレース適用する。
+    /// @details 空のパイプラインは FittedIdentityTarget へ委譲する。
+    /// @param[in,out] cov インプレース更新される平坦化済み m x m 共分散バッファ。
+    /// @return 成功時は空の expected、空／非有限入力またはヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput cov が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput cov のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::inverse_transform_covariance(std::span<double> cov) const
     {
         if (!flat_steps_ready_)
@@ -1054,15 +1054,15 @@ namespace cxxgpr::transform
         });
     }
 
-    /// @brief Applies inverse covariance transforms in reverse order from cov into out without allocation.
-    /// @details Empty pipelines delegate to FittedIdentityTarget.
-    /// @param[in] cov Read-only flattened m x m transformed covariance buffer.
-    /// @param[out] out Preallocated mutable output buffer of matching length.
-    /// @return Empty expected on success, or GprError on invalid input, length mismatch, or null step.
-    /// @retval GprErrorCode::EmptyInput When cov is empty.
-    /// @retval GprErrorCode::LengthMismatch When out.size() != cov.size().
-    /// @retval GprErrorCode::NonFiniteInput When any element of cov is NaN or infinite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief メモリ確保を行わずに共分散逆変換を逆順に cov から out へ適用する。
+    /// @details 空のパイプラインは FittedIdentityTarget へ委譲する。
+    /// @param[in] cov 読み取り専用の平坦化済み m x m 変換後共分散バッファ。
+    /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
+    /// @return 成功時は空の expected、不正入力・長さ不一致・ヌルステップ時は GprError。
+    /// @retval GprErrorCode::EmptyInput cov が空の場合。
+    /// @retval GprErrorCode::LengthMismatch out.size() != cov.size() の場合。
+    /// @retval GprErrorCode::NonFiniteInput cov のいずれかの要素が NaN または無限大の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<void, GprError> FittedTargetPipeline::inverse_transform_covariance_into(
         std::span<const double> cov, std::span<double> out
     ) const
@@ -1084,9 +1084,9 @@ namespace cxxgpr::transform
         );
     }
 
-    /// @brief Returns a polymorphic deep copy of this fitted target pipeline.
-    /// @details Allocates a new FittedTargetPipeline copy.
-    /// @return Unique pointer owning a deep copy of *this.
+    /// @brief この学習済みターゲットパイプラインの多相ディープコピーを返す。
+    /// @details 新しい FittedTargetPipeline のコピーを確保する。
+    /// @return *this のディープコピーを所有する unique_ptr。
     std::unique_ptr<FittedTargetTransform> FittedTargetPipeline::clone() const
     {
         return std::make_unique<FittedTargetPipeline>(*this);
@@ -1094,23 +1094,23 @@ namespace cxxgpr::transform
 
     // --- TargetPipeline ---
 
-    /// @brief Constructs a target pipeline from an ordered list of unfitted steps.
-    /// @details Takes ownership of steps in forward application order.
-    /// @param[in] steps Ordered vector of unfitted target transform steps.
+    /// @brief 未学習ステップの順序付きリストからターゲットパイプラインを構築する。
+    /// @details 順方向適用順に steps の所有権を受け取る。
+    /// @param[in] steps 未学習ターゲット変換ステップの順序付きベクタ。
     TargetPipeline::TargetPipeline(std::vector<std::unique_ptr<UnfittedTargetTransform>> steps) noexcept :
         steps_(std::move(steps))
     {
     }
 
-    /// @brief Deep-copies the unfitted target pipeline.
-    /// @details Clones each non-null step preserving forward order.
-    /// @param[in] other Source TargetPipeline to copy.
+    /// @brief 未学習ターゲットパイプラインをディープコピーする。
+    /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
+    /// @param[in] other コピー元の TargetPipeline。
     TargetPipeline::TargetPipeline(const TargetPipeline& other) : steps_(clone_ptr_vec(other.steps_)) {}
 
-    /// @brief Deep-copy assigns the unfitted target pipeline.
-    /// @details Replaces owned steps with deep clones of other's steps when &other != this.
-    /// @param[in] other Source TargetPipeline to copy from.
-    /// @return Reference to *this.
+    /// @brief 未学習ターゲットパイプラインをディープコピー代入する。
+    /// @details &other != this のとき、所有するステップを other のステップのディープクローンで置き換える。
+    /// @param[in] other コピー元の TargetPipeline。
+    /// @return *this への参照。
     TargetPipeline& TargetPipeline::operator=(const TargetPipeline& other)
     {
         if (this != &other)
@@ -1120,36 +1120,36 @@ namespace cxxgpr::transform
         return *this;
     }
 
-    /// @brief Destroys nested unfitted target pipeline steps iteratively without call-stack recursion.
+    /// @brief コールスタック再帰を使わずにネストされた未学習ターゲットパイプラインステップを反復的に破棄する。
     TargetPipeline::~TargetPipeline()
     {
         PipelineAccess::destroy_steps<TargetPipeline>(steps_);
     }
 
-    /// @brief Appends a step by cloning it onto the end of this target pipeline.
-    /// @details Lvalue overload cloning step onto steps_.
-    /// @param[in] step Unfitted target transform to clone and append.
-    /// @return Reference to *this.
+    /// @brief ステップをクローンしてこのターゲットパイプラインの末尾に追加する。
+    /// @details step をクローンして steps_ へ追加する左辺値オーバーロード。
+    /// @param[in] step クローンして追加する未学習ターゲット変換。
+    /// @return *this への参照。
     TargetPipeline& TargetPipeline::then(const UnfittedTargetTransform& step) &
     {
         steps_.push_back(step.clone());
         return *this;
     }
 
-    /// @brief Appends a step by cloning it onto the end of this rvalue target pipeline.
-    /// @details Rvalue overload cloning step onto steps_ and forwarding *this.
-    /// @param[in] step Unfitted target transform to clone and append.
-    /// @return Rvalue reference to *this.
+    /// @brief ステップをクローンしてこの右辺値ターゲットパイプラインの末尾に追加する。
+    /// @details step をクローンして steps_ へ追加し *this を転送する右辺値オーバーロード。
+    /// @param[in] step クローンして追加する未学習ターゲット変換。
+    /// @return *this への右辺値参照。
     TargetPipeline&& TargetPipeline::then(const UnfittedTargetTransform& step) &&
     {
         steps_.push_back(step.clone());
         return std::move(*this);
     }
 
-    /// @brief Appends an owned step onto the end of this target pipeline.
-    /// @details Moves non-null step into steps_ and ignores null pointers.
-    /// @param[in] step Owned unfitted target transform to append.
-    /// @return Reference to *this.
+    /// @brief 所有ステップをこのターゲットパイプラインの末尾に追加する。
+    /// @details 非ヌルの step を steps_ へムーブし、ヌルポインタは無視する。
+    /// @param[in] step 追加する所有未学習ターゲット変換。
+    /// @return *this への参照。
     TargetPipeline& TargetPipeline::then(std::unique_ptr<UnfittedTargetTransform> step) &
     {
         if (step != nullptr)
@@ -1159,10 +1159,10 @@ namespace cxxgpr::transform
         return *this;
     }
 
-    /// @brief Appends an owned step onto the end of this rvalue target pipeline.
-    /// @details Moves non-null step into steps_ and forwards *this.
-    /// @param[in] step Owned unfitted target transform to append.
-    /// @return Rvalue reference to *this.
+    /// @brief 所有ステップをこの右辺値ターゲットパイプラインの末尾に追加する。
+    /// @details 非ヌルの step を steps_ へムーブし *this を転送する。
+    /// @param[in] step 追加する所有未学習ターゲット変換。
+    /// @return *this への右辺値参照。
     TargetPipeline&& TargetPipeline::then(std::unique_ptr<UnfittedTargetTransform> step) &&
     {
         if (step != nullptr)
@@ -1172,14 +1172,14 @@ namespace cxxgpr::transform
         return std::move(*this);
     }
 
-    /// @brief Fits each step sequentially on the output of the preceding step.
-    /// @details Validates training targets upfront, then copies y into a mutable scratch buffer transformed stagewise
-    /// after fitting each step.
-    /// @param[in] y Read-only span of training target values.
-    /// @return FittedTargetPipeline on success, or GprError on invalid targets, null step, or step fitting failure.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y or an intermediate output is non-finite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 各ステップを前段ステップの出力に対して逐次学習する。
+    /// @details 学習ターゲットを最初に検証した後、y を可変作業バッファへコピーし、各ステップを学習するたびに
+    /// 段階的に変換する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時は FittedTargetPipeline、不正ターゲット・ヌルステップ・ステップ学習失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y または中間出力のいずれかの要素が非有限の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<FittedTargetPipeline, GprError> TargetPipeline::fit_typed(std::span<const double> y) const
     {
         if (auto check = detail::validate_target_vector(y); !check)
@@ -1190,7 +1190,7 @@ namespace cxxgpr::transform
         {
             return FittedTargetPipeline{};
         }
-        // Maintain a single mutable working buffer and an explicit frame stack so nested pipelines do not recurse.
+        // ネストされたパイプラインが再帰しないよう、単一の可変作業バッファと明示的なフレームスタックを維持する。
         std::vector<double> buf(y.begin(), y.end());
 
         struct FitFrame
@@ -1247,14 +1247,14 @@ namespace cxxgpr::transform
         }
     }
 
-    /// @brief Fits each step sequentially and returns a boxed fitted target pipeline.
-    /// @details Delegates to fit_typed and boxes the typed result.
-    /// @param[in] y Read-only span of training target values.
-    /// @return Boxed FittedTargetPipeline on success, or GprError on invalid targets, null step, or step fitting
-    /// failure.
-    /// @retval GprErrorCode::EmptyInput When y is empty.
-    /// @retval GprErrorCode::NonFiniteInput When any element of y or an intermediate output is non-finite.
-    /// @retval GprErrorCode::InvalidConfig When any pipeline step pointer is null.
+    /// @brief 各ステップを逐次学習し、ボックス化された学習済みターゲットパイプラインを返す。
+    /// @details fit_typed へ委譲し、型付き結果をボックス化する。
+    /// @param[in] y 学習ターゲット値の読み取り専用スパン。
+    /// @return 成功時はボックス化された FittedTargetPipeline、不正ターゲット・ヌルステップ・ステップ学習失敗時は
+    /// GprError。
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y または中間出力のいずれかの要素が非有限の場合。
+    /// @retval GprErrorCode::InvalidConfig パイプラインのいずれかのステップポインタがヌルの場合。
     std::expected<std::unique_ptr<FittedTargetTransform>, GprError> TargetPipeline::fit(std::span<const double> y) const
     {
         auto typed = fit_typed(y);
@@ -1265,9 +1265,9 @@ namespace cxxgpr::transform
         return std::make_unique<FittedTargetPipeline>(std::move(*typed));
     }
 
-    /// @brief Returns a polymorphic deep copy of this unfitted target pipeline.
-    /// @details Allocates a new TargetPipeline copy.
-    /// @return Unique pointer owning a deep copy of *this.
+    /// @brief この未学習ターゲットパイプラインの多相ディープコピーを返す。
+    /// @details 新しい TargetPipeline のコピーを確保する。
+    /// @return *this のディープコピーを所有する unique_ptr。
     std::unique_ptr<UnfittedTargetTransform> TargetPipeline::clone() const
     {
         return std::make_unique<TargetPipeline>(*this);

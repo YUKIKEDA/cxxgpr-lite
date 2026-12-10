@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_cache.hpp
-/// @brief Precomputed squared-distance and packed ARD difference cache for kernel evaluation.
-/// @details Defines DistanceCache<T>, which stores the dense n x n Euclidean
-/// squared-distance matrix and packed lower-triangular per-dimension squared differences (dx_d)^2
-/// across optimizer iterations to avoid repeated coordinate scans.
+/// @brief カーネル評価用の事前計算済み二乗距離およびパック済み ARD 差分キャッシュ。
+/// @details 最適化反復における座標の再スキャンを避けるため、密な n x n ユークリッド二乗距離行列と
+/// 下三角にパックされた次元ごとの二乗差分 (dx_d)^2 を保持する DistanceCache<T> を定義する。
+/// 
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -15,98 +15,98 @@
 #include <span>
 #include <vector>
 
-/// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのルート名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Precomputed training-point squared Euclidean distances and packed ARD squared differences.
-    /// @details Stores an optional n x n column-major squared-distance table for isotropic leaves and an
-    /// optional packed lower-triangular per-dimension (dx_d)^2 buffer of size d * n * (n + 1) / 2 for
-    /// ARD leaves.
-    /// @tparam T Kernel evaluation scalar type (double or float).
+    /// @brief 学習点の事前計算済みユークリッド二乗距離およびパック済み ARD 二乗差分。
+    /// @details 等方性リーフ用の任意な n x n 列優先二乗距離テーブルと、ARD リーフ用の
+    /// サイズ d * n * (n + 1) / 2 の任意なパック済み下三角次元別 (dx_d)^2 バッファを保持する。
+    /// 
+    /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class DistanceCache
     {
     public:
-        /// @brief Constructs an empty distance cache in unallocated state.
-        /// @details Initializes with zero points and dimensions until
-        /// populated by ensure() or build().
+        /// @brief 未確保状態の空の距離キャッシュを構築する。
+        /// @details ensure() または build() でデータが格納されるまで、
+        /// 点数および次元数を 0 として初期化する。
         DistanceCache() noexcept = default;
 
-        /// @brief Builds a distance cache for training points x according to cache flags and policy.
-        /// @details Validates x and populates requested distance and/or ARD buffers when policy is Cached.
-        /// @param[in] x Training input matrix of shape n x d in column-major order.
-        /// @param[in] cache_dist Whether to populate the dense n x n squared-distance matrix.
-        /// @param[in] cache_ard Whether to populate the packed lower-triangular ARD squared-difference array.
-        /// @return Populated DistanceCache<T> on success or GprError on invalid input.
-        /// @retval GprErrorCode::EmptyInput When x has zero rows, zero columns, or null data.
-        /// @retval GprErrorCode::NonFiniteInput When any entry of x is NaN or infinite.
-        /// @retval GprErrorCode::SizeOverflow When cache element counts overflow std::size_t.
+        /// @brief キャッシュフラグおよびポリシーに従い、学習点 x に対する距離キャッシュを構築する。
+        /// @details x を検証し、ポリシーが Cached の場合に要求された距離バッファおよび/または ARD バッファを構築する。
+        /// @param[in] x 列優先順の形状 n x d の学習入力行列。
+        /// @param[in] cache_dist 密な n x n 二乗距離行列を構築するかどうか。
+        /// @param[in] cache_ard パック済み下三角 ARD 二乗差分配列を構築するかどうか。
+        /// @return 成功時は構築された DistanceCache<T>、不正な入力の場合は GprError。
+        /// @retval GprErrorCode::EmptyInput x の行数または列数が 0、あるいはデータが null の場合。
+        /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
+        /// @retval GprErrorCode::SizeOverflow キャッシュ要素数が std::size_t をオーバーフローする場合。
         [[nodiscard]] static std::expected<DistanceCache<T>, GprError> build(
             MatrixRef<T> x, bool cache_dist, bool cache_ard
         );
 
-        /// @brief Populates or reuses this cache in place for training points x.
-        /// @details Validates x before modifying internal buffers; when policy is Uncached or a flag is
-        /// false, the corresponding internal vector is cleared.
-        /// @param[in] x Training input matrix of shape n x d in column-major order.
-        /// @param[in] cache_dist Whether to populate the dense n x n squared-distance matrix.
-        /// @param[in] cache_ard Whether to populate the packed lower-triangular ARD squared-difference array.
-        /// @return Empty expected on success or GprError if x is invalid or allocation size overflows.
-        /// @retval GprErrorCode::EmptyInput When x has zero rows, zero columns, or null data.
-        /// @retval GprErrorCode::NonFiniteInput When any entry of x is NaN or infinite.
-        /// @retval GprErrorCode::SizeOverflow When cache element counts overflow std::size_t.
+        /// @brief 学習点 x に対してこのキャッシュをインプレースで構築または再利用する。
+        /// @details 内部バッファを変更する前に x を検証する。ポリシーが Uncached またはフラグが
+        /// false の場合、対応する内部ベクタはクリアされる。
+        /// @param[in] x 列優先順の形状 n x d の学習入力行列。
+        /// @param[in] cache_dist 密な n x n 二乗距離行列を構築するかどうか。
+        /// @param[in] cache_ard パック済み下三角 ARD 二乗差分配列を構築するかどうか。
+        /// @return 成功時は空の expected、x が不正または確保サイズがオーバーフローした場合は GprError。
+        /// @retval GprErrorCode::EmptyInput x の行数または列数が 0、あるいはデータが null の場合。
+        /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
+        /// @retval GprErrorCode::SizeOverflow キャッシュ要素数が std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<void, GprError> ensure(
             MatrixRef<T> x, bool cache_dist, bool cache_ard
         );
 
-        /// @brief Clears cached entries and resets stored point and dimension counts to zero.
-        /// @details Retains vector capacity for reuse while clearing logical contents.
+        /// @brief キャッシュ済みエントリをクリアし、保持している点数および次元数を 0 にリセットする。
+        /// @details 論理的な内容をクリアしつつ、再利用のためにベクタの容量は保持する。
         void reset() noexcept;
 
-        /// @brief Returns the number of training points represented by the cache.
-        /// @details Equal to x.rows() from the last successful ensure() or build(), or 0 if reset.
-        /// @return Training point count n.
+        /// @brief キャッシュが表す学習点数を返す。
+        /// @details 最後に成功した ensure() または build() の x.rows() に等しく、リセット時は 0 となる。
+        /// @return 学習点数 n。
         [[nodiscard]] std::size_t num_points() const noexcept { return num_points_; }
 
-        /// @brief Returns the number of input dimensions represented by the cache.
-        /// @details Equal to x.cols() from the last successful ensure() or build(), or 0 if reset.
-        /// @return Input feature dimension count d.
+        /// @brief キャッシュが表す入力次元数を返す。
+        /// @details 最後に成功した ensure() または build() の x.cols() に等しく、リセット時は 0 となる。
+        /// @return 入力特徴量の次元数 d。
         [[nodiscard]] std::size_t num_dims() const noexcept { return num_dims_; }
 
-        /// @brief Returns true when the dense squared-distance matrix is populated.
-        /// @details Checks whether the internal n x n squared-distance storage is non-empty.
-        /// @return True if dist_view() addresses valid n x n cached distances.
+        /// @brief 密な二乗距離行列が構築されている場合に true を返す。
+        /// @details 内部の n x n 二乗距離ストレージが空でないかを確認する。
+        /// @return dist_view() が有効な n x n キャッシュ済み距離を指す場合は true。
         [[nodiscard]] bool has_dist() const noexcept { return !dist_.empty(); }
 
-        /// @brief Returns true when the packed lower-triangular ARD squared-difference array is populated.
-        /// @details Checks whether the internal d * n * (n + 1) / 2 ARD storage is non-empty.
-        /// @return True if ard_packed() addresses valid packed per-dimension squared differences.
+        /// @brief パック済み下三角 ARD 二乗差分配列が構築されている場合に true を返す。
+        /// @details 内部の d * n * (n + 1) / 2 ARD ストレージが空でないかを確認する。
+        /// @return ard_packed() が有効なパック済み次元別二乗差分を指す場合は true。
         [[nodiscard]] bool has_ard() const noexcept { return !ard_sq_diff_.empty(); }
 
-        /// @brief Returns an immutable column-major view of the n x n squared-distance matrix.
-        /// @details Returns an empty view when has_dist() is false.
-        /// @return Immutable n x n column-major view over cached squared Euclidean distances.
+        /// @brief n x n 二乗距離行列への不変な列優先ビューを返す。
+        /// @details has_dist() が false の場合は空のビューを返す。
+        /// @return キャッシュ済みユークリッド二乗距離に対する不変な n x n 列優先ビュー。
         [[nodiscard]] MatrixRef<T> dist_view() const noexcept;
 
-        /// @brief Returns a mutable column-major view of the n x n squared-distance matrix.
-        /// @details Returns an empty view when has_dist() is false.
-        /// @return Mutable n x n column-major view over cached squared Euclidean distances.
+        /// @brief n x n 二乗距離行列への可変な列優先ビューを返す。
+        /// @details has_dist() が false の場合は空のビューを返す。
+        /// @return キャッシュ済みユークリッド二乗距離に対する可変な n x n 列優先ビュー。
         [[nodiscard]] MatrixMut<T> dist_mut() noexcept;
 
-        /// @brief Returns an immutable span over the packed lower-triangular ARD squared differences.
-        /// @details Layout stores d contiguous dimension blocks of length n * (n + 1) / 2, each storing
-        /// column-major lower-triangular entries (row >= col) at col * (2n - col + 1) / 2 + (row - col).
-        /// @return Immutable span of length d * n * (n + 1) / 2 (or empty if unpopulated).
+        /// @brief パック済み下三角 ARD 二乗差分に対する不変なスパンを返す。
+        /// @details レイアウトは長さ n * (n + 1) / 2 の連続した d 個の次元ブロックで構成され、各ブロックは
+        /// 列優先の下三角要素（row >= col）を col * (2n - col + 1) / 2 + (row - col) に格納する。
+        /// @return 長さ d * n * (n + 1) / 2 の不変スパン（未構築の場合は空）。
         [[nodiscard]] std::span<const T> ard_packed() const noexcept { return ard_sq_diff_; }
 
     private:
-        /// @brief Number of training points n currently represented by the cache.
+        /// @brief キャッシュが現在表している学習点数 n。
         std::size_t num_points_ = 0;
-        /// @brief Number of input feature dimensions d currently represented by the cache.
+        /// @brief キャッシュが現在表している入力特徴量次元数 d。
         std::size_t num_dims_ = 0;
-        /// @brief Column-major dense n x n buffer holding pairwise squared Euclidean distances.
+        /// @brief 点対間のユークリッド二乗距離を保持する列優先の密な n x n バッファ。
         std::vector<T> dist_;
-        /// @brief Packed lower-triangular per-dimension (dx_d)^2 buffer of length d * n * (n + 1) / 2.
+        /// @brief 長さ d * n * (n + 1) / 2 のパック済み下三角次元別 (dx_d)^2 バッファ。
         std::vector<T> ard_sq_diff_;
     };
 

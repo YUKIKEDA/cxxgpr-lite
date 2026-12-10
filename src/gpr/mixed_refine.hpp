@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file mixed_refine.hpp
-/// @brief Scaled float RFP Cholesky solves, blocked double symmetric matvecs, and Krylov-free IR.
-/// @details Internal numerical helpers shared by the coordinate and supplied-distance engines to refine
-/// double-precision iterates from a float RFP Cholesky factor and fall back immediately to direct double
-/// RFP Cholesky when factorization fails or residual contraction stalls.
+/// @brief スケール付き float RFP コレスキー求解、ブロック化倍精度対称行列ベクトル積、および Krylov 非使用 IR。
+/// @details 座標ベースと提供距離ベースのエンジン間で共有される内部数値ヘルパー。float RFP コレスキー因子から
+/// 倍精度反復解を改良し、分解失敗や残差収縮停滞時には即座に直接倍精度
+/// RFP コレスキーへフォールバックする。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -26,16 +26,16 @@
 #include "linalg/factor_validation.hpp"
 #include "linalg/rfp.hpp"
 
-/// @brief Internal Krylov-free mixed-precision refinement helpers.
+/// @brief 内部 Krylov 非使用の混合精度反復改良ヘルパー。
 namespace cxxgpr::detail
 {
 
-    /// @brief Residual contraction ratio above which ReevaluateKernel IR bails out immediately to double RFP fallback.
+    /// @brief ReevaluateKernel IR が即座に倍精度 RFP フォールバックへ切り替える残差収縮比のしきい値。
     inline constexpr double refinement_slow_contraction_ratio = 0.25;
 
-    /// @brief Returns the symmetric column-panel width used for blocked lower-triangle exact matvecs.
-    /// @param[in] n Linear system dimension.
-    /// @return Panel column width clamped to keep panel allocations below one eighth of a full n x n double matrix.
+    /// @brief ブロック化下三角厳密行列ベクトル積に使用する対称列パネル幅を返す。
+    /// @param[in] n 線形システムの次元。
+    /// @return パネル確保量が完全な n x n 倍精度行列の 1/8 未満に収まるようクランプされたパネル列幅。
     [[nodiscard]] inline std::size_t refinement_sym_block_cols(std::size_t n) noexcept
     {
         if (n == 0U)
@@ -47,11 +47,11 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief Computes `a * b + c` matching active SIMD FMA contraction for deterministic reductions.
-    /// @param[in] a First multiplicand.
-    /// @param[in] b Second multiplicand.
-    /// @param[in] c Addend.
-    /// @return `a * b + c`.
+    /// @brief 決定的リダクションのため、有効な SIMD FMA 縮約に合わせて `a * b + c` を計算する。
+    /// @param[in] a 第 1 乗数。
+    /// @param[in] b 第 2 乗数。
+    /// @param[in] c 加数。
+    /// @return `a * b + c`。
     [[nodiscard]] inline double sym_scalar_fmadd(double a, double b, double c) noexcept
     {
 #if ((defined(__AVX512F__) && defined(__AVX512DQ__)) || defined(__AVX2__)) && (defined(__FMA__) || defined(_MSC_VER))
@@ -61,19 +61,19 @@ namespace cxxgpr::detail
 #endif
     }
 
-    /// @brief Accumulates four consecutive lower-panel columns into `lower_sum` and `lower_abs` deterministically.
-    /// @param[in] col0 Pointer to local column `c` at sub-panel start `r_begin`.
-    /// @param[in] col1 Pointer to local column `c + 1` at sub-panel start `r_begin`.
-    /// @param[in] col2 Pointer to local column `c + 2` at sub-panel start `r_begin`.
-    /// @param[in] col3 Pointer to local column `c + 3` at sub-panel start `r_begin`.
-    /// @param[in] v0 Vector weight for column `c`.
-    /// @param[in] v1 Vector weight for column `c + 1`.
-    /// @param[in] v2 Vector weight for column `c + 2`.
-    /// @param[in] v3 Vector weight for column `c + 3`.
-    /// @param[in,out] lsum Strictly lower matvec accumulator slice starting at global row `col_begin + r_begin`.
-    /// @param[in,out] labs Strictly lower l1-norm accumulator slice starting at `col_begin + r_begin`.
-    /// @param[in] len Number of contiguous rows in `[r_begin, r_end)`.
-    /// @param[in] compute_b_inf True when updating `labs`.
+    /// @brief 連続する 4 つの下パネル列を `lower_sum` と `lower_abs` へ決定的に累積する。
+    /// @param[in] col0 サブパネル先頭 `r_begin` におけるローカル列 `c` へのポインタ。
+    /// @param[in] col1 サブパネル先頭 `r_begin` におけるローカル列 `c + 1` へのポインタ。
+    /// @param[in] col2 サブパネル先頭 `r_begin` におけるローカル列 `c + 2` へのポインタ。
+    /// @param[in] col3 サブパネル先頭 `r_begin` におけるローカル列 `c + 3` へのポインタ。
+    /// @param[in] v0 列 `c` のベクトル重み。
+    /// @param[in] v1 列 `c + 1` のベクトル重み。
+    /// @param[in] v2 列 `c + 2` のベクトル重み。
+    /// @param[in] v3 列 `c + 3` のベクトル重み。
+    /// @param[in,out] lsum グローバル行 `col_begin + r_begin` から始まる狭義下三角行列ベクトル積アキュムレータスライス。
+    /// @param[in,out] labs `col_begin + r_begin` から始まる狭義下三角 l1 ノルムアキュムレータスライス。
+    /// @param[in] len `[r_begin, r_end)` 内の連続行数。
+    /// @param[in] compute_b_inf `labs` を更新する場合に true。
     inline void accumulate_sym_4cols_simd(
         const double* col0,
         const double* col1,
@@ -172,13 +172,13 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates one lower-panel column into `lsum` and `labs` in ascending row order.
-    /// @param[in] col Pointer to column base at `r_begin`.
-    /// @param[in] v_col Vector weight for this column.
-    /// @param[in,out] lsum Strictly lower matvec accumulator slice.
-    /// @param[in,out] labs Strictly lower l1-norm accumulator slice.
-    /// @param[in] len Number of rows in `[r_begin, r_end)`.
-    /// @param[in] compute_b_inf True when updating `labs`.
+    /// @brief 1 つの下パネル列を行昇順で `lsum` と `labs` へ累積する。
+    /// @param[in] col `r_begin` における列先頭ポインタ。
+    /// @param[in] v_col この列のベクトル重み。
+    /// @param[in,out] lsum 狭義下三角行列ベクトル積アキュムレータスライス。
+    /// @param[in,out] labs 狭義下三角 l1 ノルムアキュムレータスライス。
+    /// @param[in] len `[r_begin, r_end)` 内の行数。
+    /// @param[in] compute_b_inf `labs` を更新する場合に true。
     inline void accumulate_sym_1col_simd(
         const double* col, double v_col, double* lsum, double* labs, std::size_t len, bool compute_b_inf
     ) noexcept
@@ -229,15 +229,15 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates the rectangular strictly lower sub-panel across 256-row chunks deterministically.
-    /// @param[in] k_panel Column-major lower-trapezoidal panel of shape `(rows_cur, cols_cur)`.
-    /// @param[in] v_ptr Input vector data pointer.
-    /// @param[in] col_begin Global starting row and column index of this panel.
-    /// @param[in] rows_cur Panel height (`n - col_begin`).
-    /// @param[in] cols_cur Panel width (`min(block_cols, rows_cur)`).
-    /// @param[in] compute_b_inf True to update `labs_ptr`.
-    /// @param[in,out] lsum_ptr Strictly lower row sum buffer of length `n`.
-    /// @param[in,out] labs_ptr Strictly lower l1 row sum buffer (or nullptr when `!compute_b_inf`).
+    /// @brief 矩形の狭義下三角サブパネルを 256 行チャンク単位で決定的に累積する。
+    /// @param[in] k_panel 形状 `(rows_cur, cols_cur)` の列優先下台形パネル。
+    /// @param[in] v_ptr 入力ベクトルデータポインタ。
+    /// @param[in] col_begin このパネルのグローバル開始行・列インデックス。
+    /// @param[in] rows_cur パネル高さ (`n - col_begin`)。
+    /// @param[in] cols_cur パネル幅 (`min(block_cols, rows_cur)`)。
+    /// @param[in] compute_b_inf `labs_ptr` を更新する場合に true。
+    /// @param[in,out] lsum_ptr 長さ `n` の狭義下三角行和バッファ。
+    /// @param[in,out] labs_ptr 長さ `n` の狭義下三角 l1 行和バッファ (`!compute_b_inf` のときは nullptr)。
     inline void accumulate_sym_lower_rect_panel(
         const double* k_panel,
         const double* v_ptr,
@@ -286,13 +286,13 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates the strictly lower slice of one column into transposed upper-triangle sums deterministically.
-    /// @param[in] col_ptr Column entries starting at local row `c + 1`.
-    /// @param[in] v_sub Vector entries starting at global index `col_begin + c + 1`.
-    /// @param[in] len Number of strictly lower rows (`rows_cur - (c + 1)`).
-    /// @param[in] compute_b_inf True to accumulate absolute values into `out_abs`.
-    /// @param[out] out_sum Accumulated inner product `sum_k col_ptr[k] * v_sub[k]`.
-    /// @param[out] out_abs Accumulated absolute sum `sum_k |col_ptr[k]|` (zero when `!compute_b_inf`).
+    /// @brief 1 列の狭義下三角スライスを転置上三角和へ決定的に累積する。
+    /// @param[in] col_ptr ローカル行 `c + 1` から始まる列要素。
+    /// @param[in] v_sub グローバルインデックス `col_begin + c + 1` から始まるベクトル要素。
+    /// @param[in] len 狭義下三角の行数 (`rows_cur - (c + 1)`)。
+    /// @param[in] compute_b_inf 絶対値を `out_abs` に累積する場合に true。
+    /// @param[out] out_sum 累積内積 `sum_k col_ptr[k] * v_sub[k]`。
+    /// @param[out] out_abs 累積絶対値和 `sum_k |col_ptr[k]|` (`!compute_b_inf` のときはゼロ)。
     inline void accumulate_sym_upper_col(
         const double* col_ptr,
         const double* v_sub,
@@ -324,19 +324,19 @@ namespace cxxgpr::detail
         out_abs = u_abs;
     }
 
-    /// @brief Accumulates diagonal and transposed strictly lower (upper-triangle) contributions for one panel.
-    /// @param[in] k_panel Column-major lower-trapezoidal panel of shape `(rows_cur, cols_cur)`.
-    /// @param[in] v_ptr Input vector data pointer.
-    /// @param[in] diag_ov_ptr Optional length-`n` diagonal kernel vector (or nullptr).
-    /// @param[in] col_begin Global starting row and column index of this panel.
-    /// @param[in] rows_cur Panel height (`n - col_begin`).
-    /// @param[in] cols_cur Panel width (`min(block_cols, rows_cur)`).
-    /// @param[in] diag_offset Noise variance plus factor jitter added to diagonals.
-    /// @param[in] compute_b_inf True to update `uabs_ptr` and `dabs_ptr`.
-    /// @param[in,out] usum_ptr Strictly upper row sum buffer of length `n`.
-    /// @param[in,out] dterm_ptr Diagonal product buffer of length `n`.
-    /// @param[in,out] uabs_ptr Strictly upper l1 row sum buffer (or nullptr when `!compute_b_inf`).
-    /// @param[in,out] dabs_ptr Diagonal absolute value buffer (or nullptr when `!compute_b_inf`).
+    /// @brief 1 パネル分の対角成分および転置狭義下三角 (上三角) 寄与を累積する。
+    /// @param[in] k_panel 形状 `(rows_cur, cols_cur)` の列優先下台形パネル。
+    /// @param[in] v_ptr 入力ベクトルデータポインタ。
+    /// @param[in] diag_ov_ptr オプションの長さ `n` 対角カーネルベクトル (または nullptr)。
+    /// @param[in] col_begin このパネルのグローバル開始行・列インデックス。
+    /// @param[in] rows_cur パネル高さ (`n - col_begin`)。
+    /// @param[in] cols_cur パネル幅 (`min(block_cols, rows_cur)`)。
+    /// @param[in] diag_offset 対角に加算されるノイズ分散と因子ジッタの合計。
+    /// @param[in] compute_b_inf `uabs_ptr` と `dabs_ptr` を更新する場合に true。
+    /// @param[in,out] usum_ptr 長さ `n` の狭義上三角行和バッファ。
+    /// @param[in,out] dterm_ptr 長さ `n` の対角積バッファ。
+    /// @param[in,out] uabs_ptr 長さ `n` の狭義上三角 l1 行和バッファ (`!compute_b_inf` のときは nullptr)。
+    /// @param[in,out] dabs_ptr 長さ `n` の対角絶対値バッファ (`!compute_b_inf` のときは nullptr)。
     inline void accumulate_sym_upper_diag_panel(
         const double* k_panel,
         const double* v_ptr,
@@ -381,24 +381,24 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief Accumulates symmetric lower-triangle, diagonal, and transposed-upper contributions from one panel.
-    /// @details Processes strictly lower entries into `lower_sum` / `lower_abs` across disjoint row chunks and
-    /// strictly upper (transposed) plus diagonal entries into `upper_sum` / `diag_term` across disjoint columns,
-    /// guaranteeing bitwise-identical sums across any OpenMP thread count.
-    /// @param[in] k_panel Column-major lower-trapezoidal panel of shape `(rows_cur, cols_cur)`.
-    /// @param[in] col_begin Global starting row and column index of this panel (`rows_cur == n - col_begin`).
-    /// @param[in] rows_cur Panel height (`n - col_begin`).
-    /// @param[in] cols_cur Panel width (`min(block_cols, rows_cur)`).
-    /// @param[in] diag_offset Observation noise variance plus factor jitter added to diagonal entries.
-    /// @param[in] diag_override Optional length-`n` diagonal kernel vector (used by `Gpr`; empty for `DistanceGpr`).
-    /// @param[in] v Input vector of length `n`.
-    /// @param[in] compute_b_inf True to accumulate row l1 sums into `lower_abs`, `diag_abs`, `upper_abs`.
-    /// @param[in,out] lower_sum Length-`n` strictly lower row sums updated deterministically.
-    /// @param[in,out] upper_sum Length-`n` strictly upper row sums populated for `[col_begin, col_begin + cols_cur)`.
-    /// @param[in,out] diag_term Length-`n` diagonal contributions populated for `[col_begin, col_begin + cols_cur)`.
-    /// @param[in,out] lower_abs Length-`n` strictly lower row l1 sums (unused if `!compute_b_inf`).
-    /// @param[in,out] upper_abs Length-`n` strictly upper row l1 sums (unused if `!compute_b_inf`).
-    /// @param[in,out] diag_abs Length-`n` diagonal absolute entries (unused if `!compute_b_inf`).
+    /// @brief 1 パネルから対称下三角・対角・転置上三角の寄与を累積する。
+    /// @details 狭義下三角要素を互いに素な行チャンクごとに `lower_sum` / `lower_abs` へ、
+    /// 狭義上三角 (転置) と対角要素を互いに素な列ごとに `upper_sum` / `diag_term` へ処理することで、
+    /// 任意の OpenMP スレッド数においてビット一致する和を保証する。
+    /// @param[in] k_panel 形状 `(rows_cur, cols_cur)` の列優先下台形パネル。
+    /// @param[in] col_begin このパネルのグローバル開始行・列インデックス (`rows_cur == n - col_begin`)。
+    /// @param[in] rows_cur パネル高さ (`n - col_begin`)。
+    /// @param[in] cols_cur パネル幅 (`min(block_cols, rows_cur)`)。
+    /// @param[in] diag_offset 対角要素に加算される観測ノイズ分散と因子ジッタの合計。
+    /// @param[in] diag_override オプションの長さ `n` 対角カーネルベクトル (`Gpr` で使用、`DistanceGpr` では空)。
+    /// @param[in] v 長さ `n` の入力ベクトル。
+    /// @param[in] compute_b_inf 行 l1 和を `lower_abs`、`diag_abs`、`upper_abs` に累積する場合に true。
+    /// @param[in,out] lower_sum 決定的に更新される長さ `n` の狭義下三角行和。
+    /// @param[in,out] upper_sum `[col_begin, col_begin + cols_cur)` に対して格納される長さ `n` の狭義上三角行和。
+    /// @param[in,out] diag_term `[col_begin, col_begin + cols_cur)` に対して格納される長さ `n` の対角寄与。
+    /// @param[in,out] lower_abs 長さ `n` の狭義下三角行 l1 和 (`!compute_b_inf` のときは未使用)。
+    /// @param[in,out] upper_abs 長さ `n` の狭義上三角行 l1 和 (`!compute_b_inf` のときは未使用)。
+    /// @param[in,out] diag_abs 長さ `n` の対角絶対値要素 (`!compute_b_inf` のときは未使用)。
     inline void accumulate_sym_lower_panel(
         const double* k_panel,
         std::size_t col_begin,
@@ -445,17 +445,17 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief Combines lower, diagonal, and upper accumulators into final `out_bv` and optional `||B||_inf`.
-    /// @param[in] lower_sum Length-`n` strictly lower row sums.
-    /// @param[in] diag_term Length-`n` diagonal products.
-    /// @param[in] upper_sum Length-`n` strictly upper row sums.
-    /// @param[in] lower_abs Length-`n` strictly lower l1 row sums.
-    /// @param[in] diag_abs Length-`n` diagonal absolute entries.
-    /// @param[in] upper_abs Length-`n` strictly upper l1 row sums.
-    /// @param[out] out_bv Final matrix-vector product of length `n`.
-    /// @param[out] row_abs Final row l1 sums (populated when `compute_b_inf`).
-    /// @param[in] compute_b_inf True to compute and return `||B||_inf`.
-    /// @return `||B||_inf` when `compute_b_inf` is true, otherwise `0.0`.
+    /// @brief 下三角・対角・上三角アキュムレータを統合し、最終的な `out_bv` とオプションの `||B||_inf` を求める。
+    /// @param[in] lower_sum 長さ `n` の狭義下三角行和。
+    /// @param[in] diag_term 長さ `n` の対角積。
+    /// @param[in] upper_sum 長さ `n` の狭義上三角行和。
+    /// @param[in] lower_abs 長さ `n` の狭義下三角行 l1 和。
+    /// @param[in] diag_abs 長さ `n` の対角絶対値要素。
+    /// @param[in] upper_abs 長さ `n` の狭義上三角行 l1 和。
+    /// @param[out] out_bv 長さ `n` の最終的な行列ベクトル積。
+    /// @param[out] row_abs 最終的な行 l1 和 (`compute_b_inf` が true のときに格納)。
+    /// @param[in] compute_b_inf `||B||_inf` を計算して返す場合に true。
+    /// @return `compute_b_inf` が true の場合は `||B||_inf`、そうでなければ `0.0`。
     [[nodiscard]] inline double combine_sym_matvec(
         std::span<const double> lower_sum,
         std::span<const double> diag_term,
@@ -484,10 +484,10 @@ namespace cxxgpr::detail
         return inf_norm(row_abs);
     }
 
-    /// @brief Computes deterministic double-precision dot product a^T * b in ascending index order.
-    /// @param[in] a First vector span of length n.
-    /// @param[in] b Second vector span of length n.
-    /// @return Inner product sum_{i=0}^{n-1} a[i] * b[i].
+    /// @brief インデックス昇順で決定的な倍精度内積 a^T * b を計算する。
+    /// @param[in] a 長さ n の第 1 ベクトルスパン。
+    /// @param[in] b 長さ n の第 2 ベクトルスパン。
+    /// @return 内積 sum_{i=0}^{n-1} a[i] * b[i]。
     [[nodiscard]] inline double dot_f64(std::span<const double> a, std::span<const double> b) noexcept
     {
         double acc = 0.0;
@@ -499,15 +499,15 @@ namespace cxxgpr::detail
         return acc;
     }
 
-    /// @brief Applies the float RFP Cholesky preconditioner L * L^T with infinity-norm scaling to prevent float
-    /// overflow.
-    /// @details Scales input r by 1 / ||r||_inf prior to float RFP triangular substitution and rescales out_z by
-    /// ||r||_inf.
-    /// @param[in] l_f32 Normal lower RFP float Cholesky factor view of order n.
-    /// @param[in] r Input double-precision residual vector of length n.
-    /// @param[out] tmp_f32 Preallocated float scratch span of length n.
-    /// @param[out] out_z Output double-precision solved vector of length n.
-    /// @return Empty expected on success, or GprError on non-finite input/output or solve failure.
+    /// @brief float オーバーフローを防ぐ無限大ノルムスケーリング付きで float RFP コレスキー前処理器
+    /// L * L^T を適用する。
+    /// @details float RFP 三角代入の前に出力入力 r を 1 / ||r||_inf でスケールし、out_z を
+    /// ||r||_inf で再スケールする。
+    /// @param[in] l_f32 次数 n の normal 下三角 RFP float コレスキー因子ビュー。
+    /// @param[in] r 長さ n の倍精度入力残差ベクトル。
+    /// @param[out] tmp_f32 事前確保された長さ n の float スクラッチスパン。
+    /// @param[out] out_z 長さ n の倍精度出力解ベクトル。
+    /// @return 成功時は空の expected、非有限入出力または求解失敗時は GprError。
     [[nodiscard]] inline std::expected<void, GprError> apply_scaled_f32_preconditioner(
         RfpRef<float> l_f32, std::span<const double> r, std::span<float> tmp_f32, std::span<double> out_z
     )
@@ -545,22 +545,22 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Outcome of evaluating the scaled infinity-norm convergence criterion for stationary refinement.
+    /// @brief 定常反復改良におけるスケール付き無限大ノルム収束判定の評価結果。
     struct StationaryResidualEvaluation
     {
-        /// @brief Scaled relative residual ||r||_inf / (||B||_inf * ||w||_inf + ||b||_inf), or +Inf when invalid.
+        /// @brief スケール付き相対残差 ||r||_inf / (||B||_inf * ||w||_inf + ||b||_inf)、無効時は +Inf。
         double relative_residual = 0.0;
-        /// @brief True iff all operands are finite, denominator > 0, and relative_residual < tol.
+        /// @brief 全オペランドが有限、分母 > 0、かつ relative_residual < tol の場合に限り true。
         bool converged = false;
     };
 
-    /// @brief Evaluates backward-error convergence ||r||_inf / (b_inf * ||w||_inf + ||b||_inf) < tol.
-    /// @param[in] b_inf Matrix infinity norm ||B||_inf.
-    /// @param[in] r_inf Residual infinity norm ||r||_inf.
-    /// @param[in] w Candidate solution vector.
-    /// @param[in] b_norm_inf Right-hand side infinity norm ||b||_inf.
-    /// @param[in] tol Convergence tolerance strictly greater than zero.
-    /// @return Evaluation containing relative_residual and converged verdict.
+    /// @brief 後退誤差収束判定 ||r||_inf / (b_inf * ||w||_inf + ||b||_inf) < tol を評価する。
+    /// @param[in] b_inf 行列の無限大ノルム ||B||_inf。
+    /// @param[in] r_inf 残差の無限大ノルム ||r||_inf。
+    /// @param[in] w 候補解ベクトル。
+    /// @param[in] b_norm_inf 右辺ベクトルの無限大ノルム ||b||_inf。
+    /// @param[in] tol 狭義正の収束許容誤差。
+    /// @return relative_residual と収束判定結果を含む評価値。
     [[nodiscard]] inline StationaryResidualEvaluation evaluate_stationary_residual(
         double b_inf, double r_inf, std::span<const double> w, double b_norm_inf, double tol
     ) noexcept
@@ -585,15 +585,15 @@ namespace cxxgpr::detail
         return {.relative_residual = rel, .converged = rel < tol};
     }
 
-    /// @brief Refines alpha under MixedPrecision<ReevaluateKernel> using Krylov-free stationary IR and early bailout.
-    /// @details Runs up to max_refinement_corrections stationary steps using scaled float RFP triangular solves
-    /// against exact blocked double matvecs. Immediately frees refinement scratch and invokes ops.fallback(w)
-    /// (direct double RFP Cholesky) upon slow contraction (`r_inf / prev_r_inf > 0.25`), non-finite residuals,
-    /// solve failure, or exhaustion of max_refinement_corrections.
-    /// @tparam Ops Adapter exposing rhs(), matvec_and_inf_norm(), apply_preconditioner(), fallback().
-    /// @param[in,out] ops Linear system adapter in double and float RFP precisions.
-    /// @param[in,out] w Initial iterate overwritten in place with refined or direct double RFP fallback weights.
-    /// @return RefinementSummary recording status (Converged, Stagnated, or MaxCorrectionsReached) and steps.
+    /// @brief Krylov 非使用の定常 IR と早期脱出を用いて MixedPrecision<ReevaluateKernel> 下で alpha を改良する。
+    /// @details 厳密なブロック化倍精度行列ベクトル積に対し、スケール付き float RFP 三角求解を用いて最大
+    /// max_refinement_corrections 回の定常ステップを実行する。収縮が遅い (`r_inf / prev_r_inf > 0.25`)、非有限残差、
+    /// 求解失敗、または max_refinement_corrections 超過時には即座に改良スクラッチを解放して
+    /// ops.fallback(w) (直接倍精度 RFP コレスキー) を呼び出す。
+    /// @tparam Ops rhs()、matvec_and_inf_norm()、apply_preconditioner()、fallback() を公開するアダプタ。
+    /// @param[in,out] ops 倍精度および float RFP 精度の線形システムアダプタ。
+    /// @param[in,out] w 改良済みまたは直接倍精度 RFP フォールバック重みでインプレース上書きされる初期反復解。
+    /// @return status (Converged、Stagnated、または MaxCorrectionsReached) とステップ数を記録した RefinementSummary。
     template <typename Ops>
     [[nodiscard]] std::expected<RefinementSummary, GprError> refine_reevaluate_stationary(Ops& ops, std::span<double> w)
     {

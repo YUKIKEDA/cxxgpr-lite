@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: compare the built-in optimizers, drive one directly on your own objective, and write a custom optimizer.
+// ハウツー: 組込み最適化器を比較し、独自の目的関数を直接最適化し、カスタム最適化器を作成する。
 #include <cxxgpr/core/rng.hpp>
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
@@ -28,16 +28,16 @@ namespace
     }
 
     // [custom-optimizer]
-    // A custom optimizer is any copyable type with this static flag and this optimize() signature.
-    // It receives the same derivative-free objective that the built-in optimizers see: dim() log-space
-    // parameters and the negative marginal log-likelihood as value().
-    // This one is a (1+1) evolution strategy: perturb the best point, keep the candidate if it is better.
+    // カスタム最適化器は、この静的フラグとこの optimize() シグネチャを持つコピー可能な任意の型である。
+    // 組込み最適化器が見るのと同じ勾配不要目的関数（dim() 個の対数空間パラメータと
+    // value() としての負の対数周辺尤度）を受け取る。
+    // これは (1+1) 進化戦略である: 最良点を摂動し、改善されれば候補を採用する。
     struct RandomSearch
     {
         static constexpr bool uses_change_indices = false;
 
         std::size_t steps = 300;
-        double step_size = 0.3;  // standard deviation of the perturbation in log space
+        double step_size = 0.3;  // 対数空間での摂動の標準偏差
         std::uint64_t seed = 1;
 
         [[nodiscard]] std::expected<cxxgpr::optimizer::OptimizerResult, cxxgpr::GprError> optimize(
@@ -68,7 +68,7 @@ namespace
                 }
                 if (!bounds->validate_log_params(candidate))
                 {
-                    continue;  // outside the open bounds: skip the proposal
+                    continue;  // 開区間境界の外側: 提案をスキップする
                 }
                 auto value = obj.value(candidate);
                 if (value && *value < best.value)
@@ -78,14 +78,14 @@ namespace
                 }
                 ++best.iterations;
             }
-            best.converged = true;  // a fixed budget always "finishes"
+            best.converged = true;  // 固定バジェットは常に「完了」する
             return best;
         }
     };
     // [end]
 
     // [objective]
-    // f(theta) = 0.5 * sum_i w_i * (theta_i - t_i)^2 over theta = log(parameters), parameters in (0.01, 100).
+    // theta = log(パラメータ) 上の f(theta) = 0.5 * sum_i w_i * (theta_i - t_i)^2、パラメータは (0.01, 100)。
     class Quadratic final : public cxxgpr::optimizer::Objective
     {
     public:
@@ -159,7 +159,7 @@ int main()
     bool ok = true;
     std::cout << std::fixed << std::setprecision(4);
 
-    // ---- Part 1: the built-in derivative-free optimizers on the same regression problem -----------------------
+    // ---- パート 1: 同じ回帰問題に対する組込み勾配不要最適化器の比較 -----------------------------------------
     std::vector<double> x(n_train);
     std::vector<double> y(n_train);
     cxxgpr::Xoshiro256PlusPlus rng(42);
@@ -182,11 +182,11 @@ int main()
     ok = run_on_gp("RandomSearch (custom)", RandomSearch{}, x, y) && ok;
     // [end]
 
-    // ---- Part 2: driving an optimizer directly ---------------------------------------------------------------
+    // ---- パート 2: 最適化器を直接駆動する -------------------------------------------------------------------
     std::cout << "\nDirect use on a quadratic objective (optimum at exp(t) = 2, 0.5, 10):\n";
     const std::vector<double> target{std::log(2.0), std::log(0.5), std::log(10.0)};
     const std::vector<double> weights{1.0, 4.0, 0.25};
-    const std::vector<double> start{0.0, 0.0, 0.0};  // log(1) for each parameter
+    const std::vector<double> start{0.0, 0.0, 0.0};  // 各パラメータの log(1)
 
     // [direct]
     Quadratic objective(target, weights);
@@ -202,7 +202,7 @@ int main()
     std::cout << "  parameters = ";
     for (const double theta : result->params)
     {
-        std::cout << std::exp(theta) << ' ';  // params are in log space
+        std::cout << std::exp(theta) << ' ';  // パラメータは対数空間にある
     }
     std::cout << '\n';
     // [end]
@@ -220,7 +220,7 @@ int main()
     std::cout << std::fixed << std::setprecision(4);
     ok = ok && fsa->value < 0.5 && fixed->iterations == 0;
 
-    // ---- Part 3: restarts are deterministic -------------------------------------------------------------------
+    // ---- パート 3: リスタートは決定論的である ---------------------------------------------------------------
     // [restarts]
     const auto multi = NelderMead{}.with_max_iterations(400).with_restarts(5, 2024);
     auto first = multi.optimize(objective, start);
@@ -238,14 +238,14 @@ int main()
     // [end]
     ok = ok && identical && first->params.size() == 3;
 
-    // ---- Part 4: LogBounds -----------------------------------------------------------------------------------
+    // ---- パート 4: LogBounds --------------------------------------------------------------------------------
     // [log-bounds]
     auto bounds = LogBounds::from_objective(objective);
     if (!bounds)
     {
         return 1;
     }
-    std::array<double, 3> theta{std::log(2.0), std::log(0.5), 0.0};  // log-space values inside (log 0.01, log 100)
+    std::array<double, 3> theta{std::log(2.0), std::log(0.5), 0.0};  // (log 0.01, log 100) 内の対数空間値
     std::array<double, 3> z{};
     std::array<double, 3> theta_back{};
     if (!bounds->to_unconstrained(theta, z))

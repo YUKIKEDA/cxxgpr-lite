@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file factor_validation.hpp
-/// @brief Factor provenance tag indicating whether a Cholesky factor was already validated.
+/// @brief コレスキー因子が検証済みかどうかを示す因子来歴タグ。
 #pragma once
 
 namespace cxxgpr::linalg::detail
 {
-    /// @brief Determines whether a factor needs its public input checks.
+    /// @brief 因子に公開入力チェックが必要かどうかを決定する。
     enum class FactorValidation
     {
-        /// @brief Check caller-supplied storage.
+        /// @brief 呼び出し元提供の格納データを検証する。
         Check,
-        /// @brief The immutable model owns a finite factor with positive diagonal.
+        /// @brief 不変モデルが正の対角を持つ有限な因子を所有している。
         AlreadyValidated
     };
 }  // namespace cxxgpr::linalg::detail

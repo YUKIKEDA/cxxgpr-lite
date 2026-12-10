@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file small_stack.cpp
-/// @brief Thread launcher with an explicit stack size for stack-depth tests.
-/// @details Implements run_with_stack_size with the native thread API of each platform, since std::thread offers no
-/// way to choose the stack size.
+/// @brief スタック深度テスト用の明示的スタックサイズ指定スレッド起動ヘルパー。
+/// @details std::thread にはスタックサイズを指定する手段がないため、各プラットフォームのネイティブスレッド API で
+/// run_with_stack_size を実装する。
 
 #include "small_stack.hpp"
 
@@ -15,25 +15,25 @@
 #    include <pthread.h>
 #endif
 
-/// @brief Test support utilities for allocation auditing and compiler dead-store barriers.
+/// @brief 確保監査およびコンパイラのデッドストア障壁用のテスト支援ユーティリティ。
 namespace cxxgpr::test_support
 {
     namespace
     {
 
 #ifdef _WIN32
-        /// @brief Thread entry point that runs the std::function passed as its argument.
-        /// @param[in] arg Pointer to the std::function<void()> to run.
-        /// @return Always 0.
+        /// @brief 引数として渡された std::function を実行するスレッドエントリポイント。
+        /// @param[in] arg 実行する std::function<void()> へのポインタ。
+        /// @return 常に 0。
         DWORD WINAPI run_body(LPVOID arg)
         {
             (*static_cast<std::function<void()>*>(arg))();
             return 0;
         }
 #else
-        /// @brief Thread entry point that runs the std::function passed as its argument.
-        /// @param[in] arg Pointer to the std::function<void()> to run.
-        /// @return Always a null pointer.
+        /// @brief 引数として渡された std::function を実行するスレッドエントリポイント。
+        /// @param[in] arg 実行する std::function<void()> へのポインタ。
+        /// @return 常にヌルポインタ。
         void* run_body(void* arg)
         {
             (*static_cast<std::function<void()>*>(arg))();
@@ -43,17 +43,17 @@ namespace cxxgpr::test_support
 
     }  // namespace
 
-    /// @brief Runs body to completion on a new thread whose whole stack reservation is stack_bytes.
-    /// @param[in] stack_bytes Stack size of the thread in bytes; the platform may round it up to its granularity.
-    /// @param[in] body Work to run on the thread. It must not throw.
-    /// @return True when the thread ran body to completion, false when the platform refused to create the thread.
+    /// @brief スタック予約全体が stack_bytes の新しいスレッド上で body を完了まで実行する。
+    /// @param[in] stack_bytes スレッドのスタックサイズ（バイト）。プラットフォームの粒度へ切り上げられる場合がある。
+    /// @param[in] body スレッド上で実行する処理。例外を送出してはならない。
+    /// @return スレッドが body を完了まで実行した場合は true、プラットフォームがスレッド作成を拒否した場合は false。
     bool run_with_stack_size(std::size_t stack_bytes, const std::function<void()>& body)
     {
-        // The thread receives a pointer to this copy, which outlives it because the thread is joined below.
+        // スレッドはこのコピーへのポインタを受け取り、下で join されるためコピーの方が長く生存する。
         std::function<void()> task = body;
 #ifdef _WIN32
-        // STACK_SIZE_PARAM_IS_A_RESERVATION makes stack_bytes the reserved size; without it the size only sets
-        // the initial commit and the reservation stays at the executable's default of 1 MiB.
+        // STACK_SIZE_PARAM_IS_A_RESERVATION により stack_bytes が予約サイズとなる。これがないと初期コミットのみが
+        // 設定され、予約サイズは実行ファイル既定の 1 MiB のままになる。
         HANDLE thread = CreateThread(nullptr, stack_bytes, run_body, &task, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
         if (thread == nullptr)
         {

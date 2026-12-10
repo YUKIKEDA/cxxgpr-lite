@@ -31,10 +31,8 @@ jobs:
           mkdir -p out/docs/doxygen
           doxygen docs/Doxyfile
           python tools/docs/gen_api_reference.py
-      - name: Check API coverage (en, ja)
+      - name: Check API coverage (ja)
         run: python -X utf8 tools/qa/doc_api_coverage.py
-      - name: Build English site
-        run: python -m sphinx -b html -W --keep-going -c docs docs/en out/docs/html/en
       - name: Build Japanese site
         run: python -m sphinx -b html -W --keep-going -c docs -D language=ja docs/ja out/docs/html/ja
       - uses: actions/upload-artifact@v4

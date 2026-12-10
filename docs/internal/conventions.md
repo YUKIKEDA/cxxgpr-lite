@@ -12,7 +12,7 @@ The canonical source for repository layout and naming conventions. A PR that add
 | `tests/support/` | Shared test scaffolding such as allocation audits (`operator new` counters) and comparison helpers |
 | `benchmarks/` | Google Benchmark kernel / integrated measurements (not linked into the product or CTest) |
 | `cmake/` | Compiler policy, warning settings, vcpkg dependency and third-party notice checks, build-information generation |
-| `docs/en/`, `docs/ja/` | User documentation sources (Diataxis: tutorials / how-to / reference / explanation), English and Japanese |
+| `docs/ja/` | User documentation sources (Diataxis: tutorials / how-to / reference / explanation), Japanese |
 | `docs/internal/` | Developer documentation (English only): specifications, ADRs, quality assurance, roadmap |
 | `docs/internal/adr/` | Records of design decisions. One decision per file |
 | `docs/internal/quality/` | Quality assurance plan, traceability matrix (generated), result-change records |
@@ -33,7 +33,7 @@ The canonical source for repository layout and naming conventions. A PR that add
 
 ## Documentation languages
 
-- User documentation (`docs/en/`, `docs/ja/`, `README.md`, `README.ja.md`) is bilingual: English and Japanese.
+- User documentation (`docs/ja/`, `README.md`) is maintained in Japanese only.
 - Developer documentation (`docs/internal/`, `CONTRIBUTING.md`) is English only.
 - Agent configuration (`.agents/rules/`, `AGENTS.md`, `CLAUDE.md`, Skills) is written in Japanese.
 - Code, Doxygen comments, and commit subjects are English.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_eval_rfp.cpp
-/// @brief RFP lower-triangular Gram evaluation and ARD incremental s^2 cache kernels for leaves.
+/// @brief リーフ向けのRFP下三角グラム行列評価およびARDインクリメンタル $s^2$ キャッシュカーネル。
 
 #include "kernel/leaf_eval_common.hpp"
 
@@ -11,13 +11,13 @@ namespace cxxgpr::detail
     namespace
     {
 
-        /// @brief Computes the column-major packed lower-triangular index for symmetric entry `(row, col)`.
-        /// @details Maps `(row, col)` with $r = \max(\text{row}, \text{col})$ and $c = \min(\text{row}, \text{col})$
-        /// to $c(2n - c - 1)/2 + r$.
-        /// @param[in] n Square matrix side length.
-        /// @param[in] row Row coordinate.
-        /// @param[in] col Column coordinate.
-        /// @return Linear offset into a packed lower-triangular block of length $n(n + 1)/2$.
+        /// @brief 対称要素 `(row, col)` に対する列優先パック下三角インデックスを計算します。
+        /// @details $r = \max(\text{row}, \text{col})$、$c = \min(\text{row}, \text{col})$ として `(row, col)` を
+        /// $c(2n - c - 1)/2 + r$ に写像します。
+        /// @param[in] n 正方行列の一辺の長さ。
+        /// @param[in] row 行インデックス。
+        /// @param[in] col 列インデックス。
+        /// @return 長さ $n(n + 1)/2$ のパック下三角ブロック内の線形オフセット。
         [[nodiscard]] inline std::size_t packed_lower_index(std::size_t n, std::size_t row, std::size_t col) noexcept
         {
             const std::size_t r = row >= col ? row : col;
@@ -25,56 +25,56 @@ namespace cxxgpr::detail
             return ((c * ((2U * n) - c - 1U)) / 2U) + r;
         }
 
-        /// @brief Computes ARD-scaled squared distance $s^2$ from packed differences using precomputed inverse-squared
-        /// weights.
-        /// @details Multiplies each dimension's packed entry by `weights[dim] = 1 / ell_dim^2` instead of dividing in
-        /// the inner loop.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] packed Packed lower-triangular squared differences laid out as `dims x per_dim`.
-        /// @param[in] n Number of points.
-        /// @param[in] per_dim Stride between consecutive feature dimension blocks, equal to $n(n + 1)/2$.
-        /// @param[in] weights Precomputed inverse-squared lengthscales.
-        /// @param[in] row Row point index.
-        /// @param[in] col Column point index.
-        /// @return ARD-scaled squared distance $s^2$.
-        /// @brief Lightweight non-owning adapter over packed square ARD squared differences.
-        /// @tparam T Storage floating-point scalar type.
+        /// @brief 事前計算済みの逆二乗重みを用いてパック差分からARDスケール二乗距離 $s^2$ を
+        /// 計算します。
+        /// @details 内側ループで除算する代わりに、各次元のパック要素に `weights[dim] = 1 / ell_dim^2` を
+        /// 乗算します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] packed `dims x per_dim` 配置で格納されたパック下三角二乗差分。
+        /// @param[in] n データ点数。
+        /// @param[in] per_dim 連続する特徴次元ブロック間のストライド（$n(n + 1)/2$ に等しい）。
+        /// @param[in] weights 事前計算済みの逆二乗長さスケール。
+        /// @param[in] row 行側の点インデックス。
+        /// @param[in] col 列側の点インデックス。
+        /// @return ARDスケール二乗距離 $s^2$。
+        /// @brief パック済み正方ARD二乗差分に対する軽量な非所有アダプタ。
+        /// @tparam T 格納用浮動小数点スカラー型。
         template <KernelScalarConcept T> struct ArdSquareView
         {
-            /// @brief Packed lower-triangular `(dx_d)^2` buffer when non-empty.
+            /// @brief 非空時のパック下三角 `(dx_d)^2` バッファ。
             std::span<const T> packed;
-            /// @brief Square matrix order `n`.
+            /// @brief 正方行列の次数 `n`。
             std::size_t n{0U};
-            /// @brief Lower-triangle entry count per dimension `n * (n + 1) / 2`.
+            /// @brief 1次元あたりの下三角要素数 `n * (n + 1) / 2`。
             std::size_t per_dim{0U};
 
-            /// @brief Reads symmetric squared difference for dimension `dim` and pair `(row, col)`.
-            /// @param[in] dim Zero-based feature dimension index.
-            /// @param[in] row Zero-based row index.
-            /// @param[in] col Zero-based column index.
-            /// @return Stored `(x_{row, dim} - x_{col, dim})^2` entry.
+            /// @brief 次元 `dim` およびペア `(row, col)` の対称二乗差分を読み込みます。
+            /// @param[in] dim 0始まりの特徴次元インデックス。
+            /// @param[in] row 0始まりの行インデックス。
+            /// @param[in] col 0始まりの列インデックス。
+            /// @return 格納されている `(x_{row, dim} - x_{col, dim})^2` の値。
             [[nodiscard]] T at(std::size_t dim, std::size_t row, std::size_t col) const noexcept
             {
                 return packed[(dim * per_dim) + packed_lower_index(n, row, col)];
             }
 
-            /// @brief Returns contiguous pointer to lower-triangular column slice starting at `(row_begin, col)`.
-            /// @param[in] dim Zero-based feature dimension index.
-            /// @param[in] col Zero-based column index.
-            /// @param[in] row_begin Starting row index (`row_begin >= col`).
-            /// @return Pointer to contiguous column entries `[row_begin .. n - 1]`.
+            /// @brief `(row_begin, col)` から始まる下三角列スライスへの連続ポインタを返します。
+            /// @param[in] dim 0始まりの特徴次元インデックス。
+            /// @param[in] col 0始まりの列インデックス。
+            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
+            /// @return 連続列要素 `[row_begin .. n - 1]` へのポインタ。
             [[nodiscard]] const T* lower_col_ptr(std::size_t dim, std::size_t col, std::size_t row_begin) const noexcept
             {
                 const std::size_t col_packed_base = ((col * ((2U * n) - col - 1U)) / 2U) + row_begin;
                 return &packed[(dim * per_dim) + col_packed_base];
             }
 
-            /// @brief Accumulates weighted lower-triangular column slice `[row_begin .. row_begin + len)` into `dst`.
-            /// @param[out] dst Destination slice receiving weighted squared distances.
-            /// @param[in] col Zero-based column index.
-            /// @param[in] row_begin Starting row index (`row_begin >= col`).
-            /// @param[in] weights Precomputed per-dimension inverse lengthscale squared weights.
-            /// @param[in] len Number of contiguous elements in the slice.
+            /// @brief 重み付き下三角列スライス `[row_begin .. row_begin + len)` を `dst` に累積します。
+            /// @param[out] dst 重み付き二乗距離を受け取る出力先スライス。
+            /// @param[in] col 0始まりの列インデックス。
+            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
+            /// @param[in] weights 事前計算済みの次元ごとの逆二乗長さスケール重み。
+            /// @param[in] len スライス内の連続要素数。
             void accum_lower_col(
                 T* dst, std::size_t col, std::size_t row_begin, ArdWeightView<T> weights, std::size_t len
             ) const noexcept
@@ -86,13 +86,13 @@ namespace cxxgpr::detail
                 }
             }
 
-            /// @brief Adds scaled lower-triangular slice for dimension `dim` into `dst`.
-            /// @param[in,out] dst Destination slice updated in place.
-            /// @param[in] dim Zero-based feature dimension index.
-            /// @param[in] col Zero-based column index.
-            /// @param[in] row_begin Starting row index (`row_begin >= col`).
-            /// @param[in] delta_w Incremental weight change applied to dimension `dim`.
-            /// @param[in] len Number of contiguous elements in the slice.
+            /// @brief 次元 `dim` のスケーリング済み下三角スライスを `dst` に加算します。
+            /// @param[in,out] dst インプレースで更新される出力先スライス。
+            /// @param[in] dim 0始まりの特徴次元インデックス。
+            /// @param[in] col 0始まりの列インデックス。
+            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
+            /// @param[in] delta_w 次元 `dim` に適用するインクリメンタル重み差分。
+            /// @param[in] len スライス内の連続要素数。
             void axpy_lower_col(
                 T* dst, std::size_t dim, std::size_t col, std::size_t row_begin, T delta_w, std::size_t len
             ) const noexcept
@@ -106,52 +106,52 @@ namespace cxxgpr::detail
 
 
 
-        /// @brief Single changed-dimension weight delta descriptor for stack-local ARD updates.
+        /// @brief スタックローカルなARD更新向けの単一変更次元重み差分記述子。
         struct ArdDeltaDim
         {
-            /// @brief Changed coordinate dimension index.
+            /// @brief 変更された座標次元インデックス。
             std::size_t dim = 0U;
-            /// @brief Inverse-squared lengthscale delta `(1 / ell_new^2) - (1 / ell_old^2)`.
+            /// @brief 逆二乗長さスケールの差分 `(1 / ell_new^2) - (1 / ell_old^2)`。
             double delta_w = 0.0;
         };
 
-        /// @brief Stack-buffered capacity for fast enumeration of changed ARD dimensions without heap allocation.
+        /// @brief ヒープ確保なしで変更ARD次元を高速列挙するためのスタックバッファ容量。
         constexpr std::size_t k_inline_ard_delta_cap = 32U;
 
-        /// @brief Analyzed plan describing whether an incremental ARD update is numerically safe.
+        /// @brief インクリメンタルARD更新が数値的に安全かを記述する解析済みプラン。
         struct ArdDeltaPlan
         {
-            /// @brief True when delta AXPY/coordinate updates are numerically safe and within the dim/step budget.
+            /// @brief 差分AXPY／座標更新が数値的に安全かつ次元数・ステップ数予算内である場合 `true`。
             bool can_increment = false;
-            /// @brief Total number of dimensions whose bit patterns differ from `prev_ls`.
+            /// @brief `prev_ls` とビットパターンが異なる次元の総数。
             std::size_t changed_dims = 0U;
-            /// @brief Count of entries captured in `inline_deltas` (`<= k_inline_ard_delta_cap`).
+            /// @brief `inline_deltas` に格納されたエントリ数（`<= k_inline_ard_delta_cap`）。
             std::size_t inline_count = 0U;
-            /// @brief Stack array of changed dimension descriptors used when `changed_dims <= k_inline_ard_delta_cap`.
+            /// @brief `changed_dims <= k_inline_ard_delta_cap` のときに使用する変更次元記述子のスタック配列。
             std::array<ArdDeltaDim, k_inline_ard_delta_cap> inline_deltas{};
         };
 
-        /// @brief Validates inputs shared by incremental ARD evaluation and cache commit helpers.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] leaf ARD kernel leaf variant.
-        /// @param[in] ls Current per-dimension lengthscale span.
-        /// @param[in] x Training coordinate matrix (required when `ard_packed` is empty).
-        /// @param[in] ard_packed Precomputed lower-packed per-dimension `(dx_d)^2` buffer, or empty.
-        /// @brief Input mode resolved for ARD square kernel evaluation.
+        /// @brief インクリメンタルARD評価とキャッシュコミットヘルパーで共有される入力を検証します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] leaf ARDカーネルリーフバリアント。
+        /// @param[in] ls 現在の次元ごとの長さスケールスパン。
+        /// @param[in] x 学習座標行列（`ard_packed` が空のときに必須）。
+        /// @param[in] ard_packed 事前計算済みの次元ごと下三角パック `(dx_d)^2` バッファ、または空。
+        /// @brief ARD正方カーネル評価向けに解決された入力モード。
         struct ArdInputMode
         {
-            /// @brief True when reading supplied packed ARD differences instead of coordinate `x`.
+            /// @brief 座標 `x` の代わりに外部供給されたパックARD差分を読み込む場合 `true`。
             bool use_supplied{false};
         };
 
-        /// @brief Validates supplied packed ARD inputs or fallback coordinate matrix `x`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] leaf ARD leaf variant.
-        /// @param[in] ls Lengthscale vector.
-        /// @param[in] x Coordinate matrix used when @p ard_packed is empty.
-        /// @param[in] ard_packed Packed lower-triangular differences.
-        /// @param[in] n Expected point count.
-        /// @return Resolved `ArdInputMode`, or `GprError`.
+        /// @brief 供給されたパックARD入力またはフォールバック座標行列 `x` を検証します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] leaf ARDリーフバリアント。
+        /// @param[in] ls 長さスケールベクトル。
+        /// @param[in] x @p ard_packed が空のときに使用する座標行列。
+        /// @param[in] ard_packed パック下三角差分。
+        /// @param[in] n 期待されるデータ点数。
+        /// @return 解決された `ArdInputMode`、または `GprError`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<ArdInputMode, GprError> validate_ard_incremental_inputs(
             const KernelLeaf& leaf,
@@ -194,14 +194,14 @@ namespace cxxgpr::detail
             return ArdInputMode{.use_supplied = false};
         }
 
-        /// @brief Inspects lengthscale deltas against `prev_ls` to decide whether $O(n^2)$ incremental updates apply.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] ls Current per-dimension lengthscale span.
-        /// @param[in] prev_ls Previously cached lengthscale baseline.
-        /// @param[in] s2_valid True while `ard_s2_cache` matches `prev_ls`.
-        /// @param[in] inc_steps Consecutive incremental steps applied since last rebuild.
-        /// @param[in] max_inc_steps Upper exclusive bound on allowed `inc_steps`.
-        /// @return Populated `ArdDeltaPlan`.
+        /// @brief `prev_ls` に対する長さスケール差分を検査し、$O(n^2)$ インクリメンタル更新を適用できるか判定します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] ls 現在の次元ごとの長さスケールスパン。
+        /// @param[in] prev_ls 以前にキャッシュされた長さスケール基準値。
+        /// @param[in] s2_valid `ard_s2_cache` が `prev_ls` と一致している間 `true`。
+        /// @param[in] inc_steps 前回の再構築以降に適用された連続インクリメンタルステップ数。
+        /// @param[in] max_inc_steps 許容される `inc_steps` の排他的上限。
+        /// @return 構築された `ArdDeltaPlan`。
         template <KernelScalarConcept T>
         [[nodiscard]] ArdDeltaPlan analyze_ard_delta(
             std::span<const double> ls,
@@ -237,7 +237,7 @@ namespace cxxgpr::detail
                 const double old_w = 1.0 / (old_ell * old_ell);
                 const double new_w = 1.0 / (new_ell * new_ell);
                 const double ratio = new_w / old_w;
-                // Guard against underflowed weights or catastrophic cancellation on large jumps.
+                // 重みのアンダーフローや大きな変化時の桁落ちを防止します。
                 if (!std::isfinite(old_w) || !std::isfinite(new_w)
                     || !(ratio >= k_min_w_ratio && ratio <= k_max_w_ratio))
                 {
@@ -256,13 +256,13 @@ namespace cxxgpr::detail
             return plan;
         }
 
-        /// @brief Verifies finiteness of uncached coordinate columns touched by `plan`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] x Coordinate matrix `(n, d)`.
-        /// @param[in] ls Current lengthscales.
-        /// @param[in] prev_ls Baseline lengthscales.
-        /// @param[in] plan Analyzed delta plan.
-        /// @return Empty expected if all touched columns are finite, or `NonFiniteInput`.
+        /// @brief `plan` が参照する未キャッシュ座標列の有限性を検証します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] x 座標行列 `(n, d)`。
+        /// @param[in] ls 現在の長さスケール。
+        /// @param[in] prev_ls 基準長さスケール。
+        /// @param[in] plan 解析済みの差分プラン。
+        /// @return 参照列がすべて有限であれば空の `expected`、それ以外は `NonFiniteInput`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_uncached_changed_cols(
             MatrixRef<T> x, std::span<const double> ls, std::span<const double> prev_ls, const ArdDeltaPlan& plan
@@ -311,13 +311,13 @@ namespace cxxgpr::detail
     namespace
     {
 
-        /// @brief Transforms cached ARD weighted squared distances on one RFP slice into kernel values.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in] leaf ARD kernel leaf variant (RBF, Matern, or RationalQuadratic).
-        /// @param[in] s2_ptr Input pointer to ARD weighted squared distances on the slice.
-        /// @param[out] out_ptr Output pointer receiving kernel slice values (may alias @p s2_ptr).
-        /// @param[in] len Number of elements in the RFP slice.
-        /// @param[in] diag_pos Index of the diagonal entry within the slice.
+        /// @brief 1つのRFPスライス上のキャッシュ済みARD重み付き二乗距離をカーネル値へ変換します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in] leaf ARDカーネルリーフバリアント（RBF、Matern、または RationalQuadratic）。
+        /// @param[in] s2_ptr スライス上のARD重み付き二乗距離への入力ポインタ。
+        /// @param[out] out_ptr カーネルスライス値を受け取る出力ポインタ（@p s2_ptr とのエイリアス可）。
+        /// @param[in] len RFPスライス内の要素数。
+        /// @param[in] diag_pos スライス内の対角要素インデックス。
         template <KernelScalarConcept T>
         void transform_ard_rfp_slice_from_s2(
             const KernelLeaf& leaf,
@@ -350,11 +350,11 @@ namespace cxxgpr::detail
             }
         }
 
-        /// @brief Validates coordinate matrix dimensions, finiteness, and RFP buffer order.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in] x Input point coordinate matrix.
-        /// @param[in] out Destination square RFP buffer.
-        /// @return Empty expected value on success, or @c GprError on empty, mismatched, or non-finite input.
+        /// @brief 座標行列の次元・有限性およびRFPバッファの次数を検証します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in] x 入力点座標行列。
+        /// @param[in] out 出力先の正方RFPバッファ。
+        /// @return 成功時は空の `expected`、空入力・不一致・非有限入力時は @c GprError。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_rfp_points(MatrixRef<T> x, RfpMut<T> out)
         {
@@ -386,13 +386,13 @@ namespace cxxgpr::detail
             return {};
         }
 
-        /// @brief Validates a dense symmetric squared-distance matrix against an RFP output buffer.
-        /// @tparam DistT Distance scalar type (`double` or `float`).
-        /// @tparam OutT RFP output scalar type (`double` or `float`).
-        /// @param[in] dist Dense square matrix whose lower triangle holds squared distances.
-        /// @param[in] out Destination square RFP buffer.
-        /// @param[in] validate_entries If true, verifies lower-triangle elements are finite.
-        /// @return Empty expected value on success, or @c GprError on invalid shape or non-finite input.
+        /// @brief 密対称二乗距離行列をRFP出力バッファに対して検証します。
+        /// @tparam DistT 距離スカラー型（`double` または `float`）。
+        /// @tparam OutT RFP出力スカラー型（`double` または `float`）。
+        /// @param[in] dist 下三角に二乗距離を保持する密正方行列。
+        /// @param[in] out 出力先の正方RFPバッファ。
+        /// @param[in] validate_entries `true` の場合、下三角要素が有限であることを検証します。
+        /// @return 成功時は空の `expected`、不正形状または非有限入力時は @c GprError。
         template <typename DistT, KernelScalarConcept OutT>
         [[nodiscard]] std::expected<void, GprError> validate_rfp_dist(
             MatrixRef<DistT> dist, RfpMut<OutT> out, bool validate_entries
@@ -426,13 +426,13 @@ namespace cxxgpr::detail
             return {};
         }
 
-        /// @brief Validates a packed column-major lower-triangle squared-distance span against an RFP buffer.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in] packed_lower Packed lower-triangle squared-distance span of length @c n*(n+1)/2.
-        /// @param[in] n Matrix order n.
-        /// @param[in] out Destination square RFP buffer.
-        /// @param[in] validate_entries If true, verifies all packed entries are finite.
-        /// @return Empty expected value on success, or @c GprError on invalid length, shape, or non-finite input.
+        /// @brief パック列優先下三角二乗距離スパンをRFPバッファに対して検証します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in] packed_lower 長さ @c n*(n+1)/2 のパック下三角二乗距離スパン。
+        /// @param[in] n 行列次数 `n`。
+        /// @param[in] out 出力先の正方RFPバッファ。
+        /// @param[in] validate_entries `true` の場合、全パック要素が有限であることを検証します。
+        /// @return 成功時は空の `expected`、長さ・形状不正または非有限入力時は @c GprError。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_rfp_packed_dist(
             std::span<const T> packed_lower, std::size_t n, RfpMut<T> out, bool validate_entries
@@ -457,21 +457,21 @@ namespace cxxgpr::detail
             return {};
         }
 
-        /// @brief Abstraction unifying dense and packed column-major lower-triangular squared-distance sources.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
+        /// @brief 密行列およびパック列優先下三角の二乗距離ソースを統一する抽象化。
+        /// @tparam T スカラー評価型（@c double または @c float）。
         template <KernelScalarConcept T> struct SquareDistRfpSource
         {
-            /// @brief Non-empty dense view when reading from a square storage-precision matrix.
+            /// @brief 正方格納精度行列から読み込む場合の非空密ビュー。
             MatrixRef<T> dense;
-            /// @brief Packed column-major lower-triangle span when @ref dense is empty.
+            /// @brief @ref dense が空のときに使用するパック列優先下三角スパン。
             std::span<const T> packed;
-            /// @brief Square matrix order n.
+            /// @brief 正方行列次数 `n`。
             std::size_t n = 0;
 
-            /// @brief Reads entry (row, col) from the active lower-triangular source.
-            /// @param[in] row Row index with @c row >= col.
-            /// @param[in] col Column index.
-            /// @return Squared distance value at (row, col).
+            /// @brief アクティブな下三角ソースから要素 `(row, col)` を読み込みます。
+            /// @param[in] row @c row >= col を満たす行インデックス。
+            /// @param[in] col 列インデックス。
+            /// @return `(row, col)` における二乗距離値。
             [[nodiscard]] T at_lower(std::size_t row, std::size_t col) const noexcept
             {
                 if (!dense.is_empty())
@@ -481,9 +481,9 @@ namespace cxxgpr::detail
                 return packed[rfp_packed_lower_index(n, row, col)];
             }
 
-            /// @brief Returns a pointer to diagonal element (col, col) along contiguous column @p col.
-            /// @param[in] col Column index.
-            /// @return Pointer to entry (col, col) followed by column lower entries.
+            /// @brief 連続列 @p col に沿った対角要素 `(col, col)` へのポインタを返します。
+            /// @param[in] col 列インデックス。
+            /// @return 要素 `(col, col)` およびそれに続く列下三角要素へのポインタ。
             [[nodiscard]] const T* lower_col_ptr(std::size_t col) const noexcept
             {
                 if (!dense.is_empty())
@@ -493,22 +493,22 @@ namespace cxxgpr::detail
                 return &packed[rfp_packed_lower_index(n, col, col)];
             }
 
-            /// @brief Copies `[col .. col + len)` lower-triangular slice into `dst`.
-            /// @param[in] col Zero-based column index.
-            /// @param[out] dst Destination slice buffer of length at least `len`.
-            /// @param[in] len Number of contiguous elements to copy.
+            /// @brief 下三角スライス `[col .. col + len)` を `dst` にコピーします。
+            /// @param[in] col 0始まりの列インデックス。
+            /// @param[out] dst 長さ `len` 以上の出力先スライスバッファ。
+            /// @param[in] len コピーする連続要素数。
             void copy_lower_col(std::size_t col, T* dst, std::size_t len) const noexcept
             {
                 std::copy_n(lower_col_ptr(col), len, dst);
             }
         };
 
-        /// @brief Copies squared distances into RFP slices in parallel and applies @p slice_fn to each slice.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @tparam SliceFn Callable invoked as @c slice_fn(ptr, len) on each populated RFP slice.
-        /// @param[in] src Unified dense or packed lower-triangular squared-distance source.
-        /// @param[out] out Destination square RFP buffer.
-        /// @param[in] slice_fn In-place kernel transform applied to each RFP slice.
+        /// @brief 二乗距離を並列にRFPスライスへコピーし、各スライスに @p slice_fn を適用します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @tparam SliceFn 埋められた各RFPスライス上で @c slice_fn(ptr, len) として呼び出されるオブジェクト。
+        /// @param[in] src 統一された密またはパック下三角二乗距離ソース。
+        /// @param[out] out 出力先の正方RFPバッファ。
+        /// @param[in] slice_fn 各RFPスライスに適用するインプレースのカーネル変換。
         template <KernelScalarConcept T, typename SliceFn>
         void eval_sq_dist_rfp_slices(const SquareDistRfpSource<T>& src, RfpMut<T> out, SliceFn&& slice_fn) noexcept
         {
@@ -536,12 +536,12 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Evaluates an isotropic or distance-supplied leaf kernel from @p src into RFP storage.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in] leaf Kernel leaf variant to evaluate.
-        /// @param[in] src Pre-validated dense or packed lower-triangular squared-distance source.
-        /// @param[out] out Destination square RFP buffer.
-        /// @return Empty expected value on success, or @c GprError if the leaf requires coordinates.
+        /// @brief @p src から等方性または距離供給型リーフカーネルをRFP格納領域へ評価します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in] leaf 評価対象のカーネルリーフバリアント。
+        /// @param[in] src 検証済みの密またはパック下三角二乗距離ソース。
+        /// @param[out] out 出力先の正方RFPバッファ。
+        /// @return 成功時は空の `expected`、リーフが座標を必要とする場合は @c GprError。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> eval_leaf_dist_source_rfp(
             const KernelLeaf& leaf, const SquareDistRfpSource<T>& src, RfpMut<T> out
@@ -609,13 +609,13 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Computes weighted squared distances from coordinates directly into RFP slices.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @tparam SliceFn Callable invoked as @c slice_fn(ptr, len) after optional s^2 capture.
-        /// @param[in] x Coordinate matrix (n x d).
-        /// @param[out] out Destination square RFP buffer.
-        /// @param[in] weights Optional per-dimension weights @c 1/l_j^2; empty implies unit weights.
-        /// @param[in] slice_fn In-place kernel transform applied to each slice after computing squared distances.
+        /// @brief 座標から重み付き二乗距離を直接RFPスライスへ計算します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @tparam SliceFn 任意の $s^2$ キャプチャ後に @c slice_fn(ptr, len) として呼び出されるオブジェクト。
+        /// @param[in] x 座標行列 `(n x d)`。
+        /// @param[out] out 出力先の正方RFPバッファ。
+        /// @param[in] weights 任意の次元ごとの重み @c 1/l_j^2（空の場合は単位重み）。
+        /// @param[in] slice_fn 二乗距離計算後に各スライスへ適用するインプレースのカーネル変換。
         template <KernelScalarConcept T, typename SliceFn>
         void eval_points_sq_dist_rfp_slices(
             MatrixRef<T> x,
@@ -652,13 +652,13 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Combines supplied per-dimension ARD squared distances directly into RFP slices.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @tparam SliceFn Callable invoked as @c slice_fn(ptr, len) after optional s^2 capture.
-        /// @param[in] ard View over supplied packed per-dimension lower-triangle distances.
-        /// @param[in] weights Per-dimension inverse squared lengthscales.
-        /// @param[out] out Destination square RFP buffer.
-        /// @param[in] slice_fn In-place kernel transform applied to each combined RFP slice.
+        /// @brief 供給された次元ごとのARD二乗距離を直接RFPスライスへ合成します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @tparam SliceFn 任意の $s^2$ キャプチャ後に @c slice_fn(ptr, len) として呼び出されるオブジェクト。
+        /// @param[in] ard 供給された次元ごとのパック下三角距離へのビュー。
+        /// @param[in] weights 次元ごとの逆二乗長さスケール。
+        /// @param[out] out 出力先の正方RFPバッファ。
+        /// @param[in] slice_fn 合成された各RFPスライスに適用するインプレースのカーネル変換。
         template <KernelScalarConcept T, typename SliceFn>
         void eval_packed_ard_rfp_slices(
             const ArdSquareView<T>& ard,
@@ -701,12 +701,12 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Transforms a precomputed ARD s^2 RFP buffer into kernel values in parallel.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in] leaf ARD kernel leaf variant.
-        /// @param[in] s2_rfp_span Precomputed ARD weighted squared distances stored in RFP layout.
-        /// @param[in] n Matrix order n.
-        /// @param[out] out Destination square RFP buffer.
+        /// @brief 事前計算済みのARD $s^2$ RFPバッファを並列にカーネル値へ変換します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in] leaf ARDカーネルリーフバリアント。
+        /// @param[in] s2_rfp_span RFPレイアウトで格納された事前計算済みARD重み付き二乗距離。
+        /// @param[in] n 行列次数 `n`。
+        /// @param[out] out 出力先の正方RFPバッファ。
         template <KernelScalarConcept T>
         void eval_ard_from_s2_rfp(
             const KernelLeaf& leaf, std::span<const T> s2_rfp_span, std::size_t n, RfpMut<T> out
@@ -728,16 +728,16 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Applies sparse ARD lengthscale delta updates to one RFP s^2 slice.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in,out] dst_ptr Pointer to cached s^2 entries for slice @p sl.
-        /// @param[in] sl Geometry descriptor for the current RFP slice.
-        /// @param[in] use_supplied True when reading per-dimension supplied distances rather than coordinates @p x.
-        /// @param[in] x Coordinate matrix used when @p use_supplied is false.
-        /// @param[in] ard Supplied per-dimension distance view used when @p use_supplied is true.
-        /// @param[in] ls Current ARD lengthscale vector.
-        /// @param[in] prev_ls Previously committed ARD lengthscale vector.
-        /// @param[in] plan Analyzed delta plan listing changed dimensions.
+        /// @brief 1つのRFP $s^2$ スライスに対して疎なARD長さスケール差分更新を適用します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in,out] dst_ptr スライス @p sl のキャッシュ済み $s^2$ 要素へのポインタ。
+        /// @param[in] sl 現在のRFPスライスの幾何記述子。
+        /// @param[in] use_supplied 座標 @p x ではなく次元ごとの供給距離を読み込む場合 `true`。
+        /// @param[in] x @p use_supplied が `false` のときに使用する座標行列。
+        /// @param[in] ard @p use_supplied が `true` のときに使用する供給次元別距離ビュー。
+        /// @param[in] ls 現在のARD長さスケールベクトル。
+        /// @param[in] prev_ls 以前にコミットされたARD長さスケールベクトル。
+        /// @param[in] plan 変更次元を列挙する解析済み差分プラン。
         template <KernelScalarConcept T>
         void apply_ard_delta_rfp_slice(
             T* dst_ptr,
@@ -799,17 +799,17 @@ namespace cxxgpr::detail
             }
         }
 
-        /// @brief Fully recomputes the ARD s^2 RFP cache from inputs and optionally evaluates the kernel output.
-        /// @tparam T Scalar evaluation type (@c double or @c float).
-        /// @param[in] leaf ARD kernel leaf variant.
-        /// @param[in] ls Current ARD lengthscale vector.
-        /// @param[in] x Coordinate matrix when using coordinate inputs.
-        /// @param[in] ard Supplied per-dimension distance view when using supplied inputs.
-        /// @param[in] use_supplied True to consume @p ard instead of @p x.
-        /// @param[in] n Square matrix order n.
-        /// @param[out] ard_s2_cache Destination span storing recomputed s^2 entries in RFP layout.
-        /// @param[in,out] eval_out Optional RFP output receiving evaluated kernel values when non-null.
-        /// @return Empty expected value on success, or @c GprError on invalid weights.
+        /// @brief 入力からARD $s^2$ RFPキャッシュを完全に再計算し、任意でカーネル出力を評価します。
+        /// @tparam T スカラー評価型（@c double または @c float）。
+        /// @param[in] leaf ARDカーネルリーフバリアント。
+        /// @param[in] ls 現在のARD長さスケールベクトル。
+        /// @param[in] x 座標入力を使用する場合の座標行列。
+        /// @param[in] ard 供給入力を使用する場合の次元別距離ビュー。
+        /// @param[in] use_supplied @p x の代わりに @p ard を使用する場合 `true`。
+        /// @param[in] n 正方行列次数 `n`。
+        /// @param[out] ard_s2_cache 再計算された $s^2$ 要素をRFPレイアウトで格納する出力先スパン。
+        /// @param[in,out] eval_out 非null時に評価済みカーネル値を受け取る任意のRFP出力。
+        /// @return 成功時は空の `expected`、不正重み時は @c GprError。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> rebuild_ard_s2_rfp(
             const KernelLeaf& leaf,
@@ -888,13 +888,13 @@ namespace cxxgpr::detail
 
     }  // namespace
 
-    /// @brief Evaluates an isotropic or distance leaf from a dense lower-triangle distance matrix into RFP storage.
-    /// @tparam T Scalar evaluation type (@c double or @c float).
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[in] dist Square matrix whose lower triangle holds pairwise squared distances.
-    /// @param[out] out Destination square RFP buffer.
-    /// @param[in] validate_entries If true, validates finiteness of lower-triangle entries.
-    /// @return Empty expected value on success, or @c GprError on validation or leaf failure.
+    /// @brief 密下三角距離行列から等方性または距離リーフをRFP格納領域へ評価します。
+    /// @tparam T スカラー評価型（@c double または @c float）。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[in] dist 下三角にペアワイズ二乗距離を保持する正方行列。
+    /// @param[out] out 出力先の正方RFPバッファ。
+    /// @param[in] validate_entries `true` の場合、下三角要素の有限性を検証します。
+    /// @return 成功時は空の `expected`、検証またはリーフ評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_dist_rfp(
         const KernelLeaf& leaf,
@@ -912,14 +912,14 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief Evaluates an isotropic or distance leaf from packed lower-triangle squared distances into RFP storage.
-    /// @tparam T Scalar evaluation type (@c double or @c float).
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[in] packed_lower Packed column-major lower-triangle squared distances.
-    /// @param[in] n Square matrix order n.
-    /// @param[out] out Destination square RFP buffer.
-    /// @param[in] validate_entries If true, validates finiteness of packed entries.
-    /// @return Empty expected value on success, or @c GprError on validation or leaf failure.
+    /// @brief パック下三角二乗距離から等方性または距離リーフをRFP格納領域へ評価します。
+    /// @tparam T スカラー評価型（@c double または @c float）。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[in] packed_lower パック列優先下三角二乗距離。
+    /// @param[in] n 正方行列次数 `n`。
+    /// @param[out] out 出力先の正方RFPバッファ。
+    /// @param[in] validate_entries `true` の場合、パック要素の有限性を検証します。
+    /// @return 成功時は空の `expected`、検証またはリーフ評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_dist_packed_rfp(
         const KernelLeaf& leaf,
@@ -938,13 +938,13 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief Evaluates any built-in leaf kernel from training coordinates directly into RFP storage.
-    /// @tparam T Scalar evaluation type (@c double or @c float).
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[in] x Coordinate matrix (n x d).
-    /// @param[out] out Destination square RFP buffer.
-    /// @param[in] cached_ls Optional cached ARD lengthscales matching dimension d.
-    /// @return Empty expected value on success, or @c GprError on invalid input or evaluation failure.
+    /// @brief 学習座標から任意の組み込みリーフカーネルを直接RFP格納領域へ評価します。
+    /// @tparam T スカラー評価型（@c double または @c float）。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[in] x 座標行列 `(n x d)`。
+    /// @param[out] out 出力先の正方RFPバッファ。
+    /// @param[in] cached_ls 次元 `d` に一致する任意のキャッシュ済みARD長さスケール。
+    /// @return 成功時は空の `expected`、不正入力または評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_points_rfp(
         const KernelLeaf& leaf,
@@ -1118,14 +1118,14 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief Evaluates an ARD leaf kernel from supplied packed per-dimension distances into RFP storage.
-    /// @tparam T Scalar evaluation type (@c double or @c float).
-    /// @param[in] leaf ARD kernel leaf variant.
-    /// @param[in] ls ARD lengthscale vector of length d.
-    /// @param[in] ard_packed Flattened per-dimension packed lower-triangle distances.
-    /// @param[in] n Square matrix order n.
-    /// @param[out] out Destination square RFP buffer.
-    /// @return Empty expected value on success, or @c GprError on invalid shape, lengthscales, or leaf kind.
+    /// @brief 供給された次元別パック距離からARDリーフカーネルをRFP格納領域へ評価します。
+    /// @tparam T スカラー評価型（@c double または @c float）。
+    /// @param[in] leaf ARDカーネルリーフバリアント。
+    /// @param[in] ls 長さ `d` のARD長さスケールベクトル。
+    /// @param[in] ard_packed 平坦化された次元別パック下三角距離。
+    /// @param[in] n 正方行列次数 `n`。
+    /// @param[out] out 出力先の正方RFPバッファ。
+    /// @return 成功時は空の `expected`、形状・長さスケール・リーフ種別が不正な場合は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_ard_packed_rfp(
         const KernelLeaf& leaf,
@@ -1197,20 +1197,20 @@ namespace cxxgpr::detail
         return std::unexpected(GprError::unsupported_kernel_operation("leaf does not consume packed ARD distances"));
     }
 
-    /// @brief Evaluates an ARD leaf kernel in RFP storage using incremental delta updates from cached s^2.
-    /// @tparam T Scalar evaluation type (@c double or @c float).
-    /// @param[in] leaf ARD kernel leaf variant.
-    /// @param[in] ls Current ARD lengthscale vector.
-    /// @param[in] x Coordinate matrix when evaluating from coordinates.
-    /// @param[in] ard_packed Supplied per-dimension packed distances.
-    /// @param[in] n Square matrix order n.
-    /// @param[out] out Destination square RFP buffer.
-    /// @param[in,out] ard_s2_cache Cached ARD weighted squared distances in RFP storage.
-    /// @param[in,out] prev_ls Lengthscale vector matching @p ard_s2_cache.
-    /// @param[in,out] s2_valid Validity flag for @p ard_s2_cache.
-    /// @param[in,out] inc_steps Sequential incremental update step counter.
-    /// @param[in] commit_s2 If true, commits updated s^2 and lengthscales into cache buffers.
-    /// @return Empty expected value on success, or @c GprError on validation or evaluation failure.
+    /// @brief キャッシュ済み $s^2$ からのインクリメンタル差分更新を用いてARDリーフカーネルをRFP格納領域へ評価します。
+    /// @tparam T スカラー評価型（@c double または @c float）。
+    /// @param[in] leaf ARDカーネルリーフバリアント。
+    /// @param[in] ls 現在のARD長さスケールベクトル。
+    /// @param[in] x 座標から評価する場合の座標行列。
+    /// @param[in] ard_packed 供給された次元別パック距離。
+    /// @param[in] n 正方行列次数 `n`。
+    /// @param[out] out 出力先の正方RFPバッファ。
+    /// @param[in,out] ard_s2_cache RFP格納領域上のキャッシュ済みARD重み付き二乗距離。
+    /// @param[in,out] prev_ls @p ard_s2_cache に対応する長さスケールベクトル。
+    /// @param[in,out] s2_valid @p ard_s2_cache の有効性フラグ。
+    /// @param[in,out] inc_steps 連続インクリメンタル更新ステップカウンタ。
+    /// @param[in] commit_s2 `true` の場合、更新された $s^2$ と長さスケールをキャッシュバッファへコミットします。
+    /// @return 成功時は空の `expected`、検証または評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_ard_incremental_rfp(
         const KernelLeaf& leaf,
@@ -1335,18 +1335,18 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Commits or rebuilds the cached ARD s^2 RFP baseline for a leaf without producing kernel values.
-    /// @tparam T Scalar evaluation type (@c double or @c float).
-    /// @param[in] leaf ARD kernel leaf variant.
-    /// @param[in] ls Target ARD lengthscale vector to commit.
-    /// @param[in] x Coordinate matrix when evaluating from coordinates.
-    /// @param[in] ard_packed Supplied per-dimension packed distances.
-    /// @param[in] n Square matrix order n.
-    /// @param[in,out] ard_s2_cache Cached ARD weighted squared distances in RFP storage.
-    /// @param[in,out] prev_ls Lengthscale vector synchronized with @p ard_s2_cache.
-    /// @param[in,out] s2_valid Validity flag for @p ard_s2_cache.
-    /// @param[in,out] inc_steps Sequential incremental update step counter.
-    /// @return Empty expected value on success, or @c GprError on validation failure.
+    /// @brief カーネル値を生成せずにリーフのキャッシュ済みARD $s^2$ RFP基準をコミットまたは再構築します。
+    /// @tparam T スカラー評価型（@c double または @c float）。
+    /// @param[in] leaf ARDカーネルリーフバリアント。
+    /// @param[in] ls コミット対象のARD長さスケールベクトル。
+    /// @param[in] x 座標から評価する場合の座標行列。
+    /// @param[in] ard_packed 供給された次元別パック距離。
+    /// @param[in] n 正方行列次数 `n`。
+    /// @param[in,out] ard_s2_cache RFP格納領域上のキャッシュ済みARD重み付き二乗距離。
+    /// @param[in,out] prev_ls @p ard_s2_cache と同期される長さスケールベクトル。
+    /// @param[in,out] s2_valid @p ard_s2_cache の有効性フラグ。
+    /// @param[in,out] inc_steps 連続インクリメンタル更新ステップカウンタ。
+    /// @return 成功時は空の `expected`、検証失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_commit_ard_s2_rfp(
         const KernelLeaf& leaf,

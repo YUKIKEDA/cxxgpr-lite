@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_eval_cross.cpp
-/// @brief Rectangular cross-covariance evaluation for kernel leaves over distance tables and point matrices.
+/// @brief 距離テーブルおよび点行列に対するカーネルリーフの矩形相互共分散評価。
 
 #include "kernel/leaf_eval_common.hpp"
 
@@ -10,15 +10,15 @@ namespace cxxgpr::detail
 
     namespace
     {
-        /// @brief Fills rectangular cross squared coordinate differences column-by-column via SSE2 and applies
-        /// `slice_fn`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @tparam SliceFn Callable accepting `(T* col_ptr, std::size_t len)`.
-        /// @param[in] x1 First point matrix `(n1, d)`.
-        /// @param[in] x2 Second point matrix `(n2, d)`.
-        /// @param[out] out Target cross matrix `(n1, n2)`.
-        /// @param[in] weights Per-dimension inverse-squared weights, or empty for unweighted squared distances.
-        /// @param[in] slice_fn In-place kernel transform applied to each column slice.
+        /// @brief SSE2により矩形相互座標二乗差分を列ごとに計算し、`slice_fn` を
+        /// 適用します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @tparam SliceFn `(T* col_ptr, std::size_t len)` を受け取る呼び出し可能オブジェクト。
+        /// @param[in] x1 第1点行列 `(n1, d)`。
+        /// @param[in] x2 第2点行列 `(n2, d)`。
+        /// @param[out] out 出力先の相互共分散行列 `(n1, n2)`。
+        /// @param[in] weights 次元ごとの逆二乗重み（重みなし二乗距離の場合は空）。
+        /// @param[in] slice_fn 各列スライスに適用するインプレースのカーネル変換。
         template <KernelScalarConcept T, typename SliceFn>
         void eval_cross_points_sq_dist_cols(
             MatrixRef<T> x1, MatrixRef<T> x2, MatrixMut<T> out, ArdWeightView<T> weights, SliceFn&& slice_fn
@@ -28,7 +28,7 @@ namespace cxxgpr::detail
             const std::size_t n2 = x2.rows();
             const std::size_t d = x1.cols();
             const bool has_weights = !weights.empty();
-            // Split tall, feature-heavy columns into SIMD-aligned slices even for a single query.
+            // 単一クエリであっても行数・特徴量の多い列をSIMD整列スライスに分割します。
             const std::size_t block = (d >= 8U && n2 <= 8U) ? 256U : n1;
             const std::size_t blocks = 1U + ((n1 - 1U) / block);
             const auto jobs = static_cast<std::ptrdiff_t>(n2 * blocks);
@@ -57,25 +57,25 @@ namespace cxxgpr::detail
 
 
 
-        /// @brief Validates dimensions and optional finiteness of a rectangular cross squared-distance matrix and
-        /// output view.
-        /// @details Checks non-emptiness, exact shape agreement with `out`, and optional finiteness of all entries in
-        /// `dist`.
-        /// @tparam DistT Distance scalar type (`double` or `float`).
-        /// @tparam OutT Target matrix floating-point scalar type (`double` or `float`).
-        /// @param[in] dist Input rectangular squared-distance matrix.
-        /// @param[in] out Target cross-covariance output matrix view.
-        /// @param[in] validate_entries When true, verifies all entries of `dist` are finite.
-        /// @return Empty expected on success, or an input/shape validation error.
-        /// @retval GprErrorCode::EmptyInput If `dist` has zero rows or columns.
-        /// @retval GprErrorCode::LengthMismatch If `out` shape differs from `dist`.
-        /// @retval GprErrorCode::NonFiniteInput If `validate_entries` is true and any entry of `dist` is non-finite.
+        /// @brief 矩形相互二乗距離行列および出力ビューの次元と任意の有限性を
+        /// 検証します。
+        /// @details 非空性、`out` との厳密な形状一致、および任意で `dist` 全要素の有限性を
+        /// 確認します。
+        /// @tparam DistT 距離スカラー型（`double` または `float`）。
+        /// @tparam OutT 出力行列の浮動小数点スカラー型（`double` または `float`）。
+        /// @param[in] dist 入力の矩形二乗距離行列。
+        /// @param[in] out 出力先の相互共分散行列ビュー。
+        /// @param[in] validate_entries `true` の場合、`dist` の全要素が有限であることを検証します。
+        /// @return 成功時は空の `expected`、入力または形状の検証失敗時はエラー。
+        /// @retval GprErrorCode::EmptyInput `dist` の行数または列数が0の場合。
+        /// @retval GprErrorCode::LengthMismatch `out` の形状が `dist` と異なる場合。
+        /// @retval GprErrorCode::NonFiniteInput `validate_entries` が `true` かつ `dist` のいずれかの要素が非有限の場合。
         template <typename DistT, KernelScalarConcept OutT>
         [[nodiscard]] std::expected<void, GprError> validate_cross_dist(
             MatrixRef<DistT> dist, MatrixMut<OutT> out, bool validate_entries = true
         )
         {
-            // Check empty input and shape match before scanning every matrix entry for finiteness.
+            // 全行列要素の有限性走査を行う前に、空入力と形状一致を確認します。
             if (dist.rows() == 0 || dist.cols() == 0)
             {
                 return std::unexpected(GprError::empty_input());
@@ -107,25 +107,25 @@ namespace cxxgpr::detail
         }
 
 
-        /// @brief Validates two point matrices and a cross-covariance output matrix.
-        /// @details Enforces empty checks, `(x1.rows(), x2.rows())` output shape check, feature-dimension match, and
-        /// finiteness of both coordinate matrices.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] x1 First point matrix of shape `(n1, d)`.
-        /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-        /// @param[in] out Target cross-covariance matrix view of shape `(n1, n2)`.
-        /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
-        /// @return Empty expected on success, or an input/dimension/shape validation error.
-        /// @retval GprErrorCode::EmptyInput If `x1` or `x2` has zero rows or columns.
-        /// @retval GprErrorCode::LengthMismatch If `out` shape differs from `(x1.rows(), x2.rows())`.
-        /// @retval GprErrorCode::DimensionMismatch If `x1.cols() != x2.cols()`.
-        /// @retval GprErrorCode::NonFiniteInput If any coordinate in `x1` or `x2` is non-finite.
+        /// @brief 2つの点行列と相互共分散出力行列を検証します。
+        /// @details 非空検証、`(x1.rows(), x2.rows())` の出力形状検証、特徴次元の一致、および
+        /// 両座標行列の有限性を検証します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] x1 形状 `(n1, d)` の第1点行列。
+        /// @param[in] x2 形状 `(n2, d)` の第2点行列。
+        /// @param[in] out 形状 `(n1, n2)` の出力先相互共分散行列ビュー。
+        /// @param[in] coordinates_validated 呼び出し元が既に全座標の有限性を検証済みの場合 `true`。
+        /// @return 成功時は空の `expected`、入力・次元・形状の検証失敗時はエラー。
+        /// @retval GprErrorCode::EmptyInput `x1` または `x2` の行数・列数が0の場合。
+        /// @retval GprErrorCode::LengthMismatch `out` の形状が `(x1.rows(), x2.rows())` と異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch `x1.cols() != x2.cols()` の場合。
+        /// @retval GprErrorCode::NonFiniteInput `x1` または `x2` のいずれかの座標が非有限の場合。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> validate_cross_points(
             MatrixRef<T> x1, MatrixRef<T> x2, MatrixMut<T> out, bool coordinates_validated
         )
         {
-            // Validate empty inputs, output shape, and feature count before scanning matrix entries.
+            // 行列要素を走査する前に、空入力・出力形状・特徴次元数を検証します。
             if (x1.rows() == 0 || x1.cols() == 0 || x2.rows() == 0 || x2.cols() == 0)
             {
                 return std::unexpected(GprError::empty_input());
@@ -149,18 +149,18 @@ namespace cxxgpr::detail
             return validate_points(x2);
         }
 
-        /// @brief Computes the squared Euclidean distance between two point rows.
-        /// @details Accumulates $\sum_d (x_1[\text{row1}, d] - x_2[\text{row2}, d])^2$ in scalar `T`.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] x1 First point coordinate matrix.
-        /// @param[in] row1 Row index in `x1`.
-        /// @param[in] x2 Second point coordinate matrix.
-        /// @param[in] row2 Row index in `x2`.
-        /// @return Squared Euclidean distance between the two points.
+        /// @brief 2つの点行間の二乗ユークリッド距離を計算します。
+        /// @details スカラー型 `T` で $\sum_d (x_1[\text{row1}, d] - x_2[\text{row2}, d])^2$ を累積計算します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] x1 第1の点座標行列。
+        /// @param[in] row1 `x1` 内の行インデックス。
+        /// @param[in] x2 第2の点座標行列。
+        /// @param[in] row2 `x2` 内の行インデックス。
+        /// @return 2点間の二乗ユークリッド距離。
         template <KernelScalarConcept T>
         [[nodiscard]] T sq_dist_points(MatrixRef<T> x1, std::size_t row1, MatrixRef<T> x2, std::size_t row2) noexcept
         {
-            // Sum squared per-coordinate differences across all feature dimensions.
+            // 全特徴次元にわたって座標ごとの二乗差分を合算します。
             T acc = T{0};
             for (std::size_t d = 0; d < x1.cols(); ++d)
             {
@@ -171,20 +171,20 @@ namespace cxxgpr::detail
         }
 
 
-        /// @brief Populates a rectangular cross output matrix from a distance matrix using `elem_fn`.
-        /// @details Parallelizes across columns with OpenMP when column count or total element count crosses threshold.
-        /// @tparam T Storage floating-point scalar type.
-        /// @tparam ElemFn Callable invoked as `elem_fn(dist(row, col), row, col)`.
-        /// @param[in] dist Input rectangular squared-distance matrix.
-        /// @param[out] out Target rectangular output matrix.
-        /// @param[in] elem_fn Element evaluation functor.
+        /// @brief `elem_fn` を用いて距離行列から矩形相互出力行列を埋めます。
+        /// @details 列数または総要素数が閾値を超えた場合にOpenMPで列方向に並列化します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @tparam ElemFn `elem_fn(dist(row, col), row, col)` として呼び出されるオブジェクト。
+        /// @param[in] dist 入力の矩形二乗距離行列。
+        /// @param[out] out 出力先の矩形行列。
+        /// @param[in] elem_fn 要素評価ファンクタ。
         template <KernelScalarConcept T, typename ElemFn>
         void write_cross_dist(MatrixRef<T> dist, MatrixMut<T> out, ElemFn&& elem_fn)
         {
             const std::size_t n_rows = dist.rows();
             const std::size_t n_cols = dist.cols();
             const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
-            // Parallelize across disjoint columns only when matrix area outweighs OpenMP fork/join overhead.
+            // 行列サイズが大きいことでOpenMPのフォーク／ジョイン負荷を上回る場合のみ、互いに素な列を並列化します。
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
 #endif
@@ -199,21 +199,21 @@ namespace cxxgpr::detail
         }
 
 
-        /// @brief Populates a rectangular cross output matrix from two point matrices via `elem_fn`.
-        /// @details Parallelizes across columns with OpenMP when matrix area crosses threshold.
-        /// @tparam T Storage floating-point scalar type.
-        /// @tparam ElemFn Callable invoked as `elem_fn(row, col)`.
-        /// @param[in] x1 First point matrix of shape `(n1, d)`.
-        /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-        /// @param[out] out Target rectangular output matrix of shape `(n1, n2)`.
-        /// @param[in] elem_fn Element evaluation functor.
+        /// @brief `elem_fn` を用いて2つの点行列から矩形相互出力行列を埋めます。
+        /// @details 行列面積が閾値を超えた場合にOpenMPで列方向に並列化します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @tparam ElemFn `elem_fn(row, col)` として呼び出されるオブジェクト。
+        /// @param[in] x1 形状 `(n1, d)` の第1点行列。
+        /// @param[in] x2 形状 `(n2, d)` の第2点行列。
+        /// @param[out] out 形状 `(n1, n2)` の出力先矩形行列。
+        /// @param[in] elem_fn 要素評価ファンクタ。
         template <KernelScalarConcept T, typename ElemFn>
         void write_cross_points(MatrixRef<T> x1, MatrixRef<T> x2, MatrixMut<T> out, ElemFn&& elem_fn)
         {
             const std::size_t n_rows = x1.rows();
             const std::size_t n_cols = x2.rows();
             const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
-            // Parallelize over columns so each thread writes contiguous column-major memory.
+            // 各スレッドが列優先の連続メモリ領域へ書き込めるよう列方向に並列化します。
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
 #endif
@@ -228,15 +228,15 @@ namespace cxxgpr::detail
         }
 
 
-        /// @brief Evaluates a single kernel leaf over a rectangular cross squared-distance matrix.
-        /// @details Writes zero everywhere for `WhiteKernel` cross-covariances and rejects coordinate-only leaves.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] leaf Kernel leaf variant to evaluate.
-        /// @param[in] dist Rectangular squared-distance matrix of shape `(n1, n2)`.
-        /// @param[out] out Target cross-covariance matrix of shape `(n1, n2)`.
-        /// @param[in] validate_entries When true, verifies all entries of `dist` are finite before evaluation.
-        /// @return Empty expected on success, or validation/operation error.
-        /// @retval GprErrorCode::UnsupportedKernelOperation If `leaf` requires point coordinates.
+        /// @brief 矩形相互二乗距離行列に対して単一のカーネルリーフを評価します。
+        /// @details `WhiteKernel` の相互共分散では全要素に0を書き込み、座標専用リーフは拒否します。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] leaf 評価対象のカーネルリーフバリアント。
+        /// @param[in] dist 形状 `(n1, n2)` の矩形二乗距離行列。
+        /// @param[out] out 形状 `(n1, n2)` の出力先相互共分散行列。
+        /// @param[in] validate_entries `true` の場合、評価前に `dist` の全要素が有限であることを検証します。
+        /// @return 成功時は空の `expected`、検証または演算失敗時はエラー。
+        /// @retval GprErrorCode::UnsupportedKernelOperation `leaf` が点座標を必要とする場合。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> eval_leaf_cross_dist(
             const KernelLeaf& leaf,
@@ -245,7 +245,7 @@ namespace cxxgpr::detail
             bool validate_entries
         )
         {
-            // Validate rectangular cross distance matrix and output shape.
+            // 矩形相互距離行列および出力形状を検証します。
             if (auto v = validate_cross_dist(dist, out, validate_entries); !v.has_value())
             {
                 return v;
@@ -336,7 +336,7 @@ namespace cxxgpr::detail
                 }
                 else if constexpr (std::is_same_v<LeafT, WhiteKernel>)
                 {
-                    // Cross-covariance between distinct training and query observations has zero white noise.
+                    // 異なる学習観測とクエリ観測間の相互共分散では白色ノイズ成分は0になります。
                     const MatrixRef<T> shape_ref = dist;
                     write_cross_dist(shape_ref, out, [](T, std::size_t, std::size_t) { return T{0}; });
                     return {};
@@ -353,20 +353,20 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Evaluates a single kernel leaf cross-covariance directly from two point matrices.
-        /// @details Evaluates `k(x1, x2)` across all built-in and custom leaves; `WhiteKernel` evaluates to zero.
-        /// @tparam T Storage floating-point scalar type.
-        /// @param[in] leaf Kernel leaf variant to evaluate.
-        /// @param[in] x1 First point matrix of shape `(n1, d)`.
-        /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-        /// @param[out] out Target cross-covariance matrix of shape `(n1, n2)`.
-        /// @param[in] cached_ls Pre-cached ARD lengthscales, or empty to read from `leaf`.
-        /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
-        /// @return Empty expected on success, or validation/dimension/evaluation error.
-        /// @retval GprErrorCode::EmptyInput If either point matrix is empty.
-        /// @retval GprErrorCode::LengthMismatch If `out` shape differs from `(x1.rows(), x2.rows())`.
-        /// @retval GprErrorCode::DimensionMismatch If feature counts do not match across `x1`, `x2`, and ARD leaves.
-        /// @retval GprErrorCode::NonFiniteInput If any coordinate in `x1` or `x2` is non-finite.
+        /// @brief 2つの点行列から直接、単一カーネルリーフの相互共分散を評価します。
+        /// @details すべての組み込みおよびカスタムリーフで `k(x1, x2)` を評価します（`WhiteKernel` は0として評価）。
+        /// @tparam T 格納用浮動小数点スカラー型。
+        /// @param[in] leaf 評価対象のカーネルリーフバリアント。
+        /// @param[in] x1 形状 `(n1, d)` の第1点行列。
+        /// @param[in] x2 形状 `(n2, d)` の第2点行列。
+        /// @param[out] out 形状 `(n1, n2)` の出力先相互共分散行列。
+        /// @param[in] cached_ls 事前キャッシュ済みのARD長さスケール（空の場合は `leaf` から読み込み）。
+        /// @param[in] coordinates_validated 呼び出し元が既に全座標の有限性を検証済みの場合 `true`。
+        /// @return 成功時は空の `expected`、検証・次元・評価失敗時はエラー。
+        /// @retval GprErrorCode::EmptyInput いずれかの点行列が空の場合。
+        /// @retval GprErrorCode::LengthMismatch `out` の形状が `(x1.rows(), x2.rows())` と異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch `x1`、`x2`、およびARDリーフ間で特徴次元数が一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput `x1` または `x2` のいずれかの座標が非有限の場合。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> eval_leaf_cross_points(
             const KernelLeaf& leaf,
@@ -377,7 +377,7 @@ namespace cxxgpr::detail
             bool coordinates_validated
         )
         {
-            // Validate point shapes, matching feature count, and finite entries before dispatching.
+            // ディスパッチ前に点行列の形状、特徴次元数の一致、および要素の有限性を検証します。
             if (auto v = validate_cross_points(x1, x2, out, coordinates_validated); !v.has_value())
             {
                 return v;
@@ -530,7 +530,7 @@ namespace cxxgpr::detail
                 }
                 else
                 {
-                    // Cross-covariance entries of WhiteKernel are identically zero.
+                    // WhiteKernel の相互共分散要素は恒等的に0です。
                     write_cross_points(x1, x2, out, [](std::size_t, std::size_t) { return T{0}; });
                     return {};
                 }
@@ -539,7 +539,7 @@ namespace cxxgpr::detail
         }
     }  // namespace
 
-    /// @return Empty expected on success, or validation/operation error.
+    /// @return 成功時は空の `expected`、検証または演算失敗時はエラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_cross_dist(
         const KernelLeaf& leaf,
@@ -551,16 +551,16 @@ namespace cxxgpr::detail
         return eval_leaf_cross_dist(leaf, dist, out, validate_entries);
     }
 
-    /// @brief Evaluates a rectangular cross-covariance matrix for `leaf` from point coordinates.
-    /// @details Public wrapper around `eval_leaf_cross_points`.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[in] x1 First point matrix of shape `(n1, d)`.
-    /// @param[in] x2 Second point matrix of shape `(n2, d)`.
-    /// @param[out] out Output cross-covariance matrix of shape `(n1, n2)`.
-    /// @param[in] cached_ls Pre-cached ARD lengthscales, or empty to query `leaf`.
-    /// @param[in] coordinates_validated True when the caller already checked all coordinates for finiteness.
-    /// @return Empty expected on success, or validation/dimension/operation error.
+    /// @brief 点座標から `leaf` の矩形相互共分散行列を評価します。
+    /// @details `eval_leaf_cross_points` の公開ラッパーです。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[in] x1 形状 `(n1, d)` の第1点行列。
+    /// @param[in] x2 形状 `(n2, d)` の第2点行列。
+    /// @param[out] out 形状 `(n1, n2)` の出力相互共分散行列。
+    /// @param[in] cached_ls 事前キャッシュ済みのARD長さスケール（空の場合は `leaf` を照会）。
+    /// @param[in] coordinates_validated 呼び出し元が既に全座標の有限性を検証済みの場合 `true`。
+    /// @return 成功時は空の `expected`、検証・次元・演算失敗時はエラー。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_cross_points(
         const KernelLeaf& leaf,
@@ -574,19 +574,19 @@ namespace cxxgpr::detail
         return eval_leaf_cross_points(leaf, x1, x2, out, cached_ls, coordinates_validated);
     }
 
-    /// @brief Fills the diagonal $k(x_i, x_i)$ of a kernel leaf over point matrix `x`.
-    /// @details Stationary isotropic/ARD leaves evaluate to `1`, `ConstantKernel` fills `constant()`, `WhiteKernel`
-    /// fills `variance()`, and `LinearKernel` evaluates $\sigma^2 \|x_i\|_2^2$.
-    /// @tparam T Storage floating-point scalar type.
-    /// @param[in] leaf Kernel leaf variant.
-    /// @param[in] x Input point matrix of shape `(n, d)`.
-    /// @param[out] out Output diagonal span of length `n`.
-    /// @param[in] cached_ls Pre-cached ARD lengthscales, or empty to inspect `leaf`.
-    /// @return Empty expected on success, or validation/dimension/evaluation error.
-    /// @retval GprErrorCode::EmptyInput If `x` is empty.
-    /// @retval GprErrorCode::LengthMismatch If `out.size() != x.rows()`.
-    /// @retval GprErrorCode::DimensionMismatch If `x.cols()` differs from an ARD leaf's lengthscale count.
-    /// @retval GprErrorCode::NonFiniteInput If `x` contains non-finite coordinates.
+    /// @brief 点行列 `x` 上のカーネルリーフの対角成分 $k(x_i, x_i)$ を埋めます。
+    /// @details 定常等方性／ARDリーフは `1`、`ConstantKernel` は `constant()`、`WhiteKernel` は
+    /// `variance()` を埋め、`LinearKernel` は $\sigma^2 \|x_i\|_2^2$ を評価します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] leaf カーネルリーフバリアント。
+    /// @param[in] x 形状 `(n, d)` の入力点行列。
+    /// @param[out] out 長さ `n` の出力対角スパン。
+    /// @param[in] cached_ls 事前キャッシュ済みのARD長さスケール（空の場合は `leaf` を検査）。
+    /// @return 成功時は空の `expected`、検証・次元・評価失敗時はエラー。
+    /// @retval GprErrorCode::EmptyInput `x` が空の場合。
+    /// @retval GprErrorCode::LengthMismatch `out.size() != x.rows()` の場合。
+    /// @retval GprErrorCode::DimensionMismatch `x.cols()` がARDリーフの長さスケール数と異なる場合。
+    /// @retval GprErrorCode::NonFiniteInput `x` に非有限の座標が含まれる場合。
 
     template std::expected<void, GprError> leaf_apply_cross_dist<double>(
         const KernelLeaf&, MatrixRef<double>, MatrixMut<double>, bool

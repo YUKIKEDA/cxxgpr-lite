@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file fsa.cpp
-/// @brief Implementation of Fast Simulated Annealing with Cauchy proposals and incremental updates.
-/// @details Implements Clamp and Reflect boundary projections, Ingber exponential cooling, Metropolis
-/// acceptance, bit-exact changed-index tracking for Objective::value_at_changes(), and multi-start restarts.
+/// @brief コーシー提案および差分更新を備えた高速焼きなまし法 (Fast Simulated Annealing) の実装。
+/// @details Clamp/Reflect 境界射影、Ingber 指数冷却、メトロポリス採択、
+/// Objective::value_at_changes() 向けのビット厳密変更インデックス追跡、およびマルチスタート再起動を実装する。
 
 #include "cxxgpr/optimizer/fsa.hpp"
 
@@ -23,14 +23,14 @@ namespace cxxgpr::optimizer
     namespace
     {
 
-        /// @brief Projects a proposed coordinate back into the strict open interval (lo, hi).
-        /// @details Under BoundaryPolicy::Clamp, clamps to [nextafter(lo, hi), nextafter(hi, lo)]; under
-        /// BoundaryPolicy::Reflect, folds excess distance via a period-2*width triangle wave across lo and hi.
-        /// @param[in] val Proposed scalar value in log-theta space.
-        /// @param[in] lo Exclusive lower bound in log-theta space.
-        /// @param[in] hi Exclusive upper bound in log-theta space.
-        /// @param[in] policy Boundary projection strategy (Clamp or Reflect).
-        /// @return Projected coordinate strictly inside (lo, hi).
+        /// @brief 提案座標を厳密開区間 (lo, hi) 内に射影し直す。
+        /// @details BoundaryPolicy::Clamp では [nextafter(lo, hi), nextafter(hi, lo)] にクランプし、
+        /// BoundaryPolicy::Reflect では周期 2*width の三角波を用いて超過距離を lo と hi の間に折り返す。
+        /// @param[in] val log-theta 空間での提案スカラー値。
+        /// @param[in] lo log-theta 空間での排他的下界。
+        /// @param[in] hi log-theta 空間での排他的上界。
+        /// @param[in] policy 境界射影戦略 (Clamp または Reflect)。
+        /// @return (lo, hi) 内に厳密に収まる射影済み座標。
         [[nodiscard]] double apply_boundary(double val, double lo, double hi, BoundaryPolicy policy) noexcept
         {
             const double lo_bound = std::nextafter(lo, hi);
@@ -39,7 +39,7 @@ namespace cxxgpr::optimizer
             {
                 return std::clamp(val, lo_bound, hi_bound);
             }
-            // Reflect values outside (lo, hi) across boundaries using a periodic triangle wave of period 2 * width.
+            // 周期 2 * width の周期三角波を用いて、(lo, hi) 外の値を境界で折り返す。
             const double width = hi - lo;
             if (val > lo && val < hi)
             {
@@ -55,20 +55,20 @@ namespace cxxgpr::optimizer
             return std::clamp(val, lo_bound, hi_bound);
         }
 
-        /// @brief Runs one single-start Fast Simulated Annealing trajectory from initial_theta.
-        /// @details Evaluates initial_theta via obj.value(), cycles through coordinates iter % d proposing
-        /// Cauchy steps temp * tan(pi * (u - 0.5)) under Ingber cooling, detects bit-exact changed indices
-        /// relative to last_eval for Objective::value_at_changes(), and accepts via Metropolis criterion.
-        /// @param[in,out] obj Objective evaluated in log-theta space (supports value_at_changes()).
-        /// @param[in] bounds Log-space open bounds for boundary projection.
-        /// @param[in] initial_theta Starting log-space parameter vector strictly inside bounds.
-        /// @param[in] max_iterations Maximum annealing steps to perform.
-        /// @param[in] initial_temperature Positive starting annealing temperature T_0.
-        /// @param[in] cooling_rate Non-negative Ingber cooling factor c.
-        /// @param[in] seed Deterministic 64-bit PRNG seed for this trajectory.
-        /// @param[in] boundary_policy Out-of-bounds projection policy (Clamp or Reflect).
-        /// @return Best parameters encountered along the trajectory, or GprError if initial eval fails.
-        /// @retval GprErrorCode::NonFiniteInput When initial evaluation yields NaN or +/-Inf.
+        /// @brief initial_theta から単一スタートの高速焼きなまし軌跡を 1 本実行する。
+        /// @details obj.value() で initial_theta を評価し、Ingber 冷却下で座標 iter % d を巡回しながら
+        /// コーシー歩幅 temp * tan(pi * (u - 0.5)) を提案し、Objective::value_at_changes() 向けに last_eval との
+        /// ビット厳密な変更インデックスを検出してメトロポリス基準で採択する。
+        /// @param[in,out] obj log-theta 空間で評価される目的関数 (value_at_changes() に対応)。
+        /// @param[in] bounds 境界射影用の対数空間開区間境界。
+        /// @param[in] initial_theta bounds 内に厳密に収まる初期対数空間パラメータベクトル。
+        /// @param[in] max_iterations 実行する最大焼きなましステップ数。
+        /// @param[in] initial_temperature 正の初期焼きなまし温度 T_0。
+        /// @param[in] cooling_rate 非負の Ingber 冷却係数 c。
+        /// @param[in] seed この軌跡用の決定的な 64 ビット PRNG シード。
+        /// @param[in] boundary_policy 境界外射影ポリシー (Clamp または Reflect)。
+        /// @return 軌跡上で見つかった最良パラメータ、または初期評価失敗時は GprError。
+        /// @retval GprErrorCode::NonFiniteInput 初期評価が NaN または +/-Inf を返した場合。
         [[nodiscard]] std::expected<OptimizerResult, GprError> run_fsa_single(
             Objective& obj,
             const LogBounds& bounds,
@@ -96,8 +96,8 @@ namespace cxxgpr::optimizer
             std::vector<double> best_theta = current;
             double best_val = current_val;
 
-            // Track the last parameter vector actually passed to obj so incremental diffs stay exact even on rejected
-            // steps.
+            // 棄却ステップでも差分が厳密に保たれるよう、obj に実際に渡した直前のパラメータベクトルを
+            // 追跡する。
             std::vector<double> last_eval = current;
             std::vector<double> candidate(d);
             std::vector<std::size_t> changed_indices;
@@ -111,7 +111,7 @@ namespace cxxgpr::optimizer
             const double inv_max_iter = 1.0 / static_cast<double>(max_iterations);
             for (std::size_t iter = 0; iter < max_iterations; ++iter)
             {
-                // Ingber exponential cooling schedule T(k) = T_0 * exp(-c * (k / K)^(1 / d)) with Cauchy proposal.
+                // Ingber 指数冷却スケジュール T(k) = T_0 * exp(-c * (k / K)^(1 / d)) とコーシー提案。
                 const double progress = static_cast<double>(iter + 1U) * inv_max_iter;
                 const double temp = initial_temperature * std::exp(-cooling_rate * std::pow(progress, inv_d));
                 const std::size_t coord = iter % d;
@@ -121,7 +121,7 @@ namespace cxxgpr::optimizer
                 std::ranges::copy(current, candidate.begin());
                 candidate[coord] = apply_boundary(current[coord] + step, lo_log[coord], hi_log[coord], boundary_policy);
 
-                // Collect bit-exact differences against last_eval to satisfy LeafCache's change-index contract.
+                // LeafCache の変更インデックス契約を満たすため、last_eval に対するビット厳密な差分を収集する。
                 changed_indices.clear();
                 for (std::size_t i = 0; i < d; ++i)
                 {
@@ -131,7 +131,7 @@ namespace cxxgpr::optimizer
                     }
                 }
 
-                // Skip objective call if boundary clamping snapped candidate back identically to last_eval.
+                // 境界クランプによって候補が last_eval と完全に一致した場合は目的関数呼び出しをスキップする。
                 auto cand_res = changed_indices.empty() ? std::expected<double, GprError>(current_val)
                                                         : obj.value_at_changes(candidate, changed_indices);
                 if (!changed_indices.empty())
@@ -147,7 +147,7 @@ namespace cxxgpr::optimizer
                     continue;
                 }
 
-                // Metropolis acceptance criterion: accept all downhill moves and uphill moves with exp(-delta / temp).
+                // メトロポリス採択基準: 降下移動はすべて採択し、上昇移動は確率 exp(-delta / temp) で採択する。
                 const double cand_val = *cand_res;
                 const double delta = cand_val - current_val;
                 const bool accept = (delta <= 0.0) || (temp > 0.0 && rng.unit() < std::exp(-delta / temp));
@@ -177,17 +177,17 @@ namespace cxxgpr::optimizer
 
     }  // namespace
 
-    /// @brief Minimizes obj starting from log-space initial_params.
-    /// @details Validates initial_temperature_ > 0 and cooling_rate_ >= 0, then delegates to
-    /// detail::run_with_restarts() incrementing run_seed = seed_ + run_idx per trajectory.
-    /// @param[in,out] obj Objective evaluated in log-theta space (supports value_at_changes()).
-    /// @param[in] initial_params Starting log-space parameter vector strictly inside objective bounds.
-    /// @return Best OptimizerResult across the initial run and restarts, or GprError on invalid config/input.
-    /// @retval GprErrorCode::InvalidConfig When initial_temperature <= 0 or cooling_rate < 0 or non-finite.
-    /// @retval GprErrorCode::EmptyInput When obj.dim() == 0 or initial_params is empty.
-    /// @retval GprErrorCode::LengthMismatch When initial_params.size() != obj.dim().
-    /// @retval GprErrorCode::NonFiniteInput When initial_params or initial objective value is non-finite.
-    /// @retval GprErrorCode::InvalidInterval When objective intervals or initial_params are out of bounds.
+    /// @brief 対数空間の initial_params から開始して obj を最小化する。
+    /// @details initial_temperature_ > 0 および cooling_rate_ >= 0 を検証し、軌跡ごとに
+    /// run_seed = seed_ + run_idx をインクリメントしながら detail::run_with_restarts() に委譲する。
+    /// @param[in,out] obj log-theta 空間で評価される目的関数 (value_at_changes() に対応)。
+    /// @param[in] initial_params 目的関数境界内に厳密に収まる初期対数空間パラメータベクトル。
+    /// @return 初回実行と再起動全体で最良の OptimizerResult、設定/入力不正時は GprError。
+    /// @retval GprErrorCode::InvalidConfig initial_temperature <= 0、cooling_rate < 0、または非有限の場合。
+    /// @retval GprErrorCode::EmptyInput obj.dim() == 0 または initial_params が空の場合。
+    /// @retval GprErrorCode::LengthMismatch initial_params.size() != obj.dim() の場合。
+    /// @retval GprErrorCode::NonFiniteInput initial_params または初期目的関数値が非有限の場合。
+    /// @retval GprErrorCode::InvalidInterval 目的関数区間または initial_params が境界外の場合。
     std::expected<OptimizerResult, GprError> FastSimulatedAnnealing::optimize(
         Objective& obj, std::span<const double> initial_params
     ) const
@@ -200,7 +200,7 @@ namespace cxxgpr::optimizer
         {
             return std::unexpected(GprError::invalid_config("cooling_rate must be finite and non-negative"));
         }
-        // Offset per-start PRNG seed deterministically so multi-start trajectories explore distinct Cauchy sequences.
+        // マルチスタート軌跡が異なるコーシー乱数列を探索するよう、スタートごとの PRNG シードを決定的にずらす。
         std::size_t run_idx = 0U;
         return detail::run_with_restarts(
             obj, initial_params, restarts_, [&](const LogBounds& bounds, std::span<const double> start_theta)

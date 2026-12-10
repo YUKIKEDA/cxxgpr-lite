@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: read, set, bound and re-tune hyperparameters; evaluate the marginal-likelihood objective.
+// ハウツー: ハイパーパラメータの読み取り・設定・境界指定・再調整と、周辺尤度目的関数の評価を行う。
 #include <cxxgpr/core/interval.hpp>
 #include <cxxgpr/core/likelihood.hpp>
 #include <cxxgpr/core/rng.hpp>
@@ -21,8 +21,8 @@ namespace
     using namespace cxxgpr;
 
     // [probe]
-    // A custom optimizer that inspects the derivative-free objective at the starting point
-    // and estimates directional sensitivity via central finite differences.
+    // 開始点で勾配不要目的関数を検査し、
+    // 中心有限差分で方向感度を推定するカスタム最適化器。
     struct ProbeStats
     {
         double start_value = 0.0;
@@ -39,7 +39,7 @@ namespace
             optimizer::Objective& obj, std::span<const double> initial
         ) const
         {
-            const std::size_t p = obj.dim();  // kernel parameters followed by log noise variance
+            const std::size_t p = obj.dim();  // カーネルパラメータの後にノイズ分散の対数が続く
             std::vector<double> theta(initial.begin(), initial.end());
             const auto value = obj.value(theta);
             if (!value)
@@ -84,7 +84,7 @@ int main()
     }
 
     // [bounds]
-    // Bounds are open intervals in user units (not log units). Leaf factories accept them directly.
+    // 境界はユーザー単位（対数単位ではない）の開区間であり、葉ファクトリに直接渡せる。
     const auto length_bounds = Interval::positive(0.1, 10.0).value();
     const auto variance_bounds = Interval::positive(0.01, 100.0).value();
     const auto kernel = KernelSpec(ConstantKernel::create(1.0, variance_bounds).value())
@@ -110,13 +110,13 @@ int main()
     ok = ok && std::abs(std::exp(theta[1]) - 2.0) < 1e-12;
 
     // [set-params]
-    auto edited = kernel;  // KernelSpec has value semantics; set_params mutates only the copy
+    auto edited = kernel;  // KernelSpec は値セマンティクスを持つため、set_params はコピーのみを変更する
     const std::array<double, 2> proposal{std::log(3.0), std::log(0.5)};
     if (auto r = edited.set_params(proposal); !r)
     {
         return 1;
     }
-    const std::array<double, 2> outside{std::log(3.0), std::log(50.0)};  // lengthscale 50 > 10
+    const std::array<double, 2> outside{std::log(3.0), std::log(50.0)};  // 長さスケール 50 > 10
     const auto rejected = edited.set_params(outside);
     std::cout << "out-of-bounds update rejected: " << (!rejected && rejected.error().code() == GprErrorCode::InvalidInterval)
               << ", spec unchanged: " << (edited.get_params(std::span<double>(theta)).has_value() && std::abs(std::exp(theta[1]) - 0.5) < 1e-12)
@@ -132,7 +132,7 @@ int main()
               << "), num_params " << noise.num_params() << ", default bounds (" << std::scientific << noise.bounds().lo() << ", "
               << noise.bounds().hi() << std::fixed << ")\n";
     std::array<double, 3> diag{1.0, 1.0, 1.0};
-    noise.add_noise_diag(diag);  // adds sigma_n^2 to each diagonal entry
+    noise.add_noise_diag(diag);  // 各対角成分に sigma_n^2 を加算する
     std::cout << "diagonal after adding noise: " << diag[0] << '\n';
     // [end]
     ok = ok && std::abs(diag[0] - 1.04) < 1e-12;
@@ -166,7 +166,7 @@ int main()
     ok = ok && fitted->likelihood().noise_variance() > 0.002 && fitted->likelihood().noise_variance() < 0.05;
 
     // [refit]
-    // New observations arrive: warm-start from the fitted hyperparameters.
+    // 新しい観測値が届いたとき、学習済みハイパーパラメータからウォームスタートする。
     std::vector<double> x2 = x;
     std::vector<double> y2 = y;
     for (std::size_t i = 0; i < 10U; ++i)
@@ -184,7 +184,7 @@ int main()
     ok = ok && std::abs(refitted->neg_log_marginal_likelihood() - cold->neg_log_marginal_likelihood()) < 0.2;
 
     // [into-trainer]
-    const auto warm = fitted->into_trainer();  // Gpr starting at the learned hyperparameters
+    const auto warm = fitted->into_trainer();  // 学習済みハイパーパラメータから開始する Gpr
     const auto frozen = Gpr<optimizer::Fixed>(fitted->kernel_spec()).with_likelihood(fitted->likelihood());
     const auto same = frozen.factor(x, x.size(), 1U, y);
     std::cout << "factor at learned values reproduces neg-MLL: " << same->neg_log_marginal_likelihood() << " vs "

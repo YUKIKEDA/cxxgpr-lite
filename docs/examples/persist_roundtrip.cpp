@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: save a fitted model, load it back, predict from the loaded model, and handle load errors.
+// ハウツー: 学習済みモデルを保存・再読み込みし、読み込んだモデルから予測し、読み込みエラーを処理する。
 #include <cxxgpr/core/rng.hpp>
 #include <cxxgpr/core/views.hpp>
 #include <cxxgpr/gpr/gpr.hpp>
@@ -23,7 +23,7 @@ namespace
 {
     namespace fs = std::filesystem;
 
-    // Removes the example's scratch directory on every exit path.
+    // どの終了経路でもこのサンプルの一時ディレクトリを削除する。
     struct ScratchDir
     {
         fs::path path;
@@ -58,7 +58,7 @@ namespace
 
 int main()
 {
-    // ---- Fit a model --------------------------------------------------------------------------------------------
+    // ---- モデルを学習する ------------------------------------------------------------------------------------
     constexpr std::size_t n = 24;
     std::vector<double> x(n);
     std::vector<double> y(n);
@@ -91,18 +91,18 @@ int main()
         return 1;
     }
 
-    // ---- Save ---------------------------------------------------------------------------------------------------
+    // ---- 保存する --------------------------------------------------------------------------------------------
     // [save]
     const ScratchDir with_factor_dir("cxxgpr_example_with_factor");
     const ScratchDir light_dir("cxxgpr_example_light");
 
-    // Stores x, y, the Cholesky factor L and alpha: loading skips the O(n^3) refactorization.
+    // x、y、コレスキー因子 L、alpha を保存する: 読み込み時に O(n^3) の再分解を省略できる。
     if (auto r = cxxgpr::persist::save_with_factor(*fitted, with_factor_dir.path); !r)
     {
         std::cerr << r.error().message() << '\n';
         return 1;
     }
-    // Stores only x and y: loading refactors the kernel matrix from the saved hyperparameters.
+    // x と y のみ保存する: 読み込み時に保存されたハイパーパラメータからカーネル行列を再分解する。
     if (auto r = cxxgpr::persist::save(*fitted, light_dir.path); !r)
     {
         std::cerr << r.error().message() << '\n';
@@ -114,7 +114,7 @@ int main()
     }
     // [end]
 
-    // ---- Load ---------------------------------------------------------------------------------------------------
+    // ---- 読み込む --------------------------------------------------------------------------------------------
     // [load]
     auto loaded = cxxgpr::persist::LoadedGpr::load(with_factor_dir.path);
     if (!loaded)
@@ -125,7 +125,7 @@ int main()
     std::cout << "n = " << loaded->n() << ", d = " << loaded->d() << ", has_factor = " << std::boolalpha
               << loaded->has_factor() << ", mmap factor = " << loaded->has_factor() << '\n';
 
-    auto restored = loaded->predict(query, query.size(), 1U);  // double precision, original target scale
+    auto restored = loaded->predict(query, query.size(), 1U);  // 倍精度、元の目的変数スケール
     if (!restored)
     {
         std::cerr << restored.error().message() << '\n';
@@ -156,7 +156,7 @@ int main()
     std::cout << "save() (refactorized on load): has_factor = " << light->has_factor()
               << ", max |mean difference| = " << light_diff << '\n';
 
-    // ---- Everything a loaded model offers ---------------------------------------------------------------------
+    // ---- 読み込んだモデルが提供するすべての機能 --------------------------------------------------------------
     // [loaded-api]
     const cxxgpr::MatrixRef<double> xs(query.data(), query.size(), 1U, query.size());
     auto loo = loaded->loo_predict();
@@ -169,7 +169,7 @@ int main()
     std::cout << "predicted points = " << reused.mean.size() << ", loo points = " << loo->mean.size() << '\n';
     // [end]
 
-    // ---- Turn the loaded model back into a typed FittedGpr ------------------------------------------------------
+    // ---- 読み込んだモデルを型付きの FittedGpr に戻す ---------------------------------------------------------
     // [into-fitted]
     auto typed = loaded->into_fitted<cxxgpr::optimizer::NelderMead>();
     if (!typed)
@@ -186,7 +186,7 @@ int main()
     const bool bitwise_typed = same_bits(typed_pred->mean, reference->mean);
     std::cout << "into_fitted prediction is bit-identical: " << bitwise_typed << '\n';
 
-    // ---- Error handling -----------------------------------------------------------------------------------------
+    // ---- エラー処理 ------------------------------------------------------------------------------------------
     // [errors]
     auto missing = cxxgpr::persist::LoadedGpr::load(fs::temp_directory_path() / "cxxgpr_example_no_such_model");
     if (!missing)

@@ -736,8 +736,6 @@ def check_cpp_file(path: Path, default_mode: str) -> list[str]:
     errors: list[str] = []
 
     for line_no, line in enumerate(text.splitlines(), start=1):
-        if CJK_RE.search(line):
-            errors.append(f"{rel}:{line_no}: non-English text found in C++ file")
         if LOCAL_ABS_PATH_RE.search(line):
             errors.append(f"{rel}:{line_no}: local machine path found in C++ file")
         if mode in {"header", "src"} and INTERNAL_ID_RE.search(line):

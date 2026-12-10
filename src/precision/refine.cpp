@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file refine.cpp
-/// @brief Implementation of mixed-precision iterative refinement, norms, and promoted residuals.
-/// @details Implements infinity-norm helpers, relative residual scaling checks, column-major
-/// float-to-double residual computation, and the refine_in_place() loop with stagnation fallback.
+/// @brief 混合精度反復改良、ノルム計算、および昇格残差の実装。
+/// @details 無限大ノルムヘルパー、相対残差スケーリング検査、列優先の
+/// float から double への残差計算、および停滞フォールバック付き refine_in_place() ループを実装する。
 
 #include "cxxgpr/precision/refine.hpp"
 
@@ -24,30 +24,30 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief Result of evaluating scaled relative residual convergence.
-        /// @details Captures both the numeric relative residual and threshold comparison flag.
+        /// @brief スケール付き相対残差収束判定の評価結果。
+        /// @details 数値的な相対残差としきい値比較フラグの双方を保持する。
         struct ResidualEvaluation
         {
-            /// @brief Computed relative residual ||r||_inf / (||B||_inf * ||w||_inf + ||b||_inf).
+            /// @brief 計算された相対残差 ||r||_inf / (||B||_inf * ||w||_inf + ||b||_inf)。
             double relative_residual = 0.0;
-            /// @brief True when relative_residual is finite and strictly below the stopping tolerance.
+            /// @brief relative_residual が有限かつ停止許容誤差を厳密に下回る場合に true。
             bool converged = false;
         };
 
-        /// @brief Evaluates the scaled infinity-norm stopping criterion for a candidate iterate.
-        /// @details Guards non-finite inputs, negative norms, non-positive tolerances, and zero
-        /// scaling denominators before comparing ||r||_inf / (||B||_inf * ||w||_inf + ||b||_inf) < tol.
-        /// @param[in] b_inf Matrix infinity norm ||B||_inf.
-        /// @param[in] r_inf Residual infinity norm ||r||_inf.
-        /// @param[in] w Current iterate vector.
-        /// @param[in] b Right-hand side vector.
-        /// @param[in] tol Convergence tolerance on the relative residual.
-        /// @return ResidualEvaluation holding relative_residual and convergence verdict.
+        /// @brief 候補反復解に対するスケール付き無限大ノルム停止基準を評価する。
+        /// @details ||r||_inf / (||B||_inf * ||w||_inf + ||b||_inf) < tol を比較する前に、
+        /// 非有限入力・負ノルム・非正許容誤差・ゼロスケーリング分母をガードする。
+        /// @param[in] b_inf 行列の無限大ノルム ||B||_inf。
+        /// @param[in] r_inf 残差の無限大ノルム ||r||_inf。
+        /// @param[in] w 現在の反復解ベクトル。
+        /// @param[in] b 右辺ベクトル。
+        /// @param[in] tol 相対残差に対する収束許容誤差。
+        /// @return relative_residual と収束判定結果を保持する ResidualEvaluation。
         ResidualEvaluation evaluate_residual_scale(
             double b_inf, double r_inf, std::span<const double> w, std::span<const double> b, double tol
         ) noexcept
         {
-            // Reject invalid operator norms or non-positive tolerances immediately.
+            // 不正な作用素ノルムまたは非正の許容誤差を即座に拒否する。
             if (!std::isfinite(b_inf) || b_inf < 0.0 || !std::isfinite(tol) || tol <= 0.0)
             {
                 return {
@@ -55,7 +55,7 @@ namespace cxxgpr
                     .converged = false
                 };
             }
-            // Compute backward-error scaling denominator ||B||_inf * ||w||_inf + ||b||_inf.
+            // 後退誤差スケーリング分母 ||B||_inf * ||w||_inf + ||b||_inf を計算する。
             const double denom = (b_inf * inf_norm(w)) + inf_norm(b);
             if (!std::isfinite(r_inf) || !std::isfinite(denom) || denom <= 0.0)
             {
@@ -71,17 +71,17 @@ namespace cxxgpr
 
     }  // namespace
 
-    /// @brief Returns the infinity norm max_i |values[i]|, or 0.0 when empty.
-    /// @details Propagates NaN immediately upon encountering any NaN entry.
-    /// @param[in] values Input scalar vector span.
-    /// @return Maximum absolute element, 0.0 if empty, or NaN if any entry is NaN.
+    /// @brief 無限大ノルム max_i |values[i]| を返す。空の場合は 0.0。
+    /// @details いずれかの NaN 要素を検出すると即座に NaN を伝播させる。
+    /// @param[in] values 入力スカラーベクトルスパン。
+    /// @return 最大絶対値要素。空の場合は 0.0、任意の要素が NaN の場合は NaN。
     double inf_norm(std::span<const double> values) noexcept
     {
         double max_abs = 0.0;
         for (const double value : values)
         {
             const double abs_value = std::abs(value);
-            // Return NaN immediately so std::max never masks invalid residual entries.
+            // std::max が不正な残差要素を隠蔽しないよう、即座に NaN を返す。
             if (std::isnan(abs_value))
             {
                 return abs_value;
@@ -91,14 +91,14 @@ namespace cxxgpr
         return max_abs;
     }
 
-    /// @brief Evaluates whether ||residual||_inf / (b_inf * ||w||_inf + ||b||_inf) < tol with denom > 0.
-    /// @details Delegates norm computation and denominator checks to evaluate_residual_scale().
-    /// @param[in] b_inf Operator infinity norm ||B||_inf.
-    /// @param[in] w Current iterate vector.
-    /// @param[in] b Right-hand side vector.
-    /// @param[in] residual Residual vector r = b - B * w.
-    /// @param[in] tol Relative residual convergence threshold.
-    /// @return True iff the scaled relative residual is finite and strictly below tol.
+    /// @brief denom > 0 かつ ||residual||_inf / (b_inf * ||w||_inf + ||b||_inf) < tol かどうかを評価する。
+    /// @details ノルム計算および分母検査を evaluate_residual_scale() に委譲する。
+    /// @param[in] b_inf 作用素の無限大ノルム ||B||_inf。
+    /// @param[in] w 現在の反復解ベクトル。
+    /// @param[in] b 右辺ベクトル。
+    /// @param[in] residual 残差ベクトル r = b - B * w。
+    /// @param[in] tol 相対残差の収束しきい値。
+    /// @return スケール付き相対残差が有限かつ tol 未満の場合に限り true。
     bool meets_relative_residual(
         double b_inf, std::span<const double> w, std::span<const double> b, std::span<const double> residual, double tol
     ) noexcept
@@ -106,28 +106,28 @@ namespace cxxgpr
         return evaluate_residual_scale(b_inf, inf_norm(residual), w, b, tol).converged;
     }
 
-    /// @return Always returns true.
+    /// @return 常に true を返す。
     std::expected<bool, GprError> RefineSystem::accept(std::span<const double> /*w*/, double /*tol*/)
     {
         return true;
     }
 
-    /// @brief Refines an initial iterate w in-place using a caller-owned residual buffer with zero heap allocations.
-    /// @details Executes up to max_refinement_corrections steps of residual evaluation, convergence
-    /// gating via system.accept(), stagnation streak detection, and triangular solve correction,
-    /// falling back to system.fallback() whenever convergence cannot be confirmed.
-    /// @param[in,out] system Polymorphic linear system providing residual, correction, acceptance, and fallback.
-    /// @param[in,out] w Initial iterate overwritten in-place with the refined or fallback solution.
-    /// @param[in,out] residual_scratch Caller-supplied buffer of length >= w.size().
-    /// @return RefinementSummary detailing final status, step count, and relative residual, or GprError.
-    /// @retval GprErrorCode::EmptyInput When w or system.rhs() is empty.
-    /// @retval GprErrorCode::LengthMismatch When w.size() != system.rhs().size().
-    /// @retval GprErrorCode::WorkspaceTooSmall When residual_scratch.size() < w.size().
+    /// @brief 呼び出し元所有の残差バッファを用い、ヒープ確保なしで初期反復解 w をインプレース改良する。
+    /// @details 残差評価、system.accept() による収束ゲート、停滞連続検出、三角求解補正を最大
+    /// max_refinement_corrections ステップ実行し、収束を確認できない場合は
+    /// system.fallback() にフォールバックする。
+    /// @param[in,out] system 残差・補正・採択・フォールバックを提供するポリモーフィック線形システム。
+    /// @param[in,out] w 改良済みまたはフォールバック解でインプレース上書きされる初期反復解。
+    /// @param[in,out] residual_scratch 長さ >= w.size() の呼び出し元提供バッファ。
+    /// @return 最終ステータス・ステップ数・相対残差を記録した RefinementSummary、または GprError。
+    /// @retval GprErrorCode::EmptyInput w または system.rhs() が空の場合。
+    /// @retval GprErrorCode::LengthMismatch w.size() != system.rhs().size() の場合。
+    /// @retval GprErrorCode::WorkspaceTooSmall residual_scratch.size() < w.size() の場合。
     std::expected<RefinementSummary, GprError> refine_in_place(
         RefineSystem& system, std::span<double> w, std::span<double> residual_scratch
     )
     {
-        // Validate iterate, right-hand side, and scratch length before entering the zero-alloc loop.
+        // ゼロアロケーションループに入る前に、反復解・右辺・スクラッチ長を検証する。
         const std::span<const double> b = system.rhs();
         if (w.empty() || b.empty())
         {
@@ -143,7 +143,7 @@ namespace cxxgpr
             return std::unexpected(GprError::workspace_too_small());
         }
 
-        // Stopping threshold is 10 * dim * eps_64 on the relative infinity-norm residual.
+        // 停止しきい値は相対無限大ノルム残差に対する 10 * dim * eps_64。
         const double tol = refinement_tolerance(dim);
         const std::span<double> resid = residual_scratch.first(dim);
         std::optional<double> prev_r_inf;
@@ -152,7 +152,7 @@ namespace cxxgpr
 
         for (std::size_t step = 0; step < max_refinement_corrections; ++step)
         {
-            // Evaluate r = b - B * w and ||B||_inf at the start of the step.
+            // ステップ開始時に r = b - B * w と ||B||_inf を評価する。
             auto b_inf = system.residual(w, resid);
             if (!b_inf)
             {
@@ -165,7 +165,7 @@ namespace cxxgpr
 
             if (eval.converged)
             {
-                // Run optional higher-precision acceptance verification before declaring convergence.
+                // 収束を宣言する前に、オプションの高精度採択検証を実行する。
                 auto accepted = system.accept(w, tol);
                 if (!accepted)
                 {
@@ -190,7 +190,7 @@ namespace cxxgpr
                 };
             }
 
-            // Track consecutive non-improving or non-finite residual norms to trigger early fallback.
+            // 早期フォールバックを発動するため、非改善または非有限な残差ノルムの連続回数を追跡する。
             if (prev_r_inf.has_value())
             {
                 const bool non_finite = !std::isfinite(r_inf) || !std::isfinite(*prev_r_inf);
@@ -217,7 +217,7 @@ namespace cxxgpr
                 }
             }
 
-            // Apply the stored float Cholesky correction step w <- w + L^{-T} L^{-1} r.
+            // 保存済み float コレスキー補正ステップ w <- w + L^{-T} L^{-1} r を適用する。
             prev_r_inf = r_inf;
             if (auto corr = system.correct(resid, w); !corr)
             {
@@ -225,7 +225,7 @@ namespace cxxgpr
             }
         }
 
-        // Fall back to a full double solve if max_refinement_corrections corrections did not converge.
+        // max_refinement_corrections 回の補正で収束しなかった場合、完全な倍精度求解へフォールバックする。
         if (auto fb = system.fallback(w); !fb)
         {
             return std::unexpected(std::move(fb).error());
@@ -237,16 +237,16 @@ namespace cxxgpr
         };
     }
 
-    /// @brief Convenience wrapper that allocates residual scratch and returns the refined iterate vector.
-    /// @details Validates non-emptiness, allocates w.size() doubles for residuals, and calls refine_in_place().
-    /// @param[in,out] system Polymorphic linear system providing residual, correction, acceptance, and fallback.
-    /// @param[in] w Initial iterate vector moved in and updated in-place.
-    /// @return Refined (or fallback) solution vector, or GprError on failure.
-    /// @retval GprErrorCode::EmptyInput When w or system.rhs() is empty.
-    /// @retval GprErrorCode::LengthMismatch When w.size() != system.rhs().size().
+    /// @brief 残差スクラッチを確保して改良済み反復解ベクトルを返す便宜ラッパー。
+    /// @details 非空性を検証し、残差用に w.size() 個の double を確保して refine_in_place() を呼び出す。
+    /// @param[in,out] system 残差・補正・採択・フォールバックを提供するポリモーフィック線形システム。
+    /// @param[in] w ムーブ入力されインプレース更新される初期反復解ベクトル。
+    /// @return 改良済み (またはフォールバック) 解ベクトル、失敗時は GprError。
+    /// @retval GprErrorCode::EmptyInput w または system.rhs() が空の場合。
+    /// @retval GprErrorCode::LengthMismatch w.size() != system.rhs().size() の場合。
     std::expected<std::vector<double>, GprError> refine(RefineSystem& system, std::vector<double> w)
     {
-        // Guard empty inputs before allocating scratch; refine_in_place() enforces exact length matching.
+        // スクラッチ確保前に空入力をガードする。厳密な長さ一致は refine_in_place() が強制する。
         if (w.empty() || system.rhs().empty())
         {
             return std::unexpected(GprError::empty_input());

@@ -6,7 +6,6 @@ docs/** -text
 qa/baselines/** -text
 tests/fixtures/** -text
 README.md -text
-README.ja.md -text
 AGENTS.md -text
 .agents/skills/github-closing/** -text
 .agents/skills/publish-review/** -text

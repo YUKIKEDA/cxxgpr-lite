@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: predict mean and variance, reuse prediction buffers, and use leave-one-out cross-validation.
+// ハウツー: 平均と分散を予測し、予測バッファを再利用し、1 個抜き交差検証（LOO）を実行する。
 #include <cxxgpr/core/rng.hpp>
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
@@ -19,7 +19,7 @@ int main()
     std::cout << std::fixed << std::setprecision(4);
     bool ok = true;
 
-    // Training data: 25 noisy samples of sin(x) on [0, 6].
+    // 学習データ: [0, 6] 上の sin(x) のノイズ付きサンプル 25 点。
     Xoshiro256PlusPlus noise_rng(7U);
     std::vector<double> x_train;
     std::vector<double> y_train;
@@ -43,7 +43,7 @@ int main()
 
     // [predict]
     const std::array<double, 4> x_query{0.5, 1.5, 3.0, 5.0};
-    const auto pred = fitted->predict(x_query, 4U, 1U);  // span, n_rows, n_cols
+    const auto pred = fitted->predict(x_query, 4U, 1U);  // span, 行数, 列数
     if (!pred)
     {
         std::cerr << pred.error().message() << '\n';
@@ -72,7 +72,7 @@ int main()
     // [predict-into]
     Prediction<double> buffer;
     const MatrixRef<double> xq(x_query.data(), 4U, 1U, 4U);
-    for (int round = 0; round < 3; ++round)  // after the first call no memory is allocated
+    for (int round = 0; round < 3; ++round)  // 初回呼び出し以降はメモリ確保が発生しない
     {
         if (auto r = fitted->predict_into(xq, buffer); !r)
         {
@@ -99,7 +99,7 @@ int main()
               << ", observed " << y_train[10] << '\n';
     // [end]
 
-    // Cross-check: refit without point 10 at the same hyperparameters and predict it.
+    // クロスチェック: 同じハイパーパラメータで点 10 を除いて再学習し、その点を予測する。
     {
         std::vector<double> xs = x_train;
         std::vector<double> ys = y_train;
@@ -116,7 +116,7 @@ int main()
 
     // [errors]
     const std::array<double, 4> wrong{0.0, 1.0, 2.0, 3.0};
-    const auto bad = fitted->predict(wrong, 2U, 2U);  // model was trained on one feature
+    const auto bad = fitted->predict(wrong, 2U, 2U);  // モデルは 1 特徴量で学習されている
     std::cout << "two-column query: " << bad.error().message() << " (x_dim " << *bad.error().x_dim()
               << ", expected " << *bad.error().expected_dim() << ")\n";
     // [end]
@@ -124,12 +124,12 @@ int main()
 
     // [rng]
     Xoshiro256PlusPlus rng(42U);
-    const double u = rng.unit();                  // uniform in [0, 1)
-    const double g = rng.unit_normal();           // standard normal
-    const std::size_t pick = rng.up_to(9U);       // uniform integer in [0, 9]
-    const double o = rng.open_unit();             // uniform strictly inside (0, 1)
-    const std::uint64_t w = rng.next_u64();       // raw 64-bit word
-    SeededRng copy(42U);                          // SeededRng is an alias of Xoshiro256PlusPlus
+    const double u = rng.unit();                  // [0, 1) 上の一様乱数
+    const double g = rng.unit_normal();           // 標準正規分布
+    const std::size_t pick = rng.up_to(9U);       // [0, 9] の一様整数
+    const double o = rng.open_unit();             // (0, 1) の厳密に内部の一様乱数
+    const std::uint64_t w = rng.next_u64();       // 生の 64 ビットワード
+    SeededRng copy(42U);                          // SeededRng は Xoshiro256PlusPlus のエイリアス
     std::cout << "u = " << u << ", normal = " << g << ", pick = " << pick << ", open = " << o << ", word = " << w
               << ", fresh generator equals advanced one: " << (copy == rng) << '\n';
     // [end]

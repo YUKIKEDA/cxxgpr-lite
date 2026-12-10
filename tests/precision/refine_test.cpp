@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-07, REQ-11, DES-02, DES-05
 /// @file refine_test.cpp
-/// @brief Unit and numerical tests for mixed-precision iterative refinement and residual helpers.
-/// @details Verifies refinement tolerances, infinity norms, lower-triangle symmetrization, zero-alloc
-/// promoted float-to-double residuals, convergence for PromoteStorage and blocked ReevaluateKernel
-/// systems, double-precision fallback on accept rejection/stagnation/max-iterations, zero-RHS edge
-/// cases, and error propagation.
+/// @brief 混合精度反復改良および残差ヘルパーの単体・数値テスト。
+/// @details 改良許容誤差、無限大ノルム、下三角対称化、ゼロアロケーション昇格 float-to-double 残差、
+/// PromoteStorage およびブロック化 ReevaluateKernel 系の収束、受理拒否／停滞／最大反復到達時の
+/// 倍精度フォールバック、ゼロ右辺の境界ケース、およびエラー伝播を検証する。
+///
 
 #include "cxxgpr/precision/refine.hpp"
 
@@ -29,13 +29,13 @@
 namespace
 {
 
-    /// @brief Computes an in-place lower-triangular Cholesky factorization L * L^T = A.
-    /// @details Accumulates inner products in double precision before casting back to Scalar so test
-    /// systems can produce both float and double reference factors independently of production code.
-    /// @tparam Scalar Storage scalar type (float or double).
-    /// @param[in,out] a_col_major Column-major n x n SPD matrix overwritten in-place with factor L.
-    /// @param[in] n Matrix dimension.
-    /// @return True if every diagonal pivot remained finite and strictly positive, false otherwise.
+    /// @brief インプレースの下三角コレスキー分解 L * L^T = A を計算する。
+    /// @details 内積を倍精度で累積してから Scalar にキャストバックすることで、プロダクションコードから独立して
+    /// テスト系が float / double 両方の参照因子を生成できるようにする。
+    /// @tparam Scalar 格納スカラー型（float または double）。
+    /// @param[in,out] a_col_major 因子 L でインプレース上書きされる列優先 n x n 対称正定値行列。
+    /// @param[in] n 行列次元。
+    /// @return すべての対角ピボットが有限かつ厳密に正であれば true、そうでなければ false。
     template <typename Scalar> bool factor_lower_llt(std::vector<Scalar>& a_col_major, std::size_t n) noexcept
     {
         for (std::size_t j = 0; j < n; ++j)
@@ -66,16 +66,16 @@ namespace
         return true;
     }
 
-    /// @brief Solves (L * L^T) * x = b in-place using forward and backward triangular substitution.
-    /// @details Uses double accumulation for row reductions before writing each Scalar entry back to x.
-    /// @tparam Scalar Factor and solution scalar type (float or double).
-    /// @param[in] l_col_major Column-major n x n lower Cholesky factor L.
-    /// @param[in] n System dimension.
-    /// @param[in,out] x Right-hand side vector overwritten in-place with the solved vector.
+    /// @brief 前進・後退三角代入を用いて (L * L^T) * x = b をインプレースで解く。
+    /// @details 行リダクションに倍精度累積を用い、各 Scalar 要素を x に書き戻す。
+    /// @tparam Scalar 因子および解のスカラー型（float または double）。
+    /// @param[in] l_col_major 列優先 n x n 下三角コレスキー因子 L。
+    /// @param[in] n 連立系の次元。
+    /// @param[in,out] x 解ベクトルでインプレース上書きされる右辺ベクトル。
     template <typename Scalar>
     void solve_lower_llt(std::span<const Scalar> l_col_major, std::size_t n, std::span<Scalar> x) noexcept
     {
-        // Forward substitution: solve L * z = b.
+        // 前進代入: L * z = b を解く。
         for (std::size_t i = 0; i < n; ++i)
         {
             auto sum = static_cast<double>(x[i]);
@@ -85,7 +85,7 @@ namespace
             }
             x[i] = static_cast<Scalar>(sum / static_cast<double>(l_col_major[(i * n) + i]));
         }
-        // Backward substitution: solve L^T * x = z.
+        // 後退代入: L^T * x = z を解く。
         for (std::size_t rev = n; rev > 0; --rev)
         {
             const std::size_t i = rev - 1U;
@@ -98,11 +98,11 @@ namespace
         }
     }
 
-    /// @brief Computes relative infinity-norm error ||got - truth||_inf / ||truth||_inf.
-    /// @details Used as an independent accuracy check against full double-precision Cholesky solves.
-    /// @param[in] got Candidate solution vector.
-    /// @param[in] truth Reference double-precision solution vector of equal length.
-    /// @return Relative infinity-norm distance between got and truth.
+    /// @brief 相対無限大ノルム誤差 ||got - truth||_inf / ||truth||_inf を計算する。
+    /// @details 完全倍精度コレスキー求解に対する独立精度チェックとして使用する。
+    /// @param[in] got 候補解ベクトル。
+    /// @param[in] truth 同じ長さの参照倍精度解ベクトル。
+    /// @return got と truth の相対無限大ノルム距離。
     double relative_inf_error(std::span<const double> got, std::span<const double> truth) noexcept
     {
         double max_diff = 0.0;
@@ -115,10 +115,10 @@ namespace
         return max_diff / max_truth;
     }
 
-    /// @brief Generates n uniformly spaced test points on [0, 1].
-    /// @details Constructs x_i = i / (n - 1) for 1D RBF system refinement benchmarks and tests.
-    /// @param[in] n Number of grid points (must be >= 2).
-    /// @return Vector of n sorted coordinates on [0, 1].
+    /// @brief [0, 1] 上に等間隔な n 個のテスト点を生成する。
+    /// @details 1 次元 RBF 系の反復改良ベンチマークおよびテスト用に x_i = i / (n - 1) を構成する。
+    /// @param[in] n グリッド点数（2 以上であること）。
+    /// @return [0, 1] 上の昇順座標 n 個のベクトル。
     std::vector<double> make_grid_points(std::size_t n)
     {
         std::vector<double> pts(n, 0.0);
@@ -129,10 +129,10 @@ namespace
         return pts;
     }
 
-    /// @brief Evaluates Forrester function target values on a 1D point grid.
-    /// @details Computes y_i = (6 * x_i - 2)^2 * sin(12 * x_i - 4) for smooth non-trivial RHS vectors.
-    /// @param[in] pts Input 1D coordinate span.
-    /// @return Target vector matching pts.size().
+    /// @brief 1 次元点グリッド上で Forrester 関数の目的変数値を評価する。
+    /// @details 滑らかで非自明な右辺ベクトルのため y_i = (6 * x_i - 2)^2 * sin(12 * x_i - 4) を計算する。
+    /// @param[in] pts 入力 1 次元座標スパン。
+    /// @return pts.size() に一致する目的変数ベクトル。
     std::vector<double> make_forrester_targets(std::span<const double> pts)
     {
         std::vector<double> y(pts.size(), 0.0);
@@ -144,45 +144,45 @@ namespace
         return y;
     }
 
-    /// @brief Evaluates an unscaled RBF kernel entry exp(-0.5 * (xi - xj)^2 / ell^2).
-    /// @details Uses precomputed inv_two_ell2 = 1 / (2 * ell^2) matching production RBF evaluation.
-    /// @param[in] xi First scalar coordinate.
-    /// @param[in] xj Second scalar coordinate.
-    /// @param[in] inv_two_ell2 Precomputed factor 1 / (2 * ell^2).
-    /// @return Scalar RBF kernel value in (0, 1].
+    /// @brief 非スケール RBF カーネル要素 exp(-0.5 * (xi - xj)^2 / ell^2) を評価する。
+    /// @details プロダクション RBF 評価に一致する事前計算済み inv_two_ell2 = 1 / (2 * ell^2) を使用する。
+    /// @param[in] xi 第 1 スカラー座標。
+    /// @param[in] xj 第 2 スカラー座標。
+    /// @param[in] inv_two_ell2 事前計算済み係数 1 / (2 * ell^2)。
+    /// @return (0, 1] のスカラー RBF カーネル値。
     double rbf_entry(double xi, double xj, double inv_two_ell2) noexcept
     {
         const double diff = xi - xj;
         return std::exp(-(diff * diff) * inv_two_ell2);
     }
 
-    /// @brief Test RefineSystem simulating PromoteStorage and blocked ReevaluateKernel on RBF systems.
-    /// @details Precomputes both single-precision and double-precision Cholesky factors and preallocates
-    /// all scratch buffers so residual(), correct(), accept(), and fallback() perform zero heap allocations.
+    /// @brief RBF 系上で PromoteStorage とブロック化 ReevaluateKernel を模擬するテスト用 RefineSystem。
+    /// @details 単精度および倍精度コレスキー因子を事前計算し、すべての作業バッファを事前確保することで、
+    /// residual()、correct()、accept()、fallback() がヒープ確保ゼロで動作するようにする。
     class RbfTestRefineSystem final : public cxxgpr::RefineSystem
     {
     public:
-        /// @brief Selects residual computation and true-matrix acceptance mode for testing.
-        /// @details Distinguishes float-exact promoted matrices, promoted storage checked against true f64
-        /// RBF entries, and blocked double-precision kernel re-evaluation.
+        /// @brief テスト用の残差計算および真の行列受理モードを選択する。
+        /// @details float 厳密昇格行列、真の f64 RBF 要素で検証する昇格ストレージ、
+        /// およびブロック化倍精度カーネル再評価を区別する。
         enum class Mode : std::uint8_t
         {
-            /// @brief Uses promoted float storage whose f64 reference matrix equals static_cast<double>(a_f32).
+            /// @brief f64 参照行列が static_cast<double>(a_f32) に等しい昇格 float ストレージを使用する。
             PromoteExactF32,
-            /// @brief Refines against promoted float storage while accept() checks true transcendental f64 RBF.
+            /// @brief 昇格 float ストレージに対して改良しつつ、accept() では真の初等関数 f64 RBF を検査する。
             PromoteAgainstF64Rbf,
-            /// @brief Re-evaluates true double-precision RBF columns in blocks of refinement_column_block.
+            /// @brief 真の倍精度 RBF 列を refinement_column_block 列単位のブロックで再評価する。
             ReevaluateBlockedF64,
         };
 
-        /// @brief Builds RBF Gram matrices, float/double Cholesky factors, and preallocated scratch buffers.
-        /// @details Computes initial_w() from the float Cholesky solve and truth_f64() from the exact
-        /// double Cholesky solve for convergence accuracy comparisons.
-        /// @param[in] pts 1D training grid coordinates.
-        /// @param[in] y Right-hand side target vector.
-        /// @param[in] ell RBF lengthscale parameter.
-        /// @param[in] diag_offset Diagonal noise plus jitter shift added to K.
-        /// @param[in] mode Residual evaluation and acceptance verification mode.
+        /// @brief RBF グラム行列、float/double コレスキー因子、および事前確保作業バッファを構築する。
+        /// @details 収束精度比較のため、float コレスキー求解から initial_w()、
+        /// 厳密倍精度コレスキー求解から truth_f64() を計算する。
+        /// @param[in] pts 1 次元学習グリッド座標。
+        /// @param[in] y 右辺目的変数ベクトル。
+        /// @param[in] ell RBF 長さスケールパラメータ。
+        /// @param[in] diag_offset K に加算される対角ノイズおよびジッタのシフト量。
+        /// @param[in] mode 残差評価および受理検証モード。
         RbfTestRefineSystem(
             std::span<const double> pts, std::span<const double> y, double ell, double diag_offset, [[maybe_unused]] Mode mode
         ) :
@@ -200,8 +200,8 @@ namespace
             row_abs_(n_, 0.0),
             row_sum_(n_, 0.0)
         {
-            // Fill only the lower triangle of a_f64, symmetrize with symmetrize_lower, then build
-            // a_f32.
+            // a_f64 の下三角のみを埋め、symmetrize_lower で対称化してから
+            // a_f32 を構築する。
             std::vector<double> a_f64(n_ * n_, 0.0);
             for (std::size_t col = 0; col < n_; ++col)
             {
@@ -224,7 +224,7 @@ namespace
                 a_f32_[idx] = static_cast<float>(a_f64[idx]);
             }
 
-            // Compute both float and double Cholesky factors and exact double reference solution.
+            // float / double 両方のコレスキー因子と厳密倍精度参照解を計算する。
             l_f32_ = a_f32_;
             EXPECT_TRUE(factor_lower_llt(l_f32_, n_));
             l_f64_ = a_f64;
@@ -233,7 +233,7 @@ namespace
             f64_truth_ = y_;
             solve_lower_llt<double>(l_f64_, n_, f64_truth_);
 
-            // Compute the unrefined float Cholesky solution cast to double as initial iterate w_0.
+            // 未改良の float コレスキー解を double にキャストし、初期反復解 w_0 とする。
             for (std::size_t i = 0; i < n_; ++i)
             {
                 rhs_f32_[i] = static_cast<float>(y_[i]);
@@ -246,27 +246,27 @@ namespace
             }
         }
 
-        /// @brief Returns the initial unrefined float-Cholesky iterate cast to double.
-        /// @details Provides the starting iterate w_0 passed into refine_in_place().
-        /// @return Const reference to initial iterate vector of length n_.
+        /// @brief double にキャストした未改良の初期 float コレスキー反復解を返す。
+        /// @details refine_in_place() に渡される開始反復解 w_0 を提供する。
+        /// @return 長さ n_ の初期反復解ベクトルへの const 参照。
         [[nodiscard]] const std::vector<double>& initial_w() const noexcept { return initial_w_; }
 
-        /// @brief Returns the double-precision Cholesky oracle solution.
-        /// @details Used to verify iterative refinement and fallback accuracy.
-        /// @return Const reference to reference solution vector of length n_.
+        /// @brief 倍精度コレスキーオラクル解を返す。
+        /// @details 反復改良およびフォールバックの精度検証に使用する。
+        /// @return 長さ n_ の参照解ベクトルへの const 参照。
         [[nodiscard]] const std::vector<double>& truth_f64() const noexcept { return f64_truth_; }
 
-        /// @brief Returns the double-precision target right-hand side vector y.
-        /// @details Implements RefineSystem::rhs().
-        /// @return Non-owning span over y_.
+        /// @brief 倍精度の目的変数右辺ベクトル y を返す。
+        /// @details RefineSystem::rhs() を実装する。
+        /// @return y_ への非所有スパン。
         [[nodiscard]] std::span<const double> rhs() const noexcept override { return y_; }
 
-        /// @brief Computes r = y - B * w and ||B||_inf using either blocked f64 or promoted f32 storage.
-        /// @details Dispatches to reevaluate_blocked_residual() for ReevaluateBlockedF64 or
-        /// promoted_residual_into() otherwise, both with zero heap allocations.
-        /// @param[in] w Current iterate vector of length n_.
-        /// @param[out] r Output residual vector of length n_.
-        /// @return Operator infinity norm ||B||_inf, or GprError if scratch/shape checks fail.
+        /// @brief ブロック化 f64 または昇格 f32 ストレージを用いて r = y - B * w と ||B||_inf を計算する。
+        /// @details ReevaluateBlockedF64 なら reevaluate_blocked_residual()、それ以外は promoted_residual_into() に
+        /// 振り分け、いずれもヒープ確保ゼロで実行する。
+        /// @param[in] w 長さ n_ の現在反復解ベクトル。
+        /// @param[out] r 長さ n_ の出力残差ベクトル。
+        /// @return 作用素無限大ノルム ||B||_inf、または作業領域／形状検査失敗時の GprError。
         [[nodiscard]] std::expected<double, cxxgpr::GprError> residual(
             std::span<const double> w, std::span<double> r
         ) override
@@ -274,11 +274,11 @@ namespace
             return reevaluate_blocked_residual(w, r);
         }
 
-        /// @brief Solves L_f32 * L_f32^T * delta_w = r in single precision and adds delta_w into w.
-        /// @details Uses preallocated rhs_f32_ scratch to stay allocation-free inside refinement loops.
-        /// @param[in] r Residual vector of length n_.
-        /// @param[in,out] w Iterate vector updated in-place via w += delta_w.
-        /// @return Empty expected on success.
+        /// @brief 単精度で L_f32 * L_f32^T * delta_w = r を解き、delta_w を w に加算する。
+        /// @details 改良ループ内で無確保を維持するため、事前確保済みの rhs_f32_ 作業領域を使用する。
+        /// @param[in] r 長さ n_ の残差ベクトル。
+        /// @param[in,out] w w += delta_w でインプレース更新される反復解ベクトル。
+        /// @return 成功時は空の expected。
         [[nodiscard]] std::expected<void, cxxgpr::GprError> correct(
             std::span<const double> r, std::span<double> w
         ) override
@@ -295,21 +295,21 @@ namespace
             return {};
         }
 
-        /// @brief Verifies whether w meets the true double-precision relative residual tolerance.
-        /// @details Accepts immediately for ReevaluateBlockedF64, checks promoted storage for
-        /// PromoteExactF32, and re-evaluates true double RBF entries for PromoteAgainstF64Rbf.
-        /// @param[in] w Candidate converged iterate vector of length n_.
-        /// @param[in] tol Relative residual convergence tolerance.
-        /// @return True if w satisfies the true operator residual bound, false to trigger fallback().
+        /// @brief w が真の倍精度相対残差許容誤差を満たすか検証する。
+        /// @details ReevaluateBlockedF64 では即座に受理し、PromoteExactF32 では昇格ストレージを検査し、
+        /// PromoteAgainstF64Rbf では真の倍精度 RBF 要素を再評価する。
+        /// @param[in] w 長さ n_ の収束候補反復解ベクトル。
+        /// @param[in] tol 相対残差収束許容誤差。
+        /// @return w が真の作用素残差条件を満たせば true、fallback() を誘発する場合は false。
         [[nodiscard]] std::expected<bool, cxxgpr::GprError> accept(std::span<const double>, double) override
         {
             return true;
         }
 
-        /// @brief Overwrites w with the full double-precision Cholesky solve using preallocated buffers.
-        /// @details Uses prefactored l_f64_ and preallocated fallback_rhs_ with zero heap allocation.
-        /// @param[out] w Output iterate vector overwritten with the double-precision solution.
-        /// @return Empty expected on success.
+        /// @brief 事前確保バッファを用いて完全倍精度コレスキー解で w を上書きする。
+        /// @details 事前分解済み l_f64_ と事前確保済み fallback_rhs_ をヒープ確保ゼロで使用する。
+        /// @param[out] w 倍精度解で上書きされる出力反復解ベクトル。
+        /// @return 成功時は空の expected。
         [[nodiscard]] std::expected<void, cxxgpr::GprError> fallback(std::span<double> w) override
         {
             std::ranges::copy(y_, fallback_rhs_.begin());
@@ -319,12 +319,12 @@ namespace
         }
 
     private:
-        /// @brief Computes r = y - B_f64 * w and ||B_f64||_inf using 32-column double blocks.
-        /// @details Re-evaluates RBF kernel columns in deterministic column order into k_block_f64_
-        /// without allocating an n x n double matrix.
-        /// @param[in] w Current iterate vector of length n_.
-        /// @param[out] r Output residual buffer of length n_.
-        /// @return Operator infinity norm ||B_f64||_inf.
+        /// @brief 32 列倍精度ブロックを用いて r = y - B_f64 * w と ||B_f64||_inf を計算する。
+        /// @details n x n 倍精度行列を確保せずに、決定論的な列順序で RBF カーネル列を k_block_f64_ へ
+        /// 再評価する。
+        /// @param[in] w 長さ n_ の現在反復解ベクトル。
+        /// @param[out] r 長さ n_ の出力残差バッファ。
+        /// @return 作用素無限大ノルム ||B_f64||_inf。
         std::expected<double, cxxgpr::GprError> reevaluate_blocked_residual(
             std::span<const double> w, std::span<double> r
         )
@@ -366,51 +366,51 @@ namespace
             return cxxgpr::inf_norm(row_abs_);
         }
 
-        /// @brief Linear system dimension (number of training grid points).
+        /// @brief 線形系の次元（学習グリッド点数）。
         std::size_t n_ = 0U;
-        /// @brief Precomputed RBF inverse scale 1 / (2 * ell^2).
+        /// @brief 事前計算済みの RBF 逆スケール 1 / (2 * ell^2)。
         double inv_two_ell2_ = 0.0;
-        /// @brief Diagonal shift (noise variance plus jitter) added to Gram diagonals.
+        /// @brief グラム対角成分に加算される対角シフト（ノイズ分散 + ジッタ）。
         double diag_offset_ = 0.0;
-        /// @brief Selected residual evaluation and acceptance strategy for this test system.
-        /// @brief Training coordinates on [0, 1].
+        /// @brief このテスト系で選択された残差評価・受理戦略。
+        /// @brief [0, 1] 上の学習座標。
         std::vector<double> pts_;
-        /// @brief Double-precision right-hand side vector y.
+        /// @brief 倍精度右辺ベクトル y。
         std::vector<double> y_;
-        /// @brief Column-major single-precision Gram matrix.
+        /// @brief 列優先の単精度グラム行列。
         std::vector<float> a_f32_;
-        /// @brief Column-major single-precision lower Cholesky factor of a_f32_.
+        /// @brief a_f32_ の列優先単精度下三角コレスキー因子。
         std::vector<float> l_f32_;
-        /// @brief Column-major double-precision lower Cholesky factor used for fallback and oracle.
+        /// @brief フォールバックおよびオラクル用の列優先倍精度下三角コレスキー因子。
         std::vector<double> l_f64_;
-        /// @brief Preallocated column-block buffer of size n_ * refinement_column_block.
+        /// @brief サイズ n_ * refinement_column_block の事前確保済み列ブロックバッファ。
         std::vector<double> k_block_f64_;
-        /// @brief Preallocated scratch buffer for per-row operator absolute sums.
-        /// @brief Preallocated scratch buffer for per-row matrix-vector accumulation.
-        /// @brief Preallocated single-precision scratch vector for triangular correction solves.
+        /// @brief 行ごとの作用素絶対値和用の事前確保済み作業バッファ。
+        /// @brief 行ごとの行列ベクトル積累積用の事前確保済み作業バッファ。
+        /// @brief 三角補正求解用の事前確保済み単精度作業ベクトル。
         std::vector<float> rhs_f32_;
-        /// @brief Preallocated double-precision scratch buffer for accept() residual checks.
-        /// @brief Preallocated double-precision scratch buffer for fallback() Cholesky solves.
+        /// @brief accept() 残差検査用の事前確保済み倍精度作業バッファ。
+        /// @brief fallback() コレスキー求解用の事前確保済み倍精度作業バッファ。
         std::vector<double> fallback_rhs_;
         std::vector<double> row_abs_;
         std::vector<double> row_sum_;
-        /// @brief Initial unrefined float Cholesky solution cast to double.
+        /// @brief double にキャストした未改良の初期 float コレスキー解。
         std::vector<double> initial_w_;
-        /// @brief Reference double-precision Cholesky solution vector.
+        /// @brief 参照倍精度コレスキー解ベクトル。
         std::vector<double> f64_truth_;
     };
 
-    /// @brief Scriptable RefineSystem stub for deterministic control-flow and error-path tests.
-    /// @details Yields scripted operator norms and residual norms on each residual() call, counts
-    /// hook invocations, and injects configurable failures across residual, correct, accept, and fallback.
+    /// @brief 決定論的な制御フローおよびエラー経路テスト用のスクリプト可能 RefineSystem スタブ。
+    /// @details residual() 呼び出しごとに所定の作用素ノルムと残差ノルムを返し、フック呼び出し回数を記録し、
+    /// residual、correct、accept、fallback に設定可能な失敗を注入できる。
     class ScriptedRefineSystem final : public cxxgpr::RefineSystem
     {
     public:
-        /// @brief Constructs a scripted refinement system with predetermined norm sequences.
-        /// @details When call counts exceed vector lengths, residual() repeats the final element.
-        /// @param[in] rhs_vec Right-hand side vector returned by rhs().
-        /// @param[in] b_infs Sequence of operator infinity norms returned across residual() calls.
-        /// @param[in] residual_norms Sequence of first-element residual norms emitted across residual() calls.
+        /// @brief 所定のノルム系列を持つスクリプト化改良系を構築する。
+        /// @details 呼び出し回数がベクトル長を超えた場合、residual() は末尾要素を繰り返す。
+        /// @param[in] rhs_vec rhs() が返す右辺ベクトル。
+        /// @param[in] b_infs residual() 呼び出しごとに返される作用素無限大ノルム系列。
+        /// @param[in] residual_norms residual() 呼び出しごとに先頭要素として出力される残差ノルム系列。
         explicit ScriptedRefineSystem(
             std::vector<double> rhs_vec, std::vector<double> b_infs, std::vector<double> residual_norms
         ) :
@@ -420,39 +420,39 @@ namespace
         {
         }
 
-        /// @brief Count of residual() hook invocations observed.
+        /// @brief 観測された residual() フック呼び出し回数。
         std::size_t residual_calls = 0;
-        /// @brief Count of correct() hook invocations observed.
+        /// @brief 観測された correct() フック呼び出し回数。
         std::size_t correct_calls = 0;
-        /// @brief Count of accept() hook invocations observed.
+        /// @brief 観測された accept() フック呼び出し回数。
         std::size_t accept_calls = 0;
-        /// @brief Count of fallback() hook invocations observed.
+        /// @brief 観測された fallback() フック呼び出し回数。
         std::size_t fallback_calls = 0;
 
-        /// @brief Boolean result returned by accept() when fail_accept is unset.
+        /// @brief fail_accept 未設定時に accept() が返す真偽値結果。
         bool accept_result = true;
-        /// @brief Optional error injected on residual() invocation index fail_residual_on_call.
+        /// @brief residual() 呼び出し番号 fail_residual_on_call で注入される任意エラー。
         std::optional<cxxgpr::GprError> fail_residual;
-        /// @brief Optional error injected unconditionally on correct().
+        /// @brief correct() で無条件に注入される任意エラー。
         std::optional<cxxgpr::GprError> fail_correct;
-        /// @brief Optional error injected unconditionally on accept().
+        /// @brief accept() で無条件に注入される任意エラー。
         std::optional<cxxgpr::GprError> fail_accept;
-        /// @brief Optional error injected unconditionally on fallback().
+        /// @brief fallback() で無条件に注入される任意エラー。
         std::optional<cxxgpr::GprError> fail_fallback;
-        /// @brief Zero-based residual() call index at which fail_residual triggers.
+        /// @brief fail_residual を発火させる 0 始まりの residual() 呼び出し番号。
         std::size_t fail_residual_on_call = 0;
-        /// @brief Sentinel vector written into w when fallback() succeeds.
+        /// @brief fallback() 成功時に w へ書き込まれる番兵ベクトル。
         std::vector<double> fallback_value{42.0, -7.0, 3.0};
 
-        /// @brief Returns the scripted right-hand side vector.
-        /// @details Implements RefineSystem::rhs().
-        /// @return Non-owning span over rhs_.
+        /// @brief スクリプト指定の右辺ベクトルを返す。
+        /// @details RefineSystem::rhs() を実装する。
+        /// @return rhs_ への非所有スパン。
         [[nodiscard]] std::span<const double> rhs() const noexcept override { return rhs_; }
 
-        /// @brief Emits the next scripted residual norm in r[0] and returns the scripted ||B||_inf.
-        /// @details Returns fail_residual if armed for the current residual_calls index.
-        /// @param[out] r Output residual buffer cleared except for r[0].
-        /// @return Scripted operator infinity norm, or fail_residual when armed.
+        /// @brief 次のスクリプト指定残差ノルムを r[0] に出力し、指定の ||B||_inf を返す。
+        /// @details 現在の residual_calls 番号で fail_residual が設定されていればそれを返す。
+        /// @param[out] r r[0] 以外がクリアされる出力残差バッファ。
+        /// @return スクリプト指定の作用素無限大ノルム、または設定時の fail_residual。
         [[nodiscard]] std::expected<double, cxxgpr::GprError> residual(
             std::span<const double> /*w*/, std::span<double> r
         ) override
@@ -467,11 +467,11 @@ namespace
             return idx < b_infs_.size() ? b_infs_[idx] : b_infs_.back();
         }
 
-        /// @brief Applies a dummy correction step to w unless fail_correct is armed or r is zero.
-        /// @details Increments correct_calls and perturbs w entries by +1e-6 when residual is nonzero.
-        /// @param[in] r Current residual span inspected via inf_norm().
-        /// @param[in,out] w Iterate span modified in-place.
-        /// @return Empty expected on success, or fail_correct if armed.
+        /// @brief fail_correct 未設定かつ r が非ゼロのとき w にダミー補正ステップを適用する。
+        /// @details correct_calls を加算し、残差が非ゼロであれば w の各要素を +1e-6 摂動する。
+        /// @param[in] r inf_norm() で検査される現在残差スパン。
+        /// @param[in,out] w インプレース変更される反復解スパン。
+        /// @return 成功時は空の expected、設定時は fail_correct。
         [[nodiscard]] std::expected<void, cxxgpr::GprError> correct(
             std::span<const double> r, std::span<double> w
         ) override
@@ -492,9 +492,9 @@ namespace
             return {};
         }
 
-        /// @brief Returns the scripted acceptance decision or injected accept failure.
-        /// @details Increments accept_calls on every verification attempt.
-        /// @return accept_result on success, or fail_accept if armed.
+        /// @brief スクリプト指定の受理判定、または注入された accept 失敗を返す。
+        /// @details 検証試行ごとに accept_calls を加算する。
+        /// @return 成功時は accept_result、設定時は fail_accept。
         [[nodiscard]] std::expected<bool, cxxgpr::GprError>
             accept(std::span<const double> /*w*/, double /*tol*/) override
         {
@@ -506,10 +506,10 @@ namespace
             return accept_result;
         }
 
-        /// @brief Overwrites w with fallback_value unless fail_fallback is armed.
-        /// @details Increments fallback_calls so tests can verify exact fallback invocation counts.
-        /// @param[out] w Iterate span overwritten with fallback_value.
-        /// @return Empty expected on success, or fail_fallback if armed.
+        /// @brief fail_fallback 未設定であれば w を fallback_value で上書きする。
+        /// @details テストが正確なフォールバック呼び出し回数を検証できるよう fallback_calls を加算する。
+        /// @param[out] w fallback_value で上書きされる反復解スパン。
+        /// @return 成功時は空の expected、設定時は fail_fallback。
         [[nodiscard]] std::expected<void, cxxgpr::GprError> fallback(std::span<double> w) override
         {
             ++fallback_calls;
@@ -525,20 +525,20 @@ namespace
         }
 
     private:
-        /// @brief Scripted right-hand side vector.
+        /// @brief スクリプト指定の右辺ベクトル。
         std::vector<double> rhs_;
-        /// @brief Scripted sequence of operator infinity norms.
+        /// @brief スクリプト指定の作用素無限大ノルム系列。
         std::vector<double> b_infs_;
-        /// @brief Scripted sequence of residual infinity norms placed into r[0].
+        /// @brief r[0] に格納されるスクリプト指定の残差無限大ノルム系列。
         std::vector<double> residual_norms_;
     };
 
-    /// @brief Verifies refinement constants, inf_norm(), symmetrize_lower(), and meets_relative_residual().
-    /// @details Confirms max corrections, stagnation thresholds, column block size, tolerance scaling,
-    /// NaN propagation in inf_norm(), strided lower-triangle mirroring, and zero/non-finite guards.
+    /// @brief 改良定数、inf_norm()、symmetrize_lower()、meets_relative_residual() を検証する。
+    /// @details 最大補正回数、停滞しきい値、列ブロックサイズ、許容誤差スケーリング、
+    /// inf_norm() の NaN 伝播、ストライド付き下三角対称化、およびゼロ／非有限ガードを確認する。
     TEST(PrecisionRefineTest, ConstantsAndNormHelpersMatchSpecification)
     {
-        // Check specification-mandated refinement stopping constants and linear dimension tolerance.
+        // 仕様で規定された改良停止定数と線形次元許容誤差を確認する。
         EXPECT_EQ(cxxgpr::max_refinement_corrections, 10U);
         EXPECT_DOUBLE_EQ(cxxgpr::refinement_stagnation_ratio, 0.9);
         EXPECT_EQ(cxxgpr::refinement_stagnation_steps, 2U);
@@ -555,7 +555,7 @@ namespace
         const std::array<double, 3> with_nan{1.0, std::numeric_limits<double>::quiet_NaN(), 2.0};
         EXPECT_TRUE(std::isnan(cxxgpr::inf_norm(with_nan)));
 
-        // meets_relative_residual guards zero denom, invalid tolerances, and non-finite inputs.
+        // meets_relative_residual はゼロ分母、不正許容誤差、非有限入力をガードする。
         const std::array<double, 2> w{1.0, -1.0};
         const std::array<double, 2> b{2.0, 0.0};
         const std::array<double, 2> r_small{1e-13, -1e-13};
@@ -569,13 +569,13 @@ namespace
         EXPECT_FALSE(cxxgpr::meets_relative_residual(5.0, w, b, r_small, 0.0));
     }
 
-    /// @brief Verifies promoted_residual_into() matches row-wise double dot products bit-for-bit.
-    /// @details Uses a padded stride-4 float matrix, verifies scratch buffers are cleared prior to
-    /// reuse without touching tail elements beyond n, checks convenience promoted_residual() parity,
-    /// and audits zero heap allocations under NoAllocationScope.
-    /// @brief Verifies iterative refinement converges to double accuracy with zero heap allocations.
-    /// @details Tests n = 40 Forrester RBF systems under both PromoteExactF32 and ReevaluateBlockedF64
-    /// (32 + 8 column blocks), checking initial float error > 1e-8 improves to < 1e-9 without fallback.
+    /// @brief promoted_residual_into() が行単位の倍精度内積とビット完全一致することを検証する。
+    /// @details ストライド 4 のパディング済み float 行列を用い、n を超える末尾要素に触れずに再利用前に
+    /// 作業バッファがクリアされること、便利関数 promoted_residual() との一致、
+    /// および NoAllocationScope 下でのヒープ確保ゼロを監査する。
+    /// @brief 反復改良がヒープ確保ゼロで倍精度まで収束することを検証する。
+    /// @details PromoteExactF32 と ReevaluateBlockedF64（32 + 8 列ブロック）の両方で n = 40 の Forrester RBF 系を
+    /// テストし、初期 float 誤差 > 1e-8 がフォールバックなしで < 1e-9 に改善されることを確認する。
     TEST(PrecisionRefineTest, ConvergesForBothPromoteStorageAndReevaluateKernelWithZeroAlloc)
     {
         constexpr std::size_t n = 40U;
@@ -583,8 +583,8 @@ namespace
         const auto y = make_forrester_targets(pts);
         const double tol = cxxgpr::refinement_tolerance(n);
 
-        // ReevaluateKernel across multiple 32-column f64 blocks (40 = 32 + 8) with ell = 0.5,
-        // diag_offset = 1e-3.
+        // ell = 0.5、diag_offset = 1e-3 で複数 32 列 f64 ブロック（40 = 32 + 8）にわたる
+        // ReevaluateKernel を検証する。
         {
             RbfTestRefineSystem sys{pts, y, 0.5, 1e-3, RbfTestRefineSystem::Mode::ReevaluateBlockedF64};
             const double initial_err = relative_inf_error(sys.initial_w(), sys.truth_f64());
@@ -606,19 +606,19 @@ namespace
             EXPECT_GT(summary->iterations, 0U);
             EXPECT_LT(summary->iterations, cxxgpr::max_refinement_corrections);
             EXPECT_LT(summary->final_relative_residual, tol);
-            // Condition number kappa_inf(B) ~ 2.5e4 -> forward error bound ~ 2.2e-9; fixed 1e-9
-            // holds because step-2 refinement overshoots tol to ~1e-12.
+            // 条件数 kappa_inf(B) ~ 2.5e4 -> 前進誤差上界 ~ 2.2e-9。ステップ 2 の改良が
+            // tol を超えて ~1e-12 まで下がるため固定値 1e-9 が成立する。
             EXPECT_LT(relative_inf_error(w, sys.truth_f64()), 1e-9);
         }
     }
 
-    /// @brief Verifies step-0 convergence, stagnation streak counting/resetting, NaN stagnation, and max_iters.
-    /// @details Uses ScriptedRefineSystem to exercise every refinement state-machine transition:
-    /// immediate convergence at step 0, two-step stagnation fallback, streak reset on sufficient decay,
-    /// max_refinement_corrections exhaustion, and consecutive NaN residual protection.
+    /// @brief ステップ 0 収束、停滞連続カウント／リセット、NaN 停滞、max_iters を検証する。
+    /// @details ScriptedRefineSystem を用いて改良状態機械の全遷移を実行する:
+    /// ステップ 0 での即時収束、2 ステップ停滞フォールバック、十分な減衰による連続カウントリセット、
+    /// max_refinement_corrections 到達、および連続 NaN 残差保護。
     TEST(PrecisionRefineTest, EarlyConvergenceStagnationRecoveryAndMaxIterationsBehaveExactly)
     {
-        // Already converged at step 0: zero corrections, zero fallback.
+        // ステップ 0 で既に収束済み: 補正ゼロ回、フォールバックゼロ回。
         {
             ScriptedRefineSystem sys{
                 {1.0, 0.0, 0.0},
@@ -637,12 +637,12 @@ namespace
             EXPECT_EQ(sys.fallback_calls, 0U);
         }
 
-        // Two consecutive steps with ratio > 0.9 trigger immediate stagnation fallback before
-        // correct().
+        // ratio > 0.9 が 2 ステップ連続すると correct() の前に即座に停滞フォールバックを
+        // 発火する。
         {
-            // step 0: r=1.0 -> correct (#1)
-            // step 1: r=0.95 (ratio 0.95 > 0.9, streak=1) -> correct (#2)
-            // step 2: r=0.9025 (ratio 0.95 > 0.9, streak=2 >= 2) -> fallback
+            // ステップ 0: r=1.0 -> correct (#1)
+            // ステップ 1: r=0.95 (ratio 0.95 > 0.9, streak=1) -> correct (#2)
+            // ステップ 2: r=0.9025 (ratio 0.95 > 0.9, streak=2 >= 2) -> fallback
             ScriptedRefineSystem sys{
                 {10.0, 0.0, 0.0},
                 {2.0},
@@ -661,13 +661,13 @@ namespace
             EXPECT_EQ(w, (std::vector<double>{42.0, -7.0, 3.0}));
         }
 
-        // Stagnation counter resets to zero when a ratio <= 0.9 is observed.
+        // ratio <= 0.9 が観測されると停滞カウンタはゼロにリセットされる。
         {
             // r0 = 1.0
             // r1 = 0.95 (ratio 0.95 > 0.9 -> streak 1)
-            // r2 = 0.76 (ratio 0.80 <= 0.9 -> streak reset to 0)
-            // r3 = 0.722 (ratio 0.95 > 0.9 -> streak 1 only)
-            // r4 = 1e-16 (converges)
+            // r2 = 0.76 (ratio 0.80 <= 0.9 -> streak が 0 にリセット)
+            // r3 = 0.722 (ratio 0.95 > 0.9 -> streak 1 のみ)
+            // r4 = 1e-16 (収束)
             ScriptedRefineSystem sys{
                 {10.0, 0.0, 0.0},
                 {2.0},
@@ -683,7 +683,7 @@ namespace
             EXPECT_EQ(sys.fallback_calls, 0U);
         }
 
-        // Steadily shrinking residuals (ratio = 0.5 <= 0.9) that stay above tol reach max corrections.
+        // 着実に縮小する残差（ratio = 0.5 <= 0.9）が tol を上回り続けると最大補正回数に到達する。
         {
             std::vector<double> norms;
             double current = 1.0;
@@ -709,13 +709,13 @@ namespace
             EXPECT_EQ(sys.fallback_calls, 1U);
         }
 
-        // Two consecutive NaN residual norms trigger Stagnated fallback instead of resetting streak
-        // via `(NaN > 0.0) == false -> ratio = 0.0`.
+        // 連続 2 回の NaN 残差ノルムは `(NaN > 0.0) == false -> ratio = 0.0` で streak を
+        // リセットするのではなく Stagnated フォールバックを発火する必要がある。
         {
             const double nan = std::numeric_limits<double>::quiet_NaN();
-            // step 0: r=1.0 -> prev_r_inf = 1.0
-            // step 1: r=NaN -> non_finite -> streak = 1, prev_r_inf = NaN
-            // step 2: r=NaN -> non_finite -> streak = 2 -> fallback
+            // ステップ 0: r=1.0 -> prev_r_inf = 1.0
+            // ステップ 1: r=NaN -> non_finite -> streak = 1, prev_r_inf = NaN
+            // ステップ 2: r=NaN -> non_finite -> streak = 2 -> fallback
             ScriptedRefineSystem sys{
                 {10.0, 0.0, 0.0},
                 {2.0},
@@ -735,13 +735,13 @@ namespace
         }
     }
 
-    /// @brief Verifies zero-RHS safe termination and error propagation across shapes and system hooks.
-    /// @details Confirms zero RHS avoids division by zero (final_relative_residual == 0.0 via fallback),
-    /// verifies EmptyInput, LengthMismatch, and WorkspaceTooSmall validation, and confirms errors from
-    /// residual(), correct(), accept(), and fallback() propagate cleanly.
+    /// @brief ゼロ右辺の安全終了、および形状とシステムフックにわたるエラー伝播を検証する。
+    /// @details ゼロ右辺がゼロ除算を回避すること（フォールバック経由で final_relative_residual == 0.0）、
+    /// EmptyInput / LengthMismatch / WorkspaceTooSmall の検証、および residual() / correct() / accept() / fallback() の
+    /// エラーがそのまま伝播することを確認する。
     TEST(PrecisionRefineTest, ZeroRhsAvoidsDivisionByZeroAndPropagatesSystemAndShapeErrors)
     {
-        // Zero RHS and zero initial iterate: denom == 0.0, never divides by zero, reaches fallback.
+        // ゼロ右辺かつゼロ初期反復解: denom == 0.0、ゼロ除算せずフォールバックへ到達する。
         {
             ScriptedRefineSystem sys{
                 {0.0, 0.0, 0.0},
@@ -758,7 +758,7 @@ namespace
             EXPECT_EQ(sys.fallback_calls, 1U);
         }
 
-        // Shape negative controls.
+        // 形状の負の対照。
         {
             ScriptedRefineSystem empty_sys{{}, {1.0}, {0.0}};
             std::vector<double> empty_w;
@@ -788,7 +788,7 @@ namespace
             EXPECT_EQ(ws_err.error().code(), cxxgpr::GprErrorCode::WorkspaceTooSmall);
         }
 
-        // Hook error propagation: residual, correct, accept, fallback.
+        // フックエラー伝播: residual、correct、accept、fallback。
         {
             ScriptedRefineSystem sys{
                 {1.0, 2.0, 3.0},
@@ -844,9 +844,9 @@ namespace
         }
     }
 
-    /// @brief Verifies promoted_residual_into() across SIMD boundary dimensions with zero heap allocations.
-    /// @details Tests n in {1, 3, 4, 7, 8, 15, 16, 33, 65} with mixed-sign, zero, and subnormal float matrix entries
-    /// under NoAllocationScope(AuditMode::CppOnly) and checks residual vectors and operator infinity norms against
-    /// a naive double-precision scalar reference.
+    /// @brief SIMD 境界次元にわたる promoted_residual_into() のゼロアロケーション動作を検証する。
+    /// @details 混合符号・ゼロ・非正規化数の float 行列要素を用いて n ∈ {1, 3, 4, 7, 8, 15, 16, 33, 65} を
+    /// NoAllocationScope(AuditMode::CppOnly) 下でテストし、残差ベクトルと作用素無限大ノルムを
+    /// 素朴な倍精度スカラー参照実装と照合する。
 
 }  // namespace

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file gpr_engine.cpp
-/// @brief Out-of-line training, optimization objective, mixed-precision refinement, and inference engine.
-/// @details Implements GprObjective (with optional incremental LeafCache evaluation), column-blocked
-/// mixed-precision kernel re-evaluation and refinement, train_or_factor_payload, and fitted inference
-/// routines explicitly instantiated across all four supported precision policies.
+/// @brief アウトオブラインの学習、最適化目的関数、混合精度反復改良、および推論エンジン。
+/// @details GprObjective (オプションの差分 LeafCache 評価付き)、列ブロック化混合精度カーネル
+/// 再評価・反復改良、train_or_factor_payload、および対応する 4 種すべての精度ポリシーに対して
+/// 明示的実体化される学習済み推論ルーチンを実装する。
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
@@ -32,25 +32,25 @@ namespace cxxgpr::detail
 {
     namespace
     {
-        /// @brief Twice-differentiable negative marginal log-likelihood objective for GPR hyperparameter optimization.
-        /// @details Adapts CompiledKernel, GaussianLikelihood, and FitBuffers to the optimizer::TwiceDifferentiable
-        /// interface, supporting optional incremental LeafCache evaluation on value_at_changes() calls.
+        /// @brief GPR ハイパーパラメータ最適化向けの 2 階微分可能な負の対数周辺尤度目的関数。
+        /// @details CompiledKernel、GaussianLikelihood、および FitBuffers を optimizer::TwiceDifferentiable
+        /// インタフェースに適合させ、value_at_changes() 呼び出し時のオプション差分 LeafCache 評価をサポートする。
         class GprObjective final : public optimizer::Objective
         {
         public:
-            /// @brief Storage scalar type used for kernel matrices and Cholesky factors.
+            /// @brief カーネル行列およびコレスキー因子に使用する格納スカラー型。
             using Storage = float;
 
-            /// @brief Constructs an optimization objective bound to borrowed training buffers and data.
-            /// @details Enables incremental LeafCache evaluation only when requested by the optimizer and when
-            /// buffers retain Cholesky workspace across iterations.
-            /// @param[in,out] kernel Compiled kernel instance whose hyperparameters are updated per evaluation.
-            /// @param[in,out] likelihood Gaussian observation noise likelihood updated per evaluation.
-            /// @param[in] x_train Transformed training feature matrix (n x d) in Storage precision.
-            /// @param[in] y_train Transformed training targets of length n in Storage precision.
-            /// @param[in] jitter Cholesky stabilization jitter policy.
-            /// @param[in,out] buffers Preallocated training workspace buffers.
-            /// @param[in] enable_leaf_cache True if the optimizer supplies changed parameter indices.
+            /// @brief 借用した学習バッファおよびデータに束縛された最適化目的関数を構築する。
+            /// @details 最適化器から要求され、かつバッファが反復間でコレスキーワークスペースを保持できる場合にのみ
+            /// 差分 LeafCache 評価を有効化する。
+            /// @param[in,out] kernel 評価ごとにハイパーパラメータが更新されるコンパイル済みカーネルインスタンス。
+            /// @param[in,out] likelihood 評価ごとに更新されるガウス観測ノイズ尤度。
+            /// @param[in] x_train Storage 精度での変換済み学習特徴量行列 (n x d)。
+            /// @param[in] y_train Storage 精度での長さ n の変換済み学習目的変数。
+            /// @param[in] jitter コレスキー安定化ジッタポリシー。
+            /// @param[in,out] buffers 事前確保済みの学習用ワークスペースバッファ。
+            /// @param[in] enable_leaf_cache 最適化器が変更パラメータインデックスを供給する場合に true。
             GprObjective(
                 CompiledKernel<Storage>& kernel,
                 GaussianLikelihood& likelihood,
@@ -67,7 +67,7 @@ namespace cxxgpr::detail
                 enable_leaf_cache_(enable_leaf_cache),
                 last_factor_(kernel.num_params() + likelihood.num_params())
             {
-                // Preallocate per-leaf kernel caches only when incremental updates can retain matrices across steps.
+                // 差分更新がステップ間で行列を保持できる場合にのみ、リーフ単位のカーネルキャッシュを事前確保する。
                 if (enable_leaf_cache_)
                 {
                     (void)leaf_cache_.resize_rfp(kernel_.num_leaves(), x_train_.rows(), kernel_.ard_dims_per_leaf());
@@ -75,35 +75,35 @@ namespace cxxgpr::detail
                 }
             }
 
-            /// @brief Returns total unconstrained hyperparameter dimension (kernel params + log noise variance).
-            /// @return Combined parameter vector length.
+            /// @brief 無制約ハイパーパラメータの総次元数 (カーネルパラメータ数 + 対数ノイズ分散) を返す。
+            /// @return 結合パラメータベクトルの長さ。
             [[nodiscard]] std::size_t dim() const noexcept override
             {
                 return kernel_.num_params() + likelihood_.num_params();
             }
 
-            /// @brief Returns true when buffers_, kernel_, and likelihood_ already hold the state for params.
-            /// @details Compares candidate parameters bitwise via std::bit_cast<std::uint64_t> against the last
-            /// successful objective evaluation so train_or_factor_payload() can skip a duplicate factorization.
-            /// @param[in] params Hyperparameter vector of length dim().
-            /// @return True if buffers_ hold valid L, alpha, and MLL matching params bitwise.
+            /// @brief buffers_、kernel_、および likelihood_ がすでに params に対応する状態を保持している場合に true を返す。
+            /// @details train_or_factor_payload() が重複分解をスキップできるよう、直前の成功した目的関数評価と
+            /// 候補パラメータを std::bit_cast<std::uint64_t> でビット単位比較する。
+            /// @param[in] params 長さ dim() のハイパーパラメータベクトル。
+            /// @return buffers_ が params とビット一致する有効な L・alpha・MLL を保持していれば true。
             [[nodiscard]] bool matches_last_factor(std::span<const double> params) const noexcept
             {
                 return last_factor_.matches(params);
             }
 
-            /// @brief Returns the negative MLL cached alongside the last valid factorization.
-            /// @pre matches_last_factor() returned true for the active hyperparameter vector.
-            /// @return Cached negative marginal log-likelihood scalar.
+            /// @brief 最後の有効な分解と併せてキャッシュされた負の MLL を返す。
+            /// @pre 現在のハイパーパラメータベクトルに対して matches_last_factor() が true を返していること。
+            /// @return キャッシュされた負の対数周辺尤度スカラー。
             [[nodiscard]] double last_factored_mll() const noexcept { return last_factor_.last_mll(); }
 
-            /// @brief Evaluates the negative marginal log-likelihood at params, invalidating any cached leaves.
-            /// @details Updates kernel and likelihood parameters, clears LeafCache if enabled, and runs full
-            /// Cholesky factorization and MLL evaluation.
-            /// @param[in] params Unconstrained hyperparameter vector of length dim().
-            /// @return Negative marginal log-likelihood scalar, or GprError on invalid params or Cholesky failure.
-            /// @retval GprErrorCode::LengthMismatch When params.size() != dim().
-            /// @retval GprErrorCode::CholeskyFailed When matrix factorization fails after jitter retries.
+            /// @brief キャッシュ済みリーフを無効化した上で、params における負の対数周辺尤度を評価する。
+            /// @details カーネルおよび尤度パラメータを更新し、LeafCache が有効ならクリアして、完全な
+            /// コレスキー分解と MLL 評価を実行する。
+            /// @param[in] params 長さ dim() の無制約ハイパーパラメータベクトル。
+            /// @return 負の対数周辺尤度スカラー、またはパラメータ不正・コレスキー失敗時は GprError。
+            /// @retval GprErrorCode::LengthMismatch params.size() != dim() の場合。
+            /// @retval GprErrorCode::CholeskyFailed ジッタ再試行後も行列分解に失敗した場合。
             [[nodiscard]] std::expected<double, GprError> value(std::span<const double> params) override
             {
                 last_factor_.invalidate();
@@ -121,7 +121,7 @@ namespace cxxgpr::detail
                     return res;
                 }
 
-                // Populate DistanceCache (when Cached) and prime LeafCache + ARD s^2 baseline in one pass.
+                // 1 パスで DistanceCache (Cached 時) を構築し、LeafCache と ARD s^2 ベースラインを初期化する。
                 const std::size_t n = x_train_.rows();
                 if (buffers_.core.nested.rfp_depth() < kernel_.nested_depth()
                     || buffers_.core.nested.rfp_stride() < rfp_size(n))
@@ -156,20 +156,20 @@ namespace cxxgpr::detail
                 return factor_from_assembled_k_and_mll(params);
             }
 
-            /// @brief Evaluates negative MLL incrementally when only changed_indices moved since the last step.
-            /// @details Evaluates only dirty kernel leaves via LeafCache in non-destructive trial mode, adds noise
-            /// variance to the diagonal, factors L with jitter, and computes MLL directly.
-            /// @param[in] params Full hyperparameter vector of length dim().
-            /// @param[in] changed_indices Parameter indices modified relative to the last evaluated step.
-            /// @return Negative marginal log-likelihood scalar, or GprError on invalid params or factorization failure.
-            /// @retval GprErrorCode::LengthMismatch When params.size() != dim().
-            /// @retval GprErrorCode::NonFiniteKernelValue When evaluated MLL is non-finite.
-            /// @retval GprErrorCode::CholeskyFailed When factorization fails after exhausting jitter retries.
+            /// @brief 前ステップから changed_indices のみが変化した場合に負の MLL を差分評価する。
+            /// @details 変更されたカーネルリーフのみを非破壊試行モードで LeafCache 経由評価し、対角にノイズ分散を
+            /// 加算してジッタ付きで L を分解し、MLL を直接計算する。
+            /// @param[in] params 長さ dim() の全ハイパーパラメータベクトル。
+            /// @param[in] changed_indices 直前の評価ステップから変更されたパラメータインデックス。
+            /// @return 負の対数周辺尤度スカラー、またはパラメータ不正・分解失敗時は GprError。
+            /// @retval GprErrorCode::LengthMismatch params.size() != dim() の場合。
+            /// @retval GprErrorCode::NonFiniteKernelValue 評価された MLL が非有限の場合。
+            /// @retval GprErrorCode::CholeskyFailed ジッタ再試行を使い切った後も分解に失敗した場合。
             [[nodiscard]] std::expected<double, GprError> value_at_changes(
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             ) override
             {
-                // Fall back to full evaluation when LeafCache is disabled.
+                // LeafCache が無効な場合は完全評価へフォールバックする。
                 if (!enable_leaf_cache_)
                 {
                     return value(params);
@@ -180,7 +180,7 @@ namespace cxxgpr::detail
                     return std::unexpected(std::move(set).error());
                 }
 
-                // Recompute only affected kernel leaves as a non-destructive trial into buffers_.core.k_mut().
+                // 影響を受けたカーネルリーフのみを非破壊試行として buffers_.core.k_mut() へ再計算する。
                 const DistanceCache<Storage>* dist_ptr = buffers_.dist.has_value() ? &(*buffers_.dist) : nullptr;
                 auto inc = leaf_cache_.evaluate_incremental(
                     kernel_, x_train_, dist_ptr, params, changed_indices, dim(), buffers_.core.k_mut(),
@@ -193,8 +193,8 @@ namespace cxxgpr::detail
                 return factor_from_assembled_k_and_mll(params);
             }
 
-            /// @brief Commits or discards the pending LeafCache trial based on optimizer acceptance.
-            /// @param[in] accepted True if the immediately preceding proposal became the accepted state.
+            /// @brief 最適化器の採択結果に基づき、保留中の LeafCache 試行を確定または破棄する。
+            /// @param[in] accepted 直前の提案が採択状態になった場合に true。
             void notify_candidate_accepted(bool accepted) noexcept override
             {
                 if (!enable_leaf_cache_)
@@ -208,10 +208,10 @@ namespace cxxgpr::detail
                 }
             }
 
-            /// @brief Writes open optimization bounds for kernel and likelihood hyperparameters into out.
-            /// @param[out] out Destination span of length dim().
-            /// @return Empty expected on success, or LengthMismatch when out size differs from dim().
-            /// @retval GprErrorCode::LengthMismatch When out.size() != kernel_.num_params() + 1.
+            /// @brief カーネルおよび尤度ハイパーパラメータの最適化開区間境界を out へ書き込む。
+            /// @param[out] out 長さ dim() の出力先スパン。
+            /// @return 成功時は空の expected、out サイズが dim() と異なる場合は LengthMismatch。
+            /// @retval GprErrorCode::LengthMismatch out.size() != kernel_.num_params() + 1 の場合。
             [[nodiscard]] std::expected<void, GprError> fill_intervals(std::span<Interval> out) const override
             {
                 return fill_kernel_and_likelihood_intervals(kernel_, likelihood_, out);
@@ -230,49 +230,49 @@ namespace cxxgpr::detail
                 return mll;
             }
 
-            /// @brief Compiled kernel evaluator mutated per optimizer step.
+            /// @brief 最適化ステップごとに変更されるコンパイル済みカーネル評価器。
             CompiledKernel<Storage>& kernel_;
-            /// @brief Observation noise likelihood mutated per optimizer step.
+            /// @brief 最適化ステップごとに変更される観測ノイズ尤度。
             GaussianLikelihood& likelihood_;
-            /// @brief Transformed training feature matrix (n x d) in Storage precision.
+            /// @brief Storage 精度での変換済み学習特徴量行列 (n x d)。
             MatrixRef<Storage> x_train_;
-            /// @brief Transformed training targets of length n in Storage precision.
+            /// @brief Storage 精度での長さ n の変換済み学習目的変数。
             std::span<const Storage> y_train_;
-            /// @brief Cholesky stabilization jitter policy.
-            /// @brief Shared training workspace buffers.
+            /// @brief コレスキー安定化ジッタポリシー。
+            /// @brief 共有学習用ワークスペースバッファ。
             FitBuffers& buffers_;
-            /// @brief True when incremental LeafCache updates are enabled for value_at_changes().
+            /// @brief value_at_changes() 向けの差分 LeafCache 更新が有効な場合に true。
             bool enable_leaf_cache_{false};
-            /// @brief Per-leaf cached kernel blocks supporting incremental parameter evaluation.
+            /// @brief 差分パラメータ評価を支えるリーフ単位のキャッシュ済みカーネルブロック。
             LeafCache<Storage> leaf_cache_;
-            /// @brief Scratch span table mirroring leaf_cache_.leaf_gram_rfp(i) for zero-allocation rebuilds.
+            /// @brief ゼロアロケーション再構築のために leaf_cache_.leaf_gram_rfp(i) を写すスクラッチスパン表。
             std::vector<RfpRef<Storage>> leaf_gram_views_;
-            /// @brief Snapshot of parameters and MLL matching the live factor in buffers_.core.
+            /// @brief buffers_.core 内の現在の因子に対応するパラメータおよび MLL のスナップショット。
             LastFactorTracker last_factor_;
         };
 
-        /// @brief Computes double-precision B_f64 * v (and optionally ||B_f64||_inf) in lower-triangle symmetric
-        /// column panels.
-        /// @details Evaluates diagonal entries explicitly via fill_diag() once per solve and streams lower-triangle
-        /// kernel panels of width detail::refinement_sym_block_cols(n) without materializing the full n x n matrix.
-        /// @param[in] kernel_f64 Double-precision compiled kernel evaluator.
-        /// @param[in] x_f64 Double-precision transformed training features (n x d).
-        /// @param[in] diag_offset Combined observation noise variance and accepted jitter added to diagonal entries.
-        /// @param[in] v Input vector of length n in double precision.
-        /// @param[out] out_bv Output matrix-vector product B_f64 * v of length n.
-        /// @param[in] compute_b_inf True to compute and return ||B_f64||_inf alongside B_f64 * v.
-        /// @param[in,out] diag_k Cached kernel diagonal vector (populated on first call when empty).
-        /// @param[in,out] diag_scratch Scratch buffer for fill_diag().
-        /// @param[in,out] k_block Reusable n x block_cols cross-kernel panel buffer.
-        /// @param[in,out] scratch_block Reusable n x block_cols kernel scratch buffer.
-        /// @param[in,out] nested Reusable double-precision nested evaluation buffers.
-        /// @param[in,out] lower_sum Reusable n-element buffer accumulating strictly lower matvec sums.
-        /// @param[in,out] upper_sum Reusable n-element buffer accumulating strictly upper matvec sums.
-        /// @param[in,out] diag_term Reusable n-element buffer holding diagonal matvec terms.
-        /// @param[in,out] row_abs_sum Reusable n-element buffer accumulating row l1 sums when compute_b_inf is true.
-        /// @param[in,out] upper_abs Reusable n-element buffer accumulating strictly upper l1 sums.
-        /// @param[in,out] diag_abs Reusable n-element buffer holding diagonal absolute entries.
-        /// @return ||B_f64||_inf when compute_b_inf is true, or 0.0 otherwise.
+        /// @brief 下三角対称列パネルにより倍精度 B_f64 * v (およびオプションで ||B_f64||_inf) を
+        /// 計算する。
+        /// @details 1 回の求解につき fill_diag() で対角要素を明示評価し、完全な n x n 行列を実体化せずに
+        /// 幅 detail::refinement_sym_block_cols(n) の下三角カーネルパネルをストリーミング処理する。
+        /// @param[in] kernel_f64 倍精度コンパイル済みカーネル評価器。
+        /// @param[in] x_f64 倍精度の変換済み学習特徴量 (n x d)。
+        /// @param[in] diag_offset 対角要素に加算される観測ノイズ分散と採択済みジッタの合計。
+        /// @param[in] v 長さ n の倍精度入力ベクトル。
+        /// @param[out] out_bv 長さ n の出力行列ベクトル積 B_f64 * v。
+        /// @param[in] compute_b_inf B_f64 * v と併せて ||B_f64||_inf を計算して返す場合に true。
+        /// @param[in,out] diag_k キャッシュ済みカーネル対角ベクトル (空の場合は初回呼び出し時に格納)。
+        /// @param[in,out] diag_scratch fill_diag() 用スクラッチバッファ。
+        /// @param[in,out] k_block 再利用可能な n x block_cols 交差カーネルパネルバッファ。
+        /// @param[in,out] scratch_block 再利用可能な n x block_cols カーネルスクラッチバッファ。
+        /// @param[in,out] nested 再利用可能な倍精度ネスト評価バッファ。
+        /// @param[in,out] lower_sum 狭義下三角の行列ベクトル積和を累積する再利用可能な長さ n バッファ。
+        /// @param[in,out] upper_sum 狭義上三角の行列ベクトル積和を累積する再利用可能な長さ n バッファ。
+        /// @param[in,out] diag_term 対角の行列ベクトル積項を保持する再利用可能な長さ n バッファ。
+        /// @param[in,out] row_abs_sum compute_b_inf が true のとき行 l1 和を累積する再利用可能な長さ n バッファ。
+        /// @param[in,out] upper_abs 狭義上三角の l1 和を累積する再利用可能な長さ n バッファ。
+        /// @param[in,out] diag_abs 対角絶対値要素を保持する再利用可能な長さ n バッファ。
+        /// @return compute_b_inf が true の場合は ||B_f64||_inf、そうでなければ 0.0。
         [[nodiscard]] std::expected<double, GprError> block_reeval_matvec(
             const CompiledKernel<double>& kernel_f64,
             MatrixRef<double> x_f64,
@@ -297,7 +297,7 @@ namespace cxxgpr::detail
             const std::size_t d = x_f64.cols();
             const std::size_t block_cols = detail::refinement_sym_block_cols(n);
 
-            // Evaluate main kernel diagonal once so diagonal-only leaves such as WhiteKernel are included.
+            // WhiteKernel のような対角専用リーフも含まれるよう、主カーネル対角を 1 回評価する。
             if (diag_k.size() < n)
             {
                 diag_k.resize(n);
@@ -355,9 +355,9 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Mixed-precision iterative refinement adapter implementing RefineSystem and Krylov operations.
-        /// @details Bridges float Cholesky factor L_f32 (for fast preconditioning) with either promoted float
-        /// matrix residuals (PromoteStorage) or column-blocked double kernel re-evaluation (ReevaluateKernel).
+        /// @brief RefineSystem および Krylov 操作を実装する混合精度反復改良アダプタ。
+        /// @details 高速前処理用の float コレスキー因子 L_f32 と、昇格 float 行列残差 (PromoteStorage)
+        /// または列ブロック化倍精度カーネル再評価 (ReevaluateKernel) とを橋渡しする。
         struct GprRefineAdapter
         {
             CompiledKernel<double> kernel_f64;
@@ -521,13 +521,13 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Copies a strided column-major double or float MatrixRef into a dense double vector while checking
-        /// finiteness.
-        /// @details Rejects empty or null inputs, guards rows * cols multiplication overflow, and checks every
-        /// matrix element for NaN or Inf before widening into @p dst.
-        /// @param[in] src_var Source double or float column-major matrix view.
-        /// @param[out] dst Destination contiguous column-major double buffer resized to rows * cols.
-        /// @return Empty expected on success, or EmptyInput, SizeOverflow, or NonFiniteInput on invalid data.
+        /// @brief 有限性を検査しながら、ストライド付き列優先 double/float MatrixRef を密な double ベクトルへ
+        /// コピーする。
+        /// @details 空または null 入力を拒否し、rows * cols 乗算オーバーフローを防ぎ、@p dst へ拡張する前に
+        /// すべての行列要素について NaN または Inf を検査する。
+        /// @param[in] src_var 元の double または float 列優先行列ビュー。
+        /// @param[out] dst rows * cols にリサイズされる連続列優先 double バッファ。
+        /// @return 成功時は空の expected、不正データ時は EmptyInput・SizeOverflow・NonFiniteInput。
         [[nodiscard]] std::expected<void, GprError> copy_double_matrix_col_major(
             PointMatrixRef src_var, std::vector<double>& dst
         )
@@ -564,10 +564,10 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief Validates and widens a double or float target span into a dense double vector.
-        /// @param[in] y_var Source double or float target span.
-        /// @param[out] dst Destination double vector.
-        /// @return Empty expected on success, or NonFiniteInput if any element is non-finite.
+        /// @brief double または float の目的変数スパンを検証し、密な double ベクトルへ拡張コピーする。
+        /// @param[in] y_var 元の double または float 目的変数スパン。
+        /// @param[out] dst 出力先の double ベクトル。
+        /// @return 成功時は空の expected、非有限要素があれば NonFiniteInput。
         [[nodiscard]] std::expected<void, GprError> copy_double_targets(TargetSpanRef y_var, std::vector<double>& dst)
         {
             return std::visit(
@@ -590,14 +590,14 @@ namespace cxxgpr::detail
 
     }  // namespace
 
-    /// @brief Validates training inputs, fits transforms, optimizes or factors hyperparameters, and assembles
-    /// FittedPayload.
-    /// @param[in] cfg Borrowed trainer configuration and transform prototypes.
-    /// @param[in] x Column-major training feature matrix (n x d) in double or float precision.
-    /// @param[in] y Training target vector of length n in double or float precision.
-    /// @param[in] optimize_cb Callback invoking the concrete optimizer when cfg.optimize is true.
-    /// @param[in,out] optimize_ctx Opaque pointer forwarded to optimize_cb.
-    /// @return Populated FittedPayload on success, or GprError on any validation, optimization, or solve error.
+    /// @brief 学習入力を検証し、変換を学習し、ハイパーパラメータを最適化または分解して
+    /// FittedPayload を組み立てる。
+    /// @param[in] cfg 借用したトレーナー設定および変換プロトタイプ。
+    /// @param[in] x double または float 精度の列優先学習特徴量行列 (n x d)。
+    /// @param[in] y double または float 精度の長さ n の学習目的変数ベクトル。
+    /// @param[in] optimize_cb cfg.optimize が true のときに具体的な最適化器を呼び出すコールバック。
+    /// @param[in,out] optimize_ctx optimize_cb に転送される不透明ポインタ。
+    /// @return 成功時は設定済みの FittedPayload、検証・最適化・求解エラー時は GprError。
         std::expected<FittedPayload, GprError> train_or_factor_payload(
         const TrainConfig& cfg, PointMatrixRef x, TargetSpanRef y, OptimizeCallback optimize_cb, void* optimize_ctx
     )
@@ -636,7 +636,7 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(cy).error());
         }
 
-        // Fit and apply input and target transforms in double precision while retaining raw snapshots.
+        // 生のスナップショットを保持しつつ、倍精度で入力変換および目的変数変換を学習・適用する。
         auto fitted_in = cfg.input_transform.fit(x_f64, n, d);
         if (!fitted_in.has_value())
         {
@@ -658,7 +658,7 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(tf).error());
         }
 
-        // Downcast transformed training tensors to Storage and Refine scalar types for training.
+        // 学習向けに、変換済み学習テンソルを Storage および Refine スカラー型へダウンキャストする。
         std::vector<Storage> x_storage(x_f64.size());
         for (std::size_t i = 0; i < x_f64.size(); ++i)
         {
@@ -674,7 +674,7 @@ namespace cxxgpr::detail
 
         auto compiled = std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(cfg.kernel_spec));
 
-        // Enable distance and incremental leaf caches during optimization; skip them for single-shot factor().
+        // 最適化時は距離キャッシュと差分リーフキャッシュを有効化し、単発 factor() ではスキップする。
         const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
         auto buffers = FitBuffers::create(n, cfg.optimize);
         if (!buffers.has_value())
@@ -702,8 +702,8 @@ namespace cxxgpr::detail
                 return std::unexpected(std::move(lp).error());
             }
 
-            // Run hyperparameter optimization or perform a single objective evaluation (deferring ReevaluateKernel
-            // factor solves to the shifted-preconditioner / FGMRES-IR path below).
+            // ハイパーパラメータ最適化または単発の目的関数評価を実行する (ReevaluateKernel の因子求解は
+            // 下のシフト前処理器 / FGMRES-IR パスへ遅延する)。
             if (cfg.optimize)
             {
                 auto r = optimize_cb(optimize_ctx, obj, init_params);
@@ -753,7 +753,7 @@ namespace cxxgpr::detail
         std::vector<double> l_factor_f64_out;
         std::optional<RefinementSummary> ref_summary;
 
-        // Refine weights alpha in double precision.
+        // 重み alpha を倍精度で反復改良する。
         {
             const MatrixRef<double> x_f64_ref(x_f64.data(), n, d, n);
             if (auto ref_res = solve_mixed_reevaluate_payload(
@@ -797,19 +797,19 @@ namespace cxxgpr::detail
         };
     }
 
-    /// @brief Factors and refines a MixedPrecision<ReevaluateKernel> system directly from pre-transformed data.
-    /// @details Preserves a positive checkpoint factor jitter when given or delegates to @p jitter otherwise,
-    /// without re-fitting transforms on raw inputs.
-    /// @param[in] spec Fitted kernel specification.
-    /// @param[in] likelihood Observation noise likelihood.
-    /// @param[in] jitter Jitter policy used when @p required_jitter is zero.
-    /// @param[in] kernel_exp Exponential backend mode.
-    /// @param[in] required_jitter Positive saved factor jitter to apply directly, or 0.0 to probe from zero.
-    /// @param[in] x_f64 Transformed double-precision training features (n x d, column-major).
-    /// @param[in] x_f32 Transformed single-precision training features (n x d, column-major).
-    /// @param[in] y_f64 Transformed double-precision training targets of length n.
-    /// @param[in] kernel_f32 Compiled single-precision kernel evaluator.
-    /// @return Reconstructed factor, weights, MLL, and adopted jitter on success, or GprError on failure.
+    /// @brief 変換済みデータから直接 MixedPrecision<ReevaluateKernel> システムを分解および改良する。
+    /// @details 正のチェックポイント因子ジッタが指定された場合はそれを保持し、それ以外は @p jitter に委譲する。
+    /// 生入力に対する変換の再学習は行わない。
+    /// @param[in] spec 学習済みカーネル仕様。
+    /// @param[in] likelihood 観測ノイズ尤度。
+    /// @param[in] jitter @p required_jitter がゼロのときに使用するジッタポリシー。
+    /// @param[in] kernel_exp 指数計算バックエンドモード。
+    /// @param[in] required_jitter 直接適用する正の保存済み因子ジッタ、またはゼロから探索する場合は 0.0。
+    /// @param[in] x_f64 変換済みの倍精度学習特徴量 (n x d、列優先)。
+    /// @param[in] x_f32 変換済みの単精度学習特徴量 (n x d、列優先)。
+    /// @param[in] y_f64 長さ n の変換済み倍精度学習目的変数。
+    /// @param[in] kernel_f32 コンパイル済み単精度カーネル評価器。
+    /// @return 成功時は再構築された因子・重み・MLL・採用ジッタ、失敗時は GprError。
     std::expected<MixedReevaluateFactorResult, GprError> factor_mixed_reevaluate_transformed(
         const KernelSpec& spec,
         const GaussianLikelihood& likelihood,
@@ -850,16 +850,16 @@ namespace cxxgpr::detail
     namespace
     {
 
-        /// @brief Validates, transforms, and casts query coordinates xs into workspace buffers.
-        /// @details Ensures workspace capacity, verifies feature count and finiteness, applies the fitted
-        /// input transform in double precision, and casts transformed features to Storage precision.
-        /// @param[in] payload Fitted model payload supplying n_train, n_features, compiled_kernel, and input_transform.
-        /// @param[in] xs_var Column-major query feature matrix (m x d), double or float.
-        /// @param[in,out] workspace Mutable query workspace reused across calls.
-        /// @return Column-major MatrixRef<Storage> backed by workspace.query_x, or GprError on invalid query.
-        /// @retval GprErrorCode::EmptyInput When xs is empty or null.
-        /// @retval GprErrorCode::DimensionMismatch When xs.cols() != payload.n_features.
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
+        /// @brief クエリ座標 xs を検証・変換・キャストしてワークスペースバッファへ格納する。
+        /// @details ワークスペース容量を確保し、特徴量数と有限性を検証し、学習済み入力変換を倍精度で適用した後、
+        /// 変換済み特徴量を Storage 精度へキャストする。
+        /// @param[in] payload n_train・n_features・compiled_kernel・input_transform を提供する学習済みモデルペイロード。
+        /// @param[in] xs_var 列優先クエリ特徴量行列 (m x d)、double または float。
+        /// @param[in,out] workspace 呼び出し間で再利用される可変クエリワークスペース。
+        /// @return workspace.query_x を参照する列優先 MatrixRef<Storage>、または不正クエリ時は GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
+        /// @retval GprErrorCode::DimensionMismatch xs.cols() != payload.n_features の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs に NaN または Inf が含まれる場合。
                 [[nodiscard]] std::expected<MatrixRef<float>, GprError> prepare_query_matrix(
             const FittedPayload& payload, PointMatrixRef xs_var, QueryWorkspace& workspace
         )
@@ -879,14 +879,14 @@ namespace cxxgpr::detail
                 {
                     return std::unexpected(GprError::dimension_mismatch(d, payload.n_features));
                 }
-                // Grow reusable query workspace only when m, n, d, or nested depth exceeds current capacity.
+                // m、n、d、またはネスト深度が現在容量を超えた場合にのみ再利用可能クエリワークスペースを拡張する。
                 if (auto ens = workspace.ensure(payload.n_train, m, d, payload.compiled_kernel->nested_depth());
                     !ens.has_value())
                 {
                     return std::unexpected(std::move(ens).error());
                 }
 
-                // Copy/widen query coordinates column-major into double staging buffer while checking finiteness.
+                // 有限性を検査しながら、クエリ座標を列優先で倍精度ステージングバッファへコピー/拡張する。
                 for (std::size_t col = 0; col < d; ++col)
                 {
                     for (std::size_t row = 0; row < m; ++row)
@@ -900,8 +900,8 @@ namespace cxxgpr::detail
                     }
                 }
 
-                // Apply fitted input transform in double precision before casting down to Storage. The workspace
-                // only grows, so restrict the span to exactly m * d values (a smaller batch may follow a larger one).
+                // Storage へダウンキャストする前に、学習済み入力変換を倍精度で適用する。ワークスペースは拡張専用のため、
+                // スパンを厳密に m * d 要素に制限する (大きいバッチの後に小さいバッチが続く場合がある)。
                 const std::span<double> query_span(workspace.query_xs.data(), m * d);
                 if (auto ap = payload.input_transform->apply(query_span, m, d); !ap.has_value())
                 {
@@ -931,17 +931,17 @@ namespace cxxgpr::detail
 
     }  // namespace
 
-    /// @brief Computes double-precision posterior mean contributions mu = K_*^T * alpha in width-32 blocks.
-    /// @details Evaluates cross-covariance K(X_train_f64, X_query_f64) in double-precision column blocks of
-    /// width at most refinement_column_block (32) using pre-sized workspace buffers and deterministic
-    /// ascending-row dot products.
-    /// @param[in] kernel_f64 Double-precision compiled kernel evaluator.
-    /// @param[in] x_train_f64 Double-precision transformed training features (n x d, column-major).
-    /// @param[in] x_query_f64 Double-precision transformed query features (m x d, column-major).
-    /// @param[in] alpha Double-precision weights vector of length n.
-    /// @param[in,out] ws Reusable query workspace holding double column-block scratch.
-    /// @param[out] out_mean Destination transformed-scale posterior mean vector of length m.
-    /// @return Empty expected on success, or GprError on empty, mismatched, or failing kernel evaluation.
+    /// @brief 幅 32 ブロックにより倍精度事後平均の寄与 mu = K_*^T * alpha を計算する。
+    /// @details 事前サイズ確保済みのワークスペースバッファと決定的な行昇順内積を用い、幅最大
+    /// refinement_column_block (32) の倍精度列ブロックで交差共分散 K(X_train_f64, X_query_f64) を
+    /// 評価する。
+    /// @param[in] kernel_f64 倍精度コンパイル済みカーネル評価器。
+    /// @param[in] x_train_f64 変換済みの倍精度学習特徴量 (n x d、列優先)。
+    /// @param[in] x_query_f64 変換済みの倍精度クエリ特徴量 (m x d、列優先)。
+    /// @param[in] alpha 長さ n の倍精度重みベクトル。
+    /// @param[in,out] ws 倍精度列ブロックスクラッチを保持する再利用可能クエリワークスペース。
+    /// @param[out] out_mean 長さ m の出力先変換後スケール事後平均ベクトル。
+    /// @return 成功時は空の expected、空・不一致・カーネル評価失敗時は GprError。
     std::expected<void, GprError> compute_reeval_cross_mean_f64(
         const CompiledKernel<double>& kernel_f64,
         MatrixRef<double> x_train_f64,
@@ -1021,17 +1021,17 @@ namespace cxxgpr::detail
         return {};
     }
 
-    /// @brief Computes exact double predictions using retained fallback RFP factor L_f64 without float factor copies.
-    /// @param[in] kernel_f64 Double-precision compiled kernel.
-    /// @param[in] likelihood Fitted Gaussian likelihood.
-    /// @param[in] x_train_f64 Double-precision training coordinates `(n x d)`.
-    /// @param[in] l_f64 Retained double-precision RFP Cholesky factor of order `n`.
-    /// @param[in] alpha Refined double-precision weights of length `n`.
-    /// @param[in] x_query_f64 Double-precision query coordinates `(m x d)`.
-    /// @param[in] options Prediction variance options.
-    /// @param[in,out] ws Reusable query workspace buffers.
-    /// @param[out] out Output prediction populated on the transformed target scale.
-    /// @return Empty expected on success, or `GprError` on validation or numerical failure.
+    /// @brief float 因子コピーなしで、保持されたフォールバック RFP 因子 L_f64 を用いて厳密な倍精度予測を計算する。
+    /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
+    /// @param[in] likelihood 学習済みガウス尤度。
+    /// @param[in] x_train_f64 倍精度学習座標 `(n x d)`。
+    /// @param[in] l_f64 次数 `n` の保持された倍精度 RFP コレスキー因子。
+    /// @param[in] alpha 長さ `n` の改良済み倍精度重み。
+    /// @param[in] x_query_f64 倍精度クエリ座標 `(m x d)`。
+    /// @param[in] options 予測分散オプション。
+    /// @param[in,out] ws 再利用可能なクエリワークスペースバッファ。
+    /// @param[out] out 変換後目的変数スケールで格納される出力予測。
+    /// @return 成功時は空の expected、検証または数値失敗時は `GprError`。
         std::expected<void, GprError> predict_f64_fallback_into(
         const CompiledKernel<double>& kernel_f64,
         const GaussianLikelihood& likelihood,
@@ -1117,15 +1117,15 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief Computes exact double full posterior covariance using retained fallback RFP factor L_f64.
-    /// @param[in] kernel_f64 Double-precision compiled kernel.
-    /// @param[in] likelihood Fitted Gaussian likelihood.
-    /// @param[in] x_train_f64 Double-precision training coordinates `(n x d)`.
-    /// @param[in] l_f64 Retained double-precision RFP Cholesky factor of order `n`.
-    /// @param[in] alpha Refined double-precision weights of length `n`.
-    /// @param[in] x_query_f64 Double-precision query coordinates `(m x d)`.
-    /// @param[in] options Prediction covariance options.
-    /// @return Double-precision posterior covariance on the transformed target scale, or `GprError`.
+    /// @brief 保持されたフォールバック RFP 因子 L_f64 を用いて厳密な倍精度完全事後共分散を計算する。
+    /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
+    /// @param[in] likelihood 学習済みガウス尤度。
+    /// @param[in] x_train_f64 倍精度学習座標 `(n x d)`。
+    /// @param[in] l_f64 次数 `n` の保持された倍精度 RFP コレスキー因子。
+    /// @param[in] alpha 長さ `n` の改良済み倍精度重み。
+    /// @param[in] x_query_f64 倍精度クエリ座標 `(m x d)`。
+    /// @param[in] options 予測共分散オプション。
+    /// @return 変換後目的変数スケールでの倍精度事後共分散、または `GprError`。
         std::expected<void, GprError> fitted_predict_into(
         const FittedPayload& payload,
         PointMatrixRef xs,
@@ -1135,7 +1135,7 @@ namespace cxxgpr::detail
     )
     {
         using Storage = float;
-        // Validate and transform xs into workspace.query_x, then run prediction and inverse scaling.
+        // xs を検証・変換して workspace.query_x へ格納した後、予測と逆スケーリングを実行する。
         auto xq_ref = prepare_query_matrix(payload, xs, workspace);
         if (!xq_ref.has_value())
         {
@@ -1192,12 +1192,12 @@ namespace cxxgpr::detail
         return apply_target_inverse_prediction(*payload.target_transform, out, workspace.query_xs);
     }
 
-    /// @brief Computes closed-form Leave-One-Out predictive moments on the original target scale.
-    /// @brief Predicts posterior mean and variance into `out` from fitted model payload.
-    /// @param[in] payload Fitted model payload.
-    /// @param[in] options Prediction variance options.
-    /// @return Prediction<Refine> on the original target scale, or GprError on failure.
-    /// @retval GprErrorCode::NonFiniteKernelValue When inverse scaling produces non-finite moments.
+    /// @brief 元の目的変数スケールで閉形式 Leave-One-Out 予測モーメントを計算する。
+    /// @brief 学習済みモデルペイロードから事後平均および分散を `out` へ予測する。
+    /// @param[in] payload 学習済みモデルペイロード。
+    /// @param[in] options 予測分散オプション。
+    /// @return 元の目的変数スケールでの Prediction<Refine>、失敗時は GprError。
+    /// @retval GprErrorCode::NonFiniteKernelValue 逆スケーリングが非有限モーメントを生成した場合。
         std::expected<Prediction<double>, GprError> fitted_loo_predict(
         const FittedPayload& payload, const PredictOptions& options
     )
@@ -1212,11 +1212,11 @@ namespace cxxgpr::detail
 
 
 
-    /// @brief Estimates peak, fallback-peak, fitted, and per-buffer heap bytes for Gpr::fit() or factor().
-    /// @param[in] cfg Trainer configuration flags and kernel specification.
-    /// @param[in] n_samples Number of training rows n.
-    /// @param[in] n_features Number of training feature columns d.
-    /// @return Populated FitMemoryEstimate on success, or EmptyInput/SizeOverflow on invalid dimensions.
+    /// @brief Gpr::fit() または factor() のピーク・フォールバックピーク・学習済み・バッファ別ヒープバイト数を見積もる。
+    /// @param[in] cfg トレーナー設定フラグおよびカーネル仕様。
+    /// @param[in] n_samples 学習行数 n。
+    /// @param[in] n_features 学習特徴量列数 d。
+    /// @return 成功時は設定済みの FitMemoryEstimate、不正次元時は EmptyInput/SizeOverflow。
         std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
         const EstimateConfig& cfg, std::size_t n_samples, std::size_t n_features
     )
@@ -1261,7 +1261,7 @@ namespace cxxgpr::detail
 
         const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
 
-        // 1. Training data copies: x_f64, x_raw, y_raw, y_f64, x_storage, y_storage, y_refine.
+        // 1. 学習データコピー: x_f64、x_raw、y_raw、y_f64、x_storage、y_storage、y_refine。
         auto x_copy_bytes = checked_mul(nd, (2U * f64_bytes) + s_bytes);
         auto y_copy_bytes = checked_mul(n_samples, (2U * f64_bytes) + s_bytes + rf_bytes);
         if (!x_copy_bytes.has_value() || !y_copy_bytes.has_value())
@@ -1275,7 +1275,7 @@ namespace cxxgpr::detail
         }
         const std::size_t training_data_bytes = *training_data_bytes_res;
 
-        // 2. Distance cache bytes (when optimize && Cached).
+        // 2. 距離キャッシュバイト数 (optimize && Cached 時)。
         std::size_t distance_cache_bytes = 0U;
         if (cfg.optimize)
         {

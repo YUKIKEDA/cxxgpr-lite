@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-02, REQ-10, REQ-11, DES-01, DES-02, DES-18
 /// @file target_test.cpp
-/// @brief Unit tests for built-in and custom target preprocessing transforms.
-/// @details Verifies IdentityTarget, StandardizeTarget, and MinMaxTarget mean/variance/covariance
-/// forward and inverse mappings, constant-target unit fallback without NaNs, zero-allocation hot
-/// paths, validation error precedence, and custom UnfittedTargetTransform extensions.
+/// @brief 組込みおよびカスタム目的変数前処理変換の単体テスト。
+/// @details IdentityTarget、StandardizeTarget、MinMaxTarget の平均／分散／共分散の順・逆写像、
+/// NaN を生まない定数目的変数の単位フォールバック、ゼロアロケーションホットパス、
+/// 検証エラー優先順位、およびカスタム UnfittedTargetTransform 拡張を検証する。
 
 #include "cxxgpr/transform/target.hpp"
 
@@ -22,49 +22,49 @@
 namespace
 {
 
-    /// @brief Brings GprError into the anonymous test namespace.
+    /// @brief GprError を無名テスト名前空間に導入する。
     using cxxgpr::GprError;
-    /// @brief Brings GprErrorCode into the anonymous test namespace.
+    /// @brief GprErrorCode を無名テスト名前空間に導入する。
     using cxxgpr::GprErrorCode;
-    /// @brief Brings PersistErrorKind into the anonymous test namespace.
+    /// @brief PersistErrorKind を無名テスト名前空間に導入する。
     using cxxgpr::PersistErrorKind;
-    /// @brief Brings allocation AuditMode enum into the anonymous test namespace.
+    /// @brief 確保の AuditMode 列挙型を無名テスト名前空間に導入する。
     using cxxgpr::test_support::AuditMode;
-    /// @brief Brings RAII NoAllocationScope guard into the anonymous test namespace.
+    /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
-    /// @brief Brings FittedMinMaxTarget into the anonymous test namespace.
+    /// @brief FittedMinMaxTarget を無名テスト名前空間に導入する。
     using cxxgpr::transform::FittedMinMaxTarget;
-    /// @brief Brings FittedStandardizeTarget into the anonymous test namespace.
+    /// @brief FittedStandardizeTarget を無名テスト名前空間に導入する。
     using cxxgpr::transform::FittedStandardizeTarget;
-    /// @brief Brings FittedTargetTransform base interface into the anonymous test namespace.
+    /// @brief FittedTargetTransform 基底インタフェースを無名テスト名前空間に導入する。
     using cxxgpr::transform::FittedTargetTransform;
-    /// @brief Brings IdentityTarget into the anonymous test namespace.
+    /// @brief IdentityTarget を無名テスト名前空間に導入する。
     using cxxgpr::transform::IdentityTarget;
-    /// @brief Brings MinMaxTarget into the anonymous test namespace.
+    /// @brief MinMaxTarget を無名テスト名前空間に導入する。
     using cxxgpr::transform::MinMaxTarget;
-    /// @brief Brings StandardizeTarget into the anonymous test namespace.
+    /// @brief StandardizeTarget を無名テスト名前空間に導入する。
     using cxxgpr::transform::StandardizeTarget;
-    /// @brief Brings UnfittedTargetTransform base interface into the anonymous test namespace.
+    /// @brief UnfittedTargetTransform 基底インタフェースを無名テスト名前空間に導入する。
     using cxxgpr::transform::UnfittedTargetTransform;
 
-    /// @brief Floating-point comparison tolerance used across target transform assertions.
+    /// @brief 目的変数変換アサーション全体で使用する浮動小数点比較許容誤差。
     constexpr double k_tol = 1e-12;
 
-    /// @brief Test fitted target transform shifting targets by a fitted empirical mean without scaling.
-    /// @details Leaves predictive variance unscaled (unit Jacobian) to test custom FittedTargetTransform
-    /// polymorphism and default inverse_transform_covariance() delegation.
+    /// @brief スケーリングなしで学習済みの標本平均だけ目的変数をシフトするテスト用学習済み目的変数変換。
+    /// @details カスタム FittedTargetTransform の多態性と既定の inverse_transform_covariance() 委譲を
+    /// テストするため、予測分散はスケールしない（単位ヤコビアン）。
     class FittedCenterY final : public FittedTargetTransform
     {
     public:
-        /// @brief Constructs a mean-centering target transform with the given empirical offset.
-        /// @details Stores mean so transform() subtracts it and inverse_transform_mean() adds it back.
-        /// @param[in] mean Empirical training target mean.
+        /// @brief 指定された標本オフセットで平均中心化目的変数変換を構築する。
+        /// @details transform() で減算し inverse_transform_mean() で加算して戻せるよう mean を保持する。
+        /// @param[in] mean 学習目的変数の標本平均。
         explicit FittedCenterY(double mean) : mean_(mean) {}
 
-        /// @brief Subtracts the fitted mean from every element of y in place.
-        /// @details Rejects empty spans with GprErrorCode::EmptyInput.
-        /// @param[in,out] y Mutable span of target values to center.
-        /// @return Empty expected on success, or EmptyInput when y is empty.
+        /// @brief y の全要素から学習済み平均をインプレースで減算する。
+        /// @details 空スパンを GprErrorCode::EmptyInput で拒否する。
+        /// @param[in,out] y 中心化する目的変数値の変更可能スパン。
+        /// @return 成功時は空の expected、y が空なら EmptyInput。
         [[nodiscard]] std::expected<void, GprError> transform(std::span<double> y) const override
         {
             if (y.empty())
@@ -78,10 +78,10 @@ namespace
             return {};
         }
 
-        /// @brief Adds the fitted mean back to every predicted mean entry in place.
-        /// @details Rejects empty spans with GprErrorCode::EmptyInput.
-        /// @param[in,out] mean Mutable span of standardized predictive means.
-        /// @return Empty expected on success, or EmptyInput when mean is empty.
+        /// @brief すべての予測平均要素に学習済み平均をインプレースで加算して戻す。
+        /// @details 空スパンを GprErrorCode::EmptyInput で拒否する。
+        /// @param[in,out] mean 標準化済み予測平均の変更可能スパン。
+        /// @return 成功時は空の expected、mean が空なら EmptyInput。
         [[nodiscard]] std::expected<void, GprError> inverse_transform_mean(std::span<double> mean) const override
         {
             if (mean.empty())
@@ -95,10 +95,10 @@ namespace
             return {};
         }
 
-        /// @brief Leaves predictive variances unchanged because mean centering has unit Jacobian.
-        /// @details Rejects empty spans with GprErrorCode::EmptyInput.
-        /// @param[in,out] var Mutable span of predictive variances.
-        /// @return Empty expected on success, or EmptyInput when var is empty.
+        /// @brief 平均中心化のヤコビアンは単位であるため予測分散を変更せずに残す。
+        /// @details 空スパンを GprErrorCode::EmptyInput で拒否する。
+        /// @param[in,out] var 予測分散の変更可能スパン。
+        /// @return 成功時は空の expected、var が空なら EmptyInput。
         [[nodiscard]] std::expected<void, GprError> inverse_transform_variance(std::span<double> var) const override
         {
             if (var.empty())
@@ -108,28 +108,28 @@ namespace
             return {};
         }
 
-        /// @brief Clones this fitted centering transform into a new unique_ptr.
-        /// @details Preserves mean_ on the cloned instance.
-        /// @return Heap-allocated copy of *this.
+        /// @brief この学習済み中心化変換を新しい unique_ptr にクローンする。
+        /// @details クローンされたインスタンスでも mean_ を保持する。
+        /// @return *this のヒープ確保コピー。
         [[nodiscard]] std::unique_ptr<FittedTargetTransform> clone() const override
         {
             return std::make_unique<FittedCenterY>(*this);
         }
 
     private:
-        /// @brief Empirical training target mean subtracted during transform().
+        /// @brief transform() 中に減算される学習目的変数の標本平均。
         double mean_ = 0.0;
     };
 
-    /// @brief Test unfitted custom target transform fitting an empirical mean-centering FittedCenterY.
-    /// @details Computes the sample mean over non-empty target spans and leaves persist_state_json() at default.
+    /// @brief 標本平均中心化の FittedCenterY を学習するテスト用未学習カスタム目的変数変換。
+    /// @details 非空の目的変数スパンから標本平均を計算し、persist_state_json() は既定のまま残す。
     class UnfittedCenterY final : public UnfittedTargetTransform
     {
     public:
-        /// @brief Computes the empirical target mean and returns a FittedCenterY transform.
-        /// @details Rejects empty spans with GprErrorCode::EmptyInput.
-        /// @param[in] y Training target vector span.
-        /// @return FittedCenterY wrapped in unique_ptr, or EmptyInput when y is empty.
+        /// @brief 標本目的変数平均を計算して FittedCenterY 変換を返す。
+        /// @details 空スパンを GprErrorCode::EmptyInput で拒否する。
+        /// @param[in] y 学習目的変数ベクトルスパン。
+        /// @return unique_ptr で包んだ FittedCenterY、または y が空なら EmptyInput。
         [[nodiscard]] std::expected<std::unique_ptr<FittedTargetTransform>, GprError> fit(
             std::span<const double> y
         ) const override
@@ -146,24 +146,24 @@ namespace
             return std::make_unique<FittedCenterY>(sum / static_cast<double>(y.size()));
         }
 
-        /// @brief Clones this unfitted centering transform into a new unique_ptr.
-        /// @details Supports copying inside polymorphic target transform containers.
-        /// @return Heap-allocated copy of *this.
+        /// @brief この未学習中心化変換を新しい unique_ptr にクローンする。
+        /// @details 多態的な目的変数変換コンテナ内でのコピーを支える。
+        /// @return *this のヒープ確保コピー。
         [[nodiscard]] std::unique_ptr<UnfittedTargetTransform> clone() const override
         {
             return std::make_unique<UnfittedCenterY>(*this);
         }
     };
 
-    /// @brief Verifies IdentityTarget leaves targets, means, variances, and covariances unchanged.
-    /// @details Confirms all four forward and inverse operations return exact copies of orig.
+    /// @brief IdentityTarget が目的変数、平均、分散、共分散を変更しないことを検証する。
+    /// @details 順・逆の 4 操作すべてが orig の完全コピーを返すことを確認する。
     TEST(TransformTargetTest, IdentityLeavesTargetsAndPredictionsUnchanged)
     {
         const std::array<double, 3> orig{1.0, 2.0, 3.0};
         auto fitted = IdentityTarget{}.fit_typed(orig);
         ASSERT_TRUE(fitted.has_value());
 
-        // Forward transform and all predictive inverse methods must be exact no-ops.
+        // 順変換およびすべての予測逆変換メソッドは厳密な無操作である必要がある。
         std::array<double, 3> buf = orig;
         ASSERT_TRUE(fitted->transform(buf).has_value());
         EXPECT_EQ(buf, orig);
@@ -175,9 +175,9 @@ namespace
         EXPECT_EQ(buf, orig);
     }
 
-    /// @brief Verifies StandardizeTarget centers/scales targets and scales variance/covariance by std^2.
-    /// @details Checks mean = 3.0 and population std = sqrt(8/3) on [1, 3, 5], zero mean and unit
-    /// variance after transform(), exact mean roundtrip, and s^2 scaling on variances and covariances.
+    /// @brief StandardizeTarget が目的変数を中心化・スケーリングし分散／共分散を std^2 倍することを検証する。
+    /// @details [1, 3, 5] に対する平均 3.0 および母標準偏差 sqrt(8/3)、transform() 後のゼロ平均・単位分散、
+    /// 正確な平均往復、および分散・共分散の s^2 スケーリングを確認する。
     TEST(TransformTargetTest, StandardizeCentersScalesAndInvertsMeanVarianceCovariance)
     {
         const std::array<double, 3> y{1.0, 3.0, 5.0};
@@ -187,7 +187,7 @@ namespace
         EXPECT_NEAR(fitted->mean(), 3.0, k_tol);
         EXPECT_NEAR(s, std::sqrt(8.0 / 3.0), k_tol);
 
-        // Transformed targets must have empirical mean 0 and empirical population variance 1.
+        // 変換後の目的変数は標本平均 0、標本母分散 1 を持つ必要がある。
         std::array<double, 3> z = y;
         ASSERT_TRUE(fitted->transform(z).has_value());
         EXPECT_NEAR((z[0] + z[1] + z[2]) / 3.0, 0.0, k_tol);
@@ -199,7 +199,7 @@ namespace
             EXPECT_NEAR(z[i], y[i], k_tol);
         }
 
-        // Predictive variance and covariance both scale quadratically by std^2.
+        // 予測分散と予測共分散はいずれも std^2 で二次的にスケールされる。
         std::array<double, 3> var{0.25, 1.0, 4.0};
         ASSERT_TRUE(fitted->inverse_transform_variance(var).has_value());
         EXPECT_NEAR(var[0], 0.25 * s * s, k_tol);
@@ -214,9 +214,9 @@ namespace
         EXPECT_NEAR(cov[3], 4.0 * s * s, k_tol);
     }
 
-    /// @brief Verifies constant training targets fall back cleanly to unit scale without NaNs.
-    /// @details Confirms both StandardizeTarget and MinMaxTarget map constant [4, 4, 4] to 0.0 and
-    /// invert back to 4.0 without division by zero.
+    /// @brief 定数の学習目的変数が NaN を生まずに単位スケールへフォールバックすることを検証する。
+    /// @details StandardizeTarget と MinMaxTarget の双方が定数 [4, 4, 4] を 0.0 に写像し、
+    /// ゼロ除算なしで 4.0 に逆変換できることを確認する。
     TEST(TransformTargetTest, ConstantTargetsUseUnitFallbackWithoutNaN)
     {
         const std::array<double, 3> y{4.0, 4.0, 4.0};
@@ -225,7 +225,7 @@ namespace
         EXPECT_DOUBLE_EQ(std_fitted->mean(), 4.0);
         EXPECT_DOUBLE_EQ(std_fitted->std(), 1.0);
 
-        // Constant targets center to 0.0 using unit std fallback and roundtrip back to 4.0.
+        // 定数目的変数は単位標準偏差フォールバックで 0.0 に中心化され、4.0 へ往復復元される。
         std::array<double, 3> z = y;
         ASSERT_TRUE(std_fitted->transform(z).has_value());
         EXPECT_DOUBLE_EQ(z[0], 0.0);
@@ -241,9 +241,9 @@ namespace
         EXPECT_DOUBLE_EQ(zm[0], 4.0);
     }
 
-    /// @brief Verifies MinMaxTarget custom-range scaling, mean inversion, and Jacobian variance scaling.
-    /// @details Maps [1, 3, 5] into [-1, 1] (Jacobian dy/dz = 4 / 2 = 2) and checks inverse_transform_mean_into
-    /// and inverse_transform_variance_into (scale^2 = 4).
+    /// @brief MinMaxTarget のカスタム範囲スケーリング、平均逆変換、ヤコビアン分散スケーリングを検証する。
+    /// @details [1, 3, 5] を [-1, 1]（ヤコビアン dy/dz = 4 / 2 = 2）に写像し、inverse_transform_mean_into と
+    /// inverse_transform_variance_into（scale^2 = 4）を確認する。
     TEST(TransformTargetTest, MinMaxScalesAndInvertsMeanAndVariance)
     {
         const std::array<double, 3> y{1.0, 3.0, 5.0};
@@ -275,9 +275,9 @@ namespace
         EXPECT_NEAR(var_out[1], 1.0, k_tol);
     }
 
-    /// @brief Verifies built-in IdentityTarget, StandardizeTarget, and MinMaxTarget allocate zero heap memory.
-    /// @details Runs all eight in-place and out-of-place target operations inside AuditMode::CppOnly
-    /// NoAllocationScope and checks delta_allocations() == 0.
+    /// @brief 組込みの IdentityTarget、StandardizeTarget、MinMaxTarget がヒープ確保ゼロであることを検証する。
+    /// @details AuditMode::CppOnly の NoAllocationScope 内でインプレース・非インプレース計 8 操作を実行し、
+    /// delta_allocations() == 0 を確認する。
     TEST(TransformTargetTest, HotPathZeroAllocationForBuiltins)
     {
         const std::array<double, 3> y{1.0, 3.0, 5.0};
@@ -288,7 +288,7 @@ namespace
         ASSERT_TRUE(st.has_value());
         ASSERT_TRUE(mm.has_value());
 
-        // Audit all eight FittedTargetTransform operations for each fitted built-in target map.
+        // すべての学習済み組込み目的変数写像について FittedTargetTransform の 8 操作すべてを監査する。
         std::array<double, 3> mut_buf = y;
         std::array<double, 3> out_buf{};
         for (const auto* map : {id->get(), st->get(), mm->get()})
@@ -306,15 +306,15 @@ namespace
         }
     }
 
-    /// @brief Negative controls verifying target validation precedence and invalid factory/from_parts args.
-    /// @details Confirms EmptyInput > LengthMismatch > NonFiniteInput ordering plus InvalidConfig and
-    /// InvalidHyperparameter checks across create() and from_parts().
+    /// @brief 目的変数検証の優先順位および不正なファクトリ／from_parts 引数を検証する負の対照テスト。
+    /// @details EmptyInput > LengthMismatch > NonFiniteInput の順序に加え、create() と from_parts() 全体での
+    /// InvalidConfig および InvalidHyperparameter 検査を確認する。
     TEST(TransformTargetTest, RejectsInvalidInputsInOrder)
     {
         const double nan = std::numeric_limits<double>::quiet_NaN();
         const double inf = std::numeric_limits<double>::infinity();
 
-        // Empty and non-finite target arrays fail during fit_typed().
+        // 空および非有限の目的変数配列は fit_typed() 中に失敗する。
         EXPECT_EQ(IdentityTarget{}.fit_typed({}).error().code(), GprErrorCode::EmptyInput);
         EXPECT_EQ(StandardizeTarget{}.fit_typed({}).error().code(), GprErrorCode::EmptyInput);
         EXPECT_EQ(MinMaxTarget{}.fit_typed({}).error().code(), GprErrorCode::EmptyInput);
@@ -345,13 +345,13 @@ namespace
         );
     }
 
-    /// @brief Verifies custom UnfittedTargetTransform / FittedTargetTransform polymorphism and roundtrips.
-    /// @details Confirms default NotPersistable error from persist_state_json() and verifies
-    /// transform_into() and inverse_transform_mean_into() center and reconstruct [1, 3].
+    /// @brief カスタム UnfittedTargetTransform / FittedTargetTransform の多態性と往復を検証する。
+    /// @details persist_state_json() の既定 NotPersistable エラーを確認し、
+    /// transform_into() と inverse_transform_mean_into() が [1, 3] を中心化・復元することを検証する。
     TEST(TransformTargetTest, CustomTargetInterfaceWorks)
     {
         UnfittedCenterY custom;
-        // Custom target transforms without serialization overrides report PersistErrorKind::NotPersistable.
+        // シリアライズ上書きを持たないカスタム目的変数変換は PersistErrorKind::NotPersistable を報告する。
         EXPECT_EQ(custom.persist_state_json().error().persist_error_kind(), PersistErrorKind::NotPersistable);
         const std::array<double, 2> y{1.0, 3.0};
         auto fitted = custom.fit(y);

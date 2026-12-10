@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file compiled_test.cpp
-/// @brief Unit, property, zero-allocation, and negative tests for RFP-only CompiledKernel<T>.
+/// @brief RFP 専用 CompiledKernel<T> の単体・性質・ゼロアロケーション・負の対照テスト。
 
 #include "cxxgpr/kernel/compiled.hpp"
 
@@ -84,7 +84,7 @@ namespace
             }
         }
 
-        // Cross-covariance and diagonal match square Gram
+        // 交差共分散と対角成分が正方グラム行列と一致することを検証
         std::vector<double> cross(n * n, 0.0);
         std::vector<double> cross_scratch(n * n, 0.0);
         auto nested_cross = compiled.make_nested_buffers(n, n);
@@ -135,7 +135,7 @@ namespace
             EXPECT_EQ(scope.delta_allocations(), 0U);
         }
 
-        // Dimension mismatch for ARD kernel
+        // ARD カーネルの次元不一致
         const cxxgpr::MatrixRef<float> wrong_dim(x_raw.data(), n, 1U, n);
         EXPECT_EQ(
             compiled.apply_points(wrong_dim, cxxgpr::RfpMut<float>(out.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested)

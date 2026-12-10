@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file fsa.hpp
-/// @brief Fast Simulated Annealing optimizer using Cauchy proposals and incremental leaf caching.
-/// @details Declares BoundaryPolicy and FastSimulatedAnnealing for derivative-free global
-/// optimization directly in constrained log-theta space using single-coordinate proposals.
+/// @brief コーシー提案分布と増分リーフキャッシュを用いる高速焼きなまし法 (FSA) 最適化器。
+/// @details 単一座標提案を用いて制約付き対数 theta 空間で直接微分不要の大域最適化を行う
+/// BoundaryPolicy および FastSimulatedAnnealing を宣言する。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -13,40 +13,40 @@
 #include <expected>
 #include <span>
 
-/// @brief Hyperparameter optimization interfaces, coordinate transforms, and solver implementations.
+/// @brief ハイパーパラメータ最適化インタフェース、座標変換、およびソルバ実装。
 namespace cxxgpr::optimizer
 {
 
-    /// @brief Selects how FastSimulatedAnnealing handles proposals outside open log-theta bounds.
-    /// @details Applied coordinate-wise after adding a Cauchy step so candidates remain strictly inside
-    /// (lo_log, hi_log).
+    /// @brief FastSimulatedAnnealing が対数 theta 開境界外の提案を処理する方法を選択する。
+    /// @details 候補が (lo_log, hi_log) の厳密な内部に留まるよう、コーシーステップ加算後に
+    /// 座標ごとに適用される。
     enum class BoundaryPolicy : std::uint8_t
     {
-        /// @brief Clamps out-of-bounds proposals strictly inside the open interval.
+        /// @brief 境界外の提案を開区間の厳密な内部へクランプする。
         Clamp,
-        /// @brief Reflects out-of-bounds proposals back across interval boundaries.
+        /// @brief 境界外の提案を区間境界で折り返して反射する。
         Reflect,
     };
 
-    /// @brief Fast Simulated Annealing optimizer operating directly in log-theta space.
-    /// @details Uses coordinate-cycling Cauchy proposals, Metropolis acceptance, Ingber exponential
-    /// cooling T(k) = T_0 * exp(-c * (k / K)^(1/d)), and incremental single-coordinate updates via
-    /// Objective::value_at_changes(), with optional deterministic multi-start restarts.
+    /// @brief 対数 theta 空間で直接動作する高速焼きなまし法 (FSA) 最適化器。
+    /// @details 座標巡回コーシー提案、メトロポリス受容判定、Ingber 指数冷却
+    /// T(k) = T_0 * exp(-c * (k / K)^(1/d))、および Objective::value_at_changes() による
+    /// 増分単一座標更新を使用し、任意の決定論的マルチスタートリスタートに対応する。
     class FastSimulatedAnnealing
     {
     public:
-        /// @brief FSA uses single-coordinate incremental updates via value_at_changes().
+        /// @brief FSA は value_at_changes() による単一座標の増分更新を使用する。
         static constexpr bool uses_change_indices = true;
 
-        /// @brief Constructs FastSimulatedAnnealing with default settings.
-        /// @details Defaults to max_iterations = 100, initial_temperature = 1.0, cooling_rate = 3.0,
-        /// seed = 0, boundary_policy = BoundaryPolicy::Clamp, and no extra restarts.
+        /// @brief 既定設定で FastSimulatedAnnealing を構築する。
+        /// @details 既定値は max_iterations = 100、initial_temperature = 1.0、cooling_rate = 3.0、
+        /// seed = 0、boundary_policy = BoundaryPolicy::Clamp、追加リスタートなしである。
         FastSimulatedAnnealing() noexcept = default;
 
-        /// @brief Returns a copy with updated maximum annealing iterations.
-        /// @details Controls the cooling schedule horizon and number of single-coordinate proposals per run.
-        /// @param[in] max_iterations Maximum number of annealing iterations per start.
-        /// @return Updated FastSimulatedAnnealing configuration copy.
+        /// @brief 最大焼きなまし反復回数を更新したコピーを返す。
+        /// @details 冷却スケジュールの期間および 1 試行あたりの単一座標提案回数を制御する。
+        /// @param[in] max_iterations 1 スタートあたりの最大焼きなまし反復回数。
+        /// @return 更新された FastSimulatedAnnealing 構成コピー。
         [[nodiscard]] FastSimulatedAnnealing with_max_iterations(std::size_t max_iterations) const noexcept
         {
             FastSimulatedAnnealing copy = *this;
@@ -54,10 +54,10 @@ namespace cxxgpr::optimizer
             return copy;
         }
 
-        /// @brief Returns a copy with updated initial annealing temperature (> 0).
-        /// @details Validated at optimize() time to be finite and strictly positive.
-        /// @param[in] initial_temperature Initial scale T_0 > 0 for Cauchy steps and Metropolis acceptance.
-        /// @return Updated FastSimulatedAnnealing configuration copy.
+        /// @brief 初期焼きなまし温度（> 0）を更新したコピーを返す。
+        /// @details optimize() 実行時に有限かつ厳密に正であることが検証される。
+        /// @param[in] initial_temperature コーシーステップおよびメトロポリス受容判定の初期スケール T_0 > 0。
+        /// @return 更新された FastSimulatedAnnealing 構成コピー。
         [[nodiscard]] FastSimulatedAnnealing with_initial_temperature(double initial_temperature) const noexcept
         {
             FastSimulatedAnnealing copy = *this;
@@ -65,10 +65,10 @@ namespace cxxgpr::optimizer
             return copy;
         }
 
-        /// @brief Returns a copy with updated Ingber exponential cooling rate (>= 0).
-        /// @details Validated at optimize() time to be finite and non-negative.
-        /// @param[in] cooling_rate Exponential cooling factor c >= 0 in T_0 * exp(-c * progress^(1/d)).
-        /// @return Updated FastSimulatedAnnealing configuration copy.
+        /// @brief Ingber 指数冷却率（>= 0）を更新したコピーを返す。
+        /// @details optimize() 実行時に有限かつ非負であることが検証される。
+        /// @param[in] cooling_rate T_0 * exp(-c * progress^(1/d)) における指数冷却係数 c >= 0。
+        /// @return 更新された FastSimulatedAnnealing 構成コピー。
         [[nodiscard]] FastSimulatedAnnealing with_cooling_rate(double cooling_rate) const noexcept
         {
             FastSimulatedAnnealing copy = *this;
@@ -76,11 +76,11 @@ namespace cxxgpr::optimizer
             return copy;
         }
 
-        /// @brief Returns a copy with updated Xoshiro256++ seed for proposals and acceptance.
-        /// @details Each multi-start restart adds its zero-based run index to seed to stay independent and
-        /// deterministic.
-        /// @param[in] seed Deterministic 64-bit PRNG seed.
-        /// @return Updated FastSimulatedAnnealing configuration copy.
+        /// @brief 提案および受容判定用の Xoshiro256++ シードを更新したコピーを返す。
+        /// @details マルチスタートの各リスタートでは独立性と決定論性を保つため、0 始まりの実行インデックスを
+        /// seed に加算する。
+        /// @param[in] seed 決定論的な 64 ビット PRNG シード。
+        /// @return 更新された FastSimulatedAnnealing 構成コピー。
         [[nodiscard]] FastSimulatedAnnealing with_seed(std::uint64_t seed) const noexcept
         {
             FastSimulatedAnnealing copy = *this;
@@ -88,10 +88,10 @@ namespace cxxgpr::optimizer
             return copy;
         }
 
-        /// @brief Returns a copy with updated boundary handling policy (Clamp or Reflect).
-        /// @details Governs how out-of-bounds single-coordinate proposals are mapped back inside (lo_log, hi_log).
-        /// @param[in] boundary_policy Boundary projection strategy.
-        /// @return Updated FastSimulatedAnnealing configuration copy.
+        /// @brief 境界処理ポリシー（Clamp または Reflect）を更新したコピーを返す。
+        /// @details 境界外の単一座標提案を (lo_log, hi_log) 内部へ写像し直す方法を制御する。
+        /// @param[in] boundary_policy 境界射影戦略。
+        /// @return 更新された FastSimulatedAnnealing 構成コピー。
         [[nodiscard]] FastSimulatedAnnealing with_boundary_policy(BoundaryPolicy boundary_policy) const noexcept
         {
             FastSimulatedAnnealing copy = *this;
@@ -99,11 +99,11 @@ namespace cxxgpr::optimizer
             return copy;
         }
 
-        /// @brief Configures deterministic multi-start restarts sampled log-uniformly via Xoshiro256++.
-        /// @details Runs count additional restarts from log-uniform samples after evaluating initial_params.
-        /// @param[in] count Number of extra random restarts.
-        /// @param[in] seed Seed used to generate restart starting points.
-        /// @return Updated FastSimulatedAnnealing configuration copy.
+        /// @brief Xoshiro256++ で対数一様サンプリングされる決定論的マルチスタートリスタートを設定する。
+        /// @details initial_params を評価した後、対数一様サンプルから count 回の追加リスタートを実行する。
+        /// @param[in] count 追加ランダムリスタート回数。
+        /// @param[in] seed リスタート開始点生成に用いるシード。
+        /// @return 更新された FastSimulatedAnnealing 構成コピー。
         [[nodiscard]] FastSimulatedAnnealing with_restarts(std::size_t count, std::uint64_t seed = 0U) const noexcept
         {
             FastSimulatedAnnealing copy = *this;
@@ -111,70 +111,70 @@ namespace cxxgpr::optimizer
             return copy;
         }
 
-        /// @brief Returns the configured maximum iterations.
-        /// @details Defaults to 100.
-        /// @return Maximum annealing iteration count per start.
+        /// @brief 設定された最大反復回数を返す。
+        /// @details 既定値は 100。
+        /// @return 1 スタートあたりの最大焼きなまし反復回数。
         [[nodiscard]] std::size_t max_iterations() const noexcept { return max_iterations_; }
 
-        /// @brief Returns the configured initial temperature.
-        /// @details Defaults to 1.0.
-        /// @return Initial annealing temperature T_0.
+        /// @brief 設定された初期温度を返す。
+        /// @details 既定値は 1.0。
+        /// @return 初期焼きなまし温度 T_0。
         [[nodiscard]] double initial_temperature() const noexcept { return initial_temperature_; }
 
-        /// @brief Returns the configured cooling rate.
-        /// @details Defaults to 3.0.
-        /// @return Ingber exponential cooling rate c.
+        /// @brief 設定された冷却率を返す。
+        /// @details 既定値は 3.0。
+        /// @return Ingber 指数冷却率 c。
         [[nodiscard]] double cooling_rate() const noexcept { return cooling_rate_; }
 
-        /// @brief Returns the configured PRNG seed.
-        /// @details Defaults to 0.
-        /// @return Base 64-bit PRNG seed.
+        /// @brief 設定された PRNG シードを返す。
+        /// @details 既定値は 0。
+        /// @return ベースとなる 64 ビット PRNG シード。
         [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
 
-        /// @brief Returns the configured boundary policy.
-        /// @details Defaults to BoundaryPolicy::Clamp.
-        /// @return Active BoundaryPolicy.
+        /// @brief 設定された境界ポリシーを返す。
+        /// @details 既定値は BoundaryPolicy::Clamp。
+        /// @return 有効な BoundaryPolicy。
         [[nodiscard]] BoundaryPolicy boundary_policy() const noexcept { return boundary_policy_; }
 
-        /// @brief Returns the configured restart policy.
-        /// @details Defaults to zero extra restarts.
-        /// @return Active RestartConfig.
+        /// @brief 設定されたリスタートポリシーを返す。
+        /// @details 既定値は追加リスタート 0 回。
+        /// @return 有効な RestartConfig。
         [[nodiscard]] RestartConfig restarts() const noexcept { return restarts_; }
 
-        /// @brief Minimizes obj starting from log-space initial_params.
-        /// @details Validates initial_temperature_ > 0 and cooling_rate_ >= 0, validates bounds and
-        /// initial_params, runs single or multi-start Fast Simulated Annealing, and returns the lowest
-        /// feasible objective parameters observed.
-        /// @param[in,out] obj Objective evaluated in log-theta space (supports value_at_changes()).
-        /// @param[in] initial_params Starting log-space parameter vector strictly inside objective bounds.
-        /// @return Best OptimizerResult across the initial run and restarts, or GprError on invalid config/input.
-        /// @retval GprErrorCode::InvalidConfig When initial_temperature <= 0 or cooling_rate < 0 or non-finite.
-        /// @retval GprErrorCode::EmptyInput When obj.dim() == 0 or initial_params is empty.
-        /// @retval GprErrorCode::LengthMismatch When initial_params.size() != obj.dim().
-        /// @retval GprErrorCode::NonFiniteInput When initial_params or initial objective value is non-finite.
-        /// @retval GprErrorCode::InvalidInterval When objective intervals or initial_params are out of bounds.
+        /// @brief 対数空間の initial_params を開始点として obj を最小化する。
+        /// @details initial_temperature_ > 0 と cooling_rate_ >= 0、境界、および initial_params を検証し、
+        /// 単一またはマルチスタートの高速焼きなまし法を実行して観測された最小の実行可能目的関数パラメータを
+        /// 返す。
+        /// @param[in,out] obj 対数 theta 空間で評価される目的関数（value_at_changes() をサポート）。
+        /// @param[in] initial_params 目的関数境界の厳密な内部にある開始対数空間パラメータベクトル。
+        /// @return 初回実行とリスタート全体で最良の OptimizerResult。設定・入力無効時は GprError。
+        /// @retval GprErrorCode::InvalidConfig initial_temperature <= 0、cooling_rate < 0、または非有限の場合。
+        /// @retval GprErrorCode::EmptyInput obj.dim() == 0 または initial_params が空の場合。
+        /// @retval GprErrorCode::LengthMismatch initial_params.size() != obj.dim() の場合。
+        /// @retval GprErrorCode::NonFiniteInput initial_params または初期目的関数値が非有限の場合。
+        /// @retval GprErrorCode::InvalidInterval 目的関数区間が無効、または initial_params が境界外の場合。
         [[nodiscard]] std::expected<OptimizerResult, GprError> optimize(
             Objective& obj, std::span<const double> initial_params
         ) const;
 
-        /// @brief Checks value equality between two FastSimulatedAnnealing configurations.
-        /// @details Compares all configuration parameters and restart settings.
-        /// @param[in] other FastSimulatedAnnealing instance to compare against.
-        /// @return True if all fields compare equal.
+        /// @brief 2 つの FastSimulatedAnnealing 構成の値等価性を比較する。
+        /// @details すべての構成パラメータとリスタート設定を比較する。
+        /// @param[in] other 比較対象の FastSimulatedAnnealing インスタンス。
+        /// @return すべてのフィールドが等しければ true。
         [[nodiscard]] bool operator==(const FastSimulatedAnnealing& other) const noexcept = default;
 
     private:
-        /// @brief Maximum annealing iterations per start.
+        /// @brief 1 スタートあたりの最大焼きなまし反復回数。
         std::size_t max_iterations_{100U};
-        /// @brief Initial annealing temperature T_0 (> 0).
+        /// @brief 初期焼きなまし温度 T_0（> 0）。
         double initial_temperature_{1.0};
-        /// @brief Ingber exponential cooling rate (>= 0).
+        /// @brief Ingber 指数冷却率（>= 0）。
         double cooling_rate_{3.0};
-        /// @brief Base 64-bit PRNG seed for Cauchy proposals and Metropolis draws.
+        /// @brief コーシー提案およびメトロポリスサンプリング用のベース 64 ビット PRNG シード。
         std::uint64_t seed_{0U};
-        /// @brief Boundary projection policy applied to out-of-bounds proposals.
+        /// @brief 境界外提案に適用される境界射影ポリシー。
         BoundaryPolicy boundary_policy_{BoundaryPolicy::Clamp};
-        /// @brief Deterministic multi-start restart configuration.
+        /// @brief 決定論的マルチスタートリスタート設定。
         RestartConfig restarts_{};
     };
 

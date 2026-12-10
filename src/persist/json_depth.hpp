@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file json_depth.hpp
-/// @brief Iterative JSON nesting depth guard prior to recursive parser invocation.
-/// @details Scans raw JSON text linearly while tracking string-literal escaping so deeply nested
-/// payloads are rejected deterministically without risking parser stack overflow.
+/// @brief 再帰パーサ呼び出し前の反復型 JSON ネスト深度ガード。
+/// @details 文字列リテラルのエスケープを追跡しながら生の JSON テキストを線形走査し、
+/// パーサのスタックオーバーフローを招くことなく過剰にネストされたペイロードを決定論的に拒否する。
 
 #pragma once
 
@@ -12,21 +12,21 @@
 #include <expected>
 #include <string_view>
 
-/// @brief Internal persistence helpers for Exact GPR serialization and loading.
+/// @brief Exact GPR のシリアライズおよび読み込み用の内部永続化ヘルパー。
 namespace cxxgpr::persist::detail
 {
 
-    /// @brief Maximum allowed JSON object and array nesting depth for persisted config and tensor headers.
+    /// @brief 永続化された設定ファイルおよびテンソルヘッダに許容される JSON オブジェクト／配列の最大ネスト深度。
     inline constexpr std::size_t MAX_JSON_NESTING_DEPTH = 128U;
 
-    /// @brief Iteratively checks that JSON object and array nesting does not exceed max_depth before parsing.
-    /// @details Performs a single linear pass over text while ignoring braces and brackets inside string
-    /// literals, avoiding stack exhaustion on adversarial or corrupted JSON inputs.
-    /// @param[in] text Raw JSON text to inspect.
-    /// @param[in] max_depth Maximum permissible nesting depth of '{' and '[' delimiters.
-    /// @param[in] kind Persistence error subcategory reported if max_depth is exceeded.
-    /// @return Empty expected when nesting stays within max_depth, or a PersistFailed error otherwise.
-    /// @retval GprErrorCode::PersistFailed When structural nesting exceeds max_depth.
+    /// @brief パース前に JSON オブジェクトおよび配列のネストが max_depth を超えないことを反復的に検査する。
+    /// @details 文字列リテラル内の波括弧や角括弧を無視しつつ text を 1 回の線形パスで走査し、
+    /// 悪意ある入力や破損した JSON 入力によるスタック枯渇を防ぐ。
+    /// @param[in] text 検査対象の生 JSON テキスト。
+    /// @param[in] max_depth '{' および '[' デリミタに許容される最大ネスト深度。
+    /// @param[in] kind max_depth 超過時に報告する永続化エラーのサブカテゴリ。
+    /// @return ネストが max_depth 以内なら空の expected、超過時は PersistFailed エラー。
+    /// @retval GprErrorCode::PersistFailed 構造的なネスト深度が max_depth を超えた場合。
     [[nodiscard]] inline std::expected<void, GprError> check_json_max_depth(
         std::string_view text, std::size_t max_depth, PersistErrorKind kind
     )
@@ -36,7 +36,7 @@ namespace cxxgpr::persist::detail
         bool escaped = false;
         for (const char ch : text)
         {
-            // Track string-literal state and backslash escapes so delimiters inside strings are ignored.
+            // 文字列内のデリミタを無視するため、文字列リテラル状態とバックスラッシュエスケープを追跡する。
             if (in_string)
             {
                 if (escaped)
@@ -59,7 +59,7 @@ namespace cxxgpr::persist::detail
             }
             else if (ch == '{' || ch == '[')
             {
-                // Fail immediately once structural nesting depth surpasses max_depth.
+                // 構造的なネスト深度が max_depth を超えた時点で即座に失敗とする。
                 ++depth;
                 if (depth > max_depth)
                 {
@@ -68,7 +68,7 @@ namespace cxxgpr::persist::detail
             }
             else if (ch == '}' || ch == ']')
             {
-                // Clamp decrements at zero so malformed closing delimiters are left to the JSON parser.
+                // 不正な閉じデリミタは JSON パーサ側の処理に委ねるため、デクリメントは 0 でクランプする。
                 if (depth > 0U)
                 {
                     --depth;

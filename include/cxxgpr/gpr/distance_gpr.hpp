@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file distance_gpr.hpp
-/// @brief Gaussian process regression on caller-supplied squared distances: DistanceGpr and FittedDistanceGpr.
-/// @details A DistanceGpr is built from a DistanceKernel and trained from a DistanceSource holding the squared
-/// distances between the training points (geodesic, graph, or any other distance) instead of coordinates. The fitted
-/// model predicts from rectangular DistanceSources holding the squared distances from the training points to the
-/// query points. The lifecycle, error contract and numerics follow Gpr and FittedGpr.
+/// @brief 呼び出し元が提供する二乗距離に基づくガウス過程回帰: DistanceGpr および FittedDistanceGpr。
+/// @details DistanceGpr は DistanceKernel から構築され、座標の代わりに学習点間の二乗距離
+/// （測地線距離、グラフ距離、その他の距離）を保持する DistanceSource を用いて学習する。学習済み
+/// モデルは学習点からクエリ点までの二乗距離を保持する矩形の DistanceSource を入力として予測する。
+/// ライフサイクル、エラー契約、および数値処理は Gpr および FittedGpr に準拠する。
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
@@ -31,201 +31,201 @@
 #include <variant>
 #include <vector>
 
-/// @brief Root namespace of the cxxgpr Gaussian Process Regression library.
+/// @brief cxxgpr ガウス過程回帰ライブラリのルート名前空間。
 namespace cxxgpr
 {
 
-    /// @brief Unfitted trainer for Gaussian process regression on supplied squared distances.
-    /// @tparam O Optimizer type.
-    /// @tparam C Distance mode (distance only, or distances with points).
+    /// @brief 提供された二乗距離に対するガウス過程回帰の未学習トレーナー。
+    /// @tparam O 最適化器型。
+    /// @tparam C 距離モード（距離のみ、または距離と座標の併用）。
     template <typename O, DistanceModeConcept C> class DistanceGpr;
-    /// @brief Fitted supplied-distance model that owns its training result.
-    /// @tparam O Optimizer type.
-    /// @tparam C Distance mode (distance only, or distances with points).
+    /// @brief 学習結果を所有する学習済み提供距離モデル。
+    /// @tparam O 最適化器型。
+    /// @tparam C 距離モード（距離のみ、または距離と座標の併用）。
     template <typename O, DistanceModeConcept C> class FittedDistanceGpr;
 
-    /// @brief Library-internal part of the persistence layer.
+    /// @brief 永続化層のライブラリ内部実装。
     namespace persist::detail
     {
-        /// @brief Library-internal accessor used by the persistence layer.
+        /// @brief 永続化層が使用するライブラリ内部アクセサ。
         struct DistanceModelAccess;
     }  // namespace persist::detail
 
-    /// @brief Internal training and prediction engine for supplied-distance models.
+    /// @brief 提供距離モデル向けの内部学習・予測エンジン。
     namespace detail
     {
 
-        /// @brief Cholesky factor storage that either owns its elements or views a read-only memory map.
-        /// @details A loaded double-precision checkpoint maps the stored factor instead of copying it; the mapping
-        /// is kept alive by keepalive for as long as any copy of this object exists. Every other factor is owned.
-        /// @tparam Storage Storage scalar type.
+        /// @brief 要素を所有するか読み取り専用メモリマップを参照するコレスキー因子ストレージ。
+        /// @details 読み込まれた倍精度チェックポイントはコピーせずに格納因子をメモリマップする。マッピングは
+        /// このオブジェクトのコピーが存在する限り keepalive によって生存保証される。それ以外の因子は所有される。
+        /// @tparam Storage 格納スカラー型。
         template <typename Storage> struct DistanceFactorStorage
         {
-            /// @brief Owned elements, column-major n x n (empty when the factor is mapped).
+            /// @brief 所有要素、列優先 n x n（因子がマップされている場合は空）。
             std::vector<Storage> owned;
-            /// @brief Mapped elements, column-major n x n (empty when the factor is owned).
+            /// @brief マップされた要素、列優先 n x n（因子が所有されている場合は空）。
             std::span<const Storage> mapped;
-            /// @brief Owner of the mapping behind mapped (null when the factor is owned).
+            /// @brief mapped の裏付けとなるマッピングの所有者（因子が所有されている場合は null）。
             std::shared_ptr<const void> keepalive;
 
-            /// @brief Returns the first element of the factor.
-            /// @return Pointer to the mapped or owned elements.
+            /// @brief 因子の先頭要素へのポインタを返す。
+            /// @return マップ済みまたは所有要素へのポインタ。
             [[nodiscard]] const Storage* data() const noexcept { return mapped.empty() ? owned.data() : mapped.data(); }
 
-            /// @brief Returns the factor elements.
-            /// @return Read-only span over the mapped or owned elements.
+            /// @brief 因子の要素列を返す。
+            /// @return マップ済みまたは所有要素への読み取り専用スパン。
             [[nodiscard]] std::span<const Storage> view() const noexcept
             {
                 return mapped.empty() ? std::span<const Storage>(owned) : mapped;
             }
 
-            /// @brief Reports whether the factor views a memory map.
-            /// @return True when the elements are mapped rather than owned.
+            /// @brief 因子がメモリマップを参照しているかどうかを報告する。
+            /// @return 要素が所有ではなくマップされている場合は true。
             [[nodiscard]] bool is_mapped() const noexcept { return !mapped.empty(); }
         };
 
-        /// @brief Immutable fitted state of a supplied-distance model, shared between copies of the fitted model.
-        /// @tparam C Distance mode (DistanceOnly or WithPoints).
+        /// @brief 学習済み提供距離モデルのコピー間で共有される不変な学習済み状態。
+        /// @tparam C 距離モード（DistanceOnly または WithPoints）。
         template <DistanceModeConcept C> struct DistanceFittedPayload
         {
-            /// @brief Storage scalar type.
+            /// @brief 格納スカラー型。
             using Storage = float;
-            /// @brief Refinement and output scalar type.
+            /// @brief 反復改良および出力スカラー型。
             using Refine = double;
 
-            /// @brief Kernel carrying the fitted hyperparameters.
+            /// @brief 学習済みハイパーパラメータを保持するカーネル。
             DistanceKernel<C> kernel;
-            /// @brief Observation noise likelihood carrying the fitted noise variance.
+            /// @brief 学習済みノイズ分散を保持する観測ノイズ尤度。
             GaussianLikelihood likelihood;
-            /// @brief Execution-layer kernel compiled in the storage scalar.
+            /// @brief 格納スカラー型でコンパイルされた実行層カーネル。
             std::shared_ptr<const CompiledDistanceKernel<Storage>> compiled;
-            /// @brief Double-precision compiled kernel used by mixed-precision prediction.
+            /// @brief 混合精度予測で使用される倍精度コンパイル済みカーネル。
             std::shared_ptr<const CompiledDistanceKernel<double>> compiled64;
-            /// @brief Validated training distance tables in the storage scalar.
+            /// @brief 格納スカラー型の検証済み学習距離テーブル。
             std::shared_ptr<const CheckedDistanceStore<Storage>> store;
-            /// @brief Fitted coordinate transform (WithPoints only, otherwise null).
+            /// @brief 学習済み座標変換（WithPoints のみ、それ以外は null）。
             std::shared_ptr<const transform::FittedInputTransform> input_transform;
-            /// @brief Fitted target transform.
+            /// @brief 学習済み目的変数変換。
             std::shared_ptr<const transform::FittedTargetTransform> target_transform;
-            /// @brief Raw training coordinates, column-major n x d (WithPoints only).
+            /// @brief 生の学習座標、列優先 n x d（WithPoints のみ）。
             std::vector<double> x_raw;
-            /// @brief Raw training targets.
+            /// @brief 生の学習目的変数。
             std::vector<double> y_raw;
-            /// @brief Transformed training coordinates in the storage scalar (WithPoints only).
+            /// @brief 格納スカラー型の変換済み学習座標（WithPoints のみ）。
             std::vector<Storage> x_train;
-            /// @brief Double-precision transformed coordinates (WithPoints mode only).
+            /// @brief 倍精度の変換済み学習座標（WithPoints モードのみ）。
             std::vector<double> x_train_f64;
-            /// @brief Transformed training targets in the refinement scalar.
+            /// @brief 反復改良スカラー型の変換済み学習目的変数。
             std::vector<Refine> y_transformed;
-            /// @brief Lower Cholesky factor of K + noise I in normal lower RFP storage (owned or mapped).
+            /// @brief 通常下三角 RFP ストレージにおける K + noise I の下三角コレスキー因子（所有またはマップ）。
             DistanceFactorStorage<Storage> l_factor;
-            /// @brief Double-precision lower RFP Cholesky factor retained after double-precision fallback (owned or
-            /// mapped).
+            /// @brief 倍精度フォールバック後に保持される倍精度下三角 RFP コレスキー因子（所有または
+            /// マップ）。
             DistanceFactorStorage<double> l_factor_f64;
-            /// @brief Weights alpha = (K + noise I)^-1 y.
+            /// @brief 重みベクトル alpha = (K + noise I)^-1 y。
             std::vector<Refine> alpha;
-            /// @brief Number of training points.
+            /// @brief 学習点数。
             std::size_t n_train{0};
-            /// @brief Coordinate dimension (0 for DistanceOnly).
+            /// @brief 座標次元数（DistanceOnly では 0）。
             std::size_t n_features{0};
-            /// @brief Negative log marginal likelihood at the fitted hyperparameters.
+            /// @brief 学習済みハイパーパラメータにおける負の周辺対数尤度。
             double neg_log_marginal_likelihood{0.0};
-            /// @brief Optimizer trajectory summary.
+            /// @brief 最適化器の軌跡サマリ。
             optimizer::OptimizerResult optimizer_result;
-            /// @brief Mixed-precision refinement summary, or std::nullopt when P does not refine in double.
+            /// @brief 混合精度反復改良サマリ（P が倍精度反復改良を行わない場合は std::nullopt）。
             std::optional<RefinementSummary> refinement_summary;
         };
 
-        /// @brief Reusable query scratch buffers owned by one fitted model object.
-        /// @details Every member grows monotonically and is reused, so a prediction of the same or a smaller size
-        /// than an earlier one allocates nothing. The contents are scratch: a failed call may leave them partially
-        /// written, and every call rewrites what it reads.
-        /// @tparam Storage Storage scalar type.
+        /// @brief 単一の学習済みモデルオブジェクトが所有する再利用可能なクエリ用スクラッチバッファ。
+        /// @details 各メンバは単調に拡張されて再利用されるため、前回と同規模以下の予測ではメモリ確保を行わない。
+        /// 内容はスクラッチであり、失敗した呼び出しによって部分的に書き換わる場合があり、各呼び出しが
+        /// 読み取る領域を上書きする。
+        /// @tparam Storage 格納スカラー型。
         template <typename Storage> struct DistanceQueryScratch
         {
-            /// @brief Validated cross tables of the latest query, refilled in place by every call.
+            /// @brief 最新クエリの検証済みクロス距離テーブル（毎回の呼び出しでインプレース更新される）。
             std::optional<CheckedDistanceStore<Storage>> cross_store;
-            /// @brief Scratch of the prior-diagonal evaluation.
+            /// @brief 事前対角評価用スクラッチ。
             std::vector<Storage> diag_scratch;
-            /// @brief Cross-covariance K(X, X*) and then L^-1 K(X, X*), n x m.
+            /// @brief 相互共分散 K(X, X*)、その後は L^-1 K(X, X*)（n x m）。
             std::vector<Storage> k_star;
-            /// @brief Scratch for the kernel tree evaluation, n x m.
+            /// @brief カーネルツリー評価用スクラッチ（n x m）。
             std::vector<Storage> scratch;
-            /// @brief Prior diagonal k(x*, x*), length m.
+            /// @brief 事前対角成分 k(x*, x*)（長さ m）。
             std::vector<Storage> k_ss;
-            /// @brief Transformed query coordinates in double, m x d.
+            /// @brief 倍精度の変換済みクエリ座標（m x d）。
             std::vector<double> xq_double;
-            /// @brief Transformed query coordinates in the storage scalar, m x d.
+            /// @brief 格納スカラー型の変換済みクエリ座標（m x d）。
             std::vector<Storage> xq;
-            /// @brief Nested buffers for the cross evaluation.
+            /// @brief クロス評価用のネストバッファ。
             NestedBuffers<Storage> nested;
-            /// @brief Double-precision staging of the mean for the inverse target transform.
+            /// @brief 目的変数逆変換用の倍精度平均ステージングバッファ。
             std::vector<double> mean_tmp;
-            /// @brief Double-precision staging of the variances for the inverse target transform.
+            /// @brief 目的変数逆変換用の倍精度分散ステージングバッファ。
             std::vector<double> var_tmp;
-            /// @brief Reusable double cross-distance store for double-precision cross-kernel predictions.
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度クロス距離ストア。
             std::optional<CheckedDistanceStore<double>> cross_store64;
-            /// @brief Reusable double cross-covariance block (n x min(m, 32)) for double-precision cross-kernel predictions.
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度相互共分散ブロック（n x min(m, 32)）。
             std::vector<double> k_block64;
-            /// @brief Reusable double kernel scratch block (n x min(m, 32)) for double-precision cross-kernel predictions.
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度カーネルスクラッチブロック（n x min(m, 32)）。
             std::vector<double> scratch_block64;
-            /// @brief Reusable double query coordinate block (min(m, 32) x d) for double-precision cross-kernel predictions.
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度クエリ座標ブロック（min(m, 32) x d）。
             std::vector<double> xq_block64;
-            /// @brief Reusable double nested tree buffers (depth x n x min(m, 32)) for double-precision cross-kernel predictions.
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度ネストツリーバッファ（depth x n x min(m, 32)）。
             NestedBuffers<double> nested64;
-            /// @brief Prior diagonal k(x*, x*) in double precision when a double fallback factor is active.
+            /// @brief 倍精度フォールバック因子が有効なときの倍精度事前対角成分 k(x*, x*)。
             std::vector<double> k_ss64;
-            /// @brief Scratch of the double prior-diagonal evaluation when a double fallback factor is active.
+            /// @brief 倍精度フォールバック因子が有効なときの倍精度事前対角評価用スクラッチ。
             std::vector<double> diag_scratch64;
         };
 
-        /// @brief Borrowed training configuration passed to the out-of-line engine.
-        /// @tparam C Distance mode.
+        /// @brief アウトオブラインエンジンへ渡される借用学習構成。
+        /// @tparam C 距離モード。
         template <DistanceModeConcept C> struct DistanceTrainConfig
         {
-            /// @brief Kernel to train (its parameters are the initial hyperparameters).
+            /// @brief 学習対象カーネル（そのパラメータが初期ハイパーパラメータとなる）。
             const DistanceKernel<C>& kernel;
-            /// @brief Initial observation noise likelihood.
+            /// @brief 初期観測ノイズ尤度。
             const GaussianLikelihood& likelihood;
-            /// @brief Unfitted coordinate transform.
+            /// @brief 未学習の座標変換。
             const transform::UnfittedInputTransform& input_transform;
-            /// @brief Unfitted target transform.
+            /// @brief 未学習の目的変数変換。
             const transform::UnfittedTargetTransform& target_transform;
-            /// @brief Exponential evaluation backend.
-            /// @brief True when the fitted model retains validated training distance tables (required for persistence).
+            /// @brief 指数関数評価バックエンド。
+            /// @brief 学習済みモデルが検証済み学習距離テーブルを保持する場合に true（永続化に必須）。
             bool retain_distances = true;
-            /// @brief True to optimize hyperparameters, false to factor at the initial values.
+            /// @brief ハイパーパラメータを最適化する場合は true、初期値で分解のみ行う場合は false。
             bool optimize;
-            /// @brief True when the caller's optimizer tracks parameter change indices (enables incremental leaf
-            /// caching).
+            /// @brief 呼び出し元の最適化器がパラメータ変更インデックスを追跡する場合に true（増分リーフキャッシュを
+            /// 有効化する）。
             bool use_change_indices = false;
-            /// @brief True when optimization uses only objective values or no optimization runs (reuses Cholesky
-            /// buffer).
+            /// @brief 最適化が目的関数値のみを使用するか最適化を行わない場合に true（コレスキーバッファを
+            /// 再利用する）。
         };
 
-        /// @brief Variant referencing either a caller DistanceSource or a pre-validated CheckedDistanceStore.
-        /// @tparam Storage Kernel storage scalar type.
+        /// @brief 呼び出し元の DistanceSource または事前検証済み CheckedDistanceStore を参照するバリアント。
+        /// @tparam Storage カーネル格納スカラー型。
         template <typename Storage>
         using DistanceTableRef = std::variant<const DistanceSource*, const CheckedDistanceStore<Storage>*>;
 
-        /// @brief Trains or factors a supplied-distance model and returns its fitted payload.
-        /// @details Validates the inputs, fits and applies the transforms, validates the distance tables once,
-        /// optimizes the hyperparameters through the supplied callback (or evaluates once when cfg.optimize is false),
-        /// and returns the factor, weights and fitted hyperparameters.
-        /// @tparam C Distance mode.
-        /// @param[in] cfg Borrowed training configuration.
-        /// @param[in] train Square training distance tables bound to the kernel slots.
-        /// @param[in] x Training coordinates (required for WithPoints, ignored otherwise).
-        /// @param[in] y Training targets.
-        /// @param[in] optimize_cb Callback running the optimizer against the objective.
-        /// @param[in] optimize_ctx Opaque pointer forwarded to the callback.
-        /// @return Fitted payload, or GprError describing the first failing check.
-        /// @retval GprErrorCode::EmptyInput When y or the tables are empty.
-        /// @retval GprErrorCode::LengthMismatch When y.size() or the coordinate rows disagree with the tables.
-        /// @retval GprErrorCode::NonFiniteInput When y or x contains NaN or Inf.
-        /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or mismatched.
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky factorization fails.
+        /// @brief 提供距離モデルを学習または分解し、学習済みペイロードを返す。
+        /// @details 入力を検証し、変換を学習・適用し、距離テーブルを 1 回検証したうえで、
+        /// 提供されたコールバック経由でハイパーパラメータを最適化（cfg.optimize が false なら 1 回評価）し、
+        /// 因子、重み、および学習済みハイパーパラメータを返す。
+        /// @tparam C 距離モード。
+        /// @param[in] cfg 借用された学習構成。
+        /// @param[in] train カーネルスロットに束縛された正方学習距離テーブル。
+        /// @param[in] x 学習座標（WithPoints では必須、それ以外は無視）。
+        /// @param[in] y 学習目的変数。
+        /// @param[in] optimize_cb 目的関数に対して最適化器を実行するコールバック。
+        /// @param[in] optimize_ctx コールバックへ転送される不透明ポインタ。
+        /// @return 学習済みペイロード。検証失敗時は最初の失敗を表す GprError。
+        /// @retval GprErrorCode::EmptyInput y またはテーブルが空の場合。
+        /// @retval GprErrorCode::LengthMismatch y.size() または座標の行数がテーブルと一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput y または x に NaN あるいは Inf が含まれる場合。
+        /// @retval GprErrorCode::InvalidDistance テーブルが無効な場合。
+        /// @retval GprErrorCode::DistanceSlot スロットが欠落、重複、または不一致の場合。
+        /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<DistanceFittedPayload<C>, GprError> train_distance_payload(
             const DistanceTrainConfig<C>& cfg,
@@ -238,26 +238,26 @@ namespace cxxgpr
             void* optimize_ctx
         );
 
-        /// @brief Assembles the fitted payload of a supplied-distance model from stored parts, without optimizing.
-        /// @details Used to restore a persisted model. Validates the distance tables once, applies the fitted
-        /// transforms, checks the stored factor and weights, and derives the marginal likelihood from them.
-        /// @tparam C Distance mode.
-        /// @param[in] kernel Kernel carrying the fitted hyperparameters.
-        /// @param[in] likelihood Likelihood carrying the fitted noise variance.
-        /// @param[in] train Square training distance tables bound to the kernel slots.
-        /// @param[in] x_raw Raw training coordinates, column-major n x n_features (WithPoints only).
-        /// @param[in] n_features Coordinate dimension (0 for DistanceOnly).
-        /// @param[in] y_raw Raw training targets.
-        /// @param[in] input_transform Fitted coordinate transform (WithPoints only).
-        /// @param[in] target_transform Fitted target transform.
-        /// @param[in] l_factor Lower Cholesky factor in normal lower RFP storage (`float` or `double` span).
-        /// @param[in] alpha Weights in the transformed target space.
-        /// @param[in] l_keepalive Owner of a read-only mapping behind l_factor; when non-null and the factor scalar is
-        /// double, the payload views l_factor instead of copying it.
-        /// @return Fitted payload, or GprError describing the first failing check.
-        /// @retval GprErrorCode::PersistFailed When the factor or the weights are not usable.
-        /// @retval GprErrorCode::InvalidDistance When the tables are invalid.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or mismatched.
+        /// @brief 最適化を行わず、保存済みパーツから提供距離モデルの学習済みペイロードを組み立てる。
+        /// @details 永続化されたモデルの復元に使用する。距離テーブルを 1 回検証し、学習済み変換を適用し、
+        /// 保存された因子と重みを検査して、それらから周辺尤度を導出する。
+        /// @tparam C 距離モード。
+        /// @param[in] kernel 学習済みハイパーパラメータを保持するカーネル。
+        /// @param[in] likelihood 学習済みノイズ分散を保持する尤度。
+        /// @param[in] train カーネルスロットに束縛された正方学習距離テーブル。
+        /// @param[in] x_raw 生の学習座標、列優先 n x n_features（WithPoints のみ）。
+        /// @param[in] n_features 座標次元数（DistanceOnly では 0）。
+        /// @param[in] y_raw 生の学習目的変数。
+        /// @param[in] input_transform 学習済み座標変換（WithPoints のみ）。
+        /// @param[in] target_transform 学習済み目的変数変換。
+        /// @param[in] l_factor 通常下三角 RFP ストレージの下三角コレスキー因子（`float` または `double` スパン）。
+        /// @param[in] alpha 変換後目的変数空間における重み。
+        /// @param[in] l_keepalive l_factor の裏付けとなる読み取り専用マッピングの所有者。非 null かつ因子スカラーが
+        /// double の場合、ペイロードはコピーせずに l_factor を参照する。
+        /// @return 学習済みペイロード。検証失敗時は最初の失敗を表す GprError。
+        /// @retval GprErrorCode::PersistFailed 因子または重みが使用不可能な場合。
+        /// @retval GprErrorCode::InvalidDistance テーブルが無効な場合。
+        /// @retval GprErrorCode::DistanceSlot スロットが欠落、重複、または不一致の場合。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<DistanceFittedPayload<C>, GprError> assemble_distance_payload(
             const DistanceKernel<C>& kernel,
@@ -273,15 +273,15 @@ namespace cxxgpr
             std::shared_ptr<const void> l_keepalive
         );
 
-        /// @brief Computes the posterior mean and diagonal variance at m query points.
-        /// @tparam C Distance mode.
-        /// @param[in] payload Fitted state.
-        /// @param[in,out] scratch Reusable query buffers.
-        /// @param[in] cross Rectangular n x m tables of squared distances from training points to query points.
-        /// @param[in] xq Query coordinates m x d (WithPoints only).
-        /// @param[in] options Variance selection.
-        /// @param[out] out Prediction on the original target scale.
-        /// @return Empty expected on success, or GprError on invalid query input.
+        /// @brief m 個のクエリ点における事後平均および対角分散を計算する。
+        /// @tparam C 距離モード。
+        /// @param[in] payload 学習済み状態。
+        /// @param[in,out] scratch 再利用可能なクエリバッファ。
+        /// @param[in] cross 学習点からクエリ点までの二乗距離を格納した矩形 n x m テーブル。
+        /// @param[in] xq クエリ座標 m x d（WithPoints のみ）。
+        /// @param[in] options 分散種別の選択。
+        /// @param[out] out 元の目的変数スケールでの予測結果。
+        /// @return 成功時は空の expected、クエリ入力無効時は GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> predict_distance_into(
             const DistanceFittedPayload<C>& payload,
@@ -292,37 +292,37 @@ namespace cxxgpr
             Prediction<double>& out
         );
 
-        /// @brief Computes closed-form leave-one-out means and variances at the training points.
-        /// @tparam C Distance mode.
-        /// @param[in] payload Fitted state.
-        /// @param[in] options Variance selection.
-        /// @return Leave-one-out prediction on the original target scale, or GprError.
+        /// @brief 学習点における閉形式の Leave-One-Out 平均および分散を計算する。
+        /// @tparam C 距離モード。
+        /// @param[in] payload 学習済み状態。
+        /// @param[in] options 分散種別の選択。
+        /// @return 元の目的変数スケールでの Leave-One-Out 予測結果、または GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<Prediction<double>, GprError> loo_distance(
             const DistanceFittedPayload<C>& payload, const PredictOptions& options
         );
 
-        /// @brief Configuration bundle passed from DistanceGpr::estimate_*_memory() into the engine.
-        /// @tparam C Distance mode (DistanceOnly or WithPoints).
+        /// @brief DistanceGpr::estimate_*_memory() からエンジンへ渡される構成バンドル。
+        /// @tparam C 距離モード（DistanceOnly または WithPoints）。
         template <DistanceModeConcept C> struct DistanceEstimateConfig
         {
-            /// @brief Distance kernel expression used to determine slots, leaf counts, and depths.
+            /// @brief スロット、リーフ数、および深さを決定するために使用する距離カーネル式。
             const DistanceKernel<C>& kernel;
-            /// @brief True when fitted models retain validated training distance tables.
+            /// @brief 学習済みモデルが検証済み学習距離テーブルを保持する場合に true。
             bool retain_distances;
-            /// @brief True for fit() estimation, false for factor() estimation.
+            /// @brief fit() の見積もりなら true、factor() の見積もりなら false。
             bool optimize;
-            /// @brief True when the optimizer uses incremental LeafCache updates.
+            /// @brief 最適化器が増分 LeafCache 更新を使用する場合に true。
             bool use_change_indices;
-            /// @brief True when optimization uses only objective values.
+            /// @brief 最適化が目的関数値のみを使用する場合に true。
         };
 
-        /// @brief Estimates peak, fallback-peak, fitted, and per-buffer heap bytes for DistanceGpr.
-        /// @tparam C Distance mode (DistanceOnly or WithPoints).
-        /// @param[in] cfg Trainer configuration flags and distance kernel.
-        /// @param[in] n_samples Number of training samples n.
-        /// @param[in] n_features Number of coordinate columns d (0 for DistanceOnly).
-        /// @return Populated FitMemoryEstimate on success, or EmptyInput/SizeOverflow on invalid dimensions.
+        /// @brief DistanceGpr のピーク、フォールバック時ピーク、学習済み、およびバッファ別ヒープバイト数を見積もる。
+        /// @tparam C 距離モード（DistanceOnly または WithPoints）。
+        /// @param[in] cfg トレーナー構成フラグおよび距離カーネル。
+        /// @param[in] n_samples 学習サンプル数 n。
+        /// @param[in] n_features 座標列数 d（DistanceOnly では 0）。
+        /// @return 成功時は FitMemoryEstimate、次元無効時は EmptyInput または SizeOverflow。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_distance_memory(
             const DistanceEstimateConfig<C>& cfg, std::size_t n_samples, std::size_t n_features
@@ -335,32 +335,32 @@ namespace cxxgpr
 
     }  // namespace detail
 
-    /// @brief Constrains a supplied-distance input argument to DistanceSource or CheckedDistanceStore<Storage>.
-    /// @tparam D Candidate input type.
-    /// @tparam Storage Storage scalar type required when passing a CheckedDistanceStore.
+    /// @brief 提供距離入力引数を DistanceSource または CheckedDistanceStore<Storage> に制約する。
+    /// @tparam D 候補入力型。
+    /// @tparam Storage CheckedDistanceStore を渡す際に要求される格納スカラー型。
     template <typename D, typename Storage>
     concept DistanceInputConcept = std::same_as<std::remove_cvref_t<D>, DistanceSource>
         || std::same_as<std::remove_cvref_t<D>, CheckedDistanceStore<Storage>>;
 
-    /// @brief Fitted Gaussian process on supplied squared distances, able to predict, sample and cross-validate.
-    /// @details Copies share the immutable fitted state and own independent query buffers. The query methods are
-    /// `const` but write their model-owned scratch buffers, so one object must not be used from two threads at once;
-    /// copy the model per thread instead.
-    /// @tparam O Optimizer policy retained for refit() and into_trainer().
-    /// @tparam C Distance mode (DistanceOnly or WithPoints).
+    /// @brief 予測、サンプリング、および交差検証が可能な提供二乗距離ベースの学習済みガウス過程。
+    /// @details コピーは不変な学習済み状態を共有し、独立したクエリバッファを所有する。クエリメソッドは
+    /// `const` だがモデル所有のスクラッチバッファへ書き込むため、同一オブジェクトを複数スレッドから同時に
+    /// 使用してはならない。代わりにスレッドごとにモデルをコピーすること。
+    /// @tparam O refit() および into_trainer() のために保持される最適化器ポリシー。
+    /// @tparam C 距離モード（DistanceOnly または WithPoints）。
     template <
         typename O = optimizer::NelderMead,
         DistanceModeConcept C = DistanceOnly>
     class FittedDistanceGpr
     {
     public:
-        /// @brief Storage scalar type.
+        /// @brief 格納スカラー型。
         using Storage = float;
-        /// @brief Refinement and output scalar type.
+        /// @brief 反復改良および出力スカラー型。
         using Refine = double;
 
-        /// @brief Copies the model; the copy shares the fitted state and starts with empty query buffers.
-        /// @param[in] other Model to copy.
+        /// @brief モデルをコピーする。コピーは学習済み状態を共有し、空のクエリバッファで開始する。
+        /// @param[in] other コピー元モデル。
         FittedDistanceGpr(const FittedDistanceGpr& other) :
             payload_(other.payload_),
             optimizer_(other.optimizer_),
@@ -369,9 +369,9 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Copy-assigns the model.
-        /// @param[in] other Model to assign from.
-        /// @return Reference to this model.
+        /// @brief モデルをコピー代入する。
+        /// @param[in] other 代入元モデル。
+        /// @return このモデルへの参照。
         FittedDistanceGpr& operator=(const FittedDistanceGpr& other)
         {
             if (this != &other)
@@ -382,36 +382,36 @@ namespace cxxgpr
             return *this;
         }
 
-        /// @brief Move-constructs the model.
+        /// @brief モデルをムーブ構築する。
         FittedDistanceGpr(FittedDistanceGpr&&) noexcept = default;
 
-        /// @brief Move-assigns the model.
-        /// @return Reference to this model.
+        /// @brief モデルをムーブ代入する。
+        /// @return このモデルへの参照。
         FittedDistanceGpr& operator=(FittedDistanceGpr&&) noexcept = default;
 
-        /// @brief Destroys the model.
+        /// @brief モデルを破棄する。
         ~FittedDistanceGpr() = default;
 
-        /// @brief Posterior mean and diagonal variance at m query points.
-        /// @details The inputs are checked in this order, and the first failure is returned: the structure of the
-        /// tables (slots, emptiness, size products, shapes), their row count, the number of ARD tables, and only
-        /// then the table values. A failure leaves the fitted state unchanged.
-        /// @tparam CrossT Supplied distance container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] cross Rectangular n x m tables of squared distances from training points to query points,
-        /// bound to the slots of kernel().
-        /// @param[in] options Variance selection.
-        /// @return Prediction on the original target scale, or GprError.
-        /// @retval GprErrorCode::InvalidConfig When the tidy tolerance of cross is invalid or combined with
-        /// assume_valid().
-        /// @retval GprErrorCode::UnsupportedKernelOperation When cross binds a slot of another kernel or an
-        /// incompatible store.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or of the wrong kind.
-        /// @retval GprErrorCode::EmptyInput When a table or store is empty or moved-from.
-        /// @retval GprErrorCode::LengthMismatch When the tables differ in shape or do not have n_train() rows.
-        /// @retval GprErrorCode::DimensionMismatch When an ARD slot supplies the wrong number of tables.
-        /// @retval GprErrorCode::InvalidDistance When a table entry is non-finite or negative.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf before its
-        /// clamp at zero.
+        /// @brief m 個のクエリ点における事後平均および対角分散を計算する。
+        /// @details 入力は次の順で検査され、最初の失敗が返される: テーブルの構造（スロット、空チェック、
+        /// サイズ積、形状）、行数、ARD テーブル数、そして最後にテーブル値。失敗しても学習済み状態は変更されない。
+        ///
+        /// @tparam CrossT 提供距離コンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] cross kernel() のスロットに束縛された、学習点からクエリ点までの二乗距離を保持する
+        /// 矩形 n x m テーブル。
+        /// @param[in] options 分散種別の選択。
+        /// @return 元の目的変数スケールでの予測結果、または GprError。
+        /// @retval GprErrorCode::InvalidConfig cross の tidy 許容誤差が無効、または assume_valid() と
+        /// 併用されている場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation cross が別カーネルのスロットまたは非互換ストアを
+        /// 束縛している場合。
+        /// @retval GprErrorCode::DistanceSlot スロットが欠落、重複、または種別不一致の場合。
+        /// @retval GprErrorCode::EmptyInput テーブルまたはストアが空、あるいはムーブ済みの場合。
+        /// @retval GprErrorCode::LengthMismatch テーブル間で形状が異なる、または行数が n_train() と異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch ARD スロットが誤った数のテーブルを提供した場合。
+        /// @retval GprErrorCode::InvalidDistance テーブル要素が非有限または負の場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 0 クランプ前の潜在予測分散が NaN または +/-Inf の
+        /// 場合。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<Prediction<Refine>, GprError> predict(
             const CrossT& cross, const PredictOptions& options = {}
@@ -426,29 +426,29 @@ namespace cxxgpr
             return out;
         }
 
-        /// @brief Posterior mean and diagonal variance at m query points of a WithPoints model.
-        /// @details Checks, in this order: empty xq, the structure of the tables, their row count and the rows of
-        /// xq, the number of ARD tables and the columns of xq, the finiteness of xq, and the table values. A
-        /// failure leaves the fitted state unchanged.
-        /// @tparam CrossT Supplied distance container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] cross Rectangular n x m tables of squared distances from training points to query points.
-        /// @param[in] xq Query coordinates, m x d, in double precision.
-        /// @param[in] options Variance selection.
-        /// @return Prediction on the original target scale, or GprError.
-        /// @retval GprErrorCode::EmptyInput When xq, a table, or a store is empty or moved-from.
-        /// @retval GprErrorCode::InvalidConfig When the tidy tolerance of cross is invalid or combined with
-        /// assume_valid().
-        /// @retval GprErrorCode::UnsupportedKernelOperation When cross binds a slot of another kernel or an
-        /// incompatible store.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or of the wrong kind.
-        /// @retval GprErrorCode::LengthMismatch When the tables differ in shape, do not have n_train() rows, or
-        /// xq.rows() differs from the table columns.
-        /// @retval GprErrorCode::DimensionMismatch When xq.cols() != n_features() or an ARD slot supplies the wrong
-        /// number of tables.
-        /// @retval GprErrorCode::NonFiniteInput When xq contains NaN or Inf.
-        /// @retval GprErrorCode::InvalidDistance When a table entry is non-finite or negative.
-        /// @retval GprErrorCode::NonFiniteKernelValue When a latent predictive variance is NaN or +/-Inf before its
-        /// clamp at zero.
+        /// @brief WithPoints モデルにおける m 個のクエリ点の事後平均および対角分散を計算する。
+        /// @details 空の xq、テーブル構造、テーブル行数と xq 行数、ARD テーブル数と xq 列数、
+        /// xq の有限性、テーブル値の順で検査する。失敗しても学習済み状態は変更されない。
+        ///
+        /// @tparam CrossT 提供距離コンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] cross 学習点からクエリ点までの二乗距離を保持する矩形 n x m テーブル。
+        /// @param[in] xq 倍精度のクエリ座標 m x d。
+        /// @param[in] options 分散種別の選択。
+        /// @return 元の目的変数スケールでの予測結果、または GprError。
+        /// @retval GprErrorCode::EmptyInput xq、テーブル、またはストアが空、あるいはムーブ済みの場合。
+        /// @retval GprErrorCode::InvalidConfig cross の tidy 許容誤差が無効、または assume_valid() と
+        /// 併用されている場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation cross が別カーネルのスロットまたは非互換ストアを
+        /// 束縛している場合。
+        /// @retval GprErrorCode::DistanceSlot スロットが欠落、重複、または種別不一致の場合。
+        /// @retval GprErrorCode::LengthMismatch テーブル間で形状が異なる、行数が n_train() と異なる、または
+        /// xq.rows() がテーブル列数と異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch xq.cols() != n_features()、または ARD スロットのテーブル数不一致の場合。
+        ///
+        /// @retval GprErrorCode::NonFiniteInput xq に NaN または Inf が含まれる場合。
+        /// @retval GprErrorCode::InvalidDistance テーブル要素が非有限または負の場合。
+        /// @retval GprErrorCode::NonFiniteKernelValue 0 クランプ前の潜在予測分散が NaN または +/-Inf の
+        /// 場合。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<Prediction<Refine>, GprError> predict(
             const CrossT& cross, MatrixRef<double> xq, const PredictOptions& options = {}
@@ -463,12 +463,12 @@ namespace cxxgpr
             return out;
         }
 
-        /// @brief Posterior mean and diagonal variance at m query points with single-precision coordinates.
-        /// @tparam CrossT Supplied distance container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] cross Rectangular n x m tables of squared distances from training points to query points.
-        /// @param[in] xq Query coordinates, m x d, in float precision.
-        /// @param[in] options Variance selection.
-        /// @return Prediction on the original target scale, or GprError.
+        /// @brief 単精度座標を用いる m 個のクエリ点における事後平均および対角分散を計算する。
+        /// @tparam CrossT 提供距離コンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] cross 学習点からクエリ点までの二乗距離を保持する矩形 n x m テーブル。
+        /// @param[in] xq 単精度のクエリ座標 m x d。
+        /// @param[in] options 分散種別の選択。
+        /// @return 元の目的変数スケールでの予測結果、または GprError。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<Prediction<Refine>, GprError> predict(
             const CrossT& cross, MatrixRef<float> xq, const PredictOptions& options = {}
@@ -483,16 +483,16 @@ namespace cxxgpr
             return out;
         }
 
-        /// @brief Same as predict(), writing into out and reusing this object's query workspace.
-        /// @details The validated cross tables, the dense query buffers and out grow to the largest query count
-        /// seen. After one call with m queries, a call with the same slots and at most m queries performs no heap
-        /// allocation; only the first call and a call with more queries (or more ARD dimensions) allocate.
-        /// @tparam CrossT Supplied distance container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] cross Rectangular n x m tables from training points to query points.
-        /// @param[out] out Prediction buffers.
-        /// @param[in] options Variance selection.
-        /// @return Empty expected on success, or GprError (see predict()).
-        /// @note Copies of a model own separate workspaces; one object must not be queried from two threads at once.
+        /// @brief predict() と同様だが、out へ書き込み、このオブジェクトのクエリワークスペースを再利用する。
+        /// @details 検証済みクロステーブル、密クエリバッファ、および out はこれまでに見た最大クエリ数まで拡張される。
+        /// m クエリで 1 回呼び出した後は、同じスロットかつ m クエリ以下の呼び出しでヒープ確保を行わない。
+        /// 初回呼び出しおよびより多いクエリ数（またはより多い ARD 次元数）の呼び出し時のみ確保する。
+        /// @tparam CrossT 提供距離コンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] cross 学習点からクエリ点までの矩形 n x m テーブル。
+        /// @param[out] out 予測出力バッファ。
+        /// @param[in] options 分散種別の選択。
+        /// @return 成功時は空の expected、失敗時は GprError（predict() を参照）。
+        /// @note モデルのコピーは個別のワークスペースを所有する。同一オブジェクトを複数スレッドから同時にクエリしてはならない。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<void, GprError> predict_into(
             const CrossT& cross, Prediction<Refine>& out, const PredictOptions& options = {}
@@ -504,15 +504,15 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Same as predict() for a WithPoints model, writing into out and reusing the query workspace.
-        /// @details Allocates nothing after a warm-up call with the same slots and at least as many queries; see
-        /// the DistanceOnly overload.
-        /// @tparam CrossT Supplied distance container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] cross Rectangular n x m tables from training points to query points.
-        /// @param[in] xq Query coordinates, m x d, in double precision.
-        /// @param[out] out Prediction buffers.
-        /// @param[in] options Variance selection.
-        /// @return Empty expected on success, or GprError (see predict()).
+        /// @brief WithPoints モデル向けの predict() 相当だが、out へ書き込みクエリワークスペースを再利用する。
+        /// @details 同じスロットかつ同等以上のクエリ数でのウォームアップ呼び出し後はメモリ確保を行わない。
+        /// DistanceOnly オーバーロードも参照のこと。
+        /// @tparam CrossT 提供距離コンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] cross 学習点からクエリ点までの矩形 n x m テーブル。
+        /// @param[in] xq 倍精度のクエリ座標 m x d。
+        /// @param[out] out 予測出力バッファ。
+        /// @param[in] options 分散種別の選択。
+        /// @return 成功時は空の expected、失敗時は GprError（predict() を参照）。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<void, GprError> predict_into(
             const CrossT& cross, MatrixRef<double> xq, Prediction<Refine>& out, const PredictOptions& options = {}
@@ -524,15 +524,15 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Same as predict_into() for a WithPoints model accepting single-precision query coordinates.
-        /// @details Widens @p xq into the monotonically grown query scratch buffer so repeated calls with at most
-        /// @p m queries perform zero heap allocations after warm-up.
-        /// @tparam CrossT Supplied distance container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] cross Rectangular n x m tables from training points to query points.
-        /// @param[in] xq Query coordinates, m x d, in float precision.
-        /// @param[out] out Prediction buffers.
-        /// @param[in] options Variance selection.
-        /// @return Empty expected on success, or GprError (see predict()).
+        /// @brief 単精度クエリ座標を受け取る WithPoints モデル向け predict_into()。
+        /// @details 単調拡張されるクエリ用スクラッチバッファへ @p xq を拡幅するため、ウォームアップ後は
+        /// @p m クエリ以下の反復呼び出しでヒープ確保を行わない。
+        /// @tparam CrossT 提供距離コンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] cross 学習点からクエリ点までの矩形 n x m テーブル。
+        /// @param[in] xq 単精度のクエリ座標 m x d。
+        /// @param[out] out 予測出力バッファ。
+        /// @param[in] options 分散種別の選択。
+        /// @return 成功時は空の expected、失敗時は GprError（predict() を参照）。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<void, GprError> predict_into(
             const CrossT& cross, MatrixRef<float> xq, Prediction<Refine>& out, const PredictOptions& options = {}
@@ -544,28 +544,28 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Closed-form leave-one-out means and variances at the training points.
-        /// @param[in] options Variance selection.
-        /// @return Leave-one-out prediction on the original target scale, or GprError.
+        /// @brief 学習点における閉形式の Leave-One-Out 平均および分散を計算する。
+        /// @param[in] options 分散種別の選択。
+        /// @return 元の目的変数スケールでの Leave-One-Out 予測結果、または GprError。
         [[nodiscard]] std::expected<Prediction<Refine>, GprError> loo_predict(const PredictOptions& options = {}) const
         {
             return detail::loo_distance<C>(*payload_, options);
         }
 
-        /// @brief Returns true when this fitted model retained its training distance tables for persistence.
-        /// @return True if trained with distance retention enabled, false when trained with
-        /// @c with_retain_distances(false).
+        /// @brief この学習済みモデルが永続化向けに学習距離テーブルを保持している場合に true を返す。
+        /// @return 距離保持を有効にして学習した場合は true、@c with_retain_distances(false) で
+        /// 学習した場合は false。
         [[nodiscard]] bool retains_distances() const noexcept { return payload_ && payload_->store != nullptr; }
 
-        /// @brief Returns a trainer initialized with the fitted hyperparameters and this model's configuration.
-        /// @return Unfitted DistanceGpr warm-started at the fitted hyperparameters.
+        /// @brief 学習済みハイパーパラメータおよびこのモデルの構成で初期化されたトレーナーを返す。
+        /// @return 学習済みハイパーパラメータでウォームスタートされた未学習 DistanceGpr。
         [[nodiscard]] DistanceGpr<O, C> into_trainer() const;
 
-        /// @brief Fits a new model on new tables, warm-started from this model's hyperparameters.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the new training points.
-        /// @param[in] y New training targets in double precision.
-        /// @return Newly fitted model, or GprError; this model is unchanged either way.
+        /// @brief このモデルのハイパーパラメータからウォームスタートし、新しいテーブルで新しいモデルを学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 新しい学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] y 倍精度の新しい学習目的変数。
+        /// @return 新しく学習されたモデル、または GprError。いずれの場合もこのモデルは変更されない。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr, GprError> refit(
             const TrainT& train, std::span<const double> y
@@ -575,11 +575,11 @@ namespace cxxgpr
             return into_trainer().fit(train, y);
         }
 
-        /// @brief Fits a new model on new tables and float targets, warm-started from this model's hyperparameters.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the new training points.
-        /// @param[in] y New training targets in single precision.
-        /// @return Newly fitted model, or GprError; this model is unchanged either way.
+        /// @brief このモデルのハイパーパラメータからウォームスタートし、新しいテーブルと float 目的変数で学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 新しい学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] y 単精度の新しい学習目的変数。
+        /// @return 新しく学習されたモデル、または GprError。いずれの場合もこのモデルは変更されない。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr, GprError> refit(
             const TrainT& train, std::span<const float> y
@@ -589,12 +589,12 @@ namespace cxxgpr
             return into_trainer().fit(train, y);
         }
 
-        /// @brief Fits a new WithPoints model on new tables and coordinates, warm-started from this model.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the new training points.
-        /// @param[in] x New training coordinates, n x d, in double precision.
-        /// @param[in] y New targets in double precision.
-        /// @return Newly fitted model, or GprError; this model is unchanged either way.
+        /// @brief このモデルからウォームスタートし、新しいテーブルと座標で新しい WithPoints モデルを学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 新しい学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 倍精度の新しい学習座標 n x d。
+        /// @param[in] y 倍精度の新しい目的変数。
+        /// @return 新しく学習されたモデル、または GprError。いずれの場合もこのモデルは変更されない。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr, GprError> refit(
             const TrainT& train, MatrixRef<double> x, std::span<const double> y
@@ -604,12 +604,12 @@ namespace cxxgpr
             return into_trainer().fit(train, x, y);
         }
 
-        /// @brief Fits a new WithPoints model on float coordinates and double targets, warm-started.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the new training points.
-        /// @param[in] x New training coordinates, n x d, in float precision.
-        /// @param[in] y New targets in double precision.
-        /// @return Newly fitted model, or GprError; this model is unchanged either way.
+        /// @brief ウォームスタートして float 座標および double 目的変数で新しい WithPoints モデルを学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 新しい学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 単精度の新しい学習座標 n x d。
+        /// @param[in] y 倍精度の新しい目的変数。
+        /// @return 新しく学習されたモデル、または GprError。いずれの場合もこのモデルは変更されない。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr, GprError> refit(
             const TrainT& train, MatrixRef<float> x, std::span<const double> y
@@ -619,12 +619,12 @@ namespace cxxgpr
             return into_trainer().fit(train, x, y);
         }
 
-        /// @brief Fits a new WithPoints model on double coordinates and float targets, warm-started.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the new training points.
-        /// @param[in] x New training coordinates, n x d, in double precision.
-        /// @param[in] y New targets in single precision.
-        /// @return Newly fitted model, or GprError; this model is unchanged either way.
+        /// @brief ウォームスタートして double 座標および float 目的変数で新しい WithPoints モデルを学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 新しい学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 倍精度の新しい学習座標 n x d。
+        /// @param[in] y 単精度の新しい目的変数。
+        /// @return 新しく学習されたモデル、または GprError。いずれの場合もこのモデルは変更されない。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr, GprError> refit(
             const TrainT& train, MatrixRef<double> x, std::span<const float> y
@@ -634,12 +634,12 @@ namespace cxxgpr
             return into_trainer().fit(train, x, y);
         }
 
-        /// @brief Fits a new WithPoints model on float coordinates and float targets, warm-started.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the new training points.
-        /// @param[in] x New training coordinates, n x d, in float precision.
-        /// @param[in] y New targets in single precision.
-        /// @return Newly fitted model, or GprError; this model is unchanged either way.
+        /// @brief ウォームスタートして float 座標および float 目的変数で新しい WithPoints モデルを学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 新しい学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 単精度の新しい学習座標 n x d。
+        /// @param[in] y 単精度の新しい目的変数。
+        /// @return 新しく学習されたモデル、または GprError。いずれの場合もこのモデルは変更されない。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr, GprError> refit(
             const TrainT& train, MatrixRef<float> x, std::span<const float> y
@@ -649,37 +649,37 @@ namespace cxxgpr
             return into_trainer().fit(train, x, y);
         }
 
-        /// @brief Returns the kernel carrying the fitted hyperparameters (its slots define the table bindings).
-        /// @return Fitted kernel.
+        /// @brief 学習済みハイパーパラメータを保持するカーネルを返す（そのスロットがテーブル束縛を定義する）。
+        /// @return 学習済みカーネル。
         [[nodiscard]] const DistanceKernel<C>& kernel() const noexcept { return payload_->kernel; }
 
-        /// @brief Returns the fitted observation noise likelihood.
-        /// @return Fitted likelihood.
+        /// @brief 学習済み観測ノイズ尤度を返す。
+        /// @return 学習済み尤度。
         [[nodiscard]] const GaussianLikelihood& likelihood() const noexcept { return payload_->likelihood; }
 
-        /// @brief Returns the number of training points.
-        /// @return Training point count n.
+        /// @brief 学習点数を返す。
+        /// @return 学習点数 n。
         [[nodiscard]] std::size_t n_train() const noexcept { return payload_->n_train; }
 
-        /// @brief Returns the coordinate dimension (0 for DistanceOnly).
-        /// @return Feature count d.
+        /// @brief 座標次元数を返す（DistanceOnly では 0）。
+        /// @return 特徴量数 d。
         [[nodiscard]] std::size_t n_features() const noexcept { return payload_->n_features; }
 
-        /// @brief Returns the negative log marginal likelihood (the minimized objective) at the fitted values.
-        /// @return Negative log marginal likelihood.
+        /// @brief 学習済みパラメータにおける負の周辺対数尤度（最小化された目的関数値）を返す。
+        /// @return 負の周辺対数尤度。
         [[nodiscard]] double neg_log_marginal_likelihood() const noexcept
         {
             return payload_->neg_log_marginal_likelihood;
         }
 
-        /// @brief Returns the weights alpha = (K + noise I)^-1 y on the transformed target scale.
-        /// @return Weight vector of length n.
+        /// @brief 変換後目的変数スケールにおける重みベクトル alpha = (K + noise I)^-1 y を返す。
+        /// @return 長さ n の重みベクトル。
         [[nodiscard]] std::span<const Refine> alpha() const noexcept { return payload_->alpha; }
 
-        /// @brief Returns a read-only view of the normal lower RFP Cholesky factor L.
-        /// @details Empty when fitting fell back to direct double Cholesky; inspect l_factor_f64() instead.
-        /// @return Normal lower RFP factor view of order n_train(), or an empty view when a double fallback factor is
-        /// active.
+        /// @brief 通常下三角 RFP コレスキー因子 L の読み取り専用ビューを返す。
+        /// @details 学習時に直接倍精度コレスキー分解へフォールバックした場合は空となる。代わりに l_factor_f64() を参照すること。
+        /// @return 次数 n_train() の通常下三角 RFP 因子ビュー。倍精度フォールバック因子が有効な場合は空ビュー。
+        ///
         [[nodiscard]] RfpRef<Storage> l_factor() const noexcept
         {
             return RfpRef<Storage>(
@@ -687,9 +687,9 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Returns a read-only view of the double-precision normal lower RFP factor when a double-precision
-        /// fallback factor is active.
-        /// @return Normal lower RFP double factor view of order n_train(), or an empty view otherwise.
+        /// @brief 倍精度フォールバック因子が有効なとき、倍精度通常下三角 RFP 因子の読み取り専用ビューを返す。
+        ///
+        /// @return 次数 n_train() の通常下三角 RFP 倍精度因子ビュー。それ以外の場合は空ビュー。
         [[nodiscard]] RfpRef<double> l_factor_f64() const noexcept
         {
             return RfpRef<double>(
@@ -698,26 +698,26 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Reports whether inference and factor serialization use a double-precision RFP Cholesky factor.
-        /// @return True when the fit retained a double fallback factor.
+        /// @brief 推論および因子シリアライズが倍精度 RFP コレスキー因子を使用しているか報告する。
+        /// @return 学習時に倍精度フォールバック因子を保持した場合は true。
         [[nodiscard]] bool uses_f64_factor() const noexcept
         {
             return !payload_->l_factor_f64.view().empty();
         }
 
-        /// @brief Returns the mixed-precision refinement summary of the final weights.
-        /// @return Summary, or std::nullopt when the precision policy does not refine in double.
+        /// @brief 最終重みに対する混合精度反復改良サマリを返す。
+        /// @return サマリ。精度ポリシーが倍精度反復改良を行わない場合は std::nullopt。
         [[nodiscard]] const std::optional<RefinementSummary>& refinement_summary() const noexcept
         {
             return payload_->refinement_summary;
         }
 
-        /// @brief Returns the optimizer configuration retained for refit() and into_trainer().
-        /// @return Constant reference to the optimizer instance.
+        /// @brief refit() および into_trainer() のために保持されている最適化器構成を返す。
+        /// @return 最適化器インスタンスへの const 参照。
         [[nodiscard]] const O& optimizer() const noexcept { return optimizer_; }
 
-        /// @brief Returns the optimizer trajectory summary of the training run.
-        /// @return Optimizer result.
+        /// @brief 学習実行時の最適化器軌跡サマリを返す。
+        /// @return 最適化器結果。
         [[nodiscard]] const optimizer::OptimizerResult& optimizer_result() const noexcept
         {
             return payload_->optimizer_result;
@@ -727,11 +727,11 @@ namespace cxxgpr
         friend class DistanceGpr<O, C>;
         friend struct persist::detail::DistanceModelAccess;
 
-        /// @brief Constructs a fitted model from a training payload and the trainer configuration.
-        /// @param[in] payload Immutable fitted state shared between copies.
-        /// @param[in] optimizer Optimizer retained for refitting.
-        /// @param[in] input_transform Unfitted input transform retained for refitting.
-        /// @param[in] target_transform Unfitted target transform retained for refitting.
+        /// @brief 学習ペイロードおよびトレーナー構成から学習済みモデルを構築する。
+        /// @param[in] payload コピー間で共有される不変な学習済み状態。
+        /// @param[in] optimizer 再学習のために保持する最適化器。
+        /// @param[in] input_transform 再学習のために保持する未学習入力変換。
+        /// @param[in] target_transform 再学習のために保持する未学習目的変数変換。
         FittedDistanceGpr(
             std::shared_ptr<const detail::DistanceFittedPayload<C>> payload,
             O optimizer,
@@ -745,41 +745,41 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Immutable fitted state shared between copies.
+        /// @brief コピー間で共有される不変な学習済み状態。
         std::shared_ptr<const detail::DistanceFittedPayload<C>> payload_;
-        /// @brief Optimizer retained for refitting.
+        /// @brief 再学習のために保持する最適化器。
         O optimizer_;
-        /// @brief Unfitted input transform retained for refitting.
+        /// @brief 再学習のために保持する未学習入力変換。
         std::unique_ptr<transform::UnfittedInputTransform> input_transform_;
-        /// @brief Unfitted target transform retained for refitting.
+        /// @brief 再学習のために保持する未学習目的変数変換。
         std::unique_ptr<transform::UnfittedTargetTransform> target_transform_;
-        /// @brief Kernel exponential evaluation mode.
-        /// @brief Per-model scratch buffers reused across prediction calls.
+        /// @brief カーネル指数関数評価モード。
+        /// @brief 予測呼び出し間で再利用されるモデルごとのスクラッチバッファ。
         mutable detail::DistanceQueryScratch<Storage> scratch_;
     };
 
-    /// @brief Unfitted trainer for Gaussian process regression on supplied squared distances.
-    /// @details All methods are `const`; builder methods return a new trainer, and a failed fit leaves the trainer and
-    /// every previously fitted model unchanged.
-    /// @tparam O Optimizer policy (NelderMead, FastSimulatedAnnealing, Fixed, or a user type).
-    /// @tparam C Distance mode (DistanceOnly or WithPoints).
+    /// @brief 提供された二乗距離に対するガウス過程回帰の未学習トレーナー。
+    /// @details すべてのメソッドは `const` であり、ビルダーメソッドは新しいトレーナーを返す。学習が失敗しても
+    /// トレーナーおよび既存の学習済みモデルは一切変更されない。
+    /// @tparam O 最適化器ポリシー（NelderMead、FastSimulatedAnnealing、Fixed、またはユーザー型）。
+    /// @tparam C 距離モード（DistanceOnly または WithPoints）。
     template <
         typename O = optimizer::NelderMead,
         DistanceModeConcept C = DistanceOnly>
     class DistanceGpr
     {
     public:
-        /// @brief Storage scalar type.
+        /// @brief 格納スカラー型。
         using Storage = float;
-        /// @brief Refinement and output scalar type.
+        /// @brief 反復改良および出力スカラー型。
         using Refine = double;
 
-        /// @brief Constructs a trainer from a distance kernel and an optimizer.
-        /// @details Initializes the noise variance to 1e-2, identity transforms,
-        /// accurate exponential math, and training distance retention enabled.
-        /// @param[in] kernel Kernel whose parameters are the initial hyperparameters and whose slots define the
-        /// distance tables.
-        /// @param[in] optimizer Hyperparameter optimizer.
+        /// @brief 距離カーネルと最適化器からトレーナーを構築する。
+        /// @details ノイズ分散 1e-2、恒等変換、高精度指数演算、および学習距離保持有効で初期化する。
+        ///
+        /// @param[in] kernel パラメータが初期ハイパーパラメータとなり、スロットが距離テーブルを定義する
+        /// カーネル。
+        /// @param[in] optimizer ハイパーパラメータ最適化器。
         explicit DistanceGpr(DistanceKernel<C> kernel, O optimizer = O{}) :
             kernel_(std::move(kernel)),
             optimizer_(std::move(optimizer)),
@@ -789,8 +789,8 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Copies the trainer, cloning the transforms.
-        /// @param[in] other Trainer to copy.
+        /// @brief 変換をクローンしてトレーナーをコピーする。
+        /// @param[in] other コピー元トレーナー。
         DistanceGpr(const DistanceGpr& other) :
             kernel_(other.kernel_),
             optimizer_(other.optimizer_),
@@ -801,23 +801,23 @@ namespace cxxgpr
         {
         }
 
-        /// @brief Move-constructs the trainer.
+        /// @brief トレーナーをムーブ構築する。
         DistanceGpr(DistanceGpr&&) noexcept = default;
 
-        /// @brief Destroys the trainer.
+        /// @brief トレーナーを破棄する。
         ~DistanceGpr() = default;
 
-        /// @brief Copy assignment is deleted; build a new trainer instead.
-        /// @return Not applicable; the operator is deleted.
+        /// @brief コピー代入は削除されている。代わりに新しいトレーナーを構築すること。
+        /// @return 該当なし（演算子は削除済み）。
         DistanceGpr& operator=(const DistanceGpr&) = delete;
 
-        /// @brief Move assignment is deleted; build a new trainer instead.
-        /// @return Not applicable; the operator is deleted.
+        /// @brief ムーブ代入は削除されている。代わりに新しいトレーナーを構築すること。
+        /// @return 該当なし（演算子は削除済み）。
         DistanceGpr& operator=(DistanceGpr&&) = delete;
 
-        /// @brief Returns a trainer with a replaced Gaussian observation noise likelihood (carrying custom bounds).
-        /// @param[in] likelihood Validated GaussianLikelihood specifying initial noise variance and interval.
-        /// @return New trainer configured with @p likelihood.
+        /// @brief ガウス観測ノイズ尤度（カスタム境界付き）を差し替えたトレーナーを返す。
+        /// @param[in] likelihood 初期ノイズ分散および区間を指定する検証済み GaussianLikelihood。
+        /// @return @p likelihood で構成された新しいトレーナー。
         [[nodiscard]] DistanceGpr with_likelihood(GaussianLikelihood likelihood) const
         {
             DistanceGpr copy(*this);
@@ -825,10 +825,10 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a trainer with a different initial observation noise variance.
-        /// @param[in] noise_variance Initial noise variance inside the open interval of the likelihood.
-        /// @return New trainer, or GprError.
-        /// @retval GprErrorCode::InvalidNoiseVariance When the value is outside the open interval or non-finite.
+        /// @brief 初期観測ノイズ分散を変更したトレーナーを返す。
+        /// @param[in] noise_variance 尤度の開区間内にある初期ノイズ分散。
+        /// @return 新しいトレーナー、または GprError。
+        /// @retval GprErrorCode::InvalidNoiseVariance 値が開区間外または非有限の場合。
         [[nodiscard]] std::expected<DistanceGpr, GprError> with_noise_variance(double noise_variance) const
         {
             auto lik = GaussianLikelihood::create(noise_variance);
@@ -839,11 +839,11 @@ namespace cxxgpr
             return with_likelihood(*lik);
         }
 
-        /// @brief Returns a trainer controlling whether fitted models retain the training distance tables.
-        /// @details When @p retain is false, fit() and factor() borrow caller views on compatible inputs and omit
-        /// storing the training distance store on the fitted payload; persistence fails with NotPersistable.
-        /// @param[in] retain True (default) to retain training distance tables, false to omit them.
-        /// @return New trainer configured with distance retention policy @p retain.
+        /// @brief 学習済みモデルが学習距離テーブルを保持するかどうかを制御するトレーナーを返す。
+        /// @details @p retain が false の場合、fit() および factor() は互換入力に対して呼び出し元ビューを借用し、
+        /// 学習済みペイロードへの学習距離ストア格納を省略する。永続化は NotPersistable で失敗する。
+        /// @param[in] retain 学習距離テーブルを保持する場合は true（既定）、省略する場合は false。
+        /// @return 距離保持ポリシー @p retain で構成された新しいトレーナー。
         [[nodiscard]] DistanceGpr with_retain_distances(bool retain = true) const
         {
             DistanceGpr copy(*this);
@@ -851,9 +851,9 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a trainer with a target transform.
-        /// @param[in] target_transform Unfitted target transform (cloned).
-        /// @return New trainer.
+        /// @brief 目的変数変換を設定したトレーナーを返す。
+        /// @param[in] target_transform 未学習の目的変数変換（クローンされる）。
+        /// @return 新しいトレーナー。
         [[nodiscard]] DistanceGpr with_target_transform(
             const transform::UnfittedTargetTransform& target_transform
         ) const
@@ -863,9 +863,9 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a trainer with a coordinate transform; available for WithPoints models only.
-        /// @param[in] input_transform Unfitted input transform (cloned). Supplied distances are never transformed.
-        /// @return New trainer.
+        /// @brief 座標変換を設定したトレーナーを返す（WithPoints モデルのみ利用可能）。
+        /// @param[in] input_transform 未学習の入力変換（クローンされる）。提供距離自体は変換されない。
+        /// @return 新しいトレーナー。
         [[nodiscard]] DistanceGpr with_input_transform(const transform::UnfittedInputTransform& input_transform) const
             requires std::same_as<C, WithPoints>
         {
@@ -874,10 +874,10 @@ namespace cxxgpr
             return copy;
         }
 
-        /// @brief Returns a trainer with a different optimizer.
-        /// @tparam O2 New optimizer type.
-        /// @param[in] optimizer New optimizer instance.
-        /// @return New trainer of the new optimizer type.
+        /// @brief 別の最適化器を設定したトレーナーを返す。
+        /// @tparam O2 新しい最適化器型。
+        /// @param[in] optimizer 新しい最適化器インスタンス。
+        /// @return 新しい最適化器型を持つ新しいトレーナー。
         template <typename O2> [[nodiscard]] DistanceGpr<O2, C> with_optimizer(O2 optimizer) const
         {
             DistanceGpr<O2, C> next(kernel_, std::move(optimizer));
@@ -888,28 +888,28 @@ namespace cxxgpr
             return next;
         }
 
-        /// @brief Optimizes the hyperparameters and fits the model on supplied training distances.
-        /// @details Checks, in this order: empty y, the structure of the tables (slots, emptiness, size products,
-        /// shapes), y.size() against the table order, the number of ARD tables, the finiteness of y, and only then
-        /// the table values; the table is validated once, not per objective evaluation.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points, bound to the slots of
-        /// the kernel.
-        /// @param[in] y Training targets, one per training point, in double precision.
-        /// @return Fitted model, or GprError leaving this trainer unchanged.
-        /// @retval GprErrorCode::EmptyInput When y, a table, or a store is empty or moved-from.
-        /// @retval GprErrorCode::InvalidConfig When the tidy tolerance of train is invalid or combined with
-        /// assume_valid().
-        /// @retval GprErrorCode::UnsupportedKernelOperation When train binds a slot of another kernel or an
-        /// incompatible store.
-        /// @retval GprErrorCode::DistanceSlot When a slot is missing, duplicated or of the wrong kind.
-        /// @retval GprErrorCode::LengthMismatch When a table is not square, the tables differ in shape, or y.size()
-        /// differs from the table order.
-        /// @retval GprErrorCode::DimensionMismatch When an ARD slot supplies the wrong number of tables.
-        /// @retval GprErrorCode::NonFiniteInput When y contains NaN or Inf.
-        /// @retval GprErrorCode::InvalidDistance When a table is non-finite, negative, asymmetric or nonzero on the
-        /// diagonal (unless repaired with DistanceSource::tidy()).
-        /// @retval GprErrorCode::CholeskyFailed When Cholesky factorization fails.
+        /// @brief 提供された学習距離上でハイパーパラメータを最適化してモデルを学習する。
+        /// @details 空の y、テーブル構造（スロット、空チェック、サイズ積、形状）、テーブル次数に対する y.size()、
+        /// ARD テーブル数、y の有限性、最後にテーブル値の順で検査する。テーブル検証は目的関数評価ごとではなく
+        /// 1 回だけ実行される。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train カーネルのスロットに束縛された、学習点間の二乗距離を保持する正方テーブル。
+        ///
+        /// @param[in] y 倍精度の学習目的変数（各学習点に 1 つ）。
+        /// @return 学習済みモデル、またはこのトレーナーを変更しないまま GprError。
+        /// @retval GprErrorCode::EmptyInput y、テーブル、またはストアが空、あるいはムーブ済みの場合。
+        /// @retval GprErrorCode::InvalidConfig train の tidy 許容誤差が無効、または assume_valid() と
+        /// 併用されている場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation train が別カーネルのスロットまたは非互換ストアを
+        /// 束縛している場合。
+        /// @retval GprErrorCode::DistanceSlot スロットが欠落、重複、または種別不一致の場合。
+        /// @retval GprErrorCode::LengthMismatch テーブルが非正方、テーブル間で形状が異なる、または y.size() が
+        /// テーブル次数と異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch ARD スロットが誤った数のテーブルを提供した場合。
+        /// @retval GprErrorCode::NonFiniteInput y に NaN または Inf が含まれる場合。
+        /// @retval GprErrorCode::InvalidDistance テーブルに非有限、負、非対称、または対角非ゼロの要素がある
+        /// 場合（DistanceSource::tidy() で修復された場合を除く）。
+        /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, std::span<const double> y
@@ -919,11 +919,11 @@ namespace cxxgpr
             return run(detail::DistanceTableRef<Storage>(&train), std::nullopt, detail::TargetSpanRef(y), true);
         }
 
-        /// @brief Optimizes the hyperparameters and fits the model on supplied training distances and float targets.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] y Training targets, one per training point, in float precision.
-        /// @return Fitted model, or GprError leaving this trainer unchanged.
+        /// @brief 提供された学習距離および float 目的変数上でハイパーパラメータを最適化してモデルを学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] y 単精度の学習目的変数（各学習点に 1 つ）。
+        /// @return 学習済みモデル、またはこのトレーナーを変更しないまま GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, std::span<const float> y
@@ -933,18 +933,18 @@ namespace cxxgpr
             return run(detail::DistanceTableRef<Storage>(&train), std::nullopt, detail::TargetSpanRef(y), true);
         }
 
-        /// @brief Optimizes the hyperparameters and fits a WithPoints model on double coordinates and targets.
-        /// @details Checks as the DistanceOnly overload, with x added: empty x with y, x.rows() with the table
-        /// order, x.cols() against the coordinate leaves with the ARD table counts, and the finiteness of x with y.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in double precision.
-        /// @param[in] y Training targets in double precision.
-        /// @return Fitted model, or GprError leaving this trainer unchanged.
-        /// @retval GprErrorCode::EmptyInput When y, x, a table, or a store is empty or moved-from.
-        /// @retval GprErrorCode::LengthMismatch When x.rows() or y.size() differs from the table order.
-        /// @retval GprErrorCode::DimensionMismatch When x.cols() does not match an ARD coordinate leaf.
-        /// @retval GprErrorCode::NonFiniteInput When y or x contains NaN or Inf.
+        /// @brief 倍精度の座標および目的変数を用いて WithPoints モデルのハイパーパラメータを最適化・学習する。
+        /// @details DistanceOnly オーバーロードと同様に検査し、x について y と同時の空チェック、テーブル次数に対する
+        /// x.rows()、ARD テーブル数と同時の座標リーフに対する x.cols()、y と同時の x の有限性を追加検査する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 倍精度の学習座標 n x d。
+        /// @param[in] y 倍精度の学習目的変数。
+        /// @return 学習済みモデル、またはこのトレーナーを変更しないまま GprError。
+        /// @retval GprErrorCode::EmptyInput y、x、テーブル、またはストアが空、あるいはムーブ済みの場合。
+        /// @retval GprErrorCode::LengthMismatch x.rows() または y.size() がテーブル次数と異なる場合。
+        /// @retval GprErrorCode::DimensionMismatch x.cols() が ARD 座標リーフと一致しない場合。
+        /// @retval GprErrorCode::NonFiniteInput y または x に NaN あるいは Inf が含まれる場合。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<double> x, std::span<const double> y
@@ -956,12 +956,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Optimizes the hyperparameters and fits a WithPoints model on float coordinates and double targets.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in float precision.
-        /// @param[in] y Training targets in double precision.
-        /// @return Fitted model, or GprError leaving this trainer unchanged.
+        /// @brief float 座標および double 目的変数を用いて WithPoints モデルのハイパーパラメータを最適化・学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 単精度の学習座標 n x d。
+        /// @param[in] y 倍精度の学習目的変数。
+        /// @return 学習済みモデル、またはこのトレーナーを変更しないまま GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<float> x, std::span<const double> y
@@ -973,12 +973,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Optimizes the hyperparameters and fits a WithPoints model on double coordinates and float targets.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in double precision.
-        /// @param[in] y Training targets in float precision.
-        /// @return Fitted model, or GprError leaving this trainer unchanged.
+        /// @brief double 座標および float 目的変数を用いて WithPoints モデルのハイパーパラメータを最適化・学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 倍精度の学習座標 n x d。
+        /// @param[in] y 単精度の学習目的変数。
+        /// @return 学習済みモデル、またはこのトレーナーを変更しないまま GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<double> x, std::span<const float> y
@@ -990,12 +990,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Optimizes the hyperparameters and fits a WithPoints model on float coordinates and float targets.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in float precision.
-        /// @param[in] y Training targets in float precision.
-        /// @return Fitted model, or GprError leaving this trainer unchanged.
+        /// @brief float 座標および float 目的変数を用いて WithPoints モデルのハイパーパラメータを最適化・学習する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 単精度の学習座標 n x d。
+        /// @param[in] y 単精度の学習目的変数。
+        /// @return 学習済みモデル、またはこのトレーナーを変更しないまま GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> fit(
             const TrainT& train, MatrixRef<float> x, std::span<const float> y
@@ -1007,11 +1007,11 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Factorizes at the current hyperparameters without optimizing.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] y Training targets in double precision.
-        /// @return Fitted model with a trivial optimizer trajectory, or GprError.
+        /// @brief 最適化を行わず現在のハイパーパラメータで分解のみを実行する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] y 倍精度の学習目的変数。
+        /// @return 自明な最適化器軌跡を持つ学習済みモデル、または GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, std::span<const double> y
@@ -1021,11 +1021,11 @@ namespace cxxgpr
             return run(detail::DistanceTableRef<Storage>(&train), std::nullopt, detail::TargetSpanRef(y), false);
         }
 
-        /// @brief Factorizes at the current hyperparameters with single-precision targets without optimizing.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] y Training targets in float precision.
-        /// @return Fitted model with a trivial optimizer trajectory, or GprError.
+        /// @brief 最適化を行わず単精度目的変数を用いて現在のハイパーパラメータで分解のみを実行する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] y 単精度の学習目的変数。
+        /// @return 自明な最適化器軌跡を持つ学習済みモデル、または GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, std::span<const float> y
@@ -1035,12 +1035,12 @@ namespace cxxgpr
             return run(detail::DistanceTableRef<Storage>(&train), std::nullopt, detail::TargetSpanRef(y), false);
         }
 
-        /// @brief Factorizes a WithPoints model at the current hyperparameters without optimizing.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in double precision.
-        /// @param[in] y Training targets in double precision.
-        /// @return Fitted model with a trivial optimizer trajectory, or GprError.
+        /// @brief 最適化を行わず現在のハイパーパラメータで WithPoints モデルを分解のみ実行する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 倍精度の学習座標 n x d。
+        /// @param[in] y 倍精度の学習目的変数。
+        /// @return 自明な最適化器軌跡を持つ学習済みモデル、または GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<double> x, std::span<const double> y
@@ -1052,12 +1052,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Factorizes a WithPoints model on float coordinates and double targets without optimizing.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in float precision.
-        /// @param[in] y Training targets in double precision.
-        /// @return Fitted model with a trivial optimizer trajectory, or GprError.
+        /// @brief 最適化を行わず float 座標および double 目的変数で WithPoints モデルを分解する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 単精度の学習座標 n x d。
+        /// @param[in] y 倍精度の学習目的変数。
+        /// @return 自明な最適化器軌跡を持つ学習済みモデル、または GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<float> x, std::span<const double> y
@@ -1069,12 +1069,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Factorizes a WithPoints model on double coordinates and float targets without optimizing.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in double precision.
-        /// @param[in] y Training targets in float precision.
-        /// @return Fitted model with a trivial optimizer trajectory, or GprError.
+        /// @brief 最適化を行わず double 座標および float 目的変数で WithPoints モデルを分解する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 倍精度の学習座標 n x d。
+        /// @param[in] y 単精度の学習目的変数。
+        /// @return 自明な最適化器軌跡を持つ学習済みモデル、または GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<double> x, std::span<const float> y
@@ -1086,12 +1086,12 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Factorizes a WithPoints model on float coordinates and float targets without optimizing.
-        /// @tparam TrainT Supplied training table container (@c DistanceSource or @c CheckedDistanceStore<Storage>).
-        /// @param[in] train Square tables of squared distances between the training points.
-        /// @param[in] x Training coordinates, n x d, in float precision.
-        /// @param[in] y Training targets in float precision.
-        /// @return Fitted model with a trivial optimizer trajectory, or GprError.
+        /// @brief 最適化を行わず float 座標および float 目的変数で WithPoints モデルを分解する。
+        /// @tparam TrainT 提供学習テーブルコンテナ（@c DistanceSource または @c CheckedDistanceStore<Storage>）。
+        /// @param[in] train 学習点間の二乗距離を保持する正方テーブル。
+        /// @param[in] x 単精度の学習座標 n x d。
+        /// @param[in] y 単精度の学習目的変数。
+        /// @return 自明な最適化器軌跡を持つ学習済みモデル、または GprError。
         template <DistanceInputConcept<Storage> TrainT>
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> factor(
             const TrainT& train, MatrixRef<float> x, std::span<const float> y
@@ -1103,52 +1103,52 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Returns the kernel carrying the initial hyperparameters.
-        /// @return Kernel.
+        /// @brief 初期ハイパーパラメータを保持するカーネルを返す。
+        /// @return カーネル。
         [[nodiscard]] const DistanceKernel<C>& kernel() const noexcept { return kernel_; }
 
-        /// @brief Returns the initial observation noise likelihood.
-        /// @return Likelihood.
+        /// @brief 初期観測ノイズ尤度を返す。
+        /// @return 尤度。
         [[nodiscard]] const GaussianLikelihood& likelihood() const noexcept { return likelihood_; }
 
-        /// @brief Returns whether fitted models retain training distance tables.
-        /// @return True when training tables are retained on fitted models (required for persistence).
+        /// @brief 学習済みモデルが学習距離テーブルを保持するかどうかを返す。
+        /// @return 学習済みモデル上に学習テーブルが保持される場合は true（永続化に必須）。
         [[nodiscard]] bool retains_distances() const noexcept { return retain_distances_; }
 
-        /// @brief Returns the optimizer.
-        /// @return Optimizer instance.
+        /// @brief 最適化器を返す。
+        /// @return 最適化器インスタンス。
         [[nodiscard]] const O& optimizer() const noexcept { return optimizer_; }
 
-        /// @brief Estimates heap memory usage for fit() of a DistanceOnly model with n_samples points.
-        /// @details Assumes owned packed lower-triangular training distance tables when retain_distances()
-        /// is true or when tables are promoted to double precision for refinement.
-        /// @param[in] n_samples Number of training samples n.
-        /// @return Estimated FitMemoryEstimate on success, or GprError on zero sample count or overflow.
-        /// @retval GprErrorCode::EmptyInput When n_samples == 0.
-        /// @retval GprErrorCode::SizeOverflow When buffer size products overflow std::size_t.
+        /// @brief n_samples 点の DistanceOnly モデルに対する fit() のヒープメモリ使用量を見積もる。
+        /// @details retain_distances() が true の場合、または反復改良のためにテーブルが倍精度へ昇格される場合は、
+        /// 所有パックド下三角学習距離テーブルを仮定する。
+        /// @param[in] n_samples 学習サンプル数 n。
+        /// @return 成功時は見積もり結果 FitMemoryEstimate、サンプル数 0 またはオーバーフロー時は GprError。
+        /// @retval GprErrorCode::EmptyInput n_samples == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow バッファサイズ積が std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_fit_memory(std::size_t n_samples) const
             requires std::same_as<C, DistanceOnly>
         {
             return estimate_memory_impl(n_samples, 0U, /*optimize=*/true);
         }
 
-        /// @brief Estimates heap memory usage for factor() of a DistanceOnly model with n_samples points.
-        /// @param[in] n_samples Number of training samples n.
-        /// @return Estimated FitMemoryEstimate on success, or GprError on zero sample count or overflow.
-        /// @retval GprErrorCode::EmptyInput When n_samples == 0.
-        /// @retval GprErrorCode::SizeOverflow When buffer size products overflow std::size_t.
+        /// @brief n_samples 点の DistanceOnly モデルに対する factor() のヒープメモリ使用量を見積もる。
+        /// @param[in] n_samples 学習サンプル数 n。
+        /// @return 成功時は見積もり結果 FitMemoryEstimate、サンプル数 0 またはオーバーフロー時は GprError。
+        /// @retval GprErrorCode::EmptyInput n_samples == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow バッファサイズ積が std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_factor_memory(std::size_t n_samples) const
             requires std::same_as<C, DistanceOnly>
         {
             return estimate_memory_impl(n_samples, 0U, /*optimize=*/false);
         }
 
-        /// @brief Estimates heap memory usage for fit() of a WithPoints model.
-        /// @param[in] n_samples Number of training samples n.
-        /// @param[in] n_features Number of coordinate columns d.
-        /// @return Estimated FitMemoryEstimate on success, or GprError on zero dimensions or overflow.
-        /// @retval GprErrorCode::EmptyInput When n_samples == 0 or n_features == 0.
-        /// @retval GprErrorCode::SizeOverflow When buffer size products overflow std::size_t.
+        /// @brief WithPoints モデルに対する fit() のヒープメモリ使用量を見積もる。
+        /// @param[in] n_samples 学習サンプル数 n。
+        /// @param[in] n_features 座標列数 d。
+        /// @return 成功時は見積もり結果 FitMemoryEstimate、次元 0 またはオーバーフロー時は GprError。
+        /// @retval GprErrorCode::EmptyInput n_samples == 0 または n_features == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow バッファサイズ積が std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_fit_memory(
             std::size_t n_samples, std::size_t n_features
         ) const
@@ -1157,12 +1157,12 @@ namespace cxxgpr
             return estimate_memory_impl(n_samples, n_features, /*optimize=*/true);
         }
 
-        /// @brief Estimates heap memory usage for factor() of a WithPoints model.
-        /// @param[in] n_samples Number of training samples n.
-        /// @param[in] n_features Number of coordinate columns d.
-        /// @return Estimated FitMemoryEstimate on success, or GprError on zero dimensions or overflow.
-        /// @retval GprErrorCode::EmptyInput When n_samples == 0 or n_features == 0.
-        /// @retval GprErrorCode::SizeOverflow When buffer size products overflow std::size_t.
+        /// @brief WithPoints モデルに対する factor() のヒープメモリ使用量を見積もる。
+        /// @param[in] n_samples 学習サンプル数 n。
+        /// @param[in] n_features 座標列数 d。
+        /// @return 成功時は見積もり結果 FitMemoryEstimate、次元 0 またはオーバーフロー時は GprError。
+        /// @retval GprErrorCode::EmptyInput n_samples == 0 または n_features == 0 の場合。
+        /// @retval GprErrorCode::SizeOverflow バッファサイズ積が std::size_t をオーバーフローする場合。
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_factor_memory(
             std::size_t n_samples, std::size_t n_features
         ) const
@@ -1175,11 +1175,11 @@ namespace cxxgpr
         template <typename O2, DistanceModeConcept C2> friend class DistanceGpr;
         friend class FittedDistanceGpr<O, C>;
 
-        /// @brief Dispatches fit() or factor() memory estimation to the out-of-line engine.
-        /// @param[in] n_samples Number of training samples n.
-        /// @param[in] n_features Number of coordinate columns d (0 for DistanceOnly).
-        /// @param[in] optimize True for fit() estimation, false for factor().
-        /// @return Estimated FitMemoryEstimate on success, or GprError.
+        /// @brief fit() または factor() のメモリ見積もりをアウトオブラインエンジンへディスパッチする。
+        /// @param[in] n_samples 学習サンプル数 n。
+        /// @param[in] n_features 座標列数 d（DistanceOnly では 0）。
+        /// @param[in] optimize fit() 見積もりなら true、factor() なら false。
+        /// @return 成功時は見積もり結果 FitMemoryEstimate、失敗時は GprError。
         [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_memory_impl(
             std::size_t n_samples, std::size_t n_features, bool optimize
         ) const
@@ -1194,12 +1194,12 @@ namespace cxxgpr
             return detail::estimate_distance_memory<C>(cfg, n_samples, n_features);
         }
 
-        /// @brief Trains a fitted model, optionally optimizing the hyperparameters first.
-        /// @param[in] train Supplied squared distances or pre-validated store of the training set.
-        /// @param[in] x Optional training points (present in the with-points mode).
-        /// @param[in] y Training targets.
-        /// @param[in] optimize Whether to run the optimizer before the final fit.
-        /// @return Fitted model, or GprError.
+        /// @brief 任意で先にハイパーパラメータを最適化してから学習済みモデルを学習する。
+        /// @param[in] train 学習セットの提供二乗距離または事前検証済みストア。
+        /// @param[in] x 任意の学習点（WithPoints モードで存在）。
+        /// @param[in] y 学習目的変数。
+        /// @param[in] optimize 最終学習の前に最適化器を実行するかどうか。
+        /// @return 学習済みモデル、または GprError。
         [[nodiscard]] std::expected<FittedDistanceGpr<O, C>, GprError> run(
             detail::DistanceTableRef<Storage> train,
             std::optional<detail::PointMatrixRef> x,
@@ -1232,25 +1232,25 @@ namespace cxxgpr
             );
         }
 
-        /// @brief Initial kernel.
+        /// @brief 初期カーネル。
         DistanceKernel<C> kernel_;
-        /// @brief Optimizer.
+        /// @brief 最適化器。
         O optimizer_;
-        /// @brief Gaussian likelihood with the initial noise variance.
+        /// @brief 初期ノイズ分散を持つガウス尤度。
         GaussianLikelihood likelihood_;
-        /// @brief Unfitted input transform.
+        /// @brief 未学習の入力変換。
         std::unique_ptr<transform::UnfittedInputTransform> input_transform_;
-        /// @brief Unfitted target transform.
+        /// @brief 未学習の目的変数変換。
         std::unique_ptr<transform::UnfittedTargetTransform> target_transform_;
-        /// @brief Kernel exponential evaluation mode.
-        /// @brief Whether fitted models retain the validated training distance store.
+        /// @brief カーネル指数関数評価モード。
+        /// @brief 学習済みモデルが検証済み学習距離ストアを保持するかどうか。
         bool retain_distances_{true};
     };
 
-    /// @brief Converts the fitted model back into a trainer carrying the fitted hyperparameters.
-    /// @return Trainer initialised from the fitted kernel, likelihood and configuration.
-    /// @tparam O Optimizer type.
-    /// @tparam C Distance mode (distance only, or distances with points).
+    /// @brief 学習済みモデルを、学習済みハイパーパラメータを保持するトレーナーへ戻す。
+    /// @return 学習済みカーネル、尤度、および構成で初期化されたトレーナー。
+    /// @tparam O 最適化器型。
+    /// @tparam C 距離モード（距離のみ、または距離と座標の併用）。
     template <typename O, DistanceModeConcept C>
     DistanceGpr<O, C> FittedDistanceGpr<O, C>::into_trainer() const
     {

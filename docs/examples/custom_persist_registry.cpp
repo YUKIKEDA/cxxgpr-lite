@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: persist a model that uses a custom input transform through a PersistRegistry.
+// ハウツー: PersistRegistry を介してカスタム入力変換を使うモデルを永続化する。
 #include <cxxgpr/core/rng.hpp>
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
@@ -27,7 +27,7 @@ namespace
 {
     using cxxgpr::GprError;
 
-    // Parses a state string that is a single JSON number, such as "1.25" or "3".
+    // "1.25" や "3" のような単一の JSON 数値からなる状態文字列を解析する。
     template <typename Number> std::expected<Number, GprError> parse_state(std::string_view state)
     {
         Number value{};
@@ -40,7 +40,7 @@ namespace
     }
 
     // ------------------------------------------------------------------------------------------------------------
-    // A custom input transform pair: z = log(x). The fitted half only remembers the column count.
+    // カスタム入力変換ペア: z = log(x)。学習済み側は列数のみを保持する。
     // ------------------------------------------------------------------------------------------------------------
     // [transform]
     class FittedLog final : public cxxgpr::transform::FittedInputTransform
@@ -121,7 +121,7 @@ namespace
     // [end]
 
     // [registry]
-    // One registry describes how to rebuild every custom transform. Register all that the model contains.
+    // 1 つのレジストリにすべてのカスタム変換の再構築方法を記述する。モデルに含まれるものをすべて登録する。
     cxxgpr::persist::PersistRegistry make_registry()
     {
         cxxgpr::persist::PersistRegistry registry;
@@ -181,7 +181,7 @@ namespace
 
 int main()
 {
-    // Positive inputs on a logarithmic grid; the signal is smooth in log(x).
+    // 対数グリッド上の正の入力。信号は log(x) に関して滑らかである。
     constexpr std::size_t n = 24;
     std::vector<double> x(n);
     std::vector<double> y(n);
@@ -219,20 +219,20 @@ int main()
     // [save-load]
     const auto registry = make_registry();
 
-    // Saving checks that every custom transform has a valid persist_id and can describe its state.
+    // 保存時に、すべてのカスタム変換が有効な persist_id を持ち状態を記述できることを検証する。
     if (auto r = cxxgpr::persist::save_with_factor(*model, scratch.path, registry); !r)
     {
         std::cerr << "save failed: " << r.error().message() << '\n';
         return 1;
     }
 
-    // Loading without the registry fails: the file mentions ids this process does not know.
+    // レジストリなしで読み込むと、このプロセスが知らない ID がファイルに含まれるため失敗する。
     auto without = cxxgpr::persist::LoadedGpr::load(scratch.path);
     const bool unregistered = !without && without.error().persist_error_kind()
         && *without.error().persist_error_kind() == cxxgpr::PersistErrorKind::UnregisteredId;
     std::cout << "load without registry fails with UnregisteredId: " << std::boolalpha << unregistered << '\n';
 
-    // Loading with the registry rebuilds the transforms.
+    // レジストリを指定して読み込むと、カスタム変換が再構築される。
     auto loaded = cxxgpr::persist::LoadedGpr::load(scratch.path, registry);
     if (!loaded)
     {

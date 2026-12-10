@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file transform.hpp
-/// @brief Umbrella header for cxxgpr input and target feature transforms.
-/// @details Includes columnwise, input, pipeline, and target transform declarations through a single header entry
-/// point.
+/// @brief cxxgpr の入力および目的変数特徴量変換を集約するアンブレラヘッダ。
+/// @details 列単位変換、入力変換、パイプライン、および目的変数変換の宣言を単一のヘッダエントリポイントから
+/// インクルードする。
 
 #pragma once
 

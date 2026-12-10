@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-03, REQ-11, DES-01, DES-02, DES-08, DES-16
 /// @file views_test.cpp
-/// @brief Unit tests for column-major matrix views and prediction result container defaults.
-/// @details Verifies MatrixRef and MatrixMut column-major indexing, strided subviews, out-of-bounds
-/// and zero-column safety, the checked from_span() factories (pointer binding, every shape error, and
-/// the validation order), Prediction/PredictiveCovariance/Triangle defaults, and zero-allocation
-/// element traversal.
+/// @brief 列優先行列ビューおよび予測結果コンテナ既定値の単体テスト。
+/// @details MatrixRef / MatrixMut の列優先添字、ストライド付き部分ビュー、範囲外およびゼロ列の安全性、
+/// チェック付き from_span() ファクトリ（ポインタ束縛、全形状エラー、検証順序）、
+/// Prediction / PredictiveCovariance / Triangle の既定値、およびゼロアロケーション要素走査を検証する。
+///
 
 #include "cxxgpr/core/views.hpp"
 
@@ -27,13 +27,13 @@
 namespace
 {
 
-    /// @brief Verifies column-major element indexing, strided subviews, and empty/oob column guards.
-    /// @details Confirms writes through a strided MatrixMut subview alias the backing buffer, checks
-    /// MatrixRef conversion and col() spans, and verifies zero-column or out-of-range col() returns empty.
+    /// @brief 列優先要素添字、ストライド付き部分ビュー、空／範囲外列ガードを検証する。
+    /// @details ストライド付き MatrixMut 部分ビュー経由の書き込みが背後バッファに反映されること、
+    /// MatrixRef 変換と col() スパン、およびゼロ列または範囲外 col() が空を返すことを確認する。
     TEST(ViewsTest, ColumnMajorIndexingAndStridedSubmatrixWorkCorrectly)
     {
-        // Packed 3x2 column-major matrix:
-        // col 0: [1, 2, 3], col 1: [4, 5, 6]
+        // 密に格納された 3x2 列優先行列:
+        // 列 0: [1, 2, 3], 列 1: [4, 5, 6]
         std::array<double, 6> storage{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
         const cxxgpr::MatrixMut<double> mat(storage.data(), 3U, 2U);
 
@@ -47,7 +47,7 @@ namespace
         EXPECT_DOUBLE_EQ(mat(2, 0), 3.0);
         EXPECT_DOUBLE_EQ(mat(1, 1), 5.0);
 
-        // Strided 2x2 bottom-row subview starting at row 1 with col_stride = 3.
+        // 行 1 から始まり col_stride = 3 のストライド付き 2x2 下側部分ビュー。
         cxxgpr::MatrixMut<double> sub(&storage[1], 2U, 2U, 3U);
         EXPECT_TRUE(sub.is_square());
         EXPECT_FALSE(sub.is_contiguous());
@@ -56,7 +56,7 @@ namespace
         EXPECT_DOUBLE_EQ(sub(0, 1), 5.0);
         EXPECT_DOUBLE_EQ(sub(1, 1), 6.0);
 
-        // Mutate via subview and confirm the backing storage updates at offset (1 + 3*1 + 1 = 5).
+        // 部分ビュー経由で変更し、背後バッファのオフセット (1 + 3*1 + 1 = 5) が更新されることを確認する。
         sub(1, 1) = 42.0;
         EXPECT_DOUBLE_EQ(storage[5], 42.0);
 
@@ -71,7 +71,7 @@ namespace
         EXPECT_TRUE(empty_view.is_empty());
         EXPECT_TRUE(empty_view.col(0).empty());
 
-        // Non-null data with zero columns or out-of-range col_idx must return an empty span safely.
+        // 非ヌルデータでも列数ゼロまたは範囲外の col_idx は安全に空スパンを返す必要がある。
         const cxxgpr::MatrixRef<double> zero_cols_ref(storage.data(), 3U, 0U);
         EXPECT_TRUE(zero_cols_ref.is_empty());
         EXPECT_TRUE(zero_cols_ref.col(0).empty());
@@ -86,12 +86,12 @@ namespace
         EXPECT_TRUE(mat.col(10).empty());
     }
 
-    /// @brief Verifies PredictOptions, Triangle aliasing, Prediction<T>, and PredictiveCovariance<T> defaults.
-    /// @details Confirms Observation variance is the default across options and result structs and that
-    /// cxxgpr::kernel::Triangle aliases cxxgpr::Triangle.
+    /// @brief PredictOptions、Triangle エイリアス、Prediction<T>、PredictiveCovariance<T> の既定値を検証する。
+    /// @details オプションおよび結果構造体全体で Observation 分散が既定であること、および
+    /// cxxgpr::kernel::Triangle が cxxgpr::Triangle のエイリアスであることを確認する。
     TEST(ViewsTest, PredictionTypesAndClosedEnumsUseSpecifiedDefaults)
     {
-        // Confirm Observation is the default VarianceKind and Triangle aliases match across namespaces.
+        // VarianceKind の既定値が Observation であり、名前空間間で Triangle エイリアスが一致することを確認する。
         EXPECT_EQ(cxxgpr::PredictOptions{}.variance_kind, cxxgpr::VarianceKind::Observation);
 
         cxxgpr::Prediction<double> pred_d;
@@ -109,15 +109,15 @@ namespace
         EXPECT_EQ(cov.variance_kind, cxxgpr::VarianceKind::Observation);
     }
 
-    /// @brief Verifies MatrixMut mutation, MatrixRef conversion, and col() iteration allocate zero heap memory.
-    /// @details Traverses a 3x3 matrix inside AuditMode::CppOnly NoAllocationScope and checks the
-    /// tracked allocation delta is zero and the accumulated sum equals 32.0.
+    /// @brief MatrixMut の変更、MatrixRef 変換、col() 反復がヒープ確保ゼロであることを検証する。
+    /// @details AuditMode::CppOnly の NoAllocationScope 内で 3x3 行列を走査し、
+    /// 追跡された確保増分がゼロかつ累積和が 32.0 であることを確認する。
     TEST(ViewsTest, ViewAccessAndColumnSlicingAllocateZero)
     {
         std::array<double, 9> buf{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
         double acc = 0.0;
         std::size_t delta = 1;
-        // Original sum is 45; changing element (2, 1) from 6 to -7 reduces sum by 13 to 32.
+        // 元の合計は 45。要素 (2, 1) を 6 から -7 に変えると合計が 13 減って 32 になる。
         {
             cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
             cxxgpr::MatrixMut<double> mut(buf.data(), 3U, 3U);
@@ -137,59 +137,59 @@ namespace
         EXPECT_DOUBLE_EQ(acc, 32.0);
     }
 
-    /// @brief Maps a view type to its scalar type and the span type its from_span() factory accepts.
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
+    /// @brief ビュー型をそのスカラー型および from_span() ファクトリが受け取るスパン型に写像する。
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
     template <typename View> struct ViewTraits;
 
-    /// @brief ViewTraits specialization for read-only views, whose factory takes std::span<const T>.
-    /// @tparam T Matrix element scalar type.
+    /// @brief 読み取り専用ビュー向けの ViewTraits 特殊化（ファクトリは std::span<const T> を受け取る）。
+    /// @tparam T 行列要素のスカラー型。
     template <typename T> struct ViewTraits<cxxgpr::MatrixRef<T>>
     {
-        /// @brief Matrix element scalar type.
+        /// @brief 行列要素のスカラー型。
         using Scalar = T;
-        /// @brief Span type accepted by MatrixRef<T>::from_span().
+        /// @brief MatrixRef<T>::from_span() が受け取るスパン型。
         using Span = std::span<const T>;
     };
 
-    /// @brief ViewTraits specialization for mutable views, whose factory takes std::span<T>.
-    /// @tparam T Matrix element scalar type.
+    /// @brief 変更可能ビュー向けの ViewTraits 特殊化（ファクトリは std::span<T> を受け取る）。
+    /// @tparam T 行列要素のスカラー型。
     template <typename T> struct ViewTraits<cxxgpr::MatrixMut<T>>
     {
-        /// @brief Matrix element scalar type.
+        /// @brief 行列要素のスカラー型。
         using Scalar = T;
-        /// @brief Span type accepted by MatrixMut<T>::from_span().
+        /// @brief MatrixMut<T>::from_span() が受け取るスパン型。
         using Span = std::span<T>;
     };
 
-    /// @brief Backing buffer for the from_span() cases of one view type.
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
+    /// @brief 1 つのビュー型の from_span() テストケース用背後バッファ。
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
     template <typename View> struct SpanBuffer
     {
-        /// @brief Matrix element scalar type of View.
+        /// @brief View の行列要素スカラー型。
         using Scalar = ViewTraits<View>::Scalar;
-        /// @brief Span type accepted by View::from_span().
+        /// @brief View::from_span() が受け取るスパン型。
         using Span = ViewTraits<View>::Span;
 
-        /// @brief Values 1, 2, ..., 8, more than every shape used in the cases needs.
+        /// @brief 値 1, 2, ..., 8（テストケースで使用するすべての形状に対して十分な長さ）。
         std::array<Scalar, 8> values{
             Scalar{1}, Scalar{2}, Scalar{3}, Scalar{4}, Scalar{5}, Scalar{6}, Scalar{7}, Scalar{8}
         };
 
-        /// @brief Returns a span over values starting at offset with the given length.
-        /// @param[in] offset Index of the first element of the span inside values.
-        /// @param[in] length Number of elements in the span.
-        /// @return Span of View's accepted type over values[offset, offset + length).
+        /// @brief values の offset から指定長 length のスパンを返す。
+        /// @param[in] offset values 内でのスパン先頭要素のインデックス。
+        /// @param[in] length スパンの要素数。
+        /// @return values[offset, offset + length) を指す View 受理型のスパン。
         [[nodiscard]] Span span_at(std::size_t offset, std::size_t length) noexcept
         {
             return Span(values.data() + offset, length);
         }
     };
 
-    /// @brief Expects that from_span() fails with the given error code.
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
-    /// @param[in] result Result of View::from_span().
-    /// @param[in] code Expected error code.
-    /// @param[in] label Case label printed on failure.
+    /// @brief from_span() が指定のエラーコードで失敗することを期待する。
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
+    /// @param[in] result View::from_span() の戻り値。
+    /// @param[in] code 期待されるエラーコード。
+    /// @param[in] label 失敗時に出力するケースラベル。
     template <typename View>
     void expect_from_span_error(
         const std::expected<View, cxxgpr::GprError>& result, cxxgpr::GprErrorCode code, const std::string& label
@@ -203,12 +203,12 @@ namespace
         EXPECT_EQ(result.error().code(), code) << label << ": " << result.error().message();
     }
 
-    /// @brief Checks that View::from_span() binds span.data(), the extents, and col_stride == rows exactly.
-    /// @details Uses a span that starts at offset 1 of the buffer so a factory that bound another pointer, or
-    /// a stride other than rows, reads different elements. Also covers the 1 x 1 boundary and, for MatrixMut,
-    /// that writes through the view land in the span's memory.
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
-    /// @param[in] view_name Name of View printed on failure.
+    /// @brief View::from_span() が span.data()、次元、および col_stride == rows を厳密に束縛することを確認する。
+    /// @details バッファのオフセット 1 から始まるスパンを使い、別ポインタや rows 以外のストライドを
+    /// 束縛した場合に異なる要素が読まれるようにする。1 x 1 境界と、MatrixMut での書き込み反映も検証する。
+    ///
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
+    /// @param[in] view_name 失敗時に出力する View 名。
     template <typename View> void check_from_span_binds_span(const char* view_name)
     {
         SCOPED_TRACE(view_name);
@@ -229,7 +229,7 @@ namespace
         {
             for (std::size_t row = 0; row < 3U; ++row)
             {
-                // Element (row, col) of the view is values[1 + col * 3 + row], i.e. the value 2 + col * 3 + row.
+                // ビューの要素 (row, col) は values[1 + col * 3 + row]、すなわち値 2 + col * 3 + row。
                 EXPECT_EQ((*view)(row, col), static_cast<Scalar>(2U + (col * 3U) + row)) << row << ", " << col;
             }
         }
@@ -251,12 +251,12 @@ namespace
         EXPECT_EQ((*single)(0, 0), Scalar{8});
     }
 
-    /// @brief Checks that View::from_span() reports every shape violation with its own error code.
-    /// @details One minimal input per condition: a null empty span, a non-null empty span, a zero row count,
-    /// a zero column count, both counts zero, a product overflowing in either factor order, a span one element
-    /// short, and a span one element long.
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
-    /// @param[in] view_name Name of View printed on failure.
+    /// @brief View::from_span() がすべての形状違反を固有のエラーコードで報告することを確認する。
+    /// @details 条件ごとに最小入力を用意: ヌル空スパン、非ヌル空スパン、行数ゼロ、列数ゼロ、
+    /// 両次元ゼロ、両因子順での積オーバーフロー、1 要素短いスパン、および 1 要素長いスパン。
+    ///
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
+    /// @param[in] view_name 失敗時に出力する View 名。
     template <typename View> void check_from_span_rejects_each_violation(const char* view_name)
     {
         SCOPED_TRACE(view_name);
@@ -297,12 +297,12 @@ namespace
         }
     }
 
-    /// @brief Checks that View::from_span() returns the earliest error when adjacent conditions hold together.
-    /// @details EmptyInput outranks SizeOverflow (empty span, null or not, with overflowing extents) and
-    /// LengthMismatch (zero extent with a non-empty span); SizeOverflow outranks LengthMismatch (overflowing
-    /// extents can never match the span size).
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
-    /// @param[in] view_name Name of View printed on failure.
+    /// @brief 隣接条件が同時に成立するとき View::from_span() が最も早いエラーを返すことを確認する。
+    /// @details EmptyInput は SizeOverflow（オーバーフロー次元を持つヌル／非ヌル空スパン）と
+    /// LengthMismatch（非空スパンとゼロ次元）に優先し、SizeOverflow は LengthMismatch（オーバーフロー次元は
+    /// スパン長と一致し得ない）に優先する。
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
+    /// @param[in] view_name 失敗時に出力する View 名。
     template <typename View> void check_from_span_validation_order(const char* view_name)
     {
         SCOPED_TRACE(view_name);
@@ -327,10 +327,10 @@ namespace
         );
     }
 
-    /// @brief Checks that a successful View::from_span() call allocates no heap memory.
-    /// @details Builds a view inside AuditMode::CppOnly NoAllocationScope and checks the allocation delta.
-    /// @tparam View MatrixRef<T> or MatrixMut<T>.
-    /// @param[in] view_name Name of View printed on failure.
+    /// @brief 成功する View::from_span() 呼び出しがヒープメモリを確保しないことを確認する。
+    /// @details AuditMode::CppOnly の NoAllocationScope 内でビューを構築し確保増分を確認する。
+    /// @tparam View MatrixRef<T> または MatrixMut<T>。
+    /// @param[in] view_name 失敗時に出力する View 名。
     template <typename View> void check_from_span_allocates_zero(const char* view_name)
     {
         SCOPED_TRACE(view_name);
@@ -348,8 +348,8 @@ namespace
         EXPECT_EQ(delta, 0U);
     }
 
-    /// @brief Verifies that from_span() binds the span's pointer and a tightly packed shape.
-    /// @details Runs check_from_span_binds_span() for MatrixRef and MatrixMut over double and float.
+    /// @brief from_span() がスパンのポインタと密格納形状を束縛することを検証する。
+    /// @details double と float の MatrixRef / MatrixMut に対して check_from_span_binds_span() を実行する。
     TEST(ViewsTest, FromSpanBindsSpanPointerAndPackedShape)
     {
         check_from_span_binds_span<cxxgpr::MatrixRef<double>>("MatrixRef<double>");
@@ -358,8 +358,8 @@ namespace
         check_from_span_binds_span<cxxgpr::MatrixMut<float>>("MatrixMut<float>");
     }
 
-    /// @brief Verifies that from_span() rejects every shape violation with its own error code.
-    /// @details Runs check_from_span_rejects_each_violation() for MatrixRef and MatrixMut over double and float.
+    /// @brief from_span() がすべての形状違反を固有のエラーコードで拒否することを検証する。
+    /// @details double と float の MatrixRef / MatrixMut に対して check_from_span_rejects_each_violation() を実行する。
     TEST(ViewsTest, FromSpanRejectsEachShapeViolation)
     {
         check_from_span_rejects_each_violation<cxxgpr::MatrixRef<double>>("MatrixRef<double>");
@@ -368,8 +368,8 @@ namespace
         check_from_span_rejects_each_violation<cxxgpr::MatrixMut<float>>("MatrixMut<float>");
     }
 
-    /// @brief Verifies that from_span() applies EmptyInput, SizeOverflow, and LengthMismatch in this order.
-    /// @details Runs check_from_span_validation_order() for MatrixRef and MatrixMut over double and float.
+    /// @brief from_span() が EmptyInput、SizeOverflow、LengthMismatch の順で検証を適用することを検証する。
+    /// @details double と float の MatrixRef / MatrixMut に対して check_from_span_validation_order() を実行する。
     TEST(ViewsTest, FromSpanReportsViolationsInValidationOrder)
     {
         check_from_span_validation_order<cxxgpr::MatrixRef<double>>("MatrixRef<double>");
@@ -378,8 +378,8 @@ namespace
         check_from_span_validation_order<cxxgpr::MatrixMut<float>>("MatrixMut<float>");
     }
 
-    /// @brief Verifies that a successful from_span() call allocates no heap memory.
-    /// @details Runs check_from_span_allocates_zero() for MatrixRef and MatrixMut over double and float.
+    /// @brief 成功する from_span() 呼び出しがヒープメモリを確保しないことを検証する。
+    /// @details double と float の MatrixRef / MatrixMut に対して check_from_span_allocates_zero() を実行する。
     TEST(ViewsTest, FromSpanSuccessAllocatesZero)
     {
         check_from_span_allocates_zero<cxxgpr::MatrixRef<double>>("MatrixRef<double>");
@@ -388,9 +388,9 @@ namespace
         check_from_span_allocates_zero<cxxgpr::MatrixMut<float>>("MatrixMut<float>");
     }
 
-    /// @brief Verifies RfpRef and RfpMut from_span validation order, symmetric access, unpack_lower, and zero alloc.
-    /// @details Confirms rfp_size / checked_rfp_size, EmptyInput -> SizeOverflow -> LengthMismatch precedence,
-    /// indexing bijection with dense lower triangles across odd and even orders, and NoAllocationScope compliance.
+    /// @brief RfpRef と RfpMut の from_span 検証順序、対称アクセス、unpack_lower、ゼロ確保を検証する。
+    /// @details rfp_size / checked_rfp_size、EmptyInput -> SizeOverflow -> LengthMismatch の優先順位、
+    /// 奇数・偶数次数での密下三角行列との全単射添字対応、および NoAllocationScope 準拠を確認する。
     TEST(ViewsTest, RfpViewsValidateFromSpanIndexSymmetricallyAndUnpackLower)
     {
         EXPECT_EQ(cxxgpr::rfp_size(0U), 0U);
@@ -406,7 +406,7 @@ namespace
         ASSERT_FALSE(overflow_sz.has_value());
         EXPECT_EQ(overflow_sz.error().code(), cxxgpr::GprErrorCode::SizeOverflow);
 
-        // Validate RfpRef/RfpMut::from_span error precedence: EmptyInput -> SizeOverflow -> LengthMismatch.
+        // RfpRef/RfpMut::from_span のエラー優先順位（EmptyInput -> SizeOverflow -> LengthMismatch）を検証する。
         std::array<double, 16> backing{};
         expect_from_span_error(
             cxxgpr::RfpRef<double>::from_span(std::span<const double>{}, max_sz), cxxgpr::GprErrorCode::EmptyInput,

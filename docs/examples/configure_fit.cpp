@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// How-to: configure how a Gaussian process is trained (noise, precision, optimizer, buffers).
+// ハウツー: ガウス過程の学習設定（ノイズ、精度、最適化器、バッファ）を構成する。
 #include <cxxgpr/core/rng.hpp>
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
@@ -17,7 +17,7 @@
 
 namespace
 {
-    // 30 noisy samples of y = 5 + sin(x) on [0, 6]; the offset 5 motivates StandardizeTarget.
+    // [0, 6] 上の y = 5 + sin(x) のノイズ付きサンプル 30 点。オフセット 5 のため StandardizeTarget を使用する。
     struct Data
     {
         std::vector<double> x;

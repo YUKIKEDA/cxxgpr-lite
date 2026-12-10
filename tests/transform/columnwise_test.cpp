@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Spec: REQ-02, REQ-03, REQ-10, REQ-11, DES-01, DES-02, DES-18
 /// @file columnwise_test.cpp
-/// @brief Unit tests for ColumnwiseInput and FittedColumnwiseInput per-column feature mappings.
-/// @details Verifies per-column MinMax/Standardize/Pipeline/custom transform composition, exact
-/// roundtrip inversion, zero-allocation hot-path execution, strict input validation order, and
-/// deep-copy clone independence.
+/// @brief 列ごとの特徴量写像を行う ColumnwiseInput と FittedColumnwiseInput の単体テスト。
+/// @details 列ごとの MinMax/Standardize/Pipeline/カスタム変換の合成、正確な往復逆変換、
+/// ゼロアロケーションホットパス実行、厳密な入力検証順序、およびディープコピークローン独立性を検証する。
+///
 
 #include "cxxgpr/transform/columnwise.hpp"
 
@@ -23,45 +23,45 @@
 namespace
 {
 
-    /// @brief Brings GprError into the anonymous test namespace.
+    /// @brief GprError を無名テスト名前空間に導入する。
     using cxxgpr::GprError;
-    /// @brief Brings GprErrorCode into the anonymous test namespace.
+    /// @brief GprErrorCode を無名テスト名前空間に導入する。
     using cxxgpr::GprErrorCode;
-    /// @brief Brings allocation AuditMode enum into the anonymous test namespace.
+    /// @brief 確保の AuditMode 列挙型を無名テスト名前空間に導入する。
     using cxxgpr::test_support::AuditMode;
-    /// @brief Brings RAII NoAllocationScope guard into the anonymous test namespace.
+    /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
-    /// @brief Brings ColumnwiseInput specification builder into the anonymous test namespace.
+    /// @brief ColumnwiseInput 仕様ビルダーを無名テスト名前空間に導入する。
     using cxxgpr::transform::ColumnwiseInput;
-    /// @brief Brings FittedColumnwiseInput into the anonymous test namespace.
+    /// @brief FittedColumnwiseInput を無名テスト名前空間に導入する。
     using cxxgpr::transform::FittedColumnwiseInput;
-    /// @brief Brings FittedInputTransform base interface into the anonymous test namespace.
+    /// @brief FittedInputTransform 基底インタフェースを無名テスト名前空間に導入する。
     using cxxgpr::transform::FittedInputTransform;
-    /// @brief Brings IdentityInput transform into the anonymous test namespace.
+    /// @brief IdentityInput 変換を無名テスト名前空間に導入する。
     using cxxgpr::transform::IdentityInput;
-    /// @brief Brings MinMaxInput transform into the anonymous test namespace.
+    /// @brief MinMaxInput 変換を無名テスト名前空間に導入する。
     using cxxgpr::transform::MinMaxInput;
-    /// @brief Brings Pipeline transform composer into the anonymous test namespace.
+    /// @brief Pipeline 変換合成器を無名テスト名前空間に導入する。
     using cxxgpr::transform::Pipeline;
-    /// @brief Brings StandardizeInput transform into the anonymous test namespace.
+    /// @brief StandardizeInput 変換を無名テスト名前空間に導入する。
     using cxxgpr::transform::StandardizeInput;
-    /// @brief Brings UnfittedInputTransform base interface into the anonymous test namespace.
+    /// @brief UnfittedInputTransform 基底インタフェースを無名テスト名前空間に導入する。
     using cxxgpr::transform::UnfittedInputTransform;
 
-    /// @brief Floating-point comparison tolerance used across columnwise transform assertions.
+    /// @brief 列ごと変換アサーション全体で使用する浮動小数点比較許容誤差。
     constexpr double k_tol = 1e-10;
 
-    /// @brief Test fitted input transform multiplying feature columns by 2.0 and halving on inverse.
-    /// @details Used to verify ColumnwiseInput dispatches custom FittedInputTransform implementations per column.
+    /// @brief 特徴量列を 2.0 倍し、逆変換で半分にするテスト用学習済み入力変換。
+    /// @details ColumnwiseInput が列ごとにカスタム FittedInputTransform 実装へ振り分けることを検証するために使用する。
     class FittedTimesTwoCol final : public FittedInputTransform
     {
     public:
-        /// @brief Multiplies all entries of x by 2.0 in place.
-        /// @details Rejects empty spans or zero dimensions with GprErrorCode::EmptyInput.
-        /// @param[in,out] x Mutable column-major feature matrix span.
-        /// @param[in] n_rows Number of sample rows.
-        /// @param[in] n_cols Number of feature columns.
-        /// @return Empty expected on success, or EmptyInput on degenerate inputs.
+        /// @brief x の全要素をインプレースで 2.0 倍する。
+        /// @details 空スパンまたはゼロ次元を GprErrorCode::EmptyInput で拒否する。
+        /// @param[in,out] x 変更可能な列優先特徴量行列スパン。
+        /// @param[in] n_rows サンプル行数。
+        /// @param[in] n_cols 特徴量列数。
+        /// @return 成功時は空の expected、退化入力時は EmptyInput。
         [[nodiscard]] std::expected<void, GprError> apply(
             std::span<double> x, std::size_t n_rows, std::size_t n_cols
         ) const override
@@ -77,12 +77,12 @@ namespace
             return {};
         }
 
-        /// @brief Halves all entries of x in place to invert apply().
-        /// @details Rejects empty spans or zero dimensions with GprErrorCode::EmptyInput.
-        /// @param[in,out] x Mutable column-major feature matrix span.
-        /// @param[in] n_rows Number of sample rows.
-        /// @param[in] n_cols Number of feature columns.
-        /// @return Empty expected on success, or EmptyInput on degenerate inputs.
+        /// @brief apply() を逆変換するため x の全要素をインプレースで半分にする。
+        /// @details 空スパンまたはゼロ次元を GprErrorCode::EmptyInput で拒否する。
+        /// @param[in,out] x 変更可能な列優先特徴量行列スパン。
+        /// @param[in] n_rows サンプル行数。
+        /// @param[in] n_cols 特徴量列数。
+        /// @return 成功時は空の expected、退化入力時は EmptyInput。
         [[nodiscard]] std::expected<void, GprError> inverse_apply(
             std::span<double> x, std::size_t n_rows, std::size_t n_cols
         ) const override
@@ -98,26 +98,26 @@ namespace
             return {};
         }
 
-        /// @brief Clones this custom fitted column transform into a new unique_ptr.
-        /// @details Supports value-semantic copying of ColumnwiseInput / FittedColumnwiseInput.
-        /// @return Heap-allocated copy of *this.
+        /// @brief このカスタム学習済み列変換を新しい unique_ptr にクローンする。
+        /// @details ColumnwiseInput / FittedColumnwiseInput の値セマンティクスコピーを支える。
+        /// @return *this のヒープ確保コピー。
         [[nodiscard]] std::unique_ptr<FittedInputTransform> clone() const override
         {
             return std::make_unique<FittedTimesTwoCol>(*this);
         }
     };
 
-    /// @brief Test unfitted input transform factory producing FittedTimesTwoCol instances.
-    /// @details Used to test ColumnwiseInput::then() with user-defined UnfittedInputTransform subclasses.
+    /// @brief FittedTimesTwoCol インスタンスを生成するテスト用未学習入力変換ファクトリ。
+    /// @details ユーザー定義 UnfittedInputTransform サブクラスでの ColumnwiseInput::then() をテストする。
     class UnfittedTimesTwoCol final : public UnfittedInputTransform
     {
     public:
-        /// @brief Produces a stateless FittedTimesTwoCol instance after checking for empty inputs.
-        /// @details Rejects empty spans or zero dimensions with GprErrorCode::EmptyInput.
-        /// @param[in] x Training feature matrix span.
-        /// @param[in] n_rows Number of training sample rows.
-        /// @param[in] n_cols Number of feature columns.
-        /// @return FittedTimesTwoCol wrapped in unique_ptr, or EmptyInput on degenerate inputs.
+        /// @brief 空入力を検査した後、状態を持たない FittedTimesTwoCol インスタンスを生成する。
+        /// @details 空スパンまたはゼロ次元を GprErrorCode::EmptyInput で拒否する。
+        /// @param[in] x 学習特徴量行列スパン。
+        /// @param[in] n_rows 学習サンプル行数。
+        /// @param[in] n_cols 特徴量列数。
+        /// @return unique_ptr で包んだ FittedTimesTwoCol、または退化入力時は EmptyInput。
         [[nodiscard]] std::expected<std::unique_ptr<FittedInputTransform>, GprError> fit(
             std::span<const double> x, std::size_t n_rows, std::size_t n_cols
         ) const override
@@ -129,18 +129,18 @@ namespace
             return std::make_unique<FittedTimesTwoCol>();
         }
 
-        /// @brief Clones this unfitted transform specification into a new unique_ptr.
-        /// @details Supports copying ColumnwiseInput before fitting.
-        /// @return Heap-allocated copy of *this.
+        /// @brief この未学習変換仕様を新しい unique_ptr にクローンする。
+        /// @details 学習前の ColumnwiseInput コピーを支える。
+        /// @return *this のヒープ確保コピー。
         [[nodiscard]] std::unique_ptr<UnfittedInputTransform> clone() const override
         {
             return std::make_unique<UnfittedTimesTwoCol>(*this);
         }
     };
 
-    /// @brief Verifies ColumnwiseInput fits and applies distinct per-column transforms independently.
-    /// @details Assigns MinMaxInput to column 0 and StandardizeInput to column 1, checks parity with
-    /// single-column reference fits, and verifies both in-place and out-of-place roundtrips.
+    /// @brief ColumnwiseInput が列ごとに異なる変換を独立して学習・適用することを検証する。
+    /// @details 列 0 に MinMaxInput、列 1 に StandardizeInput を割り当て、単一列参照学習との一致および
+    /// インプレース／非インプレース双方の往復変換を検証する。
     TEST(TransformColumnwiseTest, MinMaxAndStandardizeEachColumn)
     {
         const std::array<double, 6> x{0.0, 2.0, 4.0, 1.0, 3.0, 5.0};
@@ -151,7 +151,7 @@ namespace
         ASSERT_TRUE(fitted.has_value());
         EXPECT_EQ(fitted->size(), 2U);
 
-        // Fit each single-column transform independently as the ground-truth oracle.
+        // 正解オラクルとして各単一列変換を独立に学習する。
         auto mm = MinMaxInput{}.fit_typed(std::span<const double>(x).subspan(0, 3), 3, 1);
         auto st = StandardizeInput{}.fit_typed(std::span<const double>(x).subspan(3, 3), 3, 1);
         ASSERT_TRUE(mm.has_value());
@@ -174,7 +174,7 @@ namespace
             EXPECT_NEAR(got[i], x[i], k_tol);
         }
 
-        // Confirm out-of-place *_into overloads produce identical forward and inverse values.
+        // 非インプレースの *_into オーバーロードが同一の順変換・逆変換値を生成することを確認する。
         std::array<double, 6> out{};
         ASSERT_TRUE(fitted->apply_into(x, 3, 2, out).has_value());
         for (std::size_t i = 0; i < x.size(); ++i)
@@ -189,9 +189,9 @@ namespace
         }
     }
 
-    /// @brief Verifies custom transforms and nested Pipeline objects execute correctly per column.
-    /// @details Pairs IdentityInput with UnfittedTimesTwoCol and also nests a MinMax+Standardize
-    /// Pipeline on column 0 alongside IdentityInput on column 1.
+    /// @brief カスタム変換および入れ子 Pipeline オブジェクトが列ごとに正しく実行されることを検証する。
+    /// @details IdentityInput と UnfittedTimesTwoCol の組に加え、列 0 に MinMax+Standardize の
+    /// 入れ子 Pipeline、列 1 に IdentityInput を並べて検証する。
     TEST(TransformColumnwiseTest, CustomAndPipelineMapsWorkPerColumn)
     {
         const std::array<double, 4> x{1.0, 2.0, 3.0, 4.0};
@@ -200,7 +200,7 @@ namespace
         auto fitted = spec.fit_typed(x, 2, 2);
         ASSERT_TRUE(fitted.has_value());
 
-        // Column 0 stays [1, 2]; column 1 doubles to [6, 8] then inverts back to [3, 4].
+        // 列 0 は [1, 2] のまま。列 1 は [6, 8] に 2 倍された後 [3, 4] へ逆変換される。
         std::array<double, 4> z = x;
         ASSERT_TRUE(fitted->apply(z, 2, 2).has_value());
         EXPECT_NEAR(z[0], 1.0, k_tol);
@@ -214,7 +214,7 @@ namespace
             EXPECT_NEAR(z[i], x[i], k_tol);
         }
 
-        // Also verify Pipeline inside ColumnwiseInput
+        // ColumnwiseInput 内の Pipeline も検証する
         auto nested = ColumnwiseInput().then(col_pipe).then(IdentityInput{}).fit_typed(x, 2, 2);
         ASSERT_TRUE(nested.has_value());
         std::array<double, 4> nz = x;
@@ -225,16 +225,16 @@ namespace
         EXPECT_NEAR(nz[3], 4.0, k_tol);
     }
 
-    /// @brief Verifies FittedColumnwiseInput apply/inverse methods perform zero heap allocations.
-    /// @details Runs apply, inverse_apply, apply_into, and inverse_apply_into inside AuditMode::CppOnly
-    /// NoAllocationScope and checks delta_allocations() == 0.
+    /// @brief FittedColumnwiseInput の apply/inverse メソッドがヒープ確保ゼロであることを検証する。
+    /// @details AuditMode::CppOnly の NoAllocationScope 内で apply、inverse_apply、apply_into、
+    /// inverse_apply_into を実行し delta_allocations() == 0 を確認する。
     TEST(TransformColumnwiseTest, HotPathZeroAllocation)
     {
         const std::array<double, 6> x{0.0, 2.0, 4.0, 1.0, 3.0, 5.0};
         auto fitted = ColumnwiseInput().then(MinMaxInput{}).then(StandardizeInput{}).fit_typed(x, 3, 2);
         ASSERT_TRUE(fitted.has_value());
 
-        // Audit all four forward/inverse in-place and out-of-place methods under NoAllocationScope.
+        // NoAllocationScope 下で順／逆のインプレース・非インプレース計 4 メソッドを監査する。
         std::array<double, 6> mut_buf = x;
         std::array<double, 6> out_buf{};
         {
@@ -247,9 +247,9 @@ namespace
         }
     }
 
-    /// @brief Negative controls verifying ColumnwiseInput enforces strict input validation precedence.
-    /// @details Confirms EmptyInput > SizeOverflow > LengthMismatch > DimensionMismatch > NonFiniteInput
-    /// during both fit_typed() and apply_into() when multiple violations coincide.
+    /// @brief ColumnwiseInput が厳密な入力検証優先順位を強制することを検証する負の対照テスト。
+    /// @details 複数違反が同時に存在するとき fit_typed() と apply_into() の双方で
+    /// EmptyInput > SizeOverflow > LengthMismatch > DimensionMismatch > NonFiniteInput が守られることを確認する。
     TEST(TransformColumnwiseTest, ValidationEnforcesStrictTotalOrder)
     {
         const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -265,7 +265,7 @@ namespace
 
         EXPECT_EQ(spec.fit_typed(nan_x, 3, 1).error().code(), GprErrorCode::LengthMismatch);
 
-        // Dimension mismatch against the 1-column spec must fire before scanning nan_x for NaNs.
+        // 1 列仕様に対する次元不一致は nan_x の NaN 走査より先に発火する必要がある。
         auto dim_err = spec.fit_typed(nan_x, 2, 2);
         ASSERT_FALSE(dim_err.has_value());
         EXPECT_EQ(dim_err.error().code(), GprErrorCode::DimensionMismatch);
@@ -274,7 +274,7 @@ namespace
 
         EXPECT_EQ(spec.fit_typed(nan_x, 4, 1).error().code(), GprErrorCode::NonFiniteInput);
 
-        // Verify identical validation precedence on FittedColumnwiseInput::apply_into().
+        // FittedColumnwiseInput::apply_into() でも同一の検証優先順位であることを検証する。
         auto fitted = spec.fit_typed(x, 4, 1);
         ASSERT_TRUE(fitted.has_value());
         std::array<double, 4> mut_x = nan_x;
@@ -286,14 +286,14 @@ namespace
         EXPECT_EQ(fitted->apply_into(mut_x, 4, 1, out_x).error().code(), GprErrorCode::NonFiniteInput);
     }
 
-    /// @brief Verifies copying ColumnwiseInput and FittedColumnwiseInput preserves deep step ownership.
-    /// @details Mutates a copied ColumnwiseInput via then() without affecting the original spec, and
-    /// copy-assigns a FittedColumnwiseInput while verifying its column map count.
+    /// @brief ColumnwiseInput と FittedColumnwiseInput のコピーが深いステップ所有権を保つことを検証する。
+    /// @details コピーした ColumnwiseInput を then() で変更しても元仕様に影響しないこと、および
+    /// FittedColumnwiseInput をコピー代入した際に列写像数が保持されることを確認する。
     TEST(TransformColumnwiseTest, ClonePreservesMapCount)
     {
         auto spec = ColumnwiseInput().then(MinMaxInput{}).then(StandardizeInput{});
         ColumnwiseInput copy(spec);
-        // Appending a third column transform to the copy must not mutate the original spec.
+        // コピーに 3 列目の変換を追加しても元の仕様は変更されない必要がある。
         copy.then(IdentityInput{});
         EXPECT_EQ(spec.size(), 2U);
         EXPECT_EQ(copy.size(), 3U);

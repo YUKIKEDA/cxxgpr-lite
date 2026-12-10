@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file main.cpp
-/// @brief Standalone IEEE-754 numeric canary verifying FMA, Neumaier sums, Cholesky LLT, libm, and PRNG.
-/// @details Emits hex-float (`%a`) probe outputs across arithmetic, linear algebra, transcendental
-/// functions, and SplitMix64 operations so cross-platform baselines detect numerical drift.
+/// @brief FMA、Neumaier 加算、コレスキー LLT、libm、PRNG を検証するスタンドアロン IEEE-754 数値カナリア。
+/// @details 算術演算、線形代数、初等関数、SplitMix64 演算にわたる 16 進浮動小数点（`%a`）プローブ結果を出力し、
+/// プラットフォーム間のベースラインで数値ドリフトを検出できるようにする。
 
 #include "cxxgpr/core/build_info.hpp"
 
@@ -19,37 +19,37 @@
 namespace
 {
 
-    /// @brief Prints one named IEEE-754 probe value in exact C++ hex-float notation.
-    /// @param[in] name Probe identifier key.
-    /// @param[in] value Scalar floating-point result formatted with `std::format("{:a}")`.
+    /// @brief 名前付き IEEE-754 プローブ値を正確な C++ 16 進浮動小数点表記で出力する。
+    /// @param[in] name プローブ識別キー。
+    /// @param[in] value `std::format("{:a}")` で整形されるスカラー浮動小数点結果。
     void emit(std::string_view name, double value)
     {
         std::cout << std::format("{} {:a}\n", name, value);
     }
 
-    /// @brief Probes fused multiply-add error-free transformation `fma(a, b, -(a * b))`.
-    /// @details Captures the exact rounding residual of a non-trivial binary64 product to verify
-    /// hardware/software IEEE-754 FMA behavior.
+    /// @brief 積和演算の無誤差変換 `fma(a, b, -(a * b))` をプローブする。
+    /// @details 非自明な binary64 積の正確な丸め残差を取得し、
+    /// ハードウェア／ソフトウェアの IEEE-754 FMA 動作を検証する。
     void two_product()
     {
         constexpr double a = 1.0 + 0x1.0p-27;
         constexpr double b = 1.0 + 0x1.0p-26;
-        // Exact product residual must match 2^(-53) when FMA executes without intermediate rounding.
+        // FMA が中間丸めなしで実行される場合、正確な積の残差は 2^(-53) に一致する必要がある。
         const double product = a * b;
         const double err_fma = std::fma(a, b, -product);
         emit("two_product.product", product);
         emit("two_product.err_fma", err_fma);
     }
 
-    /// @brief Probes Neumaier compensated summation across extreme dynamic range cancellation.
-    /// @details Accumulates terms spanning +1e16, -1e16, and 1e-16 to confirm compensated rounding
-    /// preserves small magnitude summands.
+    /// @brief 極端なダイナミックレンジの桁落ちに対する Neumaier 補償加算をプローブする。
+    /// @details +1e16、-1e16、1e-16 にまたがる項を累積し、補償丸めによって
+    /// 絶対値の小さい被加数が保持されることを確認する。
     void neumaier_sums()
     {
         constexpr std::array<double, 8> terms = {1e16, 1.0, 0.5, -1e16, 0.25, -1e-16, 0.125, 1e-16};
         double sum = 0.0;
         double comp = 0.0;
-        // Track low-order rounding error separately whenever |sum| and |x| differ sharply.
+        // |sum| と |x| が大きく異なる場合でも、下位ビットの丸め誤差を別途追跡する。
         for (const double x : terms)
         {
             const double t = sum + x;
@@ -66,9 +66,9 @@ namespace
         emit("neumaier.sum", sum + comp);
     }
 
-    /// @brief Probes lower Cholesky factorization, log-determinant, and solve on a 4x4 RBF matrix.
-    /// @details Forms an isotropic RBF Gram matrix with 1e-6 diagonal jitter, computes lower Cholesky,
-    /// and emits half_log_det, alpha(0), and squared alpha norm as hex-float canary digests.
+    /// @brief 4x4 RBF 行列に対する下三角コレスキー分解、対数行列式、連立一次方程式の求解をプローブする。
+    /// @details 対角ジッタ 1e-6 を持つ等方性 RBF グラム行列を構成して下三角コレスキー分解を計算し、
+    /// half_log_det、alpha(0)、alpha の二乗ノルムを 16 進浮動小数点カナリアダイジェストとして出力する。
     void exact_gpr_cholesky()
     {
         constexpr std::size_t n = 4U;
@@ -131,11 +131,11 @@ namespace
         emit("cholesky_llt.alpha_norm2", alpha_norm2);
     }
 
-    /// @brief Probes standard libm transcendental functions at fixed binary64 inputs.
-    /// @details Emits sin, cos, exp, log, pow, sqrt, and erfc results in exact hex-float format.
+    /// @brief 固定の binary64 入力に対する標準 libm 初等関数をプローブする。
+    /// @details sin、cos、exp、log、pow、sqrt、erfc の結果を正確な 16 進浮動小数点形式で出力する。
     void math_library()
     {
-        // Evaluate standard transcendental primitives used across kernels, bounds, and MLL.
+        // カーネル、境界、MLL で使用される標準的な初等関数プリミティブを評価する。
         emit("libm.sin", std::sin(1.2345678901234567));
         emit("libm.cos", std::cos(1.2345678901234567));
         emit("libm.exp", std::exp(-0.75));
@@ -145,12 +145,12 @@ namespace
         emit("libm.erfc", std::erfc(1.5));
     }
 
-    /// @brief Probes deterministic SplitMix64 bit mixing, [0, 1) conversion, and std::bit_cast.
-    /// @details Verifies 64-bit unsigned mixing shifts, upper-53-bit double conversion, and exact
-    /// IEEE-754 representation of `1.0 + 2^(-52)` via std::bit_cast.
+    /// @brief 決定論的 SplitMix64 ビット混合、[0, 1) 変換、および std::bit_cast をプローブする。
+    /// @details 64 ビット符号なし混合シフト、上位 53 ビットの double 変換、および
+    /// std::bit_cast による `1.0 + 2^(-52)` の正確な IEEE-754 表現を検証する。
     void prng_step()
     {
-        // Execute one SplitMix64 mixing step from golden-ratio state seed and project to [0, 1).
+        // 黄金比の状態シードから SplitMix64 混合ステップを 1 回実行し、[0, 1) に射影する。
         std::uint64_t state = 0x9e3779b97f4a7c15ULL;
         state ^= state >> 30U;
         state *= 0xbf58476d1ce4e5b9ULL;
@@ -163,15 +163,15 @@ namespace
         emit("prng.bitcast_check", std::bit_cast<double>(UINT64_C(0x3ff0000000000001)));
     }
 
-    /// @brief Executes all numeric canary probes and prints platform build metadata.
-    /// @details Emits platform_key and uncommitted_changes status followed by arithmetic, LLT,
-    /// libm, and PRNG probes, catching standard exceptions to report failures cleanly.
-    /// @return Zero on success, or 1 when an exception is thrown.
+    /// @brief すべての数値カナリアプローブを実行し、プラットフォームのビルドメタデータを出力する。
+    /// @details platform_key と uncommitted_changes の状態に続いて算術演算、LLT、
+    /// libm、PRNG プローブを出力し、標準例外を捕捉して失敗を適切に報告する。
+    /// @return 成功時は 0、例外送出時は 1。
     int run()
     {
         try
         {
-            // Print environment provenance header before emitting hex-float probe results.
+            // 16 進浮動小数点プローブ結果を出力する前に、環境来歴ヘッダを出力する。
             const auto info = cxxgpr::build_info();
             std::cout << "platform " << info.platform_key << '\n';
             std::cout << "uncommitted_changes " << (info.uncommitted_changes ? "true" : "false") << '\n';
@@ -191,14 +191,14 @@ namespace
 
 }  // namespace
 
-/// @brief Program entrypoint invoking the standalone numeric canary probe suite.
-/// @details Wraps run() in a catch-all exception guard so non-standard exceptions exit cleanly.
-/// @return Exit code 0 on success or 1 on error.
+/// @brief スタンドアロン数値カナリアプローブスイートを呼び出すプログラムエントリポイント。
+/// @details 非標準例外でも安全に終了できるよう、run() を全例外捕捉ガードでラップする。
+/// @return 成功時は終了コード 0、エラー時は 1。
 int main()
 {
     try
     {
-        // Delegate all probe execution and standard-exception logging to run().
+        // すべてのプローブ実行と標準例外のログ出力を run() に委譲する。
         return run();
     }
     catch (...)

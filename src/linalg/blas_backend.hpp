@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file blas_backend.hpp
-/// @brief Internal CBLAS/LAPACKE facade isolating third-party BLAS/MKL headers from the codebase.
-/// @details Declares zero-allocation linear algebra wrappers implemented against Intel oneMKL
-/// in blas_backend.cpp, plus a deterministic promoted dot helper.
+/// @brief サードパーティ製 BLAS/MKL ヘッダをコードベースから隔離する内部 CBLAS/LAPACKE ファサード。
+/// @details blas_backend.cpp で Intel oneMKL に対して実装されるゼロアロケーション線形代数ラッパーと、
+/// 決定的な昇格内積ヘルパーを宣言する。
 
 #pragma once
 
 #include <concepts>
 #include <cstddef>
 
-/// @brief Internal CBLAS/LAPACKE implementation details isolated from public headers.
+/// @brief 公開ヘッダから隔離された内部 CBLAS/LAPACKE 実装詳細。
 namespace cxxgpr::detail
 {
 
-    /// @brief Computes C = alpha * op(A) * op(B) + beta * C for column-major double matrices.
-    /// @param[in] trans_a Transpose flag for matrix A.
-    /// @param[in] trans_b Transpose flag for matrix B.
-    /// @param[in] m Number of rows of op(A) and C.
-    /// @param[in] n Number of columns of op(B) and C.
-    /// @param[in] k Inner contraction dimension.
-    /// @param[in] alpha Scalar multiplier for op(A) * op(B).
-    /// @param[in] a Pointer to column-major matrix A.
-    /// @param[in] lda Leading dimension of A.
-    /// @param[in] b Pointer to column-major matrix B.
-    /// @param[in] ldb Leading dimension of B.
-    /// @param[in] beta Scalar multiplier for C.
-    /// @param[in,out] c Pointer to column-major output matrix C.
-    /// @param[in] ldc Leading dimension of C.
+    /// @brief 列優先 double 行列に対して C = alpha * op(A) * op(B) + beta * C を計算する。
+    /// @param[in] trans_a 行列 A の転置フラグ。
+    /// @param[in] trans_b 行列 B の転置フラグ。
+    /// @param[in] m op(A) および C の行数。
+    /// @param[in] n op(B) および C の列数。
+    /// @param[in] k 内側縮約次元。
+    /// @param[in] alpha op(A) * op(B) のスカラー乗数。
+    /// @param[in] a 列優先行列 A へのポインタ。
+    /// @param[in] lda A のリーディング次元。
+    /// @param[in] b 列優先行列 B へのポインタ。
+    /// @param[in] ldb B のリーディング次元。
+    /// @param[in] beta C のスカラー乗数。
+    /// @param[in,out] c 列優先出力行列 C へのポインタ。
+    /// @param[in] ldc C のリーディング次元。
     void blas_gemm(
         bool trans_a,
         bool trans_b,
@@ -43,20 +43,20 @@ namespace cxxgpr::detail
         std::size_t ldc
     ) noexcept;
 
-    /// @brief Single-precision overload of `blas_gemm`.
-    /// @param[in] trans_a Transpose flag for matrix A.
-    /// @param[in] trans_b Transpose flag for matrix B.
-    /// @param[in] m Number of rows of op(A) and C.
-    /// @param[in] n Number of columns of op(B) and C.
-    /// @param[in] k Inner contraction dimension.
-    /// @param[in] alpha Scalar multiplier for op(A) * op(B).
-    /// @param[in] a Pointer to column-major matrix A.
-    /// @param[in] lda Leading dimension of A.
-    /// @param[in] b Pointer to column-major matrix B.
-    /// @param[in] ldb Leading dimension of B.
-    /// @param[in] beta Scalar multiplier for C.
-    /// @param[in,out] c Pointer to column-major output matrix C.
-    /// @param[in] ldc Leading dimension of C.
+    /// @brief `blas_gemm` の単精度オーバーロード。
+    /// @param[in] trans_a 行列 A の転置フラグ。
+    /// @param[in] trans_b 行列 B の転置フラグ。
+    /// @param[in] m op(A) および C の行数。
+    /// @param[in] n op(B) および C の列数。
+    /// @param[in] k 内側縮約次元。
+    /// @param[in] alpha op(A) * op(B) のスカラー乗数。
+    /// @param[in] a 列優先行列 A へのポインタ。
+    /// @param[in] lda A のリーディング次元。
+    /// @param[in] b 列優先行列 B へのポインタ。
+    /// @param[in] ldb B のリーディング次元。
+    /// @param[in] beta C のスカラー乗数。
+    /// @param[in,out] c 列優先出力行列 C へのポインタ。
+    /// @param[in] ldc C のリーディング次元。
     void blas_gemm(
         bool trans_a,
         bool trans_b,
@@ -75,17 +75,17 @@ namespace cxxgpr::detail
 
 
 
-    /// @brief Solves B <- op(L)^{-1} B or B <- B op(L)^{-T} in place for lower-triangular L.
-    /// @param[in] right_side If true solves X * op(L) = alpha * B; else op(L) * X = alpha * B.
-    /// @param[in] trans_a Transpose flag for triangular matrix L.
-    /// @param[in] unit_diag True if diagonal of L is assumed to be unit ones.
-    /// @param[in] m Number of rows of B.
-    /// @param[in] n Number of columns of B.
-    /// @param[in] alpha Scalar multiplier applied to B prior to solve.
-    /// @param[in] a Pointer to column-major lower-triangular matrix L.
-    /// @param[in] lda Leading dimension of L.
-    /// @param[in,out] b Column-major matrix B overwritten with the solution.
-    /// @param[in] ldb Leading dimension of B.
+    /// @brief 下三角行列 L に対し、インプレースで B <- op(L)^{-1} B または B <- B op(L)^{-T} を解く。
+    /// @param[in] right_side true のとき X * op(L) = alpha * B、false のとき op(L) * X = alpha * B を解く。
+    /// @param[in] trans_a 三角行列 L の転置フラグ。
+    /// @param[in] unit_diag L の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] m B の行数。
+    /// @param[in] n B の列数。
+    /// @param[in] alpha 求解前に B に掛けるスカラー乗数。
+    /// @param[in] a 列優先下三角行列 L へのポインタ。
+    /// @param[in] lda L のリーディング次元。
+    /// @param[in,out] b 解で上書きされる列優先行列 B。
+    /// @param[in] ldb B のリーディング次元。
     void blas_trsm_lower(
         bool right_side,
         bool trans_a,
@@ -99,17 +99,17 @@ namespace cxxgpr::detail
         std::size_t ldb
     ) noexcept;
 
-    /// @brief Single-precision overload of `blas_trsm_lower`.
-    /// @param[in] right_side If true solves X * op(L) = alpha * B; else op(L) * X = alpha * B.
-    /// @param[in] trans_a Transpose flag for triangular matrix L.
-    /// @param[in] unit_diag True if diagonal of L is assumed to be unit ones.
-    /// @param[in] m Number of rows of B.
-    /// @param[in] n Number of columns of B.
-    /// @param[in] alpha Scalar multiplier applied to B prior to solve.
-    /// @param[in] a Pointer to column-major lower-triangular matrix L.
-    /// @param[in] lda Leading dimension of L.
-    /// @param[in,out] b Column-major matrix B overwritten with the solution.
-    /// @param[in] ldb Leading dimension of B.
+    /// @brief `blas_trsm_lower` の単精度オーバーロード。
+    /// @param[in] right_side true のとき X * op(L) = alpha * B、false のとき op(L) * X = alpha * B を解く。
+    /// @param[in] trans_a 三角行列 L の転置フラグ。
+    /// @param[in] unit_diag L の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] m B の行数。
+    /// @param[in] n B の列数。
+    /// @param[in] alpha 求解前に B に掛けるスカラー乗数。
+    /// @param[in] a 列優先下三角行列 L へのポインタ。
+    /// @param[in] lda L のリーディング次元。
+    /// @param[in,out] b 解で上書きされる列優先行列 B。
+    /// @param[in] ldb B のリーディング次元。
     void blas_trsm_lower(
         bool right_side,
         bool trans_a,
@@ -123,39 +123,39 @@ namespace cxxgpr::detail
         std::size_t ldb
     ) noexcept;
 
-    /// @brief Solves x <- op(L)^{-1} x in place for lower-triangular L and contiguous vector x.
-    /// @param[in] trans_a Transpose flag for lower-triangular matrix L.
-    /// @param[in] unit_diag True if diagonal of L is assumed to be unit ones.
-    /// @param[in] n Matrix order and vector length.
-    /// @param[in] a Pointer to column-major lower-triangular matrix L.
-    /// @param[in] lda Leading dimension of L.
-    /// @param[in,out] x Contiguous vector overwritten with the triangular solve result.
+    /// @brief 下三角行列 L と連続ベクトル x に対し、インプレースで x <- op(L)^{-1} x を解く。
+    /// @param[in] trans_a 下三角行列 L の転置フラグ。
+    /// @param[in] unit_diag L の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] n 行列次数およびベクトル長。
+    /// @param[in] a 列優先下三角行列 L へのポインタ。
+    /// @param[in] lda L のリーディング次元。
+    /// @param[in,out] x 三角求解結果で上書きされる連続ベクトル。
     void blas_trsv_lower(
         bool trans_a, bool unit_diag, std::size_t n, const double* a, std::size_t lda, double* x
     ) noexcept;
 
-    /// @brief Single-precision overload of `blas_trsv_lower`.
-    /// @param[in] trans_a Transpose flag for lower-triangular matrix L.
-    /// @param[in] unit_diag True if diagonal of L is assumed to be unit ones.
-    /// @param[in] n Matrix order and vector length.
-    /// @param[in] a Pointer to column-major lower-triangular matrix L.
-    /// @param[in] lda Leading dimension of L.
-    /// @param[in,out] x Contiguous vector overwritten with the triangular solve result.
+    /// @brief `blas_trsv_lower` の単精度オーバーロード。
+    /// @param[in] trans_a 下三角行列 L の転置フラグ。
+    /// @param[in] unit_diag L の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] n 行列次数およびベクトル長。
+    /// @param[in] a 列優先下三角行列 L へのポインタ。
+    /// @param[in] lda L のリーディング次元。
+    /// @param[in,out] x 三角求解結果で上書きされる連続ベクトル。
     void blas_trsv_lower(
         bool trans_a, bool unit_diag, std::size_t n, const float* a, std::size_t lda, float* x
     ) noexcept;
 
-    /// @brief Solves B <- op(U)^{-1} B or B <- B op(U)^{-T} in place for upper-triangular U.
-    /// @param[in] right_side If true solves X * op(U) = alpha * B; else op(U) * X = alpha * B.
-    /// @param[in] trans_a Transpose flag for triangular matrix U.
-    /// @param[in] unit_diag True if diagonal of U is assumed to be unit ones.
-    /// @param[in] m Number of rows of B.
-    /// @param[in] n Number of columns of B.
-    /// @param[in] alpha Scalar multiplier applied to B prior to solve.
-    /// @param[in] a Pointer to column-major upper-triangular matrix U.
-    /// @param[in] lda Leading dimension of U.
-    /// @param[in,out] b Column-major matrix B overwritten with the solution.
-    /// @param[in] ldb Leading dimension of B.
+    /// @brief 上三角行列 U に対し、インプレースで B <- op(U)^{-1} B または B <- B op(U)^{-T} を解く。
+    /// @param[in] right_side true のとき X * op(U) = alpha * B、false のとき op(U) * X = alpha * B を解く。
+    /// @param[in] trans_a 三角行列 U の転置フラグ。
+    /// @param[in] unit_diag U の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] m B の行数。
+    /// @param[in] n B の列数。
+    /// @param[in] alpha 求解前に B に掛けるスカラー乗数。
+    /// @param[in] a 列優先上三角行列 U へのポインタ。
+    /// @param[in] lda U のリーディング次元。
+    /// @param[in,out] b 解で上書きされる列優先行列 B。
+    /// @param[in] ldb B のリーディング次元。
     void blas_trsm_upper(
         bool right_side,
         bool trans_a,
@@ -169,17 +169,17 @@ namespace cxxgpr::detail
         std::size_t ldb
     ) noexcept;
 
-    /// @brief Single-precision overload of `blas_trsm_upper`.
-    /// @param[in] right_side If true solves X * op(U) = alpha * B; else op(U) * X = alpha * B.
-    /// @param[in] trans_a Transpose flag for triangular matrix U.
-    /// @param[in] unit_diag True if diagonal of U is assumed to be unit ones.
-    /// @param[in] m Number of rows of B.
-    /// @param[in] n Number of columns of B.
-    /// @param[in] alpha Scalar multiplier applied to B prior to solve.
-    /// @param[in] a Pointer to column-major upper-triangular matrix U.
-    /// @param[in] lda Leading dimension of U.
-    /// @param[in,out] b Column-major matrix B overwritten with the solution.
-    /// @param[in] ldb Leading dimension of B.
+    /// @brief `blas_trsm_upper` の単精度オーバーロード。
+    /// @param[in] right_side true のとき X * op(U) = alpha * B、false のとき op(U) * X = alpha * B を解く。
+    /// @param[in] trans_a 三角行列 U の転置フラグ。
+    /// @param[in] unit_diag U の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] m B の行数。
+    /// @param[in] n B の列数。
+    /// @param[in] alpha 求解前に B に掛けるスカラー乗数。
+    /// @param[in] a 列優先上三角行列 U へのポインタ。
+    /// @param[in] lda U のリーディング次元。
+    /// @param[in,out] b 解で上書きされる列優先行列 B。
+    /// @param[in] ldb B のリーディング次元。
     void blas_trsm_upper(
         bool right_side,
         bool trans_a,
@@ -193,38 +193,38 @@ namespace cxxgpr::detail
         std::size_t ldb
     ) noexcept;
 
-    /// @brief Solves x <- op(U)^{-1} x in place for upper-triangular U and contiguous vector x.
-    /// @param[in] trans_a Transpose flag for upper-triangular matrix U.
-    /// @param[in] unit_diag True if diagonal of U is assumed to be unit ones.
-    /// @param[in] n Matrix order and vector length.
-    /// @param[in] a Pointer to column-major upper-triangular matrix U.
-    /// @param[in] lda Leading dimension of U.
-    /// @param[in,out] x Contiguous vector overwritten with the triangular solve result.
+    /// @brief 上三角行列 U と連続ベクトル x に対し、インプレースで x <- op(U)^{-1} x を解く。
+    /// @param[in] trans_a 上三角行列 U の転置フラグ。
+    /// @param[in] unit_diag U の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] n 行列次数およびベクトル長。
+    /// @param[in] a 列優先上三角行列 U へのポインタ。
+    /// @param[in] lda U のリーディング次元。
+    /// @param[in,out] x 三角求解結果で上書きされる連続ベクトル。
     void blas_trsv_upper(
         bool trans_a, bool unit_diag, std::size_t n, const double* a, std::size_t lda, double* x
     ) noexcept;
 
-    /// @brief Single-precision overload of `blas_trsv_upper`.
-    /// @param[in] trans_a Transpose flag for upper-triangular matrix U.
-    /// @param[in] unit_diag True if diagonal of U is assumed to be unit ones.
-    /// @param[in] n Matrix order and vector length.
-    /// @param[in] a Pointer to column-major upper-triangular matrix U.
-    /// @param[in] lda Leading dimension of U.
-    /// @param[in,out] x Contiguous vector overwritten with the triangular solve result.
+    /// @brief `blas_trsv_upper` の単精度オーバーロード。
+    /// @param[in] trans_a 上三角行列 U の転置フラグ。
+    /// @param[in] unit_diag U の対角成分をすべて 1 とみなす場合に true。
+    /// @param[in] n 行列次数およびベクトル長。
+    /// @param[in] a 列優先上三角行列 U へのポインタ。
+    /// @param[in] lda U のリーディング次元。
+    /// @param[in,out] x 三角求解結果で上書きされる連続ベクトル。
     void blas_trsv_upper(
         bool trans_a, bool unit_diag, std::size_t n, const float* a, std::size_t lda, float* x
     ) noexcept;
 
-    /// @brief Computes y = alpha * op(A) * x + beta * y for a column-major matrix A.
-    /// @param[in] trans_a Transpose flag for matrix A.
-    /// @param[in] m Number of rows of matrix A.
-    /// @param[in] n Number of columns of matrix A.
-    /// @param[in] alpha Scalar multiplier for op(A) * x.
-    /// @param[in] a Column-major matrix A.
-    /// @param[in] lda Leading dimension of A.
-    /// @param[in] x Contiguous input vector.
-    /// @param[in] beta Scalar multiplier for y.
-    /// @param[in,out] y Contiguous output vector.
+    /// @brief 列優先行列 A に対して y = alpha * op(A) * x + beta * y を計算する。
+    /// @param[in] trans_a 行列 A の転置フラグ。
+    /// @param[in] m 行列 A の行数。
+    /// @param[in] n 行列 A の列数。
+    /// @param[in] alpha op(A) * x のスカラー乗数。
+    /// @param[in] a 列優先行列 A。
+    /// @param[in] lda A のリーディング次元。
+    /// @param[in] x 連続入力ベクトル。
+    /// @param[in] beta y のスカラー乗数。
+    /// @param[in,out] y 連続出力ベクトル。
     void blas_gemv(
         bool trans_a,
         std::size_t m,
@@ -237,16 +237,16 @@ namespace cxxgpr::detail
         double* y
     ) noexcept;
 
-    /// @brief Single-precision overload of `blas_gemv`.
-    /// @param[in] trans_a Transpose flag for matrix A.
-    /// @param[in] m Number of rows of matrix A.
-    /// @param[in] n Number of columns of matrix A.
-    /// @param[in] alpha Scalar multiplier for op(A) * x.
-    /// @param[in] a Column-major matrix A.
-    /// @param[in] lda Leading dimension of A.
-    /// @param[in] x Contiguous input vector.
-    /// @param[in] beta Scalar multiplier for y.
-    /// @param[in,out] y Contiguous output vector.
+    /// @brief `blas_gemv` の単精度オーバーロード。
+    /// @param[in] trans_a 行列 A の転置フラグ。
+    /// @param[in] m 行列 A の行数。
+    /// @param[in] n 行列 A の列数。
+    /// @param[in] alpha op(A) * x のスカラー乗数。
+    /// @param[in] a 列優先行列 A。
+    /// @param[in] lda A のリーディング次元。
+    /// @param[in] x 連続入力ベクトル。
+    /// @param[in] beta y のスカラー乗数。
+    /// @param[in,out] y 連続出力ベクトル。
     void blas_gemv(
         bool trans_a,
         std::size_t m,
@@ -261,49 +261,49 @@ namespace cxxgpr::detail
 
 
 
-    /// @brief Inverts a column-major lower Rectangular Full Packed Cholesky factor `L <- L^{-1}` in place.
-    /// @param[in] n Matrix order.
-    /// @param[in,out] arf Contiguous buffer of length `n * (n + 1) / 2` in normal lower RFP layout overwritten with
-    /// `L^{-1}`.
-    /// @return True on success, false if any sub-block inversion fails or extents overflow backend integer limits.
+    /// @brief 列優先下三角 Rectangular Full Packed コレスキー因子の逆行列 `L <- L^{-1}` をインプレースで計算する。
+    /// @param[in] n 行列の次数。
+    /// @param[in,out] arf normal 下三角 RFP 配置の長さ `n * (n + 1) / 2` の連続バッファ。
+    /// `L^{-1}` で上書きされる。
+    /// @return 成功時は true、いずれかのサブブロック逆行列計算が失敗またはサイズがバックエンド整数上限を超過した場合は false。
     [[nodiscard]] bool blas_rfp_invert_in_place(std::size_t n, double* arf) noexcept;
 
-    /// @brief Single-precision overload of `blas_rfp_invert_in_place`.
-    /// @param[in] n Matrix order.
-    /// @param[in,out] arf Contiguous buffer of length `n * (n + 1) / 2` in normal lower RFP layout overwritten with
-    /// `L^{-1}`.
-    /// @return True on success, false if any sub-block inversion fails or extents overflow backend integer limits.
+    /// @brief `blas_rfp_invert_in_place` の単精度オーバーロード。
+    /// @param[in] n 行列の次数。
+    /// @param[in,out] arf normal 下三角 RFP 配置の長さ `n * (n + 1) / 2` の連続バッファ。
+    /// `L^{-1}` で上書きされる。
+    /// @return 成功時は true、いずれかのサブブロック逆行列計算が失敗またはサイズがバックエンド整数上限を超過した場合は false。
     [[nodiscard]] bool blas_rfp_invert_in_place(std::size_t n, float* arf) noexcept;
 
-    /// @brief Computes normal lower RFP Cholesky factorization `A = L L^T` in place.
-    /// @param[in] n Matrix order.
-    /// @param[in,out] arf Contiguous buffer of length `n * (n + 1) / 2` in normal lower RFP layout overwritten with
-    /// `L`.
-    /// @return Zero on success, 1-based failing pivot column index, or `std::numeric_limits<std::size_t>::max()` on
-    /// argument/backend overflow.
+    /// @brief normal 下三角 RFP コレスキー分解 `A = L L^T` をインプレースで計算する。
+    /// @param[in] n 行列の次数。
+    /// @param[in,out] arf normal 下三角 RFP 配置の長さ `n * (n + 1) / 2` の連続バッファ。
+    /// `L` で上書きされる。
+    /// @return 成功時は 0、非 SPD 時は 1 始まりの失敗ピボット列インデックス、引数/バックエンドオーバーフロー時は
+    /// `std::numeric_limits<std::size_t>::max()`。
     [[nodiscard]] std::size_t blas_rfp_cholesky_in_place(std::size_t n, double* arf) noexcept;
 
-    /// @brief Single-precision overload of `blas_rfp_cholesky_in_place`.
-    /// @param[in] n Matrix order.
-    /// @param[in,out] arf Contiguous buffer of length `n * (n + 1) / 2` in normal lower RFP layout overwritten with
-    /// `L`.
-    /// @return Zero on success, 1-based failing pivot column index, or `std::numeric_limits<std::size_t>::max()` on
-    /// argument/backend overflow.
+    /// @brief `blas_rfp_cholesky_in_place` の単精度オーバーロード。
+    /// @param[in] n 行列の次数。
+    /// @param[in,out] arf normal 下三角 RFP 配置の長さ `n * (n + 1) / 2` の連続バッファ。
+    /// `L` で上書きされる。
+    /// @return 成功時は 0、非 SPD 時は 1 始まりの失敗ピボット列インデックス、引数/バックエンドオーバーフロー時は
+    /// `std::numeric_limits<std::size_t>::max()`。
     [[nodiscard]] std::size_t blas_rfp_cholesky_in_place(std::size_t n, float* arf) noexcept;
 
 
 
 
 
-    /// @brief Accumulates the inner product sum_k static_cast<Accum>(a[k]) * static_cast<Accum>(b[k]).
-    /// @details Safe inside OpenMP regions and bitwise deterministic across thread counts via fixed index order.
-    /// @tparam Accum Accumulator scalar type.
-    /// @tparam A First input element type.
-    /// @tparam B Second input element type.
-    /// @param[in] a Pointer to first contiguous input array.
-    /// @param[in] b Pointer to second contiguous input array.
-    /// @param[in] len Number of elements in both arrays.
-    /// @return Accumulated inner product in `Accum`.
+    /// @brief 内積 sum_k static_cast<Accum>(a[k]) * static_cast<Accum>(b[k]) を累積計算する。
+    /// @details OpenMP リージョン内で安全であり、固定インデックス順によりスレッド数に依存せずビット決定的。
+    /// @tparam Accum 累積スカラー型。
+    /// @tparam A 第 1 入力要素型。
+    /// @tparam B 第 2 入力要素型。
+    /// @param[in] a 第 1 連続入力配列へのポインタ。
+    /// @param[in] b 第 2 連続入力配列へのポインタ。
+    /// @param[in] len 両配列の要素数。
+    /// @return `Accum` 型で累積された内積。
     template <typename Accum, typename A, typename B>
     [[nodiscard]] inline Accum dot_accum(const A* a, const B* b, std::size_t len) noexcept
     {
@@ -327,12 +327,12 @@ namespace cxxgpr::detail
         return (sum0 + sum1) + (sum2 + sum3) + tail;
     }
 
-    /// @brief Accumulates inner product in double precision for matching scalar elements.
-    /// @tparam T Storage element type.
-    /// @param[in] a Pointer to first contiguous input array.
-    /// @param[in] b Pointer to second contiguous input array.
-    /// @param[in] len Number of elements in both arrays.
-    /// @return Double-precision inner product.
+    /// @brief 同一スカラー型の要素に対して倍精度で内積を累積計算する。
+    /// @tparam T 格納要素型。
+    /// @param[in] a 第 1 連続入力配列へのポインタ。
+    /// @param[in] b 第 2 連続入力配列へのポインタ。
+    /// @param[in] len 両配列の要素数。
+    /// @return 倍精度内積。
     template <typename T> [[nodiscard]] inline double dot_promoted_f64(const T* a, const T* b, std::size_t len) noexcept
     {
         return dot_accum<double>(a, b, len);

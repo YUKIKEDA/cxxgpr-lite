@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file persist.cpp
-/// @brief Implementation of PersistRegistry, LoadedGpr checkpoint loading/inference, and atomic model saving.
-/// @details Implements persist_id validation, factory registry lookups, config.json + model.safetensors
-/// loading with zero-copy mmap for F64 Cholesky factors or factor reconstruction when has_factor is false,
-/// double-promoted inference methods, typed FittedPayload extraction, and staged atomic persistence writes.
+/// @brief PersistRegistry、LoadedGpr チェックポイント読み込み／推論、およびアトミックなモデル保存の実装。
+/// @details persist_id 検証、ファクトリレジストリ検索、F64 Cholesky 因子のゼロコピー mmap または
+/// has_factor が false の場合の因子再構築を伴う config.json + model.safetensors 読み込み、
+/// double 昇格推論メソッド、型付き FittedPayload 抽出、およびステージング付きアトミック永続化書き込みを実装する。
 
 #include "cxxgpr/persist/persist.hpp"
 
@@ -35,15 +35,15 @@
 namespace cxxgpr::persist
 {
 
-    /// @brief Validates a custom persist_id against the empty, reserved prefix, and encoding rules.
-    /// @details Rejects empty strings, identifiers beginning with RESERVED_PREFIX ("cxxgpr."), and identifiers
-    /// that are not valid UTF-8.
-    /// @param[in] persist_id Candidate custom extension identifier.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on violation.
-    /// @retval GprErrorCode::PersistFailed When persist_id is empty, starts with "cxxgpr.", or is not valid UTF-8.
+    /// @brief カスタム persist_id を空文字、予約プレフィックス、およびエンコーディング規則に対して検証する。
+    /// @details 空文字列、RESERVED_PREFIX（"cxxgpr."）で始まる識別子、および有効な UTF-8 でない
+    /// 識別子を拒否する。
+    /// @param[in] persist_id 候補のカスタム拡張識別子。
+    /// @return 成功時は空の expected、違反時は PersistFailed(InvalidPersistId)。
+    /// @retval GprErrorCode::PersistFailed persist_id が空、"cxxgpr." で始まる、または有効な UTF-8 でない場合。
     std::expected<void, GprError> validate_persist_id(std::string_view persist_id)
     {
-        // Reject empty, reserved, and unencodable identifiers before registration or serialization.
+        // 登録またはシリアライズ前に、空・予約済み・エンコード不可の識別子を拒否する。
         if (persist_id.empty())
         {
             return std::unexpected(
@@ -56,7 +56,7 @@ namespace cxxgpr::persist
                 GprError::persist_failed(PersistErrorKind::InvalidPersistId, "persist_id must not start with 'cxxgpr.'")
             );
         }
-        // config.json is UTF-8 JSON, so an identifier that is not valid UTF-8 could never be written into it.
+        // config.json は UTF-8 JSON であるため、有効な UTF-8 でない識別子は書き込むことができない。
         if (!detail::is_valid_utf8(persist_id))
         {
             return std::unexpected(
@@ -69,13 +69,13 @@ namespace cxxgpr::persist
     namespace
     {
 
-        /// @brief Validates persist_id and inserts factory into map if not already registered.
-        /// @tparam MapT Associative container mapping std::string to factory function.
-        /// @tparam FnT Factory callable type matching MapT::mapped_type.
-        /// @param[in,out] map Registry map receiving the new entry.
-        /// @param[in] persist_id Candidate unique extension identifier.
-        /// @param[in] factory Factory callable stored under persist_id.
-        /// @return Empty expected on success, or PersistFailed(InvalidPersistId) on error or duplicate key.
+        /// @brief persist_id を検証し、未登録であれば factory を map へ挿入する。
+        /// @tparam MapT std::string をファクトリ関数へ対応付ける連想コンテナ。
+        /// @tparam FnT MapT::mapped_type に一致するファクトリ呼び出し可能型。
+        /// @param[in,out] map 新規エントリを受け取るレジストリマップ。
+        /// @param[in] persist_id 候補の一意な拡張識別子。
+        /// @param[in] factory persist_id の配下に格納するファクトリ呼び出し可能オブジェクト。
+        /// @return 成功時は空の expected、エラーまたは重複キー時は PersistFailed(InvalidPersistId)。
         template <typename MapT, typename FnT>
         [[nodiscard]] std::expected<void, GprError> register_impl(MapT& map, std::string persist_id, FnT factory)
         {
@@ -93,12 +93,12 @@ namespace cxxgpr::persist
             return {};
         }
 
-        /// @brief Looks up persist_id in map and invokes the registered factory with state_json.
-        /// @tparam MapT Associative container mapping std::string to factory function.
-        /// @param[in] map Registry map queried for persist_id.
-        /// @param[in] persist_id Extension identifier read from config.json.
-        /// @param[in] state_json Serialized JSON state passed to the factory.
-        /// @return Factory return expected, or PersistFailed(UnregisteredId) if missing.
+        /// @brief map から persist_id を検索し、登録済みファクトリを state_json 付きで呼び出す。
+        /// @tparam MapT std::string をファクトリ関数へ対応付ける連想コンテナ。
+        /// @param[in] map persist_id を検索するレジストリマップ。
+        /// @param[in] persist_id config.json から読み込んだ拡張識別子。
+        /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態。
+        /// @return ファクトリの戻り値 expected。未登録の場合は PersistFailed(UnregisteredId)。
         template <typename MapT>
         [[nodiscard]] auto create_impl(const MapT& map, std::string_view persist_id, std::string_view state_json)
             -> decltype(map.begin()->second(state_json))
@@ -113,57 +113,57 @@ namespace cxxgpr::persist
             return it->second(state_json);
         }
 
-        /// @brief Precision-typed runtime inference state held inside LoadedGpr::Impl.
-        /// @details Stores compiled kernel, transformed training tensors, Cholesky factor L view (zero-copy
-        /// mmap when F64 and has_factor, owned otherwise), weights alpha, and reusable query workspace.
+        /// @brief LoadedGpr::Impl 内に保持される精度型付き実行時推論状態。
+        /// @details コンパイル済みカーネル、変換済み学習テンソル、Cholesky 因子 L ビュー（F64 かつ has_factor のときは
+        /// ゼロコピー mmap、それ以外は所有バッファ）、重み alpha、および再利用可能なクエリワークスペースを格納する。
         struct LoadedTypedState
         {
-            /// @brief Storage scalar type for training coordinates and Cholesky factor L.
+            /// @brief 学習座標および Cholesky 因子 L の格納スカラー型。
             using Storage = float;
-            /// @brief Refinement and output scalar type for transformed targets and weights alpha.
+            /// @brief 変換済みターゲットおよび重み alpha の反復改良・出力スカラー型。
             using Refine = double;
 
-            /// @brief Compiled kernel evaluator configured with restored kernel_spec and kernel_exp.
+            /// @brief 復元された kernel_spec と kernel_exp で構成されたコンパイル済みカーネル評価器。
             std::shared_ptr<const CompiledKernel<Storage>> compiled_kernel;
-            /// @brief Double-precision compiled kernel used by MixedPrecision<ReevaluateKernel> prediction.
+            /// @brief MixedPrecision<ReevaluateKernel> 予測で使用される倍精度コンパイル済みカーネル。
             std::shared_ptr<const CompiledKernel<double>> compiled_kernel_f64;
-            /// @brief Transformed column-major training features cast to Storage precision (n * d).
+            /// @brief Storage 精度へキャストされた変換済み列優先学習特徴量（n * d）。
             std::vector<Storage> x_train;
-            /// @brief Double-precision transformed training features (MixedPrecision<ReevaluateKernel> only).
+            /// @brief 倍精度の変換済み学習特徴量（MixedPrecision<ReevaluateKernel> 専用）。
             std::vector<double> x_train_f64;
-            /// @brief Transformed training targets cast to Refine precision (n).
+            /// @brief Refine 精度へキャストされた変換済み学習ターゲット（n）。
             std::vector<Refine> y_transformed;
-            /// @brief Owned Cholesky factor L storage (empty when zero-copy mmap backs l_view or fallback L_f64 is
-            /// used).
+            /// @brief 所有する Cholesky 因子 L ストレージ（ゼロコピー mmap が l_view を裏付ける場合、またはフォールバック L_f64 を
+            /// 使用する場合は空）。
             std::vector<Storage> l_owned;
-            /// @brief Active read-only view of L (pointing to mmap for F64 has_factor, or l_owned otherwise).
+            /// @brief L の有効な読み取り専用ビュー（F64 has_factor 時は mmap、それ以外は l_owned を指す）。
             std::span<const Storage> l_view;
-            /// @brief Owned double fallback Cholesky factor storage for non-mmap MixedPrecision fallback states.
+            /// @brief 非 mmap の MixedPrecision フォールバック状態用の所有倍精度フォールバック Cholesky 因子ストレージ。
             std::vector<double> l_f64_owned;
-            /// @brief Active read-only view of double fallback factor L_f64 (mmap for has_factor RFP or l_f64_owned).
+            /// @brief 倍精度フォールバック因子 L_f64 の有効な読み取り専用ビュー（has_factor RFP 時は mmap、または l_f64_owned）。
             std::span<const double> l_f64_view;
-            /// @brief Owned copy of refined prediction weights alpha (n).
+            /// @brief 反復改良済み予測重み alpha の所有コピー（n）。
             std::vector<Refine> alpha_owned;
-            /// @brief Active read-only span over alpha_owned (n).
+            /// @brief alpha_owned に対する有効な読み取り専用スパン（n）。
             std::span<const Refine> alpha_view;
-            /// @brief Negative log marginal likelihood computed from loaded or reconstructed factor.
+            /// @brief 読み込んだ因子または再構築した因子から計算した負の対数周辺尤度。
             double neg_log_marginal_likelihood{0.0};
-            /// @brief Mutable reusable query scratch buffers avoiding allocations on repeated predict_into().
+            /// @brief predict_into() の繰り返し呼び出しでメモリ確保を回避する再利用可能な可変クエリ作業バッファ。
             mutable QueryWorkspace query_ws;
         };
 
-        /// @brief Constructs LoadedTypedState from parsed config and mapped safetensors.
-        /// @details Applies restored transforms to raw (x, y), checks finiteness, and either binds zero-copy
-        /// mmap F64 / owned F32 factors when has_factor is true or reconstructs L and alpha via factor_and_mll()
-        /// when has_factor is false.
-        /// @param[in] cfg Parsed checkpoint metadata and cloned transforms.
-        /// @param[in] st Validated MappedSafetensors handle keeping mapped memory alive.
-        /// @param[in] x_raw Raw column-major training features in double precision (n * d).
-        /// @param[in] y_raw Raw training targets in double precision (n).
-        /// @param[out] out_is_mmap Output flag set true iff L is backed directly by zero-copy mmap.
-        /// @return Constructed LoadedTypedState on success, or GprError on transform, tensor, or factor failure.
-        /// @retval GprErrorCode::PersistFailed When transforms fail, tensor validation fails, or L_ii <= 0.
-        /// @retval GprErrorCode::CholeskyFailed When factor reconstruction fails when has_factor is false.
+        /// @brief パース済み設定とマップ済み safetensors から LoadedTypedState を構築する。
+        /// @details 復元された変換を生の (x, y) へ適用して有限性を検査し、has_factor が true ならゼロコピー
+        /// mmap F64 / 所有 F32 因子をバインドし、has_factor が false なら factor_and_mll() で L と alpha を
+        /// 再構築する。
+        /// @param[in] cfg パース済みチェックポイントメタデータと複製された変換。
+        /// @param[in] st マップ済みメモリを生かし続ける検証済み MappedSafetensors ハンドル。
+        /// @param[in] x_raw 倍精度の生列優先学習特徴量（n * d）。
+        /// @param[in] y_raw 倍精度の生学習ターゲット（n）。
+        /// @param[out] out_is_mmap L がゼロコピー mmap に直接裏付けられている場合にのみ true が設定される出力フラグ。
+        /// @return 成功時は構築された LoadedTypedState、変換・テンソル・因子失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed 変換失敗、テンソル検証失敗、または L_ii <= 0 の場合。
+        /// @retval GprErrorCode::CholeskyFailed has_factor が false のときの因子再構築に失敗した場合。
                 [[nodiscard]] std::expected<LoadedTypedState, GprError> build_typed_state(
             const detail::ParsedConfig& cfg,
             const std::shared_ptr<const detail::MappedSafetensors>& st,
@@ -184,7 +184,7 @@ namespace cxxgpr::persist
                 );
             }
 
-            // Re-apply fitted input and target transforms to raw double tensors and verify finiteness.
+            // 学習済みの入力変換および出力変換を生の double テンソルへ再適用し、有限性を検証する。
             std::vector<double> x_trans(x_raw.begin(), x_raw.end());
             if (auto ap = cfg.x_transform->apply(x_trans, n, d); !ap.has_value())
             {
@@ -253,7 +253,7 @@ namespace cxxgpr::persist
                     );
                 }
                 const bool load_f64_for_mixed = (*dtype == detail::TensorDtype::F64);
-                // Bind persisted RFP factor L directly via zero-copy mmap for F64 fallback, or copy F32 Storage.
+                // F64 フォールバックには永続化された RFP 因子 L をゼロコピー mmap で直接バインドし、F32 Storage はコピーする。
                 if (load_f64_for_mixed)
                 {
                     auto l_sp = st->read_f64("l", rfp_shape);
@@ -284,7 +284,7 @@ namespace cxxgpr::persist
                     state.alpha_owned.assign(a_sp->begin(), a_sp->end());
                     state.alpha_view = state.alpha_owned;
                 }
-                // Validate positive Cholesky diagonal entries via RfpRef and compute MLL for extracted payloads.
+                // RfpRef 経由で Cholesky 対角成分の正値性を検証し、抽出ペイロード用に MLL を計算する。
                 double quad = 0.0;
                 double log_det = 0.0;
                 if (!state.l_f64_view.empty())
@@ -332,7 +332,7 @@ namespace cxxgpr::persist
                 return state;
             }
 
-            // Reconstruct L and alpha from transformed data and saved configuration (has_factor == false).
+            // 変換済みデータと保存設定から L と alpha を再構築する（has_factor == false）。
             out_is_mmap = false;
             const MatrixRef<double> x_f64_ref(x_trans.data(), n, d, n);
             const MatrixRef<float> x_f32_ref(state.x_train.data(), n, d, n);
@@ -355,20 +355,20 @@ namespace cxxgpr::persist
             return state;
         }
 
-        /// @brief Validates, stages, transforms, and casts a query matrix into a loaded state's query workspace.
-        /// @details Grows st.query_ws when needed, copies xs column-major into query_xs while checking
-        /// finiteness, applies in_tf to exactly the first m * d staged values, and casts them to Storage in
-        /// query_x. The workspace only grows, so every access is bounded by m * d rather than by the vector
-        /// sizes; a smaller batch may therefore follow a larger one on the same loaded model.
-        /// @param[in] st Loaded typed precision state owning the mutable query workspace.
-        /// @param[in] in_tf Restored fitted input feature transform.
-        /// @param[in] n Training sample count n.
-        /// @param[in] d Training feature dimension d.
-        /// @param[in] xs_var Column-major query feature matrix (m x d), double or float.
-        /// @return Column-major MatrixRef<Storage> (m x d) backed by st.query_ws.query_x, or GprError.
-        /// @retval GprErrorCode::EmptyInput When xs is empty or null.
-        /// @retval GprErrorCode::DimensionMismatch When xs.cols() != d.
-        /// @retval GprErrorCode::NonFiniteInput When xs contains NaN or Inf.
+        /// @brief クエリ行列を検証・ステージング・変換・キャストして読み込み済み状態のクエリワークスペースへ格納する。
+        /// @details 必要に応じて st.query_ws を拡張し、有限性を検査しながら xs を列優先で query_xs へコピーし、
+        /// ステージングされた先頭 m * d 要素ちょうどに in_tf を適用して Storage へキャストし query_x へ格納する。
+        /// ワークスペースは拡張のみ行うため、すべてのアクセスはベクタ長ではなく m * d で上限管理される。
+        /// したがって同じ読み込み済みモデル上で大きいバッチの後に小さいバッチを続けても安全に動作する。
+        /// @param[in] st 可変クエリワークスペースを所有する読み込み済み精度型付き状態。
+        /// @param[in] in_tf 復元された学習済み入力特徴量変換。
+        /// @param[in] n 学習サンプル数 n。
+        /// @param[in] d 学習特徴量の次元数 d。
+        /// @param[in] xs_var double または float の列優先クエリ特徴量行列（m x d）。
+        /// @return st.query_ws.query_x に裏付けられた列優先 MatrixRef<Storage>（m x d）、または GprError。
+        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
+        /// @retval GprErrorCode::DimensionMismatch xs.cols() != d の場合。
+        /// @retval GprErrorCode::NonFiniteInput xs に NaN または Inf が含まれる場合。
                 [[nodiscard]] std::expected<MatrixRef<float>, GprError> stage_loaded_query(
             const LoadedTypedState& st,
             const transform::FittedInputTransform& in_tf,
@@ -391,12 +391,12 @@ namespace cxxgpr::persist
                 {
                     return std::unexpected(GprError::dimension_mismatch(xs.cols(), d));
                 }
-                // ensure() rejects an overflowing m * d before any buffer is indexed below.
+                // ensure() は後続のバッファ添字アクセスの前に m * d のオーバーフローを拒否する。
                 if (auto ens = st.query_ws.ensure(n, m, d, st.compiled_kernel->nested_depth()); !ens.has_value())
                 {
                     return std::unexpected(std::move(ens).error());
                 }
-                // Copy/widen query coordinates column-major while checking finiteness before transform.
+                // 変換前に有限性を検査しながらクエリ座標を列優先でコピー／拡幅する。
                 for (std::size_t col = 0; col < d; ++col)
                 {
                     for (std::size_t row = 0; row < m; ++row)
@@ -409,7 +409,7 @@ namespace cxxgpr::persist
                         st.query_ws.query_xs[(col * m) + row] = val;
                     }
                 }
-                // The transform checks its span length against m * d, so pass exactly the staged prefix.
+                // 変換はスパン長を m * d と照合するため、ステージング済みの先頭プレフィックスちょうどを渡す。
                 const std::size_t md = m * d;
                 const std::span<double> staged(st.query_ws.query_xs.data(), md);
                 if (auto ap = in_tf.apply(staged, m, d); !ap.has_value())
@@ -425,20 +425,20 @@ namespace cxxgpr::persist
             );
         }
 
-        /// @brief Evaluates double-promoted posterior mean and variance on a loaded precision state.
-        /// @details Validates xs, applies in_tf, casts to Storage, invokes detail::predict_diagonal_into() with
-        /// FactorValidation::AlreadyValidated (the factor was checked once by load), promotes float outputs to double
-        /// when Refine is float, and applies tgt_tf inverse mean and variance transforms.
-        /// @param[in] st Loaded typed precision state owning compiled kernel, factor view, and query workspace.
-        /// @param[in] lik Restored Gaussian observation noise likelihood.
-        /// @param[in] in_tf Restored fitted input feature transform.
-        /// @param[in] tgt_tf Restored fitted target transform.
-        /// @param[in] n Training sample count n.
-        /// @param[in] d Training feature dimension d.
-        /// @param[in] xs Column-major query feature matrix (m x d) in double or float precision.
-        /// @param[in] options Prediction variance controls.
-        /// @param[out] out Destination double-precision Prediction struct populated on the original target scale.
-        /// @return Empty expected on success, or GprError on query validation, prediction, or transform failure.
+        /// @brief 読み込み済み精度状態上で double 昇格された事後平均および分散を評価する。
+        /// @details xs を検証し、in_tf を適用して Storage へキャストし、FactorValidation::AlreadyValidated 付きで
+        /// detail::predict_diagonal_into() を呼び出し（因子は読み込み時に一度検証済み）、Refine が float なら
+        /// float 出力を double へ昇格して tgt_tf の逆平均／逆分散変換を適用する。
+        /// @param[in] st コンパイル済みカーネル、因子ビュー、およびクエリワークスペースを所有する読み込み済み精度型付き状態。
+        /// @param[in] lik 復元されたガウス観測ノイズ尤度。
+        /// @param[in] in_tf 復元された学習済み入力特徴量変換。
+        /// @param[in] tgt_tf 復元された学習済み出力変換。
+        /// @param[in] n 学習サンプル数 n。
+        /// @param[in] d 学習特徴量の次元数 d。
+        /// @param[in] xs double または float 精度の列優先クエリ特徴量行列（m x d）。
+        /// @param[in] options 予測分散の制御オプション。
+        /// @param[out] out 元のターゲットスケールで書き込まれる出力先の倍精度 Prediction 構造体。
+        /// @return 成功時は空の expected、クエリ検証・予測・変換失敗時は GprError。
                 [[nodiscard]] std::expected<void, GprError> loaded_predict_typed(
             const LoadedTypedState& st,
             const GaussianLikelihood& lik,
@@ -479,8 +479,8 @@ namespace cxxgpr::persist
             }
             else
             {
-                // The factor was validated when the model was loaded (finite, positive diagonal), so skip the
-                // per-call rescan of the whole lower triangle.
+                // 因子はモデル読み込み時に検証済み（有限・正の対角成分）であるため、
+                // 呼び出しごとの下三角全体の再走査を省略する。
                 if (auto pr = cxxgpr::detail::predict_diagonal_into(
                         *st.compiled_kernel, lik, x_train_ref, l_ref, st.alpha_view, xq_ref, options, st.query_ws,
                         out, linalg::detail::FactorValidation::AlreadyValidated
@@ -512,10 +512,10 @@ namespace cxxgpr::persist
 
     }  // namespace
 
-    /// @brief Registers a custom unfitted input transform factory under persist_id.
-    /// @param[in] persist_id Unique extension identifier outside the reserved prefix.
-    /// @param[in] factory Deserialization callback constructing UnfittedInputTransform from JSON state.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId).
+    /// @brief persist_id の配下にカスタム未学習入力変換ファクトリを登録する。
+    /// @param[in] persist_id 予約プレフィックス外の一意な拡張識別子。
+    /// @param[in] factory JSON 状態から UnfittedInputTransform を構築するデシリアライズコールバック。
+    /// @return 成功時は空の expected、失敗時は PersistFailed(InvalidPersistId)。
     std::expected<void, GprError> PersistRegistry::register_unfitted_input(
         std::string persist_id, UnfittedInputFactory factory
     )
@@ -523,10 +523,10 @@ namespace cxxgpr::persist
         return register_impl(unfitted_inputs_, std::move(persist_id), std::move(factory));
     }
 
-    /// @brief Registers a custom fitted input transform factory under persist_id.
-    /// @param[in] persist_id Unique extension identifier outside the reserved prefix.
-    /// @param[in] factory Deserialization callback constructing FittedInputTransform from JSON state.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId).
+    /// @brief persist_id の配下にカスタム学習済み入力変換ファクトリを登録する。
+    /// @param[in] persist_id 予約プレフィックス外の一意な拡張識別子。
+    /// @param[in] factory JSON 状態から FittedInputTransform を構築するデシリアライズコールバック。
+    /// @return 成功時は空の expected、失敗時は PersistFailed(InvalidPersistId)。
     std::expected<void, GprError> PersistRegistry::register_fitted_input(
         std::string persist_id, FittedInputFactory factory
     )
@@ -534,10 +534,10 @@ namespace cxxgpr::persist
         return register_impl(fitted_inputs_, std::move(persist_id), std::move(factory));
     }
 
-    /// @brief Registers a custom unfitted target transform factory under persist_id.
-    /// @param[in] persist_id Unique extension identifier outside the reserved prefix.
-    /// @param[in] factory Deserialization callback constructing UnfittedTargetTransform from JSON state.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId).
+    /// @brief persist_id の配下にカスタム未学習出力変換ファクトリを登録する。
+    /// @param[in] persist_id 予約プレフィックス外の一意な拡張識別子。
+    /// @param[in] factory JSON 状態から UnfittedTargetTransform を構築するデシリアライズコールバック。
+    /// @return 成功時は空の expected、失敗時は PersistFailed(InvalidPersistId)。
     std::expected<void, GprError> PersistRegistry::register_unfitted_target(
         std::string persist_id, UnfittedTargetFactory factory
     )
@@ -545,10 +545,10 @@ namespace cxxgpr::persist
         return register_impl(unfitted_targets_, std::move(persist_id), std::move(factory));
     }
 
-    /// @brief Registers a custom fitted target transform factory under persist_id.
-    /// @param[in] persist_id Unique extension identifier outside the reserved prefix.
-    /// @param[in] factory Deserialization callback constructing FittedTargetTransform from JSON state.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId).
+    /// @brief persist_id の配下にカスタム学習済み出力変換ファクトリを登録する。
+    /// @param[in] persist_id 予約プレフィックス外の一意な拡張識別子。
+    /// @param[in] factory JSON 状態から FittedTargetTransform を構築するデシリアライズコールバック。
+    /// @return 成功時は空の expected、失敗時は PersistFailed(InvalidPersistId)。
     std::expected<void, GprError> PersistRegistry::register_fitted_target(
         std::string persist_id, FittedTargetFactory factory
     )
@@ -556,10 +556,10 @@ namespace cxxgpr::persist
         return register_impl(fitted_targets_, std::move(persist_id), std::move(factory));
     }
 
-    /// @brief Registers a custom optimizer factory under persist_id.
-    /// @param[in] persist_id Unique extension identifier outside the reserved prefix.
-    /// @param[in] factory Deserialization callback constructing CustomOptimizerHandle from JSON state.
-    /// @return Empty expected on success, or PersistFailed(InvalidPersistId).
+    /// @brief persist_id の配下にカスタム最適化器ファクトリを登録する。
+    /// @param[in] persist_id 予約プレフィックス外の一意な拡張識別子。
+    /// @param[in] factory JSON 状態から CustomOptimizerHandle を構築するデシリアライズコールバック。
+    /// @return 成功時は空の expected、失敗時は PersistFailed(InvalidPersistId)。
     std::expected<void, GprError> PersistRegistry::register_optimizer(
         std::string persist_id, CustomOptimizerFactory factory
     )
@@ -567,10 +567,10 @@ namespace cxxgpr::persist
         return register_impl(optimizers_, std::move(persist_id), std::move(factory));
     }
 
-    /// @brief Looks up and invokes a registered custom unfitted input transform factory by persist_id.
-    /// @param[in] persist_id Custom transform identifier from config.json.
-    /// @param[in] state_json Serialized JSON state string passed to the factory.
-    /// @return Constructed UnfittedInputTransform or PersistFailed(UnregisteredId) / factory error.
+    /// @brief persist_id により登録済みカスタム未学習入力変換ファクトリを検索して呼び出す。
+    /// @param[in] persist_id config.json 由来のカスタム変換識別子。
+    /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+    /// @return 構築された UnfittedInputTransform、または PersistFailed(UnregisteredId) / ファクトリエラー。
     std::expected<std::unique_ptr<transform::UnfittedInputTransform>, GprError> PersistRegistry::create_unfitted_input(
         std::string_view persist_id, std::string_view state_json
     ) const
@@ -578,10 +578,10 @@ namespace cxxgpr::persist
         return create_impl(unfitted_inputs_, persist_id, state_json);
     }
 
-    /// @brief Looks up and invokes a registered custom fitted input transform factory by persist_id.
-    /// @param[in] persist_id Custom transform identifier from config.json.
-    /// @param[in] state_json Serialized JSON state string passed to the factory.
-    /// @return Constructed FittedInputTransform or PersistFailed(UnregisteredId) / factory error.
+    /// @brief persist_id により登録済みカスタム学習済み入力変換ファクトリを検索して呼び出す。
+    /// @param[in] persist_id config.json 由来のカスタム変換識別子。
+    /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+    /// @return 構築された FittedInputTransform、または PersistFailed(UnregisteredId) / ファクトリエラー。
     std::expected<std::unique_ptr<transform::FittedInputTransform>, GprError> PersistRegistry::create_fitted_input(
         std::string_view persist_id, std::string_view state_json
     ) const
@@ -589,20 +589,20 @@ namespace cxxgpr::persist
         return create_impl(fitted_inputs_, persist_id, state_json);
     }
 
-    /// @brief Looks up and invokes a registered custom unfitted target transform factory by persist_id.
-    /// @param[in] persist_id Custom transform identifier from config.json.
-    /// @param[in] state_json Serialized JSON state string passed to the factory.
-    /// @return Constructed UnfittedTargetTransform or PersistFailed(UnregisteredId) / factory error.
+    /// @brief persist_id により登録済みカスタム未学習出力変換ファクトリを検索して呼び出す。
+    /// @param[in] persist_id config.json 由来のカスタム変換識別子。
+    /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+    /// @return 構築された UnfittedTargetTransform、または PersistFailed(UnregisteredId) / ファクトリエラー。
     std::expected<std::unique_ptr<transform::UnfittedTargetTransform>, GprError> PersistRegistry::
         create_unfitted_target(std::string_view persist_id, std::string_view state_json) const
     {
         return create_impl(unfitted_targets_, persist_id, state_json);
     }
 
-    /// @brief Looks up and invokes a registered custom fitted target transform factory by persist_id.
-    /// @param[in] persist_id Custom transform identifier from config.json.
-    /// @param[in] state_json Serialized JSON state string passed to the factory.
-    /// @return Constructed FittedTargetTransform or PersistFailed(UnregisteredId) / factory error.
+    /// @brief persist_id により登録済みカスタム学習済み出力変換ファクトリを検索して呼び出す。
+    /// @param[in] persist_id config.json 由来のカスタム変換識別子。
+    /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+    /// @return 構築された FittedTargetTransform、または PersistFailed(UnregisteredId) / ファクトリエラー。
     std::expected<std::unique_ptr<transform::FittedTargetTransform>, GprError> PersistRegistry::create_fitted_target(
         std::string_view persist_id, std::string_view state_json
     ) const
@@ -610,10 +610,10 @@ namespace cxxgpr::persist
         return create_impl(fitted_targets_, persist_id, state_json);
     }
 
-    /// @brief Looks up and invokes a registered custom optimizer factory by persist_id.
-    /// @param[in] persist_id Custom optimizer identifier from config.json.
-    /// @param[in] state_json Serialized JSON state string passed to the factory.
-    /// @return Constructed CustomOptimizerHandle or PersistFailed(UnregisteredId) / factory error.
+    /// @brief persist_id により登録済みカスタム最適化器ファクトリを検索して呼び出す。
+    /// @param[in] persist_id config.json 由来のカスタム最適化器識別子。
+    /// @param[in] state_json ファクトリへ渡すシリアライズ済み JSON 状態文字列。
+    /// @return 構築された CustomOptimizerHandle、または PersistFailed(UnregisteredId) / ファクトリエラー。
     std::expected<CustomOptimizerHandle, GprError> PersistRegistry::create_optimizer(
         std::string_view persist_id, std::string_view state_json
     ) const
@@ -621,57 +621,57 @@ namespace cxxgpr::persist
         return create_impl(optimizers_, persist_id, state_json);
     }
 
-    /// @brief Immutable checkpoint implementation shared across LoadedGpr copies.
-    /// @details Owns restored configuration, transforms, mapped Safetensors handle, raw training data,
-    /// and the single populated precision-typed state optional matching precision_kind.
+    /// @brief LoadedGpr のコピー間で共有される不変チェックポイント実装。
+    /// @details 復元された設定、変換、マップ済み Safetensors ハンドル、生学習データ、および
+    /// precision_kind に対応する単一の構築済み精度型付き状態 optional を所有する。
     struct LoadedGpr::Impl
     {
-        /// @brief Number of training samples n.
+        /// @brief 学習サンプル数 n。
         std::size_t n{0};
-        /// @brief Number of training feature dimensions d.
+        /// @brief 学習特徴量の次元数 d。
         std::size_t d{0};
-        /// @brief True if checkpoint included serialized l and alpha tensors.
+        /// @brief チェックポイントにシリアライズ済み l および alpha テンソルが含まれていた場合は true。
         bool has_factor{false};
-        /// @brief True if the active F64 Cholesky factor is directly backed by read-only mmap.
+        /// @brief 有効な F64 Cholesky 因子が読み取り専用 mmap に直接裏付けられている場合は true。
         bool has_mmap_factor{false};
-        /// @brief Restored kernel specification and hyperparameters.
+        /// @brief 復元されたカーネル仕様およびハイパーパラメータ。
         KernelSpec kernel_spec;
-        /// @brief Restored Gaussian observation noise likelihood.
+        /// @brief 復元されたガウス観測ノイズ尤度。
         GaussianLikelihood likelihood;
-        /// @brief Restored unfitted input transform prototype for extract_payload().
+        /// @brief extract_payload() 用の復元された未学習入力変換プロトタイプ。
         std::unique_ptr<transform::UnfittedInputTransform> x_unfitted;
-        /// @brief Restored fitted input transform for query preprocessing.
+        /// @brief クエリ前処理用の復元された学習済み入力変換。
         std::unique_ptr<transform::FittedInputTransform> x_transform;
-        /// @brief Restored unfitted target transform prototype for extract_payload().
+        /// @brief extract_payload() 用の復元された未学習出力変換プロトタイプ。
         std::unique_ptr<transform::UnfittedTargetTransform> y_unfitted;
-        /// @brief Restored fitted target transform for inverse prediction scaling.
+        /// @brief 予測値逆スケーリング用の復元された学習済み出力変換。
         std::unique_ptr<transform::FittedTargetTransform> y_transform;
-        /// @brief Shared memory-mapped Safetensors archive keeping F64 mmap spans valid.
+        /// @brief F64 mmap スパンを有効に保ち続ける共有メモリマップド Safetensors アーカイブ。
         std::shared_ptr<const detail::MappedSafetensors> safetensors;
-        /// @brief Owned raw column-major double training features (n * d).
+        /// @brief 所有する生列優先倍精度学習特徴量（n * d）。
         std::vector<double> x_raw;
-        /// @brief Owned raw double training targets (n).
+        /// @brief 所有する生倍精度学習ターゲット（n）。
         std::vector<double> y_raw;
-        /// @brief Active typed state for MixedPrecision<ReevaluateKernel>.
+        /// @brief MixedPrecision<ReevaluateKernel> 用の有効な型付き状態。
         std::optional<LoadedTypedState> mixed_reeval_state;
-        /// @brief Optional optimizer configuration restored from config.json.
+        /// @brief config.json から復元された省略可能な最適化器設定。
         std::optional<detail::OptimizerVariant> optimizer;
-        /// @brief Compact JSON text of the persisted optimizer section for inspection/logging.
+        /// @brief 検査／ログ出力用の、永続化された最適化器セクションのコンパクトな JSON テキスト。
         std::optional<std::string> optimizer_config_json;
     };
 
-    /// @brief Destroys LoadedGpr out-of-line where LoadedGpr::Impl is complete.
+    /// @brief LoadedGpr::Impl が完全型である翻訳単位で LoadedGpr をアウトオブライン破棄する。
     LoadedGpr::~LoadedGpr() = default;
 
     namespace
     {
 
-        /// @brief Visits the active LoadedTypedState inside impl matching impl.precision_kind.
-        /// @tparam ImplT LoadedGpr::Impl type.
-        /// @tparam Fn Polymorphic callable accepting const LoadedTypedState&.
-        /// @param[in] impl Immutable LoadedGpr implementation instance.
-        /// @param[in] fn Generic visitor invoked with the active typed state optional.
-        /// @return Result returned by fn, or PersistFailed(Config) if the expected typed state is unset.
+        /// @brief impl 内の impl.precision_kind に一致する有効な LoadedTypedState を訪問する。
+        /// @tparam ImplT LoadedGpr::Impl 型。
+        /// @tparam Fn const LoadedTypedState& を受け取る多相呼び出し可能オブジェクト。
+        /// @param[in] impl 不変の LoadedGpr 実装インスタンス。
+        /// @param[in] fn 有効な型付き状態 optional に対して呼び出される汎用ビジター。
+        /// @return fn が返した結果。期待される型付き状態が未設定の場合は PersistFailed(Config)。
         template <typename ImplT, typename Fn> [[nodiscard]] auto with_typed_state(const ImplT& impl, Fn&& fn)
         {
             using Ret = decltype(fn(*impl.mixed_reeval_state));
@@ -686,21 +686,21 @@ namespace cxxgpr::persist
 
     }  // namespace
 
-    /// @brief Loads and validates a persisted Exact GPR directory (config.json and model.safetensors).
-    /// @details Parses config.json, memory-maps model.safetensors, verifies raw x and y F64 tensors,
-    /// and initializes the active LoadedTypedState (via zero-copy mmap for F64 factors or Cholesky
-    /// reconstruction when has_factor is false).
-    /// @param[in] dir Directory containing config.json and model.safetensors.
-    /// @param[in] registry Extension registry providing factories for custom kernels and transforms.
-    /// @return LoadedGpr handle on success, or GprError on I/O, schema, version, tensor, or factor failure.
-    /// @retval GprErrorCode::PersistFailed When config, safetensors, or registry resolution fails.
-    /// @retval GprErrorCode::UnsupportedPersistVersion When artifact format_version != FORMAT_VERSION.
-    /// @retval GprErrorCode::CholeskyFailed When factor reconstruction fails when has_factor is false.
+    /// @brief 永続化された Exact GPR ディレクトリ（config.json および model.safetensors）を読み込み検証する。
+    /// @details config.json をパースし、model.safetensors をメモリマップして生の x および y F64 テンソルを検証し、
+    /// 有効な LoadedTypedState を初期化する（F64 因子はゼロコピー mmap、has_factor が false の場合は
+    /// Cholesky 再構築を行う）。
+    /// @param[in] dir config.json と model.safetensors を格納するディレクトリ。
+    /// @param[in] registry カスタムカーネルおよび変換のファクトリを提供する拡張レジストリ。
+    /// @return 成功時は LoadedGpr ハンドル、I/O・スキーマ・バージョン・テンソル・因子失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed 設定、safetensors、またはレジストリ解決に失敗した場合。
+    /// @retval GprErrorCode::UnsupportedPersistVersion アーティファクトの format_version != FORMAT_VERSION の場合。
+    /// @retval GprErrorCode::CholeskyFailed has_factor が false のときの因子再構築に失敗した場合。
     std::expected<LoadedGpr, GprError> LoadedGpr::load(
         const std::filesystem::path& dir, const PersistRegistry& registry
     )
     {
-        // Load and validate config.json schema before memory-mapping model.safetensors.
+        // model.safetensors をメモリマップする前に config.json スキーマを読み込み検証する。
         auto cfg = detail::parse_config_json(dir / "config.json", registry);
         if (!cfg.has_value())
         {
@@ -712,7 +712,7 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(st).error());
         }
 
-        // Validate mandatory raw F64 training tensors x (n x d) and y (n).
+        // 必須の生 F64 学習テンソル x (n x d) および y (n) を検証する。
         const std::array<std::size_t, 2> x_shape{cfg->n, cfg->d};
         const std::array<std::size_t, 1> y_shape{cfg->n};
         auto x_sp = (*st)->read_f64("x", x_shape);
@@ -783,84 +783,84 @@ namespace cxxgpr::persist
         return LoadedGpr(std::move(impl));
     }
 
-    /// @brief Returns the number of training samples n.
-    /// @return Training sample count n.
+    /// @brief 学習サンプル数 n を返す。
+    /// @return 学習サンプル数 n。
     std::size_t LoadedGpr::n() const noexcept
     {
         return impl_->n;
     }
 
-    /// @brief Returns the number of training features d.
-    /// @return Training feature dimension d.
+    /// @brief 学習特徴量の次元数 d を返す。
+    /// @return 学習特徴量の次元数 d。
     std::size_t LoadedGpr::d() const noexcept
     {
         return impl_->d;
     }
-    /// @brief Returns true if checkpoint tensors l and alpha were loaded from disk.
-    /// @return True when config.json recorded has_factor == true.
+    /// @brief チェックポイントテンソル l と alpha がディスクから読み込まれた場合は true を返す。
+    /// @return config.json に has_factor == true が記録されていた場合は true。
     bool LoadedGpr::has_factor() const noexcept
     {
         return impl_->has_factor;
     }
 
-    /// @brief Returns true if the Cholesky factor is backed directly by a read-only mmap view.
-    /// @return True for DoublePrecision checkpoints loaded with has_factor == true.
+    /// @brief Cholesky 因子が読み取り専用 mmap ビューに直接裏付けられている場合は true を返す。
+    /// @return has_factor == true で読み込まれた DoublePrecision チェックポイントの場合は true。
     bool LoadedGpr::has_mmap_factor() const noexcept
     {
         return impl_->has_mmap_factor;
     }
 
-    /// @brief Returns the restored kernel specification.
-    /// @return Constant reference to KernelSpec.
+    /// @brief 復元されたカーネル仕様を返す。
+    /// @return KernelSpec への const 参照。
     const KernelSpec& LoadedGpr::kernel_spec() const noexcept
     {
         return impl_->kernel_spec;
     }
 
-    /// @brief Returns the restored Gaussian observation noise likelihood.
-    /// @return Constant reference to GaussianLikelihood.
+    /// @brief 復元されたガウス観測ノイズ尤度を返す。
+    /// @return GaussianLikelihood への const 参照。
     const GaussianLikelihood& LoadedGpr::likelihood() const noexcept
     {
         return impl_->likelihood;
     }
 
-    /// @brief Returns true if the checkpoint recorded an optimizer configuration in config.json.
-    /// @return True when an optimizer section was present.
+    /// @brief チェックポイントの config.json に最適化器設定が記録されていた場合は true を返す。
+    /// @return optimizer セクションが存在していた場合は true。
     bool LoadedGpr::has_optimizer() const noexcept
     {
         return impl_->optimizer.has_value();
     }
 
-    /// @brief Returns the persisted optimizer kind when present in config.json.
-    /// @return PersistOptimizerKind tag, or std::nullopt when absent.
+    /// @brief config.json に最適化器種別が存在すれば返す。
+    /// @return PersistOptimizerKind タグ、存在しない場合は std::nullopt。
     std::optional<PersistOptimizerKind> LoadedGpr::optimizer_kind() const noexcept
     {
         return detail::optimizer_kind_opt(impl_->optimizer);
     }
 
-    /// @brief Returns the compact JSON serialization of the persisted optimizer section.
-    /// @return JSON text view, or std::nullopt when absent.
+    /// @brief 永続化された最適化器セクションのコンパクトな JSON シリアライズ文字列を返す。
+    /// @return JSON テキストビュー、存在しない場合は std::nullopt。
     std::optional<std::string_view> LoadedGpr::optimizer_config_json() const noexcept
     {
         return detail::optimizer_config_json_opt(impl_->optimizer_config_json);
     }
 
-    /// @brief Returns the persist_id of a persisted custom optimizer.
-    /// @return Identifier view when custom, or std::nullopt otherwise.
+    /// @brief 永続化されたカスタム最適化器の persist_id を返す。
+    /// @return カスタム最適化器の場合は識別子ビュー、それ以外は std::nullopt。
     std::optional<std::string_view> LoadedGpr::custom_optimizer_persist_id() const noexcept
     {
         return detail::custom_optimizer_persist_id_opt(impl_->optimizer);
     }
 
-    /// @brief Returns the serialized state string of a persisted custom optimizer.
-    /// @return State string view when custom, or std::nullopt otherwise.
+    /// @brief 永続化されたカスタム最適化器のシリアライズ済み状態文字列を返す。
+    /// @return カスタム最適化器の場合は状態文字列ビュー、それ以外は std::nullopt。
     std::optional<std::string_view> LoadedGpr::custom_optimizer_state_json() const noexcept
     {
         return detail::custom_optimizer_state_json_opt(impl_->optimizer);
     }
 
-    /// @brief Returns a pointer to the persisted optimizer descriptor, or nullptr when absent.
-    /// @return Non-owning pointer to OptimizerVariant or nullptr.
+    /// @brief 永続化された最適化器記述子へのポインタを返す（存在しない場合は nullptr）。
+    /// @return OptimizerVariant への非所有ポインタ、または nullptr。
     const detail::OptimizerVariant* LoadedGpr::saved_optimizer() const noexcept
     {
         return impl_->optimizer.has_value() ? &*impl_->optimizer : nullptr;
@@ -869,9 +869,9 @@ namespace cxxgpr::persist
     namespace
     {
 
-        /// @brief Builds a LoadedTypedState owning all buffers produced by a fresh FittedPayload.
-        /// @param[in,out] payload Freshly trained payload whose vectors are moved into the state.
-        /// @return Owned LoadedTypedState with spans bound to its owned vectors.
+        /// @brief 新規 FittedPayload が生成したすべてのバッファを所有する LoadedTypedState を構築する。
+        /// @param[in,out] payload ベクタが状態へムーブされる新規学習済みペイロード。
+        /// @return 所有ベクタへスパンをバインドした所有 LoadedTypedState。
                 [[nodiscard]] LoadedTypedState typed_state_from_payload(cxxgpr::detail::FittedPayload& payload)
         {
             LoadedTypedState st;
@@ -890,14 +890,14 @@ namespace cxxgpr::persist
             return st;
         }
 
-        /// @brief Runs type-erased refit for a single precision policy P and populates a fresh LoadedGpr::Impl.
-        /// @tparam ImplT LoadedGpr::Impl type.
-        /// @param[in] src Source LoadedGpr::Impl.
-        /// @param[in] x New training features.
-        /// @param[in] y New training targets.
-        /// @param[in] handle Resolved optimizer callback and trait flags.
-        /// @param[in] should_optimize False for Fixed optimizer, true otherwise.
-        /// @return Fresh LoadedGpr::Impl on success, or GprError.
+        /// @brief 単一の精度ポリシー P に対して型消去された再学習を実行し、新しい LoadedGpr::Impl を構築する。
+        /// @tparam ImplT LoadedGpr::Impl 型。
+        /// @param[in] src 元の LoadedGpr::Impl。
+        /// @param[in] x 新しい学習特徴量。
+        /// @param[in] y 新しい学習ターゲット。
+        /// @param[in] handle 解決済みの最適化器コールバックおよびトレイトフラグ。
+        /// @param[in] should_optimize Fixed 最適化器の場合は false、それ以外は true。
+        /// @return 成功時は新しい LoadedGpr::Impl、失敗時は GprError。
         template <typename ImplT>
         [[nodiscard]] std::expected<std::shared_ptr<const ImplT>, GprError> refit_for_precision(
             const ImplT& src,
@@ -948,13 +948,13 @@ namespace cxxgpr::persist
             return next;
         }
 
-        /// @brief Saves a LoadedGpr with or without its factor tensors.
-        /// @tparam ImplT LoadedGpr::Impl type.
-        /// @param[in] impl Immutable LoadedGpr implementation.
-        /// @param[in] dir Target checkpoint directory path.
-        /// @param[in] registry Custom extension registry.
-        /// @param[in] with_factor Whether to persist L and alpha tensors.
-        /// @return Empty expected on success, or GprError.
+        /// @brief 因子テンソルを含めるか除外して LoadedGpr を保存する。
+        /// @tparam ImplT LoadedGpr::Impl 型。
+        /// @param[in] impl 不変の LoadedGpr 実装。
+        /// @param[in] dir 出力先チェックポイントディレクトリパス。
+        /// @param[in] registry カスタム拡張レジストリ。
+        /// @param[in] with_factor L および alpha テンソルを永続化するかどうか。
+        /// @return 成功時は空の expected、失敗時は GprError。
         template <typename ImplT>
         [[nodiscard]] std::expected<void, GprError> save_loaded_impl(
             const ImplT& impl, const std::filesystem::path& dir, const PersistRegistry& registry, bool with_factor
@@ -1021,11 +1021,11 @@ namespace cxxgpr::persist
 
     }  // namespace
 
-    /// @brief Refits this LoadedGpr on new training data using its persisted precision policy and optimizer.
-    /// @param[in] x Column-major training feature matrix (n x d).
-    /// @param[in] y Training target vector (length n).
-    /// @param[in] registry Registry supplying custom optimizer factories when optimizer_kind() == Custom.
-    /// @return Newly fitted LoadedGpr, or GprError leaving *this unchanged.
+    /// @brief 永続化された精度ポリシーと最適化器を用いて、新しい学習データ上でこの LoadedGpr を再学習する。
+    /// @param[in] x 列優先の学習特徴量行列（n x d）。
+    /// @param[in] y 学習ターゲットベクトル（長さ n）。
+    /// @param[in] registry optimizer_kind() == Custom の場合にカスタム最適化器ファクトリを提供するレジストリ。
+    /// @return 新しく学習された LoadedGpr。失敗時は *this を変更せず GprError を返す。
     std::expected<LoadedGpr, GprError> LoadedGpr::refit(
         MatrixRef<double> x, std::span<const double> y, const PersistRegistry& registry
     ) const
@@ -1052,11 +1052,11 @@ namespace cxxgpr::persist
         return LoadedGpr(std::move(*next));
     }
 
-    /// @brief Atomically persists a LoadedGpr without factor tensors.
-    /// @param[in] model Loaded or refitted LoadedGpr.
-    /// @param[in] dir Target checkpoint directory path.
-    /// @param[in] registry Custom extension registry.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 因子テンソルを含めずに LoadedGpr をアトミックに永続化する。
+    /// @param[in] model 読み込み済みまたは再学習済みの LoadedGpr。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] registry カスタム拡張レジストリ。
+    /// @return 成功時は空の expected、失敗時は GprError。
     std::expected<void, GprError> save(
         const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry
     )
@@ -1064,11 +1064,11 @@ namespace cxxgpr::persist
         return save_loaded_impl(*model.impl_, dir, registry, false);
     }
 
-    /// @brief Atomically persists a LoadedGpr with its factor L and weights alpha.
-    /// @param[in] model Loaded or refitted LoadedGpr.
-    /// @param[in] dir Target checkpoint directory path.
-    /// @param[in] registry Custom extension registry.
-    /// @return Empty expected on success, or GprError.
+    /// @brief 因子 L および重み alpha とともに LoadedGpr をアトミックに永続化する。
+    /// @param[in] model 読み込み済みまたは再学習済みの LoadedGpr。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] registry カスタム拡張レジストリ。
+    /// @return 成功時は空の expected、失敗時は GprError。
     std::expected<void, GprError> save_with_factor(
         const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry
     )
@@ -1076,11 +1076,11 @@ namespace cxxgpr::persist
         return save_loaded_impl(*model.impl_, dir, registry, true);
     }
 
-    /// @brief Computes double-promoted posterior mean and variance into out.
-    /// @param[in] xs Column-major query feature matrix (m x d).
-    /// @param[out] out Destination double-precision Prediction struct.
-    /// @param[in] options Optional prediction variance controls.
-    /// @return Empty expected on success, or GprError on query validation or transform failure.
+    /// @brief double 昇格された事後平均および分散を計算して out へ書き込む。
+    /// @param[in] xs 列優先のクエリ特徴量行列（m x d）。
+    /// @param[out] out 出力先の倍精度 Prediction 構造体。
+    /// @param[in] options 省略可能な予測分散制御オプション。
+    /// @return 成功時は空の expected、クエリ検証または変換失敗時は GprError。
     std::expected<void, GprError> LoadedGpr::predict_into(
         MatrixRef<double> xs, Prediction<double>& out, const PredictOptions& options
     ) const
@@ -1096,11 +1096,11 @@ namespace cxxgpr::persist
         );
     }
 
-    /// @brief Computes double-promoted posterior mean and diagonal variance on single-precision queries.
-    /// @param[in] xs Column-major float query feature matrix (m x d).
-    /// @param[out] out Destination double-precision Prediction struct.
-    /// @param[in] options Optional prediction variance controls.
-    /// @return Empty expected on success, or GprError on query validation or transform failure.
+    /// @brief 単精度クエリに対して double 昇格された事後平均および対角分散を計算する。
+    /// @param[in] xs 列優先の float クエリ特徴量行列（m x d）。
+    /// @param[out] out 出力先の倍精度 Prediction 構造体。
+    /// @param[in] options 省略可能な予測分散制御オプション。
+    /// @return 成功時は空の expected、クエリ検証または変換失敗時は GprError。
     std::expected<void, GprError> LoadedGpr::predict_into(
         MatrixRef<float> xs, Prediction<double>& out, const PredictOptions& options
     ) const
@@ -1116,10 +1116,10 @@ namespace cxxgpr::persist
         );
     }
 
-    /// @brief Allocates and computes double-promoted posterior mean and diagonal variance.
-    /// @param[in] xs Column-major query feature matrix (m x d).
-    /// @param[in] options Optional prediction variance controls.
-    /// @return Double-precision Prediction on the original target scale, or GprError on failure.
+    /// @brief double 昇格された事後平均および対角分散を確保して計算する。
+    /// @param[in] xs 列優先のクエリ特徴量行列（m x d）。
+    /// @param[in] options 省略可能な予測分散制御オプション。
+    /// @return 元のターゲットスケール上の倍精度 Prediction、失敗時は GprError。
     std::expected<Prediction<double>, GprError> LoadedGpr::predict(
         MatrixRef<double> xs, const PredictOptions& options
     ) const
@@ -1132,10 +1132,10 @@ namespace cxxgpr::persist
         return out;
     }
 
-    /// @brief Allocates and computes double-promoted posterior mean and diagonal variance on float queries.
-    /// @param[in] xs Column-major float query feature matrix (m x d).
-    /// @param[in] options Optional prediction variance controls.
-    /// @return Double-precision Prediction on the original target scale, or GprError on failure.
+    /// @brief float クエリに対して double 昇格された事後平均および対角分散を確保して計算する。
+    /// @param[in] xs 列優先の float クエリ特徴量行列（m x d）。
+    /// @param[in] options 省略可能な予測分散制御オプション。
+    /// @return 元のターゲットスケール上の倍精度 Prediction、失敗時は GprError。
     std::expected<Prediction<double>, GprError> LoadedGpr::predict(
         MatrixRef<float> xs, const PredictOptions& options
     ) const
@@ -1148,9 +1148,9 @@ namespace cxxgpr::persist
         return out;
     }
 
-    /// @brief Computes double-promoted closed-form Leave-One-Out predictive moments on the original scale.
-    /// @param[in] options Optional prediction variance controls.
-    /// @return Double-precision LOO Prediction on the original target scale, or GprError on failure.
+    /// @brief 元のスケール上で double 昇格された閉形式 Leave-One-Out 予測モーメントを計算する。
+    /// @param[in] options 省略可能な予測分散制御オプション。
+    /// @return 元のターゲットスケール上の倍精度 LOO Prediction、失敗時は GprError。
     std::expected<Prediction<double>, GprError> LoadedGpr::loo_predict(const PredictOptions& options) const
     {
         auto loo_typed =
@@ -1195,10 +1195,10 @@ namespace cxxgpr::persist
         return with_typed_state(*impl_, loo_typed);
     }
 
-    /// @brief Copies restored state into an owned FittedPayload decoupled from mmap lifetimes.
-    /// @param[out] out_unfitted_in Output pointer populated with cloned unfitted input transform.
-    /// @param[out] out_unfitted_tgt Output pointer populated with cloned unfitted target transform.
-    /// @return Owned FittedPayload populated from impl_.
+    /// @brief mmap 生存期間から切り離された所有 FittedPayload へ復元状態をコピーする。
+    /// @param[out] out_unfitted_in 複製された未学習入力変換が格納される出力ポインタ。
+    /// @param[out] out_unfitted_tgt 複製された未学習出力変換が格納される出力ポインタ。
+    /// @return impl_ から構築された所有 FittedPayload。
         std::expected<cxxgpr::detail::FittedPayload, GprError> LoadedGpr::extract_payload(
         std::unique_ptr<transform::UnfittedInputTransform>& out_unfitted_in,
         std::unique_ptr<transform::UnfittedTargetTransform>& out_unfitted_tgt
@@ -1209,7 +1209,7 @@ namespace cxxgpr::persist
 
         const auto& st = *impl_->mixed_reeval_state;
 
-        // Copy l_view and alpha_view into owned vectors so FittedGpr has no dependency on mapped memory.
+        // FittedGpr がマップ済みメモリに依存しないよう、l_view と alpha_view を所有ベクタへコピーする。
         return cxxgpr::detail::FittedPayload{
             .kernel_spec = impl_->kernel_spec,
             .likelihood = impl_->likelihood,
@@ -1237,13 +1237,13 @@ namespace cxxgpr::persist
     namespace detail
     {
 
-        /// @brief Writes config.json and model.safetensors through staged temporary files and renames them into place.
-        /// @param[in] dir Destination directory that already exists.
-        /// @param[in] cfg_str Serialized config.json text.
-        /// @param[in] tensors Tensors of model.safetensors.
-        /// @param[in] save_id Optional pairing identifier written to model.safetensors `__metadata__`.
-        /// @return Empty expected on success, or GprError when writing or renaming fails (temporary files are removed).
-        /// @retval GprErrorCode::PersistFailed When a file cannot be written or renamed.
+        /// @brief ステージング用の一時ファイル経由で config.json と model.safetensors を書き込み、リネームして配置する。
+        /// @param[in] dir 既存の出力先ディレクトリ。
+        /// @param[in] cfg_str シリアライズ済みの config.json テキスト。
+        /// @param[in] tensors model.safetensors に格納するテンソル群。
+        /// @param[in] save_id model.safetensors の `__metadata__` に書き込む省略可能なペアリング識別子。
+        /// @return 成功時は空の expected、書き込みまたはリネーム失敗時は GprError（一時ファイルは削除される）。
+        /// @retval GprErrorCode::PersistFailed ファイルの書き込みまたはリネームに失敗した場合。
         std::expected<void, GprError> write_checkpoint_files(
             const std::filesystem::path& dir,
             const std::string& cfg_str,
@@ -1252,7 +1252,7 @@ namespace cxxgpr::persist
         )
         {
             std::error_code ec;
-            // Write staged temporary files inside dir, then atomically rename into final targets.
+            // dir 内にステージング用一時ファイルを書き出し、最終配置先へアトミックにリネームする。
             const std::filesystem::path tmp_st = dir / "model.safetensors.tmp";
             const std::filesystem::path tmp_cfg = dir / "config.json.tmp";
 
@@ -1285,7 +1285,7 @@ namespace cxxgpr::persist
                 }
             }
 
-            // Replace model.safetensors and config.json atomically and clean up leftover temporary files on error.
+            // model.safetensors と config.json をアトミックに置き換え、エラー時は残存一時ファイルを削除する。
             std::filesystem::rename(tmp_st, dir / "model.safetensors", ec);
             if (ec)
             {
@@ -1307,17 +1307,17 @@ namespace cxxgpr::persist
             return {};
         }
 
-        /// @brief Validates inputs and atomically writes config.json and model.safetensors into dir.
-        /// @details Checks dimensions and tensor finiteness, serializes config.json, builds aligned tensor
-        /// descriptors, writes temporary staging files model.safetensors.tmp and config.json.tmp inside dir,
-        /// and atomically renames them into final checkpoint paths with cleanup on failure.
-        /// @param[in] input Borrowed configuration and raw/factor spans for serialization.
-        /// @param[in] dir Destination directory path created if needed.
-        /// @param[in] registry Unused extension registry parameter kept for API symmetry.
-        /// @return Empty expected on success, or GprError on validation, serialization, or I/O failure.
-        /// @retval GprErrorCode::EmptyInput When n_train or n_features is zero.
-        /// @retval GprErrorCode::NonFiniteInput When any persisted tensor element is non-finite.
-        /// @retval GprErrorCode::PersistFailed When config serialization, directory creation, writes, or renames fail.
+        /// @brief 入力を検証し、config.json と model.safetensors を dir へアトミックに書き出す。
+        /// @details 次元とテンソルの有限性を検査し、config.json をシリアライズしてアライメント済みテンソル記述子を構築し、
+        /// dir 内に一時ステージングファイル model.safetensors.tmp と config.json.tmp を書き出した後、
+        /// 失敗時のクリーンアップ付きで最終チェックポイントパスへアトミックにリネームする。
+        /// @param[in] input シリアライズ対象の設定および生／因子スパンへの借用参照。
+        /// @param[in] dir 必要に応じて作成される出力先ディレクトリパス。
+        /// @param[in] registry API の対称性のため保持されている未使用の拡張レジストリパラメータ。
+        /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
+        /// @retval GprErrorCode::EmptyInput n_train または n_features が 0 の場合。
+        /// @retval GprErrorCode::NonFiniteInput 永続化対象のテンソル要素に非有限値が含まれる場合。
+        /// @retval GprErrorCode::PersistFailed 設定シリアライズ、ディレクトリ作成、書き込み、またはリネームに失敗した場合。
         std::expected<void, GprError> save_model_impl(
             const SaveInput& input, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
         )
@@ -1326,7 +1326,7 @@ namespace cxxgpr::persist
             {
                 return std::unexpected(GprError::empty_input());
             }
-            // Verify finiteness across all raw and optional factor/alpha spans before creating directories.
+            // ディレクトリを作成する前に、すべての生スパンおよび省略可能な因子／alpha スパンの有限性を検証する。
             auto check_finite_span = [](auto sp) -> std::expected<void, GprError>
             {
                 for (const auto v : sp)
@@ -1380,7 +1380,7 @@ namespace cxxgpr::persist
                 );
             }
 
-            // Assemble raw F64 tensors and optional L / alpha tensors matching precision_kind.
+            // 生の F64 テンソルと precision_kind に対応する省略可能な L / alpha テンソルを組み立てる。
             std::vector<TensorWriteView> tensors;
             tensors.push_back(
                 TensorWriteView{

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file config_json_optimizer.cpp
-/// @brief JSON serialization and deserialization for hyperparameter optimizers and restart configs.
+/// @brief ハイパーパラメータ最適化器およびリスタート設定の JSON シリアライズおよびデシリアライズ。
 
 #include "config_json_common.hpp"
 
@@ -14,9 +14,9 @@ namespace cxxgpr::persist::detail
 {
     namespace
     {
-        /// @brief Encodes a RestartConfig into a JSON object {"count", "seed"}.
-        /// @param[in] restarts Multi-start restart configuration.
-        /// @return JSON object storing count and seed.
+        /// @brief RestartConfig を JSON オブジェクト {"count", "seed"} へエンコードする。
+        /// @param[in] restarts マルチスタートのリスタート設定。
+        /// @return count と seed を格納した JSON オブジェクト。
         [[nodiscard]] nlohmann::json encode_restarts(const optimizer::RestartConfig& restarts)
         {
             return nlohmann::json{
@@ -25,9 +25,9 @@ namespace cxxgpr::persist::detail
             };
         }
 
-        /// @brief Decodes a RestartConfig JSON object {"count", "seed"}.
-        /// @param[in] j JSON value expected to be an object with unsigned integer count and seed.
-        /// @return Validated RestartConfig or PersistFailed(Config).
+        /// @brief JSON オブジェクト {"count", "seed"} から RestartConfig をデコードする。
+        /// @param[in] j 符号なし整数の count と seed を持つオブジェクトが期待される JSON 値。
+        /// @return 検証済みの RestartConfig、または PersistFailed(Config)。
         [[nodiscard]] std::expected<optimizer::RestartConfig, GprError> decode_restarts(const nlohmann::json& j)
         {
             if (!j.is_object() || !j.contains("count") || !j.contains("seed") || !j["count"].is_number_unsigned()
@@ -41,10 +41,10 @@ namespace cxxgpr::persist::detail
             };
         }
 
-        /// @brief Reads a required finite double field from an optimizer JSON object.
-        /// @param[in] obj Optimizer body JSON object.
-        /// @param[in] key Field name.
-        /// @return Finite double value, or PersistFailed(Config).
+        /// @brief 最適化器 JSON オブジェクトから必須の有限 double フィールドを読み込む。
+        /// @param[in] obj 最適化器本体の JSON オブジェクト。
+        /// @param[in] key フィールド名。
+        /// @return 有限の double 値、または PersistFailed(Config)。
         [[nodiscard]] std::expected<double, GprError> require_finite_double(
             const nlohmann::json& obj, std::string_view key
         )
@@ -62,10 +62,10 @@ namespace cxxgpr::persist::detail
             return val;
         }
 
-        /// @brief Reads a required unsigned integer field from an optimizer JSON object.
-        /// @param[in] obj Optimizer body JSON object.
-        /// @param[in] key Field name.
-        /// @return Unsigned integer value, or PersistFailed(Config).
+        /// @brief 最適化器 JSON オブジェクトから必須の符号なし整数フィールドを読み込む。
+        /// @param[in] obj 最適化器本体の JSON オブジェクト。
+        /// @param[in] key フィールド名。
+        /// @return 符号なし整数値、または PersistFailed(Config)。
         [[nodiscard]] std::expected<std::size_t, GprError> require_unsigned_size(
             const nlohmann::json& obj, std::string_view key
         )
@@ -80,9 +80,9 @@ namespace cxxgpr::persist::detail
 
     }  // namespace
 
-    /// @brief Encodes an OptimizerVariant into its single-key config.json representation.
-    /// @param[in] opt Built-in or custom optimizer descriptor.
-    /// @return Single-key JSON object on success, or GprError if a custom state cannot be encoded.
+    /// @brief OptimizerVariant を単一キーの config.json 表現へエンコードする。
+    /// @param[in] opt 組み込みまたはカスタム最適化器の記述子。
+    /// @return 成功時は単一キーの JSON オブジェクト、カスタム状態のエンコード失敗時は GprError。
     [[nodiscard]] std::expected<nlohmann::json, GprError> encode_optimizer(const OptimizerVariant& opt)
     {
         return std::visit(
@@ -133,9 +133,9 @@ namespace cxxgpr::persist::detail
         );
     }
 
-    /// @brief Decodes and validates a single-key optimizer JSON object without invoking registry factories.
-    /// @param[in] j JSON value read from top-level "optimizer".
-    /// @return Pair of parsed OptimizerVariant and compact JSON text, or PersistFailed(Config/InvalidPersistId).
+    /// @brief レジストリファクトリを呼び出さずに単一キーの最適化器 JSON オブジェクトをデコードおよび検証する。
+    /// @param[in] j トップレベル "optimizer" から読み込んだ JSON 値。
+    /// @return パース済みの OptimizerVariant とコンパクトな JSON テキストのペア、または PersistFailed(Config/InvalidPersistId)。
     [[nodiscard]] std::expected<std::pair<OptimizerVariant, std::string>, GprError> decode_optimizer(
         const nlohmann::json& j
     )
