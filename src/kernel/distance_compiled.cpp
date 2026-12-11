@@ -3262,7 +3262,8 @@ namespace cxxgpr
                 {
                     const std::size_t slices = n;
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+                    const bool use_omp = (rlen >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
                     for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(slices); ++si)
                     {
@@ -3376,7 +3377,8 @@ namespace cxxgpr
                         }
                     };
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if ((rlen * dims) >= 16384U)
+                    const bool use_omp = ((rlen * dims) >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
                     for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
                     {
@@ -3470,7 +3472,8 @@ namespace cxxgpr
                 [&](const auto& mat)
             {
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+                    const bool use_omp = (rlen >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
                 for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
                 {
@@ -3630,7 +3633,8 @@ namespace cxxgpr
                         apply_radial(out_ptr, len);
                     };
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+                    const bool use_omp = (rlen >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
                     for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
                     {
@@ -3713,7 +3717,8 @@ namespace cxxgpr
                     apply_radial(out_ptr, len);
                 };
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if ((rlen * dims) >= 16384U)
+                    const bool use_omp = ((rlen * dims) >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
                 for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
                 {
@@ -3854,7 +3859,8 @@ namespace cxxgpr
                 [&](const auto& vec)
             {
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+                    const bool use_omp = (rlen >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
                 for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
                 {
@@ -3893,7 +3899,8 @@ namespace cxxgpr
             [&](const auto& vec)
         {
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(guided) if ((rlen * dims) >= 16384U)
+                    const bool use_omp = ((rlen * dims) >= 16384U);
+#    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
             for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
             {
