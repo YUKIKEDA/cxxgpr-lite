@@ -297,6 +297,44 @@ namespace cxxgpr::detail
         bool commit_s2 = true
     );
 
+    /// @brief 検証済み DistanceSource（tidy 無効）から CheckedDistanceStore<double> を構築せず直接倍精度 RFP グラム行列を評価する。
+    [[nodiscard]] std::expected<void, GprError> distance_apply_source_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x,
+        RfpMut<double> out,
+        RfpMut<double> scratch,
+        NestedBuffers<double>& nested
+    );
+
+    /// @brief 検証済み DistanceSource（tidy 無効）から直接 1 リーフを倍精度 RFP 評価し、ARD s^2 を増分更新する。
+    [[nodiscard]] std::expected<void, GprError> distance_apply_source_leaf_incremental(
+        const CompiledDistanceKernel<double>& kernel,
+        std::size_t leaf_idx,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x,
+        RfpMut<double> out,
+        NestedBuffers<double>& nested,
+        std::span<double> ard_s2_cache,
+        std::span<double> prev_ls,
+        bool& s2_valid,
+        std::size_t& inc_steps,
+        bool commit_s2 = true
+    );
+
+    /// @brief 検証済み DistanceSource（tidy 無効）から直接 1 リーフの倍精度 ARD s^2 ベースラインをコミットする。
+    [[nodiscard]] std::expected<void, GprError> distance_commit_source_leaf_ard_s2_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        std::size_t leaf_idx,
+        const DistanceSource& source,
+        std::size_t n,
+        std::optional<MatrixRef<double>> x,
+        std::span<double> ard_s2_cache,
+        std::span<double> prev_ls,
+        bool& s2_valid,
+        std::size_t& inc_steps
+    );
+
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> distance_combine_from_leaf_grams(
         const CompiledDistanceKernel<T>& kernel,

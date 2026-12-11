@@ -24,22 +24,15 @@ namespace cxxgpr
             const CompiledKernel<float>& kernel, MatrixRef<float> x, FitBuffers& buffers
         )
         {
-            if (!buffers.dist.has_value())
+            if (!buffers.dist.has_value() || !kernel.reads_distances())
             {
                 return nullptr;
             }
-            const bool need_dist = kernel.reads_distances();
-            const bool need_ard = kernel.needs_ard_sq_diff();
-            if (!need_dist && !need_ard)
-            {
-                return &(*buffers.dist);
-            }
             const bool matches = buffers.dist->num_points() == x.rows() && buffers.dist->num_dims() == x.cols()
-                && (!need_dist || buffers.dist->has_dist()) && (!need_ard || buffers.dist->has_ard());
+                && buffers.dist->has_dist();
             if (!matches)
             {
-                if (auto ok = buffers.dist->ensure(x, need_dist, need_ard);
-                    !ok.has_value())
+                if (auto ok = buffers.dist->ensure(x); !ok.has_value())
                 {
                     return std::unexpected(std::move(ok).error());
                 }
@@ -87,7 +80,7 @@ namespace cxxgpr
         }
 
         std::expected<void, GprError> eval_res;
-        if (*dist_ptr != nullptr && ((*dist_ptr)->has_dist() || (*dist_ptr)->has_ard()))
+        if (*dist_ptr != nullptr && (*dist_ptr)->has_dist())
         {
             eval_res = kernel.apply_cached(
                 x, **dist_ptr, buffers.core.k_mut(), buffers.core.exp_mut(), buffers.core.nested

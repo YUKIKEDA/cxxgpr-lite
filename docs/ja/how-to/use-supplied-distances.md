@@ -179,7 +179,7 @@ mixed requires_points = true, K(2,1) = 1.36788
 
 ## 座標から計算した距離を再利用する
 
-通常の座標カーネルでは、距離を 1 回だけ計算して最適化の反復をまたいで再利用できる。`DistanceCache<T>` は、等方的な葉のための密な $n \times n$ 二乗距離行列と、ARD の葉のための特徴量ごとのパック済みの表を保持する。
+通常の座標カーネルでは、距離を 1 回だけ計算して最適化の反復をまたいで再利用できる。`DistanceCache<T>` は、等方的な葉のための密な $n \times n$ 二乗距離行列を保持する（座標 ARD の葉はキャッシュ配列によるメモリ帯域律速を避け、座標行列から直接評価する）。
 
 ```{literalinclude} /../examples/supplied_distances.cpp
 :language: cpp
@@ -189,20 +189,17 @@ mixed requires_points = true, K(2,1) = 1.36788
 ```
 
 ```{code-block} text
-cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
+cache: points = 3, dims = 2, has_dist = true
 ```
 
 | メンバ | 役割 |
 |---|---|
-| `DistanceCache::build(x, cache_dist, cache_ard)` | 構築済みのキャッシュかエラー（`EmptyInput`、`NonFiniteInput`、`SizeOverflow`）を返す静的ファクトリ |
-| `ensure(x, cache_dist, cache_ard)` | 既存のキャッシュをその場で埋め直す。フラグが false なら対応するバッファを空にする |
+| `DistanceCache::build(x)` | 構築済みのキャッシュかエラー（`EmptyInput`、`NonFiniteInput`、`SizeOverflow`）を返す静的ファクトリ |
+| `ensure(x)` | 既存のキャッシュをその場で埋め直す |
 | `reset` | 容量を残したままキャッシュを空にする |
 | `num_points`、`num_dims` | 直近の `build` か `ensure` が記録した内容 |
-| `has_dist`、`has_ard` | どのバッファが埋まっているか |
-| `dist_view` | 二乗距離の $n \times n$ ビュー（キャッシュしていなければ空） |
-| `ard_packed` | $d \cdot n(n+1)/2$ 要素のスパン |
-
-パック済み ARD の配置は、特徴量ごとに $d$ 個のブロックを並べ、各ブロックが下三角を列ごとに保持する。行 $i \ge j$ の要素は、ブロック内の `j * (2n - j + 1) / 2 + (i - j)` にある。例は、$(s_1 - s_0)^2$ がこの式で求めた位置にあることを確かめている。
+| `has_dist` | 二乗距離行列が構築済みかどうか |
+| `dist_view` | 二乗距離の $n \times n$ ビュー（未構築なら空） |
 
 `DistanceCache` は学習点間の二乗距離を事前計算して保持し、反復評価で再利用する（`CompiledKernel::apply_cached`）。
 
@@ -219,4 +216,4 @@ cache: points = 3, dims = 2, has_dist = true, has_ard = true, packed size = 12
 | `DistanceSource` | `bind_scalar`（`double`/`float`）、`bind_ard`（`double`/`float`）、`tidy`、`tidy_tolerance`、`assume_valid`、`assumes_valid` |
 | `CheckedDistanceStore<T>` | コピー可能（共有不変保持・$O(1)$）かつムーブ可能な検証済みの表: `rows`、`cols`、`is_square` |
 | `CompiledDistanceKernel<T>` | `num_params`、`num_leaves`、`requires_points`、`nested_depth`、`make_nested_buffers`、`make_rfp_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`slots`、`prepare_square`、`prepare_cross`、`apply`、`apply_cross`、`fill_diag` |
-| `DistanceCache<T>` | `build`、`ensure`、`reset`、`num_points`、`num_dims`、`has_dist`、`has_ard`、`dist_view`、`ard_packed` |
+| `DistanceCache<T>` | `build`、`ensure`、`reset`、`num_points`、`num_dims`、`has_dist`、`dist_view` |

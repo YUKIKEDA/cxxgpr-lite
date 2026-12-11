@@ -3209,6 +3209,795 @@ namespace cxxgpr
         return DistanceStoreBuilder::leaf_index_for_param(kernel, param_idx);
     }
 
+    [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::apply_source_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x,
+        RfpMut<double> out,
+        RfpMut<double> scratch,
+        NestedBuffers<double>& nested
+    )
+    {
+        const std::size_t n = out.order();
+        if (n == 0U || out.is_empty() || out.data() == nullptr)
+        {
+            return std::unexpected(GprError::empty_input());
+        }
+        if (scratch.order() != n || scratch.data() == nullptr || scratch.data() == out.data())
+        {
+            return std::unexpected(GprError::length_mismatch("RFP scratch buffer mismatch"));
+        }
+        if (auto vp = kernel.impl_->validate_optional_points(x, n); !vp.has_value())
+        {
+            return vp;
+        }
+        const auto& impl = *kernel.impl_;
+        std::vector<double> scalar_d2_tmp;
+        std::optional<GprError> err;
+        const bool ok = impl.eval_tree_buf(
+            impl.root, out, scratch, 0U, nested, err, n, n,
+            [&](const typename CompiledDistanceKernel<double>::Impl::Term& term, RfpMut<double> dst,
+                std::size_t /*level*/) -> bool
+        {
+            using ImplT = CompiledDistanceKernel<double>::Impl;
+            if (const auto* s = std::get_if<typename ImplT::SuppliedScalarRef>(&term))
+            {
+                const SlotId target_id = impl.slots[s->slot_at].id;
+                const auto it = std::ranges::find_if(
+                    source.scalars_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
+                );
+                if (it == source.scalars_.end())
+                {
+                    err = GprError::distance_slot(SlotErrorKind::Missing, s->slot_at);
+                    return false;
+                }
+                const std::size_t rlen = rfp_size(n);
+                if (scalar_d2_tmp.size() < rlen)
+                {
+                    scalar_d2_tmp.resize(rlen);
+                }
+                RfpMut<double> tmp_rfp(scalar_d2_tmp.data(), n);
+                std::visit(
+                    [&](const auto& mat)
+                {
+                    const std::size_t slices = n;
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+#endif
+                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(slices); ++si)
+                    {
+                        const auto sl = detail::rfp_slice(tmp_rfp, static_cast<std::size_t>(si));
+                        const auto* col_ptr = &mat(sl.partner_begin, sl.anchor);
+                        for (std::size_t k = 0U; k < sl.len; ++k)
+                        {
+                            sl.ptr[k] = static_cast<double>(col_ptr[k]);
+                        }
+                    }
+                },
+                    it->d2
+                );
+                auto res = detail::leaf_apply_dist_packed_rfp(
+                    impl.leaves[s->leaf_idx], std::span<const double>(scalar_d2_tmp.data(), rlen), n, dst, false
+                );
+                if (!res.has_value())
+                {
+                    err = std::move(res).error();
+                    return false;
+                }
+                return true;
+            }
+            if (const auto* a = std::get_if<typename ImplT::SuppliedArdRef>(&term))
+            {
+                const SlotId target_id = impl.slots[a->slot_at].id;
+                const auto it = std::ranges::find_if(
+                    source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
+                );
+                if (it == source.ards_.end())
+                {
+                    err = GprError::distance_slot(SlotErrorKind::Missing, a->slot_at);
+                    return false;
+                }
+                const auto& leaf = impl.leaves[a->leaf_idx];
+                const auto& ls = impl.cached_ls[a->leaf_idx];
+                const std::size_t dims = ls.size();
+                std::vector<double> inv_ell2(dims);
+                for (std::size_t m = 0U; m < dims; ++m)
+                {
+                    inv_ell2[m] = 1.0 / (ls[m] * ls[m]);
+                }
+                const std::size_t rlen = rfp_size(n);
+                std::visit(
+                    [&](const auto& vec)
+                {
+                    const auto eval_slice = [&](std::size_t si) noexcept
+                    {
+                        const auto sl = detail::rfp_slice(dst, si);
+                        double* const out_ptr = sl.ptr;
+                        const std::size_t len = sl.len;
+                        // 先頭次元で初期化し、残りの次元を 4 次元融合 SIMD 累算する（対称性より全スライスが列連続）。
+                        using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
+                        if constexpr (std::is_same_v<ElemT, double>)
+                        {
+                            detail::scale_set_slice(out_ptr, &vec[0](sl.partner_begin, sl.anchor), inv_ell2[0], len);
+                            std::size_t m = 1U;
+                            for (; m + 4U <= dims; m += 4U)
+                            {
+                                detail::axpy_slice_4(
+                                    out_ptr,
+                                    &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m],
+                                    &vec[m + 1U](sl.partner_begin, sl.anchor), inv_ell2[m + 1U],
+                                    &vec[m + 2U](sl.partner_begin, sl.anchor), inv_ell2[m + 2U],
+                                    &vec[m + 3U](sl.partner_begin, sl.anchor), inv_ell2[m + 3U],
+                                    len
+                                );
+                            }
+                            for (; m < dims; ++m)
+                            {
+                                detail::axpy_slice(out_ptr, &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m], len);
+                            }
+                        }
+                        else
+                        {
+                            const auto* const src0 = &vec[0](sl.partner_begin, sl.anchor);
+                            const double w0 = inv_ell2[0];
+                            for (std::size_t k = 0U; k < len; ++k)
+                            {
+                                out_ptr[k] = static_cast<double>(src0[k]) * w0;
+                            }
+                            for (std::size_t m = 1U; m < dims; ++m)
+                            {
+                                const auto* const srcm = &vec[m](sl.partner_begin, sl.anchor);
+                                const double wm = inv_ell2[m];
+                                for (std::size_t k = 0U; k < len; ++k)
+                                {
+                                    out_ptr[k] += static_cast<double>(srcm[k]) * wm;
+                                }
+                            }
+                        }
+                        out_ptr[sl.diag_pos] = 0.0;
+                        if (std::holds_alternative<RbfArdKernel>(leaf))
+                        {
+                            detail::exp_scaled_nonpos_in_place(out_ptr, len, -0.5);
+                        }
+                        else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
+                        {
+                            const MaternNu nu = mat_k->nu();
+                            const double c = (nu == MaternNu::OneHalf) ? 1.0 : ((nu == MaternNu::ThreeHalves) ? 3.0 : 5.0);
+                            detail::matern_s2_in_place(out_ptr, len, c, nu);
+                        }
+                        else if (const auto* rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf))
+                        {
+                            const double alpha = rq_k->alpha();
+                            const double rq_scale = 1.0 / (2.0 * alpha);
+                            for (std::size_t k = 0U; k < len; ++k)
+                            {
+                                out_ptr[k] = std::pow(1.0 + (out_ptr[k] * rq_scale), -alpha);
+                            }
+                        }
+                    };
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if ((rlen * dims) >= 16384U)
+#endif
+                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                    {
+                        eval_slice(static_cast<std::size_t>(si));
+                    }
+                },
+                    it->d2_per_dim
+                );
+                return true;
+            }
+            const auto& c = std::get<typename ImplT::CoordLeafRef>(term);
+            if (x.has_value())
+            {
+                auto res = detail::leaf_apply_points_rfp(impl.leaves[c.leaf_idx], *x, dst, impl.cached_ls[c.leaf_idx]);
+                if (!res.has_value())
+                {
+                    err = std::move(res).error();
+                    return false;
+                }
+                return true;
+            }
+            if (const auto* ck = std::get_if<ConstantKernel>(&impl.leaves[c.leaf_idx]))
+            {
+                detail::fill_rfp(dst, ck->constant());
+                return true;
+            }
+            const auto& wk = std::get<WhiteKernel>(impl.leaves[c.leaf_idx]);
+            const double var = wk.variance();
+            detail::fill_rfp(dst, 0.0);
+            for (std::size_t s_idx = 0U; s_idx < n; ++s_idx)
+            {
+                const auto sl = detail::rfp_slice(dst, s_idx);
+                sl.ptr[sl.diag_pos] = var;
+            }
+            return true;
+        }
+        );
+        if (!ok)
+        {
+            return std::unexpected(std::move(*err));
+        }
+        return {};
+    }
+
+    [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::apply_source_leaf_incremental_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        std::size_t leaf_idx,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x,
+        RfpMut<double> out,
+        NestedBuffers<double>& /*nested*/,
+        std::span<double> ard_s2_cache,
+        std::span<double> prev_ls,
+        bool& s2_valid,
+        std::size_t& inc_steps,
+        bool commit_s2
+    )
+    {
+        const auto& impl = *kernel.impl_;
+        if (leaf_idx >= impl.leaves.size())
+        {
+            return std::unexpected(GprError::index_out_of_range("kernel leaf index out of range"));
+        }
+        const std::size_t n = out.order();
+        if (n == 0U || out.is_empty() || out.data() == nullptr)
+        {
+            return std::unexpected(GprError::empty_input());
+        }
+        if (auto vp = impl.validate_optional_points(x, n); !vp.has_value())
+        {
+            return vp;
+        }
+        using LeafKind = CompiledDistanceKernel<double>::Impl::LeafKind;
+        const auto& meta = impl.leaf_meta[leaf_idx];
+        const KernelLeaf& leaf = impl.leaves[leaf_idx];
+        const std::size_t rlen = rfp_size(n);
+
+        if (meta.kind == LeafKind::SuppliedScalar)
+        {
+            const SlotId target_id = impl.slots[meta.slot_at].id;
+            const auto it = std::ranges::find_if(
+                source.scalars_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
+            );
+            if (it == source.scalars_.end())
+            {
+                return std::unexpected(GprError::distance_slot(SlotErrorKind::Missing, meta.slot_at));
+            }
+            detail::UninitVector<double> scalar_d2_tmp(rlen);
+            RfpMut<double> tmp_rfp(scalar_d2_tmp.data(), n);
+            std::visit(
+                [&](const auto& mat)
+            {
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+#endif
+                for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                {
+                    const auto sl = detail::rfp_slice(tmp_rfp, static_cast<std::size_t>(si));
+                    const auto* col_ptr = &mat(sl.partner_begin, sl.anchor);
+                    for (std::size_t k = 0U; k < sl.len; ++k)
+                    {
+                        sl.ptr[k] = static_cast<double>(col_ptr[k]);
+                    }
+                }
+            },
+                it->d2
+            );
+            return detail::leaf_apply_dist_packed_rfp(
+                leaf, std::span<const double>(scalar_d2_tmp.data(), rlen), n, out, false
+            );
+        }
+
+        if (meta.kind == LeafKind::SuppliedArd)
+        {
+            const SlotId target_id = impl.slots[meta.slot_at].id;
+            const auto it = std::ranges::find_if(
+                source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
+            );
+            if (it == source.ards_.end())
+            {
+                return std::unexpected(GprError::distance_slot(SlotErrorKind::Missing, meta.slot_at));
+            }
+            const auto& ls = impl.cached_ls[leaf_idx];
+            const std::size_t dims = ls.size();
+            if (ard_s2_cache.size() != rlen || prev_ls.size() != dims)
+            {
+                return std::unexpected(GprError::length_mismatch("ARD s2 cache size mismatch"));
+            }
+
+            constexpr std::size_t k_max_inc_steps = 64U;
+            std::vector<std::size_t> dirty_dims;
+            std::vector<double> delta_w;
+            bool do_incremental = false;
+            if (s2_valid && inc_steps < k_max_inc_steps)
+            {
+                dirty_dims.reserve(dims);
+                delta_w.reserve(dims);
+                for (std::size_t m = 0U; m < dims; ++m)
+                {
+                    if (ls[m] != prev_ls[m])
+                    {
+                        dirty_dims.push_back(m);
+                        delta_w.push_back((1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m])));
+                    }
+                }
+                if (!dirty_dims.empty() && (dirty_dims.size() * 2U) <= dims)
+                {
+                    do_incremental = true;
+                }
+                else if (dirty_dims.empty())
+                {
+                    do_incremental = true;
+                }
+            }
+
+            auto apply_radial = [&](double* ptr, std::size_t len) noexcept
+            {
+                if (std::holds_alternative<RbfArdKernel>(leaf))
+                {
+                    detail::exp_scaled_nonpos_in_place(ptr, len, -0.5);
+                }
+                else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
+                {
+                    const MaternNu nu = mat_k->nu();
+                    const double c = (nu == MaternNu::OneHalf) ? 1.0 : ((nu == MaternNu::ThreeHalves) ? 3.0 : 5.0);
+                    detail::matern_s2_in_place(ptr, len, c, nu);
+                }
+                else if (const auto* rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf))
+                {
+                    const double alpha = rq_k->alpha();
+                    const double rq_scale = 1.0 / (2.0 * alpha);
+                    for (std::size_t k = 0U; k < len; ++k)
+                    {
+                        ptr[k] = std::pow(1.0 + (ptr[k] * rq_scale), -alpha);
+                    }
+                }
+            };
+
+            RfpMut<double> s2_rfp(ard_s2_cache.data(), n);
+            if (do_incremental)
+            {
+                const std::size_t nd = dirty_dims.size();
+                std::visit(
+                    [&](const auto& vec)
+                {
+                    const auto eval_slice = [&](std::size_t si) noexcept
+                    {
+                        const auto sl_out = detail::rfp_slice(out, si);
+                        const auto sl_s2 = detail::rfp_slice(s2_rfp, si);
+                        double* const out_ptr = sl_out.ptr;
+                        double* const s2_ptr = sl_s2.ptr;
+                        const std::size_t len = sl_out.len;
+                        if (nd == 0U)
+                        {
+                            for (std::size_t k = 0U; k < len; ++k)
+                            {
+                                out_ptr[k] = s2_ptr[k];
+                            }
+                        }
+                        else if (nd == 1U)
+                        {
+                            const auto* const src_col = &vec[dirty_dims[0]](sl_out.partner_begin, sl_out.anchor);
+                            const double dw = delta_w[0];
+                            if (commit_s2)
+                            {
+                                for (std::size_t k = 0U; k < len; ++k)
+                                {
+                                    const double v = std::max(0.0, s2_ptr[k] + (dw * static_cast<double>(src_col[k])));
+                                    s2_ptr[k] = v;
+                                    out_ptr[k] = v;
+                                }
+                                s2_ptr[sl_s2.diag_pos] = 0.0;
+                            }
+                            else
+                            {
+                                for (std::size_t k = 0U; k < len; ++k)
+                                {
+                                    out_ptr[k] = std::max(0.0, s2_ptr[k] + (dw * static_cast<double>(src_col[k])));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            for (std::size_t k = 0U; k < len; ++k)
+                            {
+                                out_ptr[k] = s2_ptr[k];
+                            }
+                            for (std::size_t j = 0U; j < nd; ++j)
+                            {
+                                const auto* const src_col = &vec[dirty_dims[j]](sl_out.partner_begin, sl_out.anchor);
+                                const double dw = delta_w[j];
+                                for (std::size_t k = 0U; k < len; ++k)
+                                {
+                                    out_ptr[k] += dw * static_cast<double>(src_col[k]);
+                                }
+                            }
+                            for (std::size_t k = 0U; k < len; ++k)
+                            {
+                                out_ptr[k] = std::max(0.0, out_ptr[k]);
+                            }
+                            if (commit_s2)
+                            {
+                                for (std::size_t k = 0U; k < len; ++k)
+                                {
+                                    s2_ptr[k] = out_ptr[k];
+                                }
+                                s2_ptr[sl_s2.diag_pos] = 0.0;
+                            }
+                        }
+                        out_ptr[sl_out.diag_pos] = 0.0;
+                        apply_radial(out_ptr, len);
+                    };
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+#endif
+                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                    {
+                        eval_slice(static_cast<std::size_t>(si));
+                    }
+                },
+                    it->d2_per_dim
+                );
+                if (commit_s2 && nd > 0U)
+                {
+                    std::ranges::copy(ls, prev_ls.begin());
+                    ++inc_steps;
+                }
+                return {};
+            }
+
+            // フル再構築（prime または変化次元が多い場合）
+            std::vector<double> inv_ell2(dims);
+            for (std::size_t m = 0U; m < dims; ++m)
+            {
+                inv_ell2[m] = 1.0 / (ls[m] * ls[m]);
+            }
+            std::visit(
+                [&](const auto& vec)
+            {
+                const auto eval_slice = [&](std::size_t si) noexcept
+                {
+                    const auto sl_out = detail::rfp_slice(out, si);
+                    const auto sl_s2 = detail::rfp_slice(s2_rfp, si);
+                    double* const out_ptr = sl_out.ptr;
+                    double* const s2_ptr = sl_s2.ptr;
+                    const std::size_t len = sl_out.len;
+                    using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
+                    if constexpr (std::is_same_v<ElemT, double>)
+                    {
+                        detail::scale_set_slice(out_ptr, &vec[0](sl_out.partner_begin, sl_out.anchor), inv_ell2[0], len);
+                        std::size_t m = 1U;
+                        for (; m + 4U <= dims; m += 4U)
+                        {
+                            detail::axpy_slice_4(
+                                out_ptr,
+                                &vec[m](sl_out.partner_begin, sl_out.anchor), inv_ell2[m],
+                                &vec[m + 1U](sl_out.partner_begin, sl_out.anchor), inv_ell2[m + 1U],
+                                &vec[m + 2U](sl_out.partner_begin, sl_out.anchor), inv_ell2[m + 2U],
+                                &vec[m + 3U](sl_out.partner_begin, sl_out.anchor), inv_ell2[m + 3U],
+                                len
+                            );
+                        }
+                        for (; m < dims; ++m)
+                        {
+                            detail::axpy_slice(out_ptr, &vec[m](sl_out.partner_begin, sl_out.anchor), inv_ell2[m], len);
+                        }
+                    }
+                    else
+                    {
+                        const auto* const src0 = &vec[0](sl_out.partner_begin, sl_out.anchor);
+                        const double w0 = inv_ell2[0];
+                        for (std::size_t k = 0U; k < len; ++k)
+                        {
+                            out_ptr[k] = static_cast<double>(src0[k]) * w0;
+                        }
+                        for (std::size_t m = 1U; m < dims; ++m)
+                        {
+                            const auto* const srcm = &vec[m](sl_out.partner_begin, sl_out.anchor);
+                            const double wm = inv_ell2[m];
+                            for (std::size_t k = 0U; k < len; ++k)
+                            {
+                                out_ptr[k] += static_cast<double>(srcm[k]) * wm;
+                            }
+                        }
+                    }
+                    out_ptr[sl_out.diag_pos] = 0.0;
+                    if (commit_s2)
+                    {
+                        for (std::size_t k = 0U; k < len; ++k)
+                        {
+                            s2_ptr[k] = out_ptr[k];
+                        }
+                    }
+                    apply_radial(out_ptr, len);
+                };
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if ((rlen * dims) >= 16384U)
+#endif
+                for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                {
+                    eval_slice(static_cast<std::size_t>(si));
+                }
+            },
+                it->d2_per_dim
+            );
+            if (commit_s2)
+            {
+                std::ranges::copy(ls, prev_ls.begin());
+                s2_valid = true;
+                inc_steps = 0U;
+            }
+            return {};
+        }
+
+        // CoordLeaf
+        if (meta.ard_dims > 0U)
+        {
+            if (!x.has_value())
+            {
+                return std::unexpected(GprError::unsupported_kernel_operation("coordinate matrix required"));
+            }
+            return detail::leaf_apply_ard_incremental_rfp(
+                leaf, impl.cached_ls[leaf_idx], *x, {}, n, out, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
+            );
+        }
+        if (x.has_value())
+        {
+            return detail::leaf_apply_points_rfp(leaf, *x, out, impl.cached_ls[leaf_idx]);
+        }
+        if (const auto* ck = std::get_if<ConstantKernel>(&leaf))
+        {
+            detail::fill_rfp(out, ck->constant());
+            return {};
+        }
+        const auto& wk = std::get<WhiteKernel>(leaf);
+        const double var = wk.variance();
+        detail::fill_rfp(out, 0.0);
+        for (std::size_t s_idx = 0U; s_idx < n; ++s_idx)
+        {
+            const auto sl = detail::rfp_slice(out, s_idx);
+            sl.ptr[sl.diag_pos] = var;
+        }
+        return {};
+    }
+
+    [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::commit_source_leaf_ard_s2_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        std::size_t leaf_idx,
+        const DistanceSource& source,
+        std::size_t n,
+        std::optional<MatrixRef<double>> x,
+        std::span<double> ard_s2_cache,
+        std::span<double> prev_ls,
+        bool& s2_valid,
+        std::size_t& inc_steps
+    )
+    {
+        const auto& impl = *kernel.impl_;
+        if (leaf_idx >= impl.leaves.size())
+        {
+            return std::unexpected(GprError::index_out_of_range("kernel leaf index out of range"));
+        }
+        if (n == 0U)
+        {
+            return std::unexpected(GprError::empty_input());
+        }
+        if (auto vp = impl.validate_optional_points(x, n); !vp.has_value())
+        {
+            return vp;
+        }
+        using LeafKind = CompiledDistanceKernel<double>::Impl::LeafKind;
+        const auto& meta = impl.leaf_meta[leaf_idx];
+        const KernelLeaf& leaf = impl.leaves[leaf_idx];
+        if (meta.kind == LeafKind::Coord && meta.ard_dims > 0U)
+        {
+            if (!x.has_value())
+            {
+                return std::unexpected(GprError::unsupported_kernel_operation("coordinate matrix required"));
+            }
+            return detail::leaf_commit_ard_s2_rfp(
+                leaf, impl.cached_ls[leaf_idx], *x, {}, n, ard_s2_cache, prev_ls, s2_valid, inc_steps
+            );
+        }
+        if (meta.kind != LeafKind::SuppliedArd)
+        {
+            return {};
+        }
+        const SlotId target_id = impl.slots[meta.slot_at].id;
+        const auto it = std::ranges::find_if(
+            source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
+        );
+        if (it == source.ards_.end())
+        {
+            return std::unexpected(GprError::distance_slot(SlotErrorKind::Missing, meta.slot_at));
+        }
+        const auto& ls = impl.cached_ls[leaf_idx];
+        const std::size_t dims = ls.size();
+        const std::size_t rlen = rfp_size(n);
+        if (ard_s2_cache.size() != rlen || prev_ls.size() != dims)
+        {
+            return std::unexpected(GprError::length_mismatch("ARD s2 cache size mismatch"));
+        }
+
+        constexpr std::size_t k_max_inc_steps = 64U;
+        std::vector<std::size_t> dirty_dims;
+        std::vector<double> delta_w;
+        bool do_incremental = false;
+        if (s2_valid && inc_steps < k_max_inc_steps)
+        {
+            dirty_dims.reserve(dims);
+            delta_w.reserve(dims);
+            for (std::size_t m = 0U; m < dims; ++m)
+            {
+                if (ls[m] != prev_ls[m])
+                {
+                    dirty_dims.push_back(m);
+                    delta_w.push_back((1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m])));
+                }
+            }
+            if (dirty_dims.empty())
+            {
+                return {};
+            }
+            if ((dirty_dims.size() * 2U) <= dims)
+            {
+                do_incremental = true;
+            }
+        }
+
+        RfpMut<double> s2_rfp(ard_s2_cache.data(), n);
+        if (do_incremental)
+        {
+            const std::size_t nd = dirty_dims.size();
+            std::visit(
+                [&](const auto& vec)
+            {
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if (rlen >= 16384U)
+#endif
+                for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                {
+                    const auto sl = detail::rfp_slice(s2_rfp, static_cast<std::size_t>(si));
+                    double* const s2_ptr = sl.ptr;
+                    const std::size_t len = sl.len;
+                    for (std::size_t j = 0U; j < nd; ++j)
+                    {
+                        const auto* const src_col = &vec[dirty_dims[j]](sl.partner_begin, sl.anchor);
+                        const double dw = delta_w[j];
+                        for (std::size_t k = 0U; k < len; ++k)
+                        {
+                            s2_ptr[k] += dw * static_cast<double>(src_col[k]);
+                        }
+                    }
+                    for (std::size_t k = 0U; k < len; ++k)
+                    {
+                        s2_ptr[k] = std::max(0.0, s2_ptr[k]);
+                    }
+                    s2_ptr[sl.diag_pos] = 0.0;
+                }
+            },
+                it->d2_per_dim
+            );
+            std::ranges::copy(ls, prev_ls.begin());
+            ++inc_steps;
+            return {};
+        }
+
+        std::vector<double> inv_ell2(dims);
+        for (std::size_t m = 0U; m < dims; ++m)
+        {
+            inv_ell2[m] = 1.0 / (ls[m] * ls[m]);
+        }
+        std::visit(
+            [&](const auto& vec)
+        {
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided) if ((rlen * dims) >= 16384U)
+#endif
+            for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+            {
+                const auto sl = detail::rfp_slice(s2_rfp, static_cast<std::size_t>(si));
+                double* const s2_ptr = sl.ptr;
+                const std::size_t len = sl.len;
+                using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
+                if constexpr (std::is_same_v<ElemT, double>)
+                {
+                    detail::scale_set_slice(s2_ptr, &vec[0](sl.partner_begin, sl.anchor), inv_ell2[0], len);
+                    std::size_t m = 1U;
+                    for (; m + 4U <= dims; m += 4U)
+                    {
+                        detail::axpy_slice_4(
+                            s2_ptr,
+                            &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m],
+                            &vec[m + 1U](sl.partner_begin, sl.anchor), inv_ell2[m + 1U],
+                            &vec[m + 2U](sl.partner_begin, sl.anchor), inv_ell2[m + 2U],
+                            &vec[m + 3U](sl.partner_begin, sl.anchor), inv_ell2[m + 3U],
+                            len
+                        );
+                    }
+                    for (; m < dims; ++m)
+                    {
+                        detail::axpy_slice(s2_ptr, &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m], len);
+                    }
+                }
+                else
+                {
+                    const auto* const src0 = &vec[0](sl.partner_begin, sl.anchor);
+                    const double w0 = inv_ell2[0];
+                    for (std::size_t k = 0U; k < len; ++k)
+                    {
+                        s2_ptr[k] = static_cast<double>(src0[k]) * w0;
+                    }
+                    for (std::size_t m = 1U; m < dims; ++m)
+                    {
+                        const auto* const srcm = &vec[m](sl.partner_begin, sl.anchor);
+                        const double wm = inv_ell2[m];
+                        for (std::size_t k = 0U; k < len; ++k)
+                        {
+                            s2_ptr[k] += static_cast<double>(srcm[k]) * wm;
+                        }
+                    }
+                }
+                s2_ptr[sl.diag_pos] = 0.0;
+            }
+        },
+            it->d2_per_dim
+        );
+        std::ranges::copy(ls, prev_ls.begin());
+        s2_valid = true;
+        inc_steps = 0U;
+        return {};
+    }
+
+    std::expected<void, GprError> detail::distance_apply_source_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x,
+        RfpMut<double> out,
+        RfpMut<double> scratch,
+        NestedBuffers<double>& nested
+    )
+    {
+        return DistanceStoreBuilder::apply_source_rfp(kernel, source, x, out, scratch, nested);
+    }
+
+    std::expected<void, GprError> detail::distance_apply_source_leaf_incremental(
+        const CompiledDistanceKernel<double>& kernel,
+        std::size_t leaf_idx,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x,
+        RfpMut<double> out,
+        NestedBuffers<double>& nested,
+        std::span<double> ard_s2_cache,
+        std::span<double> prev_ls,
+        bool& s2_valid,
+        std::size_t& inc_steps,
+        bool commit_s2
+    )
+    {
+        return DistanceStoreBuilder::apply_source_leaf_incremental_rfp(
+            kernel, leaf_idx, source, x, out, nested, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
+        );
+    }
+
+    std::expected<void, GprError> detail::distance_commit_source_leaf_ard_s2_rfp(
+        const CompiledDistanceKernel<double>& kernel,
+        std::size_t leaf_idx,
+        const DistanceSource& source,
+        std::size_t n,
+        std::optional<MatrixRef<double>> x,
+        std::span<double> ard_s2_cache,
+        std::span<double> prev_ls,
+        bool& s2_valid,
+        std::size_t& inc_steps
+    )
+    {
+        return DistanceStoreBuilder::commit_source_leaf_ard_s2_rfp(
+            kernel, leaf_idx, source, n, x, ard_s2_cache, prev_ls, s2_valid, inc_steps
+        );
+    }
+
     /// @brief 正方下三角グラム列 `[col_begin, col_end)`、行 `[col_begin, n)` を評価する
     /// （distance_store.hpp を参照）。
     /// @tparam T 格納浮動小数点スカラー型。

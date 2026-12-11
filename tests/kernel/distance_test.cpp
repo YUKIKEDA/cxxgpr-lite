@@ -217,7 +217,7 @@ namespace
             const auto store = dist_comp.prepare_square(src_dist);
             ASSERT_TRUE(store.has_value());
 
-            const auto dcache = cxxgpr::DistanceCache<double>::build(x, true, true);
+            const auto dcache = cxxgpr::DistanceCache<double>::build(x);
             ASSERT_TRUE(dcache.has_value());
 
             const std::size_t rfp_len = cxxgpr::checked_rfp_size(n).value();

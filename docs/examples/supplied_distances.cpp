@@ -247,29 +247,23 @@ int main()
     expect(!no_points && no_points.error().code() == GprErrorCode::UnsupportedKernelOperation, "points required");
 
     // [cache]
-    // DistanceCache: 座標の二乗距離および次元ごとの二乗差を一度だけ事前計算する。
+    // DistanceCache: 等方性カーネル向けに座標の n x n 二乗距離行列を一度だけ事前計算する。
     const std::array<double, 6> x_data{0.0, 1.0, 3.0, 0.0, 2.0, 1.0};  // 上記と同じ t と s、3 行 x 2 列
     const MatrixRef<double> x(x_data.data(), 3, 2);
-    DistanceCache<double> cache = unwrap(DistanceCache<double>::build(x, true, true));
+    DistanceCache<double> cache = unwrap(DistanceCache<double>::build(x));
     std::cout << "cache: points = " << cache.num_points() << ", dims = " << cache.num_dims()
-              << ", has_dist = " << cache.has_dist() << ", has_ard = " << cache.has_ard()
-              << ", packed size = " << cache.ard_packed().size() << '\n';
+              << ", has_dist = " << cache.has_dist() << '\n';
     const auto cached_kernel = KernelSpec(unwrap(RbfArdKernel::create(std::array<double, 2>{1.0, 2.0}))).compile<double>();
     std::vector<double> cached_gram_buf(rfp_size(3), 0.0);
     const RfpMut<double> cached_gram(cached_gram_buf.data(), 3);
     check(cached_kernel.apply_cached(x, cache, cached_gram, RfpMut<double>(ard_scratch_buf.data(), 3)));
     // [end]
-    expect(cache.has_dist() && cache.has_ard() && cache.ard_packed().size() == 2 * 3 * 4 / 2, "cache sizes");
+    expect(cache.has_dist() && cache.dist_view().rows() == 3 && cache.dist_view().cols() == 3, "cache sizes");
     expect(std::abs(cache.dist_view()(1, 0) - (1.0 + 4.0)) < 1e-15, "cached squared distance");
-    // パック配置: 次元ブロック 1（特徴量 s）、列 0、行 1 -> オフセット 6 + 0 + 1 に (s1 - s0)^2 = 4。
-    expect(std::abs(cache.ard_packed()[6 + 1] - 4.0) < 1e-15, "packed ARD layout");
     expect(std::abs(cached_gram.as_ref()(1, 0) - ard_gram.as_ref()(1, 0)) < 1e-12,
            "cached evaluation equals distance-table evaluation");
-    // 両方のフラグを false にして ensure() を呼ぶと、バッファが再びクリアされる。
-    check(cache.ensure(x, false, false));
-    expect(!cache.has_dist() && !cache.has_ard(), "cleared");
     cache.reset();
-    expect(cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_view().is_empty(), "reset");
+    expect(!cache.has_dist() && cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_view().is_empty(), "reset");
 
     return all_ok ? 0 : 1;
 }

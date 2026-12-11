@@ -19,6 +19,7 @@
 
 #include "core/finite_simd.hpp"
 #include "kernel/distance_desc.hpp"
+#include "kernel/rfp_ops.hpp"
 
 namespace cxxgpr
 {
@@ -107,8 +108,8 @@ namespace cxxgpr
 
     namespace
     {
-        /// @brief 対称性検証時に使用するタイル次元（ブロックあたりの行数・列数）。
-        constexpr std::size_t k_pair_tile = 64U;
+        /// @brief 対称性検証時に使用するタイル次元（上下三角タイルが L1D キャッシュに収まる 32x32）。
+        constexpr std::size_t k_pair_tile = 32U;
 
         /// @brief 有限の @c double 値 @p val を @p T に縮小変換し、オーバーフロー時は座標付きでエラーを報告する。
         /// @tparam T 格納先スカラー型（@c double または @c float）。
@@ -519,44 +520,52 @@ namespace cxxgpr
         /// @param[in,out] dst 出力先の下三角パック格納ベクタ。
         /// @return 成功時は空の expected、不正要素またはオーバーフロー時はそれを記述する @c GprError。
         template <typename SrcT, KernelScalarConcept DstT>
-        [[nodiscard]] std::expected<void, GprError> validate_and_pack_square_block(
+        [[nodiscard]] std::expected<void, GprError> validate_and_pack_square_into(
             MatrixRef<SrcT> src,
             std::optional<double> tidy_tol,
             std::optional<std::size_t> slot_idx,
             std::optional<std::size_t> dim_idx,
             bool skip_value_checks,
-            std::vector<DstT>& dst
+            DstT* out_ptr,
+            bool allow_inner_omp
         )
         {
             const std::size_t n = src.rows();
-            const auto per_dim_exp = packed_len(n);
-            if (!per_dim_exp.has_value())
-            {
-                return std::unexpected(std::move(per_dim_exp).error());
-            }
-            const std::size_t base_offset = dst.size();
-            dst.resize(base_offset + *per_dim_exp);
+            const bool is_odd = (n & 1U) != 0U;
+            const std::size_t n1 = (n + 1U) / 2U;
+            const std::size_t ldarf = is_odd ? n : (n + 1U);
+            DstT* const a11 = is_odd ? out_ptr : (out_ptr + 1U);
+            DstT* const t22 = is_odd ? (out_ptr + n) : out_ptr;
 
             if (skip_value_checks)
             {
-                auto copy_cols = [&](std::size_t col_begin, std::size_t col_end)
+                RfpMut<DstT> out_rfp(out_ptr, n);
+                const auto copy_slice = [&](std::size_t si) noexcept
                 {
-                    for (std::size_t j = col_begin; j < col_end; ++j)
+                    const auto sl = detail::rfp_slice(out_rfp, si);
+                    const SrcT* const col_ptr = &src(sl.partner_begin, sl.anchor);
+                    for (std::size_t p = 0U; p < sl.len; ++p)
                     {
-                        dst[base_offset + detail::rfp_index(n, j, j)] = DstT{0};
-                        for (std::size_t i = j + 1U; i < n; ++i)
-                        {
-                            dst[base_offset + detail::rfp_index(n, i, j)] = static_cast<DstT>(src(i, j));
-                        }
+                        sl.ptr[p] = static_cast<DstT>(col_ptr[p]);
                     }
+                    sl.ptr[sl.diag_pos] = DstT{0};
                 };
-                if (n >= 128U)
+                if (allow_inner_omp && n >= 128U)
                 {
-                    linalg::parallel_for_lower_blocks(n, 0U, copy_cols);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided)
+#endif
+                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                    {
+                        copy_slice(static_cast<std::size_t>(si));
+                    }
                 }
                 else
                 {
-                    copy_cols(0U, n);
+                    for (std::size_t si = 0U; si < n; ++si)
+                    {
+                        copy_slice(si);
+                    }
                 }
                 return {};
             }
@@ -567,9 +576,62 @@ namespace cxxgpr
                 return std::unexpected(tol_exp.error());
             }
             const double tol = *tol_exp;
+            const bool has_tidy = tidy_tol.has_value();
             std::atomic<bool> failed{false};
 
-            auto process_cols = [&](std::size_t col_begin, std::size_t col_end)
+            auto check_and_convert = [&](double a, double b, DstT& val) noexcept -> bool
+            {
+                if (!has_tidy)
+                {
+                    if (!(a >= 0.0) || a != b || !std::isfinite(a))
+                    {
+                        return false;
+                    }
+                    val = (a == 0.0) ? DstT{0} : static_cast<DstT>(a);
+                }
+                else
+                {
+                    if (a < -tol || b < -tol || std::abs(a - b) > tol)
+                    {
+                        return false;
+                    }
+                    const double repaired = safe_tidy_mean(a, b);
+                    val = (repaired == 0.0) ? DstT{0} : static_cast<DstT>(repaired);
+                }
+                if constexpr (!std::same_as<DstT, double>)
+                {
+                    if (!std::isfinite(val))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            // 対角チェックとゼロ初期化
+            for (std::size_t j = 0U; j < n1; ++j)
+            {
+                const auto diag = static_cast<double>(src(j, j));
+                const bool diag_ok = has_tidy ? (std::abs(diag) <= tol) : (std::isfinite(diag) && diag == 0.0);
+                if (!diag_ok)
+                {
+                    return std::unexpected(diagnose_block_error<SrcT, DstT>(src, tidy_tol, slot_idx, dim_idx, true));
+                }
+                a11[(j * ldarf) + j] = DstT{0};
+            }
+            for (std::size_t j = n1; j < n; ++j)
+            {
+                const auto diag = static_cast<double>(src(j, j));
+                const bool diag_ok = has_tidy ? (std::abs(diag) <= tol) : (std::isfinite(diag) && diag == 0.0);
+                if (!diag_ok)
+                {
+                    return std::unexpected(diagnose_block_error<SrcT, DstT>(src, tidy_tol, slot_idx, dim_idx, true));
+                }
+                t22[((j - n1) * ldarf) + (j - n1)] = DstT{0};
+            }
+
+            // 前半 (j < n1, i > j): RFP 列方向へ単位ストライド書き込み
+            auto process_lower_half = [&](std::size_t col_begin, std::size_t col_end)
             {
                 if (failed.load(std::memory_order_relaxed))
                 {
@@ -578,69 +640,86 @@ namespace cxxgpr
                 for (std::size_t j0 = col_begin; j0 < col_end; j0 += k_pair_tile)
                 {
                     const std::size_t j1 = std::min(j0 + k_pair_tile, col_end);
-                    for (std::size_t j = j0; j < j1; ++j)
-                    {
-                        const auto diag = static_cast<double>(src(j, j));
-                        const bool diag_ok =
-                            tidy_tol.has_value() ? (std::abs(diag) <= tol) : (std::isfinite(diag) && diag == 0.0);
-                        if (!diag_ok)
-                        {
-                            failed.store(true, std::memory_order_relaxed);
-                            return;
-                        }
-                        dst[base_offset + detail::rfp_index(n, j, j)] = DstT{0};
-                    }
                     for (std::size_t i0 = j0; i0 < n; i0 += k_pair_tile)
                     {
                         const std::size_t i1 = std::min(i0 + k_pair_tile, n);
                         for (std::size_t j = j0; j < j1; ++j)
                         {
-                            for (std::size_t i = std::max(i0, j + 1U); i < i1; ++i)
+                            const SrcT* const col_j = &src(0U, j);
+                            DstT* const dst_col = a11 + (j * ldarf);
+                            const std::size_t ibeg = std::max(i0, j + 1U);
+                            for (std::size_t i = ibeg; i < i1; ++i)
                             {
-                                const auto a = static_cast<double>(src(i, j));
-                                const auto b = static_cast<double>(src(j, i));
                                 DstT val{0};
-                                if (!tidy_tol.has_value())
+                                if (!check_and_convert(static_cast<double>(col_j[i]), static_cast<double>(src(j, i)), val))
                                 {
-                                    if (!std::isfinite(a) || !std::isfinite(b) || a < 0.0 || b < 0.0 || a != b)
-                                    {
-                                        failed.store(true, std::memory_order_relaxed);
-                                        return;
-                                    }
-                                    val = (a == 0.0) ? DstT{0} : static_cast<DstT>(a);
+                                    failed.store(true, std::memory_order_relaxed);
+                                    return;
                                 }
-                                else
-                                {
-                                    if (a < -tol || b < -tol || std::abs(a - b) > tol)
-                                    {
-                                        failed.store(true, std::memory_order_relaxed);
-                                        return;
-                                    }
-                                    const double repaired = safe_tidy_mean(a, b);
-                                    val = (repaired == 0.0) ? DstT{0} : static_cast<DstT>(repaired);
-                                }
-                                if constexpr (!std::same_as<DstT, double>)
-                                {
-                                    if (!std::isfinite(val))
-                                    {
-                                        failed.store(true, std::memory_order_relaxed);
-                                        return;
-                                    }
-                                }
-                                dst[base_offset + detail::rfp_index(n, i, j)] = val;
+                                dst_col[i] = val;
                             }
                         }
                     }
                 }
             };
 
-            if (n >= 128U)
+            // 後半 (n1 <= j < i < n): 上三角転置ブロック列 (i - n1) へ単位ストライド書き込み
+            auto process_upper_half = [&](std::size_t row_begin, std::size_t row_end)
             {
-                linalg::parallel_for_lower_blocks(n, 0U, process_cols);
+                if (failed.load(std::memory_order_relaxed))
+                {
+                    return;
+                }
+                for (std::size_t i0 = row_begin; i0 < row_end; i0 += k_pair_tile)
+                {
+                    const std::size_t i1 = std::min(i0 + k_pair_tile, row_end);
+                    for (std::size_t j0 = n1; j0 < i1; j0 += k_pair_tile)
+                    {
+                        const std::size_t j1 = std::min(j0 + k_pair_tile, i1);
+                        for (std::size_t i = std::max(i0, j0 + 1U); i < i1; ++i)
+                        {
+                            const SrcT* const col_i = &src(0U, i);
+                            DstT* const dst_col = t22 + ((i - n1) * ldarf);
+                            const std::size_t jend = std::min(j1, i);
+                            for (std::size_t j = j0; j < jend; ++j)
+                            {
+                                DstT val{0};
+                                if (!check_and_convert(static_cast<double>(src(i, j)), static_cast<double>(col_i[j]), val))
+                                {
+                                    failed.store(true, std::memory_order_relaxed);
+                                    return;
+                                }
+                                dst_col[j - n1] = val;
+                            }
+                        }
+                    }
+                }
+            };
+
+            if (allow_inner_omp && n >= 128U)
+            {
+                linalg::parallel_for_lower_blocks(n1, 0U, process_lower_half);
+                if (!failed.load(std::memory_order_relaxed) && n > n1)
+                {
+                    const auto rem = static_cast<std::ptrdiff_t>(n - n1);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(guided)
+#endif
+                    for (std::ptrdiff_t off = 0; off < rem; off += static_cast<std::ptrdiff_t>(k_pair_tile))
+                    {
+                        const std::size_t rb = n1 + static_cast<std::size_t>(off);
+                        const std::size_t re = std::min(rb + k_pair_tile, n);
+                        process_upper_half(rb, re);
+                    }
+                }
             }
             else
             {
-                process_cols(0U, n);
+                process_lower_half(0U, n1);
+                if (!failed.load(std::memory_order_relaxed) && n > n1)
+                {
+                    process_upper_half(n1, n);
+                }
             }
 
             if (failed.load(std::memory_order_relaxed))
@@ -648,6 +727,29 @@ namespace cxxgpr
                 return std::unexpected(diagnose_block_error<SrcT, DstT>(src, tidy_tol, slot_idx, dim_idx, true));
             }
             return {};
+        }
+
+        template <typename SrcT, KernelScalarConcept DstT>
+        [[nodiscard]] std::expected<void, GprError> validate_and_pack_square_block(
+            MatrixRef<SrcT> src,
+            std::optional<double> tidy_tol,
+            std::optional<std::size_t> slot_idx,
+            std::optional<std::size_t> dim_idx,
+            bool skip_value_checks,
+            detail::UninitVector<DstT>& dst
+        )
+        {
+            const std::size_t n = src.rows();
+            const auto per_dim_exp = packed_len(n);
+            if (!per_dim_exp.has_value())
+            {
+                return std::unexpected(std::move(per_dim_exp).error());
+            }
+            const std::size_t base_offset = dst.size();
+            dst.resize(base_offset + *per_dim_exp);
+            return validate_and_pack_square_into<SrcT, DstT>(
+                src, tidy_tol, slot_idx, dim_idx, skip_value_checks, dst.data() + base_offset, true
+            );
         }
 
         /// @brief 矩形クロス二乗距離ブロックを検証し、必要に応じて @p dst に要素を追記する。
@@ -669,7 +771,7 @@ namespace cxxgpr
             std::optional<std::size_t> slot_idx,
             std::optional<std::size_t> dim_idx,
             bool skip_value_checks,
-            std::vector<DstT>& dst
+            detail::UninitVector<DstT>& dst
         )
         {
             const std::size_t n_rows = src.rows();
@@ -1082,25 +1184,63 @@ namespace cxxgpr
                 // これらの積がオーバーフローしないことは check_structure() で検証済み。
                 const std::size_t block = is_square ? packed_len(shape.rows).value_or(0U)
                                                     : column_major_len(shape.rows, shape.cols).value_or(0U);
-                impl.ard_data[at].reserve(block * dims);
-                for (std::size_t dim = 0; dim < dims; ++dim)
+                if (is_square && dims >= 2U)
                 {
-                    const auto& blk = vec[dim];
-                    if (is_square)
+                    impl.ard_data[at].resize(block * dims);
+                    T* const base_ptr = impl.ard_data[at].data();
+                    std::atomic<std::size_t> first_fail_dim{dims};
+                    const auto dims_s = static_cast<std::ptrdiff_t>(dims);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((block * dims) >= 16384U)
+#endif
+                    for (std::ptrdiff_t dim_s = 0; dim_s < dims_s; ++dim_s)
                     {
-                        res = validate_and_pack_square_block<SrcT, T>(
-                            blk, source.tidy_rel_tol_, at, dim, skip_checks, impl.ard_data[at]
+                        const auto dim = static_cast<std::size_t>(dim_s);
+                        if (first_fail_dim.load(std::memory_order_relaxed) < dim)
+                        {
+                            continue;
+                        }
+                        auto r = validate_and_pack_square_into<SrcT, T>(
+                            vec[dim], source.tidy_rel_tol_, at, dim, skip_checks, base_ptr + (dim * block), false
+                        );
+                        if (!r.has_value())
+                        {
+                            std::size_t cur = first_fail_dim.load(std::memory_order_relaxed);
+                            while (dim < cur && !first_fail_dim.compare_exchange_weak(cur, dim, std::memory_order_relaxed))
+                            {
+                            }
+                        }
+                    }
+                    const std::size_t bad_dim = first_fail_dim.load(std::memory_order_relaxed);
+                    if (bad_dim < dims)
+                    {
+                        res = std::unexpected(
+                            diagnose_block_error<SrcT, T>(vec[bad_dim], source.tidy_rel_tol_, at, bad_dim, true)
                         );
                     }
-                    else
+                }
+                else
+                {
+                    impl.ard_data[at].reserve(block * dims);
+                    for (std::size_t dim = 0; dim < dims; ++dim)
                     {
-                        res = validate_and_copy_rect_block<SrcT, T>(
-                            blk, source.tidy_rel_tol_, at, dim, skip_checks, impl.ard_data[at]
-                        );
-                    }
-                    if (!res.has_value())
-                    {
-                        return;
+                        const auto& blk = vec[dim];
+                        if (is_square)
+                        {
+                            res = validate_and_pack_square_block<SrcT, T>(
+                                blk, source.tidy_rel_tol_, at, dim, skip_checks, impl.ard_data[at]
+                            );
+                        }
+                        else
+                        {
+                            res = validate_and_copy_rect_block<SrcT, T>(
+                                blk, source.tidy_rel_tol_, at, dim, skip_checks, impl.ard_data[at]
+                            );
+                        }
+                        if (!res.has_value())
+                        {
+                            return;
+                        }
                     }
                 }
             }, entry.d2_per_dim

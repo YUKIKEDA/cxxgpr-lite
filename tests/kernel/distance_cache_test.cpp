@@ -38,7 +38,7 @@ namespace
             + cxxgpr::KernelSpec(cxxgpr::MaternKernel::create(0.9, cxxgpr::MaternNu::ThreeHalves).value());
         const auto compiled = spec.compile<double>();
 
-        auto cache = cxxgpr::DistanceCache<double>::build(x, compiled.reads_distances(), compiled.needs_ard_sq_diff());
+        auto cache = cxxgpr::DistanceCache<double>::build(x);
         ASSERT_TRUE(cache.has_value());
 
         const std::size_t rfp_len = cxxgpr::checked_rfp_size(n).value();
@@ -81,7 +81,7 @@ namespace
 
         const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.75).value());
         const auto compiled = spec.compile<float>();
-        auto cache = cxxgpr::DistanceCache<float>::build(x, compiled.reads_distances(), compiled.needs_ard_sq_diff());
+        auto cache = cxxgpr::DistanceCache<float>::build(x);
         ASSERT_TRUE(cache.has_value());
 
         const std::size_t rfp_len = cxxgpr::checked_rfp_size(n).value();

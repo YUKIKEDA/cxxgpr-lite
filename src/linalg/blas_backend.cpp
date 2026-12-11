@@ -18,6 +18,10 @@
 #ifdef _OPENMP
 #    include <omp.h>
 #endif
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
+#    include <pmmintrin.h>
+#    include <xmmintrin.h>
+#endif
 
 #    include <mkl.h>
 #    include <mkl_cblas.h>
@@ -33,6 +37,88 @@ namespace cxxgpr::detail
 
         /// @brief Intel oneMKL の CBLAS シグネチャに一致するベンダー BLAS 整数型。
         using BlasInt = MKL_INT;
+
+        /// @brief 単精度 RFP コレスキー分解中の非正規化数 (subnormal) ペナルティを防ぐスコープガード。
+        /// @details x86_64 環境で MXCSR の FTZ/DAZ ビットを一時的に有効化し、スコープ終了時に全スレッドの
+        /// MXCSR を元の状態へ厳密に復元する。倍精度経路には適用しない。
+        class ScopedFloatFtzDaz
+        {
+        public:
+            explicit ScopedFloatFtzDaz(std::size_t n) noexcept
+            {
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
+                constexpr unsigned int k_ftz_daz = 0x8040U;
+#    ifdef _OPENMP
+                if (n >= 128U && !omp_in_parallel())
+                {
+                    const int max_t = omp_get_max_threads();
+                    if (max_t > 1 && static_cast<std::size_t>(max_t) <= saved_omp_.size())
+                    {
+                        multi_thread_ = true;
+                        num_threads_ = max_t;
+#        pragma omp parallel num_threads(max_t)
+                        {
+                            const int tid = omp_get_thread_num();
+                            const unsigned int csr = _mm_getcsr();
+                            saved_omp_[static_cast<std::size_t>(tid)] = csr;
+                            if ((csr & k_ftz_daz) != k_ftz_daz)
+                            {
+                                _mm_setcsr(csr | k_ftz_daz);
+                            }
+                        }
+                        return;
+                    }
+                }
+#    else
+                (void)n;
+#    endif
+                saved_single_ = _mm_getcsr();
+                if ((saved_single_ & k_ftz_daz) != k_ftz_daz)
+                {
+                    changed_single_ = true;
+                    _mm_setcsr(saved_single_ | k_ftz_daz);
+                }
+#else
+                (void)n;
+#endif
+            }
+
+            ~ScopedFloatFtzDaz() noexcept
+            {
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
+#    ifdef _OPENMP
+                if (multi_thread_)
+                {
+                    const int max_t = num_threads_;
+#        pragma omp parallel num_threads(max_t)
+                    {
+                        const int tid = omp_get_thread_num();
+                        _mm_setcsr(saved_omp_[static_cast<std::size_t>(tid)]);
+                    }
+                    return;
+                }
+#    endif
+                if (changed_single_)
+                {
+                    _mm_setcsr(saved_single_);
+                }
+#endif
+            }
+
+            ScopedFloatFtzDaz(const ScopedFloatFtzDaz&) = delete;
+            ScopedFloatFtzDaz& operator=(const ScopedFloatFtzDaz&) = delete;
+
+        private:
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
+#    ifdef _OPENMP
+            std::array<unsigned int, 128U> saved_omp_{};
+            int num_threads_{0};
+            bool multi_thread_{false};
+#    endif
+            unsigned int saved_single_{0U};
+            bool changed_single_{false};
+#endif
+        };
 
         /// @brief 小規模行列向けのスレッドローカル MKL スレッド数リミッタ (スコープガード)。
         /// @details 外側の OpenMP リージョンや兄弟スレッドには影響を与えず、小規模な BLAS/LAPACK 呼び出しでの
@@ -1070,6 +1156,7 @@ namespace cxxgpr::detail
     /// @return 成功時は 0、失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
     std::size_t blas_rfp_cholesky_in_place(const std::size_t n, float* const arf) noexcept
     {
+        const ScopedFloatFtzDaz ftz_guard(n);
         return blas_rfp_cholesky_impl(n, arf);
     }
 

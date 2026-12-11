@@ -283,11 +283,8 @@ namespace cxxgpr
         CoordMode coord_mode = CoordMode::Either;
         /// @brief 木の評価に必要なネスト `n x n`（または `n1 x n2`）バッファの最小階層数。
         std::size_t nested_depth = 0;
-        /// @brief 組み込みリーフが使用する指数関数評価バックエンド。
         /// @brief 少なくとも 1 つのリーフがスカラー二乗距離キャッシュを利用できる場合 true。
         bool reads_dist = false;
-        /// @brief 少なくとも 1 つのリーフがパックド次元別 ARD 二乗差を利用できる場合 true。
-        bool needs_ard = false;
 
         /// @brief 空のコンパイル済み実装をデフォルト構築する。
         Impl() = default;
@@ -304,8 +301,7 @@ namespace cxxgpr
             root(clone_term_iterative(other.root)),
             coord_mode(other.coord_mode),
             nested_depth(other.nested_depth),
-            reads_dist(other.reads_dist),
-            needs_ard(other.needs_ard)
+            reads_dist(other.reads_dist)
         {
         }
 
@@ -472,10 +468,9 @@ namespace cxxgpr
         /// @details 正方距離キャッシュの次元 `(n, n)`、ARD 点数 `n`、ARD 特徴数 `d`、および
         /// パック三角長 `d * n * (n + 1) / 2` を検査する。
         /// @param[in] x 形状 `(n, d)` の入力点行列。
-        /// @param[in] cache 検証対象の事前計算済み距離・ARD キャッシュ。
-        /// @return 互換なら空の expected、そうでなければ長さまたは次元不一致エラー。
-        /// @retval GprErrorCode::LengthMismatch キャッシュ済み距離または ARD パック長が `x.rows()` と一致しない場合。
-        /// @retval GprErrorCode::DimensionMismatch `cache.num_dims() != x.cols()` の場合。
+        /// @param[in] cache 検証対象の事前計算済み距離キャッシュ。
+        /// @return 互換なら空の expected、そうでなければ長さ不一致エラー。
+        /// @retval GprErrorCode::LengthMismatch キャッシュ済み距離行列のサイズが `x.rows()` と一致しない場合。
         [[nodiscard]] std::expected<void, GprError> validate_cache_shape(
             MatrixRef<T> x, const DistanceCache<T>& cache
         ) const
@@ -486,22 +481,6 @@ namespace cxxgpr
                 if (dist.rows() != x.rows() || dist.cols() != x.rows())
                 {
                     return std::unexpected(GprError::length_mismatch("distance cache shape mismatch"));
-                }
-            }
-            if (cache.has_ard())
-            {
-                if (cache.num_points() != x.rows())
-                {
-                    return std::unexpected(GprError::length_mismatch("ARD cache row count mismatch"));
-                }
-                if (cache.num_dims() != x.cols())
-                {
-                    return std::unexpected(GprError::dimension_mismatch(cache.num_dims(), x.cols()));
-                }
-                const std::size_t per_dim = (x.rows() * (x.rows() + 1U)) / 2U;
-                if (cache.ard_packed().size() != cache.num_dims() * per_dim)
-                {
-                    return std::unexpected(GprError::length_mismatch("ARD cache length mismatch"));
                 }
             }
             return {};
@@ -1443,10 +1422,6 @@ namespace cxxgpr
                 const MatrixRef<T> dv = cache->dist_view();
                 return detail::leaf_apply_dist_rfp(kl, dv, out);
             }
-            if (leaf_needs_ard(kl) && cache != nullptr && cache->has_ard())
-            {
-                return detail::leaf_apply_ard_packed_rfp(kl, cached_ls[leaf_idx], cache->ard_packed(), x.rows(), out);
-            }
             return detail::leaf_apply_points_rfp(kl, x, out, cached_ls[leaf_idx]);
         }
 
@@ -1596,10 +1571,8 @@ namespace cxxgpr
             const KernelLeaf& kl = leaves[leaf_idx];
             if (leaf_needs_ard(kl))
             {
-                const std::span<const T> ard_packed =
-                    (cache != nullptr && cache->has_ard()) ? cache->ard_packed() : std::span<const T>{};
                 return detail::leaf_apply_ard_incremental_rfp(
-                    kl, cached_ls[leaf_idx], x, ard_packed, x.rows(), out, ard_s2_cache, prev_ls, s2_valid,
+                    kl, cached_ls[leaf_idx], x, std::span<const T>{}, x.rows(), out, ard_s2_cache, prev_ls, s2_valid,
                     inc_steps, commit_s2
                 );
             }
@@ -1818,7 +1791,7 @@ namespace cxxgpr
     }
 
     /// @brief `KernelSpec` 式木を平坦化された `CompiledKernel<T>` へコンパイルする。
-    /// @details 結合則に基づく和・積を平坦化し、`CoordMode`、`reads_distances`、`needs_ard_sq_diff`、
+    /// @details 結合則に基づく和・積を平坦化し、`CoordMode`、`reads_distances`、
     /// `nested_depth` を導出し、
     /// キャッシュ済み ARD 長さスケールベクタを充填する。
     /// @tparam T 格納浮動小数点スカラー型。
@@ -1832,7 +1805,6 @@ namespace cxxgpr
         // 全コンパイル済みリーフにわたって木全体の座標モードとキャッシュ互換フラグを推論する。
         CoordMode mode = CoordMode::Either;
         bool reads_dist = false;
-        bool needs_ard = false;
         for (const auto& leaf : impl->leaves)
         {
             mode = combine_coord_mode(mode, detail::leaf_coord_mode(leaf));
@@ -1840,14 +1812,9 @@ namespace cxxgpr
             {
                 reads_dist = true;
             }
-            if (leaf_needs_ard(leaf))
-            {
-                needs_ard = true;
-            }
         }
         impl->coord_mode = mode;
         impl->reads_dist = reads_dist;
-        impl->needs_ard = needs_ard;
         impl->nested_depth = Impl::compute_nested_depth(impl->root);
         impl->refresh_cached_ls();
         impl->leaf_dims.assign(impl->leaves.size(), 0U);
@@ -1910,15 +1877,6 @@ namespace cxxgpr
     template <KernelScalarConcept T> bool CompiledKernel<T>::reads_distances() const noexcept
     {
         return impl_->reads_dist;
-    }
-
-    /// @brief 木内のいずれかのリーフがパックド ARD 二乗差キャッシュを利用できる場合 true を返す。
-    /// @details `DistanceCache` 構築時に未使用の ARD パックバッファ確保を省略するために使用する。
-    /// @tparam T 格納浮動小数点スカラー型。
-    /// @return 少なくとも 1 つのリーフがパックド ARD 二乗差を読み取る場合は true。
-    template <KernelScalarConcept T> bool CompiledKernel<T>::needs_ard_sq_diff() const noexcept
-    {
-        return impl_->needs_ard;
     }
 
     /// @brief コンパイル済み木内の ARD カーネルリーフ数を返す。
@@ -2404,10 +2362,8 @@ namespace cxxgpr
         {
             return {};
         }
-        const std::span<const T> ard_packed =
-            (cache != nullptr && cache->has_ard()) ? cache->ard_packed() : std::span<const T>{};
         return detail::leaf_commit_ard_s2_rfp(
-            kl, impl_->cached_ls[leaf_idx], x, ard_packed, x.rows(), ard_s2_cache, prev_ls, s2_valid, inc_steps
+            kl, impl_->cached_ls[leaf_idx], x, std::span<const T>{}, x.rows(), ard_s2_cache, prev_ls, s2_valid, inc_steps
         );
     }
 

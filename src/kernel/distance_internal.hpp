@@ -29,6 +29,31 @@ namespace cxxgpr
             const std::size_t j = row >= col ? col : row;
             return (j * ((2U * n) - j + 1U) / 2U) + (i - j);
         }
+
+        /// @brief resize() 時の不要なシングルスレッドゼロ初期化を省くデフォルト初期化アロケータ。
+        template <typename T>
+        struct DefaultInitAllocator : std::allocator<T>
+        {
+            using std::allocator<T>::allocator;
+            template <typename U>
+            struct rebind
+            {
+                using other = DefaultInitAllocator<U>;
+            };
+            template <typename U>
+            void construct(U* ptr) noexcept(std::is_nothrow_default_constructible_v<U>)
+            {
+                ::new (static_cast<void*>(ptr)) U;
+            }
+            template <typename U, typename... Args>
+            void construct(U* ptr, Args&&... args)
+            {
+                ::new (static_cast<void*>(ptr)) U(std::forward<Args>(args)...);
+            }
+        };
+
+        template <typename T>
+        using UninitVector = std::vector<T, DefaultInitAllocator<T>>;
     }  // namespace detail
 
     /// @brief `ScalarDistance` スロットに束縛された距離カーネル AST リーフ。
@@ -103,13 +128,13 @@ namespace cxxgpr
         bool square = true;
         // スカラースロットごと：正方時は下三角パック n*(n+1)/2、クロス時は密配列 n_rows*n_cols。
         /// @brief `at` で添字付けされた、下三角パック（正方）または密（クロス）のスカラー二乗距離ストレージ。
-        std::vector<std::vector<T>> scalar_tables;
+        std::vector<detail::UninitVector<T>> scalar_tables;
         // ARD スロットごと（正方時）：下三角パック m * per_dim + p。
         // ARD スロットごと（クロス時）：dims * n_rows * n_cols の密ブロック。
         /// @brief ARD スロット `at` ごとに格納された特徴次元数。
         std::vector<std::size_t> ard_dims;
         /// @brief 下三角パック（正方）または密ブロック（クロス）の ARD 二乗距離配列。
-        std::vector<std::vector<T>> ard_data;
+        std::vector<detail::UninitVector<T>> ard_data;
     };
 
 
@@ -268,6 +293,41 @@ namespace cxxgpr
             RfpMut<T> out,
             RfpMut<T> scratch,
             NestedBuffers<T>& nested
+        );
+
+        [[nodiscard]] static std::expected<void, GprError> apply_source_rfp(
+            const CompiledDistanceKernel<double>& kernel,
+            const DistanceSource& source,
+            std::optional<MatrixRef<double>> x,
+            RfpMut<double> out,
+            RfpMut<double> scratch,
+            NestedBuffers<double>& nested
+        );
+
+        [[nodiscard]] static std::expected<void, GprError> apply_source_leaf_incremental_rfp(
+            const CompiledDistanceKernel<double>& kernel,
+            std::size_t leaf_idx,
+            const DistanceSource& source,
+            std::optional<MatrixRef<double>> x,
+            RfpMut<double> out,
+            NestedBuffers<double>& nested,
+            std::span<double> ard_s2_cache,
+            std::span<double> prev_ls,
+            bool& s2_valid,
+            std::size_t& inc_steps,
+            bool commit_s2
+        );
+
+        [[nodiscard]] static std::expected<void, GprError> commit_source_leaf_ard_s2_rfp(
+            const CompiledDistanceKernel<double>& kernel,
+            std::size_t leaf_idx,
+            const DistanceSource& source,
+            std::size_t n,
+            std::optional<MatrixRef<double>> x,
+            std::span<double> ard_s2_cache,
+            std::span<double> prev_ls,
+            bool& s2_valid,
+            std::size_t& inc_steps
         );
 
         template <KernelScalarConcept T>

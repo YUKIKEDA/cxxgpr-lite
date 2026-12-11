@@ -180,12 +180,6 @@ namespace cxxgpr
         /// @return 等方性またはカスタム距離リーフが存在する場合は true。
         [[nodiscard]] bool reads_distances() const noexcept;
 
-        /// @brief コンパイル済みツリー内のいずれかのリーフがパック済み ARD 二乗差分キャッシュを参照する場合に true を返す。
-        /// @details RbfArdKernel、MaternArdKernel、および RationalQuadraticArdKernel リーフ向けの
-        /// DistanceCache 構築の指針となる。
-        /// @return ARD リーフが存在する場合は true。
-        [[nodiscard]] bool needs_ard_sq_diff() const noexcept;
-
         /// @brief コンパイル済みツリー内の ARD カーネルリーフ数を返す。
         /// @return RbfArdKernel、MaternArdKernel、および RationalQuadraticArdKernel リーフの個数。
         [[nodiscard]] std::size_t ard_leaf_count() const noexcept;

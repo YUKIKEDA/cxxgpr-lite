@@ -114,10 +114,9 @@ int main()
     // [compile]
     CompiledKernel<double> kernel = spec.compile<double>();
     std::cout << "leaves = " << kernel.num_leaves() << ", nested_depth = " << kernel.nested_depth()
-              << ", reads_distances = " << std::boolalpha << kernel.reads_distances()
-              << ", needs_ard_sq_diff = " << kernel.needs_ard_sq_diff() << '\n';
+              << ", reads_distances = " << std::boolalpha << kernel.reads_distances() << '\n';
     // [end]
-    expect(kernel.num_leaves() == 3 && kernel.reads_distances() && !kernel.needs_ard_sq_diff(), "compiled properties");
+    expect(kernel.num_leaves() == 3 && kernel.reads_distances(), "compiled properties");
 
     // 1 次元の学習点 3 点と、そのペアごとの二乗距離。
     const std::array<double, 3> x_data{0.0, 1.0, 2.0};

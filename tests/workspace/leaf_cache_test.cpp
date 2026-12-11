@@ -228,9 +228,7 @@ namespace
 #else
             (void)threads;
 #endif
-            auto dcache = cxxgpr::DistanceCache<double>::build(
-                x, compiled.reads_distances(), compiled.needs_ard_sq_diff()
-            );
+            auto dcache = cxxgpr::DistanceCache<double>::build(x);
             EXPECT_TRUE(dcache.has_value());
 
             std::vector<double> k_pts(rfp_n, 0.0);

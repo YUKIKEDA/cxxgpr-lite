@@ -160,10 +160,10 @@ coord_mode = Dist
 ```
 
 ```{code-block} text
-leaves = 3, nested_depth = 1, reads_distances = true, needs_ard_sq_diff = false
+leaves = 3, nested_depth = 1, reads_distances = true
 ```
 
-`num_leaves`、`nested_depth`、`reads_distances`、`needs_ard_sq_diff`、`coord_mode` がコンパイル済みの木の性質を表す。`CompiledKernel` には `num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` もあり、意味は `KernelSpec` と同じである。コピー（深いコピー）もムーブもできる。
+`num_leaves`、`nested_depth`、`reads_distances`、`coord_mode` がコンパイル済みの木の性質を表す。`CompiledKernel` には `num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` もあり、意味は `KernelSpec` と同じである。コピー（深いコピー）もムーブもできる。
 
 ### グラム行列
 
@@ -267,7 +267,7 @@ recombined == gram: true, parameter 2 belongs to leaf 2
 | `KernelSpec` | 不変な式の木: `sum`、`product`、`operator+`、`operator*`、`num_params`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings`、`coord_mode`、`compile` |
 | `ParameterBinding` | `index`、`leaf_id`、`local_index` |
 | `CoordMode` | `Dist`、`Points`、`Either`、`Mixed` |
-| `CompiledKernel<T>` | 実行用の木: `from_spec`、`num_params`、`num_leaves`、`ard_leaf_count`、`ard_dims_per_leaf`、`coord_mode`、`nested_depth`、`reads_distances`、`needs_ard_sq_diff`、`make_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` |
+| `CompiledKernel<T>` | 実行用の木: `from_spec`、`num_params`、`num_leaves`、`ard_leaf_count`、`ard_dims_per_leaf`、`coord_mode`、`nested_depth`、`reads_distances`、`make_nested_buffers`、`get_params`、`set_params`、`bounds_into`、`parameter_bindings` |
 | `CompiledKernel<T>` のキャッシュと葉レベル | `apply_cached`、`leaf_index_for_param`、`apply_leaf_incremental`、`commit_leaf_ard_s2_rfp`、`combine_from_leaf_grams` |
 | `NestedBuffers<T>` | `depth`、`rows`、`cols`、`resize`、`level` |
 | `fast_exp_f64`、`fast_exp_f32` | 組込みカーネルが使用する高速 1–2 ULP Estrin minimax 指数関数 |
