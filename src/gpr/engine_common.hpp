@@ -160,6 +160,51 @@ namespace cxxgpr::detail
         [[nodiscard]] RfpMut<double> exp_mut() noexcept { return RfpMut<double>(exp_buf.data(), n); }
     };
 
+    /// @brief 最適化ループで float RFP コレスキー分解が連続失敗した際に float 試行をスキップし、
+    /// 一定間隔でプローブ復帰を判定するヒステリシス制御。
+    struct FloatFallbackHysteresis
+    {
+        static constexpr std::size_t k_enter_f64_after = 2U;
+        static constexpr std::size_t k_probe_interval = 32U;
+
+        std::size_t consecutive_f32_failures = 0U;
+        std::size_t f64_steps_since_probe = 0U;
+        bool prefer_f64 = false;
+
+        /// @brief 今回の評価で float 試行をスキップして直接 double 経路を使うべきなら true。
+        [[nodiscard]] bool should_skip_f32() noexcept
+        {
+            if (!prefer_f64)
+            {
+                return false;
+            }
+            ++f64_steps_since_probe;
+            if (f64_steps_since_probe >= k_probe_interval)
+            {
+                f64_steps_since_probe = 0U;
+                return false;
+            }
+            return true;
+        }
+
+        void record_f32_success() noexcept
+        {
+            consecutive_f32_failures = 0U;
+            f64_steps_since_probe = 0U;
+            prefer_f64 = false;
+        }
+
+        void record_f32_cholesky_failure() noexcept
+        {
+            ++consecutive_f32_failures;
+            if (consecutive_f32_failures >= k_enter_f64_after)
+            {
+                prefer_f64 = true;
+                f64_steps_since_probe = 0U;
+            }
+        }
+    };
+
     /// @brief 組み立て済みの RFP グラム行列 (float または double) にノイズ分散を加算し、L を分解し、alpha を解いて MLL を計算する。
     template <typename T, typename CoreWs>
     [[nodiscard]] inline std::expected<double, GprError> factor_assembled_k_rfp_and_mll(

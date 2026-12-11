@@ -73,7 +73,9 @@ namespace cxxgpr::detail
                 y_train_f64_(y_train_f64),
                 buffers_(buffers),
                 enable_leaf_cache_(enable_leaf_cache),
-                last_factor_(kernel.num_params() + likelihood.num_params())
+                leaf_cache_f32_active_(enable_leaf_cache),
+                last_factor_(kernel.num_params() + likelihood.num_params()),
+                last_f64_factor_(kernel.num_params() + likelihood.num_params())
             {
                 // 差分更新がステップ間で行列を保持できる場合にのみ、リーフ単位のカーネルキャッシュを事前確保する。
                 if (enable_leaf_cache_)
@@ -104,6 +106,27 @@ namespace cxxgpr::detail
             /// @return キャッシュされた負の対数周辺尤度スカラー。
             [[nodiscard]] double last_factored_mll() const noexcept { return last_factor_.last_mll(); }
 
+            /// @brief fallback_f64_ がすでに params とビット一致する有効な倍精度 L・alpha・MLL を保持していれば true。
+            [[nodiscard]] bool matches_last_f64_factor(std::span<const double> params) const noexcept
+            {
+                return last_f64_factor_.matches(params) && fallback_f64_.has_value();
+            }
+
+            /// @brief 直前の倍精度フォールバック分解と併せてキャッシュされた負の MLL を返す。
+            [[nodiscard]] double last_f64_factored_mll() const noexcept { return last_f64_factor_.last_mll(); }
+
+            /// @brief 直前の倍精度フォールバック分解の RFP コレスキー因子 L_f64 をムーブして取り出す。
+            [[nodiscard]] std::vector<double> take_fallback_l_f64() noexcept
+            {
+                return fallback_f64_.has_value() ? std::move(fallback_f64_->k_matrix) : std::vector<double>{};
+            }
+
+            /// @brief 直前の倍精度フォールバック分解の重みベクトル alpha をムーブして取り出す。
+            [[nodiscard]] std::vector<double> take_fallback_alpha() noexcept
+            {
+                return fallback_f64_.has_value() ? std::move(fallback_f64_->rhs) : std::vector<double>{};
+            }
+
             /// @brief キャッシュ済みリーフを無効化した上で、params における負の対数周辺尤度を評価する。
             /// @details カーネルおよび尤度パラメータを更新し、LeafCache が有効ならクリアして、完全な
             /// コレスキー分解と MLL 評価を実行する。
@@ -114,23 +137,19 @@ namespace cxxgpr::detail
             [[nodiscard]] std::expected<double, GprError> value(std::span<const double> params) override
             {
                 last_factor_.invalidate();
+                last_f64_factor_.invalidate();
+                last_eval_used_f64_leaf_cache_ = false;
                 if (auto set = apply_kernel_and_likelihood_params(kernel_, likelihood_, params); !set.has_value())
                 {
                     return std::unexpected(std::move(set).error());
                 }
-                if (!enable_leaf_cache_)
+                if (hysteresis_.should_skip_f32())
                 {
-                    auto res = factor_and_mll(kernel_, likelihood_, x_train_, y_train_, buffers_);
-                    if (res.has_value())
-                    {
-                        last_factor_.record(params, *res);
-                        return res;
-                    }
-                    if (res.error().code() == GprErrorCode::CholeskyFailed)
-                    {
-                        return evaluate_f64_fallback(params);
-                    }
-                    return res;
+                    return evaluate_f64_fallback(params, false, {});
+                }
+                if (!enable_leaf_cache_ || !leaf_cache_f32_active_)
+                {
+                    return evaluate_f32_direct_with_fallback(params, false, {});
                 }
 
                 // 1 パスで DistanceCache を構築し、LeafCache と ARD s^2 ベースラインを初期化する。
@@ -168,7 +187,7 @@ namespace cxxgpr::detail
                 {
                     return std::unexpected(std::move(primed).error());
                 }
-                return factor_from_assembled_k_and_mll(params);
+                return factor_from_assembled_k_and_mll(params, false, {});
             }
 
             /// @brief 前ステップから changed_indices のみが変化した場合に負の MLL を差分評価する。
@@ -190,9 +209,19 @@ namespace cxxgpr::detail
                     return value(params);
                 }
                 last_factor_.invalidate();
+                last_f64_factor_.invalidate();
+                last_eval_used_f64_leaf_cache_ = false;
                 if (auto set = apply_kernel_and_likelihood_params(kernel_, likelihood_, params); !set.has_value())
                 {
                     return std::unexpected(std::move(set).error());
+                }
+                if (hysteresis_.should_skip_f32())
+                {
+                    return evaluate_f64_fallback(params, true, changed_indices);
+                }
+                if (!leaf_cache_f32_active_)
+                {
+                    return evaluate_f32_direct_with_fallback(params, true, changed_indices);
                 }
 
                 // 影響を受けたカーネルリーフのみを非破壊試行として buffers_.core.k_mut() へ再計算する。
@@ -205,7 +234,7 @@ namespace cxxgpr::detail
                 {
                     return std::unexpected(std::move(inc).error());
                 }
-                return factor_from_assembled_k_and_mll(params);
+                return factor_from_assembled_k_and_mll(params, true, changed_indices);
             }
 
             /// @brief 最適化器の採択結果に基づき、保留中の LeafCache 試行を確定または破棄する。
@@ -213,6 +242,22 @@ namespace cxxgpr::detail
             void notify_candidate_accepted(bool accepted) noexcept override
             {
                 if (!enable_leaf_cache_)
+                {
+                    return;
+                }
+                if (last_eval_used_f64_leaf_cache_)
+                {
+                    if (leaf_cache_f64_.has_value() && kernel_f64_.has_value())
+                    {
+                        if (auto res = leaf_cache_f64_->commit_candidate(accepted, *kernel_f64_, x_train_f64_, nullptr);
+                            !res.has_value())
+                        {
+                            leaf_cache_f64_->invalidate();
+                        }
+                    }
+                    return;
+                }
+                if (!leaf_cache_f32_active_)
                 {
                     return;
                 }
@@ -233,7 +278,37 @@ namespace cxxgpr::detail
             }
 
         private:
-            [[nodiscard]] std::expected<double, GprError> evaluate_f64_fallback(std::span<const double> params)
+            [[nodiscard]] std::expected<double, GprError> evaluate_f32_direct_with_fallback(
+                std::span<const double> params, bool use_incremental, std::span<const std::size_t> changed_indices
+            )
+            {
+                auto res = factor_and_mll(kernel_, likelihood_, x_train_, y_train_, buffers_);
+                if (res.has_value())
+                {
+                    hysteresis_.record_f32_success();
+                    if (enable_leaf_cache_ && !leaf_cache_f32_active_)
+                    {
+                        leaf_cache_f64_.reset();
+                        if (leaf_cache_.resize_rfp(kernel_.num_leaves(), x_train_.rows(), kernel_.ard_dims_per_leaf())
+                                .has_value())
+                        {
+                            leaf_cache_f32_active_ = true;
+                        }
+                    }
+                    last_factor_.record(params, *res);
+                    return res;
+                }
+                if (res.error().code() == GprErrorCode::CholeskyFailed)
+                {
+                    hysteresis_.record_f32_cholesky_failure();
+                    return evaluate_f64_fallback(params, use_incremental, changed_indices);
+                }
+                return res;
+            }
+
+            [[nodiscard]] std::expected<double, GprError> evaluate_f64_fallback(
+                std::span<const double> params, bool use_incremental, std::span<const std::size_t> changed_indices
+            )
             {
                 if (!kernel_f64_.has_value())
                 {
@@ -252,6 +327,54 @@ namespace cxxgpr::detail
                 {
                     return std::unexpected(std::move(set).error());
                 }
+
+                if (enable_leaf_cache_ && hysteresis_.prefer_f64)
+                {
+                    if (!leaf_cache_f64_.has_value())
+                    {
+                        // ピークメモリを抑えるため float 側 LeafCache を解放してから倍精度 LeafCache を遅延確保する。
+                        leaf_cache_ = LeafCache<Storage>{};
+                        leaf_cache_f32_active_ = false;
+                        leaf_cache_f64_.emplace();
+                        if (auto rs = leaf_cache_f64_->resize_rfp(
+                                kernel_f64_->num_leaves(), x_train_f64_.rows(), kernel_f64_->ard_dims_per_leaf()
+                            );
+                            !rs.has_value())
+                        {
+                            leaf_cache_f64_.reset();
+                        }
+                    }
+                    if (leaf_cache_f64_.has_value())
+                    {
+                        std::expected<void, GprError> eval_res;
+                        if (use_incremental)
+                        {
+                            eval_res = leaf_cache_f64_->evaluate_incremental(
+                                *kernel_f64_, x_train_f64_, nullptr, params, changed_indices, dim(),
+                                fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested, false
+                            );
+                        }
+                        else
+                        {
+                            eval_res = leaf_cache_f64_->prime(
+                                *kernel_f64_, x_train_f64_, nullptr, params, fallback_f64_->k_mut(),
+                                fallback_f64_->exp_mut(), fallback_f64_->nested
+                            );
+                        }
+                        if (!eval_res.has_value())
+                        {
+                            return std::unexpected(std::move(eval_res).error());
+                        }
+                        last_eval_used_f64_leaf_cache_ = true;
+                        auto mll = factor_assembled_k_rfp_and_mll<double>(likelihood_, y_train_f64_, *fallback_f64_);
+                        if (mll.has_value())
+                        {
+                            last_f64_factor_.record(params, *mll);
+                        }
+                        return mll;
+                    }
+                }
+
                 if (auto ap = kernel_f64_->apply_points(
                         x_train_f64_, fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
                     );
@@ -260,22 +383,29 @@ namespace cxxgpr::detail
                     return std::unexpected(std::move(ap).error());
                 }
                 // buffers_.core.k_matrix には有効な float 因子が入らないため last_factor_ は更新しない。
-                return factor_assembled_k_rfp_and_mll<double>(likelihood_, y_train_f64_, *fallback_f64_);
+                auto mll = factor_assembled_k_rfp_and_mll<double>(likelihood_, y_train_f64_, *fallback_f64_);
+                if (mll.has_value())
+                {
+                    last_f64_factor_.record(params, *mll);
+                }
+                return mll;
             }
 
             [[nodiscard]] std::expected<double, GprError> factor_from_assembled_k_and_mll(
-                std::span<const double> params
+                std::span<const double> params, bool use_incremental, std::span<const std::size_t> changed_indices
             )
             {
                 auto mll = factor_assembled_k_rfp_and_mll<float>(likelihood_, y_train_, buffers_.core);
                 if (mll.has_value())
                 {
+                    hysteresis_.record_f32_success();
                     last_factor_.record(params, *mll);
                     return mll;
                 }
                 if (mll.error().code() == GprErrorCode::CholeskyFailed)
                 {
-                    return evaluate_f64_fallback(params);
+                    hysteresis_.record_f32_cholesky_failure();
+                    return evaluate_f64_fallback(params, use_incremental, changed_indices);
                 }
                 return mll;
             }
@@ -298,10 +428,20 @@ namespace cxxgpr::detail
             FitBuffers& buffers_;
             /// @brief value_at_changes() 向けの差分 LeafCache 更新が有効な場合に true。
             bool enable_leaf_cache_{false};
+            /// @brief float 側 LeafCache が現在確保・有効な場合に true。
+            bool leaf_cache_f32_active_{false};
+            /// @brief 直前の評価が倍精度 LeafCache を使用した場合に true。
+            bool last_eval_used_f64_leaf_cache_{false};
             /// @brief 差分パラメータ評価を支えるリーフ単位のキャッシュ済みカーネルブロック。
             LeafCache<Storage> leaf_cache_;
+            /// @brief 倍精度フォールバック連続時に遅延確保される倍精度リーフキャッシュ。
+            std::optional<LeafCache<double>> leaf_cache_f64_;
             /// @brief buffers_.core 内の現在の因子に対応するパラメータおよび MLL のスナップショット。
             LastFactorTracker last_factor_;
+            /// @brief fallback_f64_ 内の現在の倍精度因子に対応するパラメータおよび MLL のスナップショット。
+            LastFactorTracker last_f64_factor_;
+            /// @brief float 試行スキップと周期プローブ復帰のヒステリシス制御。
+            FloatFallbackHysteresis hysteresis_;
             /// @brief float 分解失敗時にのみ遅延構築される倍精度コンパイル済みカーネル。
             std::optional<CompiledKernel<double>> kernel_f64_;
             /// @brief float 分解失敗時にのみ遅延確保される倍精度 RFP ワークスペース。
@@ -746,6 +886,10 @@ namespace cxxgpr::detail
         optimizer::OptimizerResult opt_res;
         double final_mll = 0.0;
         bool has_unshifted_opt_factor = false;
+        bool has_f64_opt_factor = false;
+        std::vector<Refine> alpha_out(n);
+        std::vector<double> l_factor_f64_out;
+        std::optional<RefinementSummary> ref_summary;
         {
             GprObjective obj(
                 *compiled, likelihood, cfg.kernel_spec, x_train_ref, y_storage, x_f64_ref, y_f64, *buffers,
@@ -779,6 +923,23 @@ namespace cxxgpr::detail
                     final_mll = obj.last_factored_mll();
                     has_unshifted_opt_factor = true;
                 }
+                else if (obj.matches_last_f64_factor(opt_res.params))
+                {
+                    final_mll = obj.last_f64_factored_mll();
+                    l_factor_f64_out = obj.take_fallback_l_f64();
+                    alpha_out = obj.take_fallback_alpha();
+                    has_f64_opt_factor = true;
+                    if (auto sp = compiled->set_params(std::span<const double>(opt_res.params.data(), nk));
+                        !sp.has_value())
+                    {
+                        return std::unexpected(std::move(sp).error());
+                    }
+                    if (auto lp = likelihood.set_params(std::span<const double>(opt_res.params.data() + nk, 1U));
+                        !lp.has_value())
+                    {
+                        return std::unexpected(std::move(lp).error());
+                    }
+                }
                 else
                 {
                     if (auto sp = compiled->set_params(std::span<const double>(opt_res.params.data(), nk));
@@ -810,11 +971,21 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(sp).error());
         }
 
-        std::vector<Refine> alpha_out(n);
-        std::vector<double> l_factor_f64_out;
-        std::optional<RefinementSummary> ref_summary;
-
-        // 重み alpha を倍精度で反復改良する。
+        // 重み alpha を倍精度で反復改良する（最適化最終評価の倍精度因子が一致していればそのまま再利用する）。
+        if (has_f64_opt_factor)
+        {
+            buffers->dist.reset();
+            std::vector<float>{}.swap(buffers->core.k_matrix);
+            std::vector<float>{}.swap(buffers->core.rhs);
+            std::vector<float>{}.swap(buffers->core.exp_buf);
+            buffers->core.nested = NestedBuffers<float>{};
+            ref_summary = RefinementSummary{
+                .status = RefinementStatus::FloatFactorFailed,
+                .iterations = 0U,
+                .final_relative_residual = 0.0,
+            };
+        }
+        else
         {
             if (auto ref_res = solve_mixed_reevaluate_payload(
                     updated_spec, *compiled, likelihood, x_f64_ref, x_train_ref, y_f64,

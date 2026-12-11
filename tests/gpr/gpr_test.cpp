@@ -238,4 +238,56 @@ namespace
         }
     }
 
+    TEST(GprTest, FitIllConditionedArdFsaHysteresisAndFactorReuseMatchesExactFactor)
+    {
+        constexpr std::size_t n = 12U;
+        constexpr std::size_t d = 4U;
+        std::vector<double> x_ill(n * d);
+        std::vector<double> y_ill(n);
+        for (std::size_t col = 0U; col < d; ++col)
+        {
+            for (std::size_t row = 0U; row < n; ++row)
+            {
+                x_ill[(col * n) + row] =
+                    std::sin(static_cast<double>((row * 7U) + (col * 5U) + 1U) * 0.31) + (0.2 * static_cast<double>(row));
+            }
+        }
+        // 末尾 2 点を 1e-6 だけ離して float Cholesky を確実に失敗させ、ヒステリシス + LeafCache<double> を駆動する。
+        for (std::size_t col = 0U; col < d; ++col)
+        {
+            x_ill[(col * n) + (n - 1U)] = x_ill[(col * n) + (n - 2U)] + ((col == 0U) ? 1e-6 : 0.0);
+        }
+        for (std::size_t row = 0U; row < n; ++row)
+        {
+            y_ill[row] = std::sin(x_ill[row]) + (0.5 * std::cos(x_ill[n + row]));
+        }
+
+        const cxxgpr::MatrixRef<double> x_ref(x_ill.data(), n, d, n);
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(std::vector<double>(d, 1.0)).value());
+        const auto tight_lik =
+            cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 1e-9).value()).value();
+
+        // 80 反復で 32 ステップ周期プローブを 2 回以上またぎ、LeafCache<double> 差分更新と最終因子再利用を検証する。
+        auto fsa_trainer =
+            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec)
+                .with_likelihood(tight_lik)
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(42ULL).with_max_iterations(80U));
+        auto fitted = fsa_trainer.fit(x_ref, y_ill);
+        ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
+        EXPECT_TRUE(fitted->uses_f64_factor());
+        EXPECT_TRUE(std::isfinite(fitted->neg_log_marginal_likelihood()));
+
+        // 学習済みハイパーパラメータで独立に factor() した厳密な倍精度 MLL・予測と一致することを確認する。
+        auto exact = fitted->into_trainer().factor(x_ref, y_ill);
+        ASSERT_TRUE(exact.has_value()) << exact.error().message();
+        EXPECT_NEAR(fitted->neg_log_marginal_likelihood(), exact->neg_log_marginal_likelihood(), 1e-8);
+
+        auto pred = fitted->predict(x_ref);
+        ASSERT_TRUE(pred.has_value()) << pred.error().message();
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            EXPECT_NEAR(pred->mean[i], y_ill[i], 1e-3);
+        }
+    }
+
 }  // namespace

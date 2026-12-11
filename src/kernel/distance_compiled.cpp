@@ -3318,6 +3318,12 @@ namespace cxxgpr
     template std::expected<std::size_t, GprError> detail::distance_leaf_index_for_param<float>(
         const CompiledDistanceKernel<float>&, std::size_t
     );
+    template std::span<const std::size_t> detail::distance_ard_dims_per_leaf<double>(
+        const CompiledDistanceKernel<double>&
+    ) noexcept;
+    template std::expected<std::size_t, GprError> detail::distance_leaf_index_for_param<double>(
+        const CompiledDistanceKernel<double>&, std::size_t
+    );
     template std::expected<void, GprError> detail::distance_apply_square_col_block<double>(
         const CompiledDistanceKernel<double>&,
         const CheckedDistanceStore<double>&,
@@ -3474,6 +3480,36 @@ namespace cxxgpr
         RfpMut<float>,
         RfpMut<float>,
         NestedBuffers<float>&
+    );
+    template std::expected<void, GprError> detail::distance_apply_leaf_incremental<double>(
+        const CompiledDistanceKernel<double>&,
+        std::size_t,
+        const CheckedDistanceStore<double>&,
+        std::optional<MatrixRef<double>>,
+        RfpMut<double>,
+        NestedBuffers<double>&,
+        std::span<double>,
+        std::span<double>,
+        bool&,
+        std::size_t&,
+        bool
+    );
+    template std::expected<void, GprError> detail::distance_commit_leaf_ard_s2_rfp<double>(
+        const CompiledDistanceKernel<double>&,
+        std::size_t,
+        const CheckedDistanceStore<double>&,
+        std::optional<MatrixRef<double>>,
+        std::span<double>,
+        std::span<double>,
+        bool&,
+        std::size_t&
+    );
+    template std::expected<void, GprError> detail::distance_combine_from_leaf_grams<double>(
+        const CompiledDistanceKernel<double>&,
+        std::span<const RfpRef<double>>,
+        RfpMut<double>,
+        RfpMut<double>,
+        NestedBuffers<double>&
     );
 
 }  // namespace cxxgpr

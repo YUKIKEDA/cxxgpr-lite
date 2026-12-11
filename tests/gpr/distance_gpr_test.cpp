@@ -260,4 +260,71 @@ namespace
         }
     }
 
+    TEST(DistanceGprTest, FitIllConditionedArdFsaHysteresisAndFactorReuseMatchesExactFactor)
+    {
+        constexpr std::size_t n = 12U;
+        constexpr std::size_t d = 4U;
+        std::vector<double> x_ill(n * d);
+        std::vector<double> y_ill(n);
+        for (std::size_t col = 0U; col < d; ++col)
+        {
+            for (std::size_t row = 0U; row < n; ++row)
+            {
+                x_ill[(col * n) + row] =
+                    std::sin(static_cast<double>((row * 7U) + (col * 5U) + 1U) * 0.31) + (0.2 * static_cast<double>(row));
+            }
+        }
+        for (std::size_t col = 0U; col < d; ++col)
+        {
+            x_ill[(col * n) + (n - 1U)] = x_ill[(col * n) + (n - 2U)] + ((col == 0U) ? 1e-6 : 0.0);
+        }
+        for (std::size_t row = 0U; row < n; ++row)
+        {
+            y_ill[row] = std::sin(x_ill[row]) + (0.5 * std::cos(x_ill[n + row]));
+        }
+
+        std::vector<std::vector<double>> d2_dims(d, std::vector<double>(n * n));
+        std::vector<cxxgpr::MatrixRef<double>> dim_refs;
+        for (std::size_t col = 0U; col < d; ++col)
+        {
+            for (std::size_t j = 0U; j < n; ++j)
+            {
+                for (std::size_t i = 0U; i < n; ++i)
+                {
+                    const double diff = x_ill[(col * n) + i] - x_ill[(col * n) + j];
+                    d2_dims[col][(j * n) + i] = diff * diff;
+                }
+            }
+            dim_refs.emplace_back(d2_dims[col].data(), n, n, n);
+        }
+
+        const auto slot = cxxgpr::ArdDistance::create(d).value();
+        const auto dkernel = slot.rbf_ard(cxxgpr::RbfArdKernel::create(std::vector<double>(d, 1.0)).value()).value();
+        cxxgpr::DistanceSource train_src;
+        train_src.bind_ard(slot.slot(), dim_refs);
+
+        const auto tight_lik =
+            cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 1e-9).value()).value();
+
+        auto fsa_trainer =
+            cxxgpr::DistanceGpr(dkernel)
+                .with_likelihood(tight_lik)
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(42ULL).with_max_iterations(80U));
+        auto fitted = fsa_trainer.fit(train_src, y_ill);
+        ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
+        EXPECT_TRUE(fitted->uses_f64_factor());
+        EXPECT_TRUE(std::isfinite(fitted->neg_log_marginal_likelihood()));
+
+        auto exact = fitted->into_trainer().factor(train_src, y_ill);
+        ASSERT_TRUE(exact.has_value()) << exact.error().message();
+        EXPECT_NEAR(fitted->neg_log_marginal_likelihood(), exact->neg_log_marginal_likelihood(), 1e-8);
+
+        auto pred = fitted->predict(train_src);
+        ASSERT_TRUE(pred.has_value()) << pred.error().message();
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            EXPECT_NEAR(pred->mean[i], y_ill[i], 1e-3);
+        }
+    }
+
 }  // namespace
