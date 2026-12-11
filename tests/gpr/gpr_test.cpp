@@ -182,4 +182,60 @@ namespace
         EXPECT_EQ(fitted->predict(bad_q_ref).error().code(), cxxgpr::GprErrorCode::DimensionMismatch);
     }
 
+    TEST(GprTest, FitOptimizationLoopFallsBackToDoubleOnIllConditionedMatrix)
+    {
+        const std::vector<double> x_ill{0.0, 1e-6, 0.5, 1.0, 1.5, 2.0};
+        const std::vector<double> y_ill{1.0, 1.0 + 1e-6, 0.85, 0.5, 0.0, -0.5};
+        constexpr std::size_t n = 6U;
+        const cxxgpr::MatrixRef<double> x_ref(x_ill.data(), n, 1U, n);
+
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
+        // ノイズ分散の上限を float の丸め誤差より十分小さく固定し、最適化ループの全評価で
+        // float RFP コレスキーが失敗して倍精度フォールバックが動作することを検証する。
+        const auto tight_lik =
+            cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 1e-9).value()).value();
+
+        auto fixed_fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_likelihood(tight_lik).factor(x_ref, y_ill);
+        ASSERT_TRUE(fixed_fitted.has_value()) << fixed_fitted.error().message();
+        EXPECT_TRUE(fixed_fitted->uses_f64_factor());
+
+        // NelderMead (enable_leaf_cache == false 経路) での最適化ループ内倍精度フォールバック。
+        auto nm_trainer = cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(spec)
+                              .with_likelihood(tight_lik)
+                              .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U));
+        auto nm_fitted = nm_trainer.fit(x_ref, y_ill);
+        ASSERT_TRUE(nm_fitted.has_value()) << nm_fitted.error().message();
+        EXPECT_TRUE(nm_fitted->uses_f64_factor());
+        EXPECT_TRUE(std::isfinite(nm_fitted->neg_log_marginal_likelihood()));
+        EXPECT_LE(nm_fitted->neg_log_marginal_likelihood(), fixed_fitted->neg_log_marginal_likelihood() + 1e-6);
+
+        auto nm_pred = nm_fitted->predict(x_ref);
+        ASSERT_TRUE(nm_pred.has_value()) << nm_pred.error().message();
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_NEAR(nm_pred->mean[i], y_ill[i], 1e-3);
+            EXPECT_TRUE(std::isfinite(nm_pred->variance[i]));
+        }
+        auto nm_loo = nm_fitted->loo_predict();
+        ASSERT_TRUE(nm_loo.has_value()) << nm_loo.error().message();
+        ASSERT_EQ(nm_loo->mean.size(), n);
+
+        // FastSimulatedAnnealing (LeafCache + value_at_changes 経路) での最適化ループ内倍精度フォールバック。
+        auto fsa_trainer =
+            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec)
+                .with_likelihood(tight_lik)
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(17ULL).with_max_iterations(60U));
+        auto fsa_fitted = fsa_trainer.fit(x_ref, y_ill);
+        ASSERT_TRUE(fsa_fitted.has_value()) << fsa_fitted.error().message();
+        EXPECT_TRUE(fsa_fitted->uses_f64_factor());
+        EXPECT_TRUE(std::isfinite(fsa_fitted->neg_log_marginal_likelihood()));
+
+        auto fsa_pred = fsa_fitted->predict(x_ref);
+        ASSERT_TRUE(fsa_pred.has_value()) << fsa_pred.error().message();
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_NEAR(fsa_pred->mean[i], y_ill[i], 1e-3);
+        }
+    }
+
 }  // namespace

@@ -68,7 +68,7 @@ namespace cxxgpr::persist::detail
     /// @return JSON シリアライザが text を文字列値として受理できる場合は true。
     [[nodiscard]] bool is_valid_utf8(std::string_view text);
 
-    /// @brief モデルメタデータ、カーネルツリー、尤度、jitter、および変換を config.json テキストへシリアライズする。
+    /// @brief モデルメタデータ、カーネルツリー、尤度、および変換を config.json テキストへシリアライズする。
     /// @details 開区間付きの有界パラメータをエンコードし、ネスト深度および persist_id 規則を強制しながら
     /// カスタムカーネル／変換状態のシリアライズを委譲する。
     /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。

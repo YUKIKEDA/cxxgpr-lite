@@ -260,6 +260,7 @@ namespace
                     .has_value());
 
             std::vector<double> combined;
+            combined.reserve(k_pts.size() + k_cached.size() + k_cross.size());
             combined.insert(combined.end(), k_pts.begin(), k_pts.end());
             combined.insert(combined.end(), k_cached.begin(), k_cached.end());
             combined.insert(combined.end(), k_cross.begin(), k_cross.end());

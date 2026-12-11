@@ -119,14 +119,55 @@ namespace cxxgpr::detail
         return likelihood.bounds_into(out.subspan(nk, 1U));
     }
 
-    /// @brief 組み立て済みの float RFP グラム行列にノイズ分散を加算し、L を分解し、alpha を解いて MLL を計算する。
-    template <typename CoreWs>
+    /// @brief 最適化ループで float RFP コレスキー分解が失敗したときにのみ遅延確保される倍精度 RFP ワークスペース。
+    struct DoubleFallbackWorkspace
+    {
+        std::size_t n = 0U;
+        std::vector<double> k_matrix;
+        std::vector<double> exp_buf;
+        std::vector<double> rhs;
+        NestedBuffers<double> nested;
+
+        [[nodiscard]] std::expected<void, GprError> ensure(std::size_t order, std::size_t nested_depth)
+        {
+            auto rfp_len = checked_rfp_size(order);
+            if (!rfp_len.has_value())
+            {
+                return std::unexpected(std::move(rfp_len).error());
+            }
+            n = order;
+            if (k_matrix.size() < *rfp_len)
+            {
+                k_matrix.assign(*rfp_len, 0.0);
+            }
+            if (exp_buf.size() < *rfp_len)
+            {
+                exp_buf.assign(*rfp_len, 0.0);
+            }
+            if (rhs.size() < order)
+            {
+                rhs.assign(order, 0.0);
+            }
+            if (nested_depth > 0U && (nested.rfp_depth() < nested_depth || nested.rfp_stride() < *rfp_len))
+            {
+                nested.resize_rfp(nested_depth, order);
+            }
+            return {};
+        }
+
+        [[nodiscard]] RfpMut<double> k_mut() noexcept { return RfpMut<double>(k_matrix.data(), n); }
+        [[nodiscard]] RfpRef<double> k_ref() const noexcept { return RfpRef<double>(k_matrix.data(), n); }
+        [[nodiscard]] RfpMut<double> exp_mut() noexcept { return RfpMut<double>(exp_buf.data(), n); }
+    };
+
+    /// @brief 組み立て済みの RFP グラム行列 (float または double) にノイズ分散を加算し、L を分解し、alpha を解いて MLL を計算する。
+    template <typename T, typename CoreWs>
     [[nodiscard]] inline std::expected<double, GprError> factor_assembled_k_rfp_and_mll(
-        const GaussianLikelihood& likelihood, std::span<const float> y_train, CoreWs& core
+        const GaussianLikelihood& likelihood, std::span<const T> y_train, CoreWs& core
     )
     {
         const std::size_t n = y_train.size();
-        const auto noise_var = static_cast<float>(likelihood.noise_variance());
+        const auto noise_var = static_cast<T>(likelihood.noise_variance());
         if (auto diag = linalg::rfp::rfp_add_to_diag(core.k_mut(), noise_var); !diag.has_value())
         {
             return std::unexpected(std::move(diag).error());
@@ -143,7 +184,7 @@ namespace cxxgpr::detail
 
         std::ranges::copy(y_train, core.rhs.begin());
         if (auto solve = linalg::rfp::rfp_solve_llt_in_place(
-                core.k_ref(), std::span<float>(core.rhs), linalg::detail::FactorValidation::AlreadyValidated
+                core.k_ref(), std::span<T>(core.rhs.data(), n), linalg::detail::FactorValidation::AlreadyValidated
             );
             !solve.has_value())
         {
@@ -155,7 +196,7 @@ namespace cxxgpr::detail
         {
             return std::unexpected(std::move(logdet).error());
         }
-        const double y_alpha = engine_dot_f64(y_train, std::span<const float>(core.rhs));
+        const double y_alpha = engine_dot_f64(y_train, std::span<const T>(core.rhs.data(), n));
         const double mll =
             0.5 * (y_alpha + *logdet + (static_cast<double>(n) * std::log(2.0 * std::numbers::pi)));
         if (!std::isfinite(mll))

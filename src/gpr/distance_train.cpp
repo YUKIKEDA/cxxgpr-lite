@@ -61,6 +61,7 @@ namespace cxxgpr
         /// @brief 提供距離テーブルに対する負の対数周辺尤度目的関数。
         /// @details コンパイル済みカーネル・検証済みストア・学習目的変数・密バッファを保持し、
         /// 座標ベースの目的関数とまったく同様に、対数パラメータ空間で値・勾配・ヘッセ行列を実装する。
+        template <DistanceModeConcept C>
         class DistanceObjective final : public optimizer::Objective
         {
         public:
@@ -70,26 +71,46 @@ namespace cxxgpr
             /// @brief 借用した学習状態を束縛する。メソッドが呼ばれるまで評価は行われない。
             /// @param[in,out] kernel 目的関数がパラメータを設定するコンパイル済みカーネル。
             /// @param[in,out] likelihood 目的関数がノイズパラメータを設定する尤度。
+            /// @param[in] kernel_spec 倍精度フォールバック用の距離カーネル仕様。
+            /// @param[in] train_ref 倍精度ストア遅延構築用の学習距離テーブル参照。
+            /// @param[in] shape 検証済み距離テーブル形状。
             /// @param[in] store 検証済みの正方学習テーブル。
             /// @param[in] x WithPoints カーネル用のオプション学習座標。
             /// @param[in] y 変換済み学習目的変数。
-            /// @param[in] jitter ジッタポリシー。
+            /// @param[in] x_f64 倍精度フォールバック用のオプション学習座標。
+            /// @param[in] y_f64 倍精度フォールバック用の変換済み学習目的変数。
+            /// @param[in,out] compiled64 遅延構築・再利用される倍精度コンパイル済み距離カーネル。
+            /// @param[in,out] store64 遅延構築・再利用される倍精度検証済み距離ストア。
             /// @param[in,out] buffers n に合わせてサイズ確保された密バッファ。
             /// @param[in] enable_leaf_cache 最適化器が差分変更インデックスを供給する場合に true。
             DistanceObjective(
                 CompiledDistanceKernel<Storage>& kernel,
                 GaussianLikelihood& likelihood,
+                const DistanceKernel<C>& kernel_spec,
+                detail::DistanceTableRef<Storage> train_ref,
+                const detail::DistanceTableShape& shape,
                 const CheckedDistanceStore<Storage>& store,
                 std::optional<MatrixRef<Storage>> x,
                 std::span<const Storage> y,
+                std::optional<MatrixRef<double>> x_f64,
+                std::span<const double> y_f64,
+                std::shared_ptr<CompiledDistanceKernel<double>>& compiled64,
+                std::optional<CheckedDistanceStore<double>>& store64,
                 FitBuffers& buffers,
                 bool enable_leaf_cache = false
             ) :
                 kernel_(kernel),
                 likelihood_(likelihood),
+                kernel_spec_(kernel_spec),
+                train_ref_(train_ref),
+                shape_(shape),
                 store_(store),
                 x_(x),
                 y_(y),
+                x_f64_(x_f64),
+                y_f64_(y_f64),
+                compiled64_(compiled64),
+                store64_(store64),
                 buffers_(buffers),
                 enable_leaf_cache_(enable_leaf_cache),
                 last_factor_(kernel.num_params() + likelihood.num_params())
@@ -138,6 +159,11 @@ namespace cxxgpr
                     if (mll.has_value())
                     {
                         last_factor_.record(params, *mll);
+                        return mll;
+                    }
+                    if (mll.error().code() == GprErrorCode::CholeskyFailed)
+                    {
+                        return evaluate_f64_fallback(params);
                     }
                     return mll;
                 }
@@ -149,12 +175,7 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(pr).error());
                 }
-                auto mll = detail::factor_assembled_k_rfp_and_mll(likelihood_, y_, buffers_.core);
-                if (mll.has_value())
-                {
-                    last_factor_.record(params, *mll);
-                }
-                return mll;
+                return factor_assembled_or_f64_fallback(params);
             }
 
             /// @brief 前ステップから changed_indices のみが変化した場合に目的関数を差分評価する。
@@ -182,12 +203,7 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(inc).error());
                 }
-                auto mll = detail::factor_assembled_k_rfp_and_mll(likelihood_, y_, buffers_.core);
-                if (mll.has_value())
-                {
-                    last_factor_.record(params, *mll);
-                }
-                return mll;
+                return factor_assembled_or_f64_fallback(params);
             }
 
             /// @brief 最適化器の採択結果に応じて、保留中の非破壊リーフキャッシュ ARD 試行を確定または破棄する。
@@ -291,6 +307,75 @@ namespace cxxgpr
                 );
             }
 
+            [[nodiscard]] std::expected<double, GprError> evaluate_f64_fallback(std::span<const double> params)
+            {
+                if (!compiled64_)
+                {
+                    compiled64_ = std::make_shared<CompiledDistanceKernel<double>>(
+                        kernel_spec_.template compile<double>()
+                    );
+                }
+                if (!store64_.has_value())
+                {
+                    std::expected<CheckedDistanceStore<double>, GprError> built =
+                        std::unexpected(GprError::empty_input());
+                    if (const auto* src_ptr = std::get_if<const DistanceSource*>(&train_ref_))
+                    {
+                        built = detail::make_distance_store(*compiled64_, **src_ptr, shape_, true);
+                    }
+                    else
+                    {
+                        built = detail::promote_store_to_double(
+                            *compiled64_, *std::get<const CheckedDistanceStore<Storage>*>(train_ref_)
+                        );
+                    }
+                    if (!built.has_value())
+                    {
+                        return std::unexpected(std::move(built).error());
+                    }
+                    store64_ = std::move(*built);
+                }
+                if (!fallback_f64_.has_value())
+                {
+                    fallback_f64_.emplace();
+                }
+                if (auto ens = fallback_f64_->ensure(y_f64_.size(), compiled64_->nested_depth()); !ens.has_value())
+                {
+                    return std::unexpected(std::move(ens).error());
+                }
+                if (auto set = detail::apply_kernel_and_likelihood_params(*compiled64_, likelihood_, params);
+                    !set.has_value())
+                {
+                    return std::unexpected(std::move(set).error());
+                }
+                if (auto k = compiled64_->apply(
+                        *store64_, x_f64_, fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
+                    );
+                    !k.has_value())
+                {
+                    return std::unexpected(std::move(k).error());
+                }
+                // buffers_.core.k_matrix には有効な float 因子が入らないため last_factor_ は更新しない。
+                return detail::factor_assembled_k_rfp_and_mll<double>(likelihood_, y_f64_, *fallback_f64_);
+            }
+
+            [[nodiscard]] std::expected<double, GprError> factor_assembled_or_f64_fallback(
+                std::span<const double> params
+            )
+            {
+                auto mll = detail::factor_assembled_k_rfp_and_mll<float>(likelihood_, y_, buffers_.core);
+                if (mll.has_value())
+                {
+                    last_factor_.record(params, *mll);
+                    return mll;
+                }
+                if (mll.error().code() == GprErrorCode::CholeskyFailed)
+                {
+                    return evaluate_f64_fallback(params);
+                }
+                return mll;
+            }
+
             [[nodiscard]] std::expected<double, GprError> factor_and_mll()
             {
                 auto& core = buffers_.core;
@@ -305,19 +390,32 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(k).error());
                 }
-                return detail::factor_assembled_k_rfp_and_mll(likelihood_, y_, core);
+                return detail::factor_assembled_k_rfp_and_mll<float>(likelihood_, y_, core);
             }
 
             CompiledDistanceKernel<Storage>& kernel_;
             /// @brief 最適化対象のノイズ分散を保持する尤度。
             GaussianLikelihood& likelihood_;
+            /// @brief 倍精度フォールバック用の距離カーネル仕様。
+            const DistanceKernel<C>& kernel_spec_;
+            /// @brief 倍精度ストア遅延構築用の学習距離テーブル参照。
+            detail::DistanceTableRef<Storage> train_ref_;
+            /// @brief 検証済み距離テーブル形状。
+            const detail::DistanceTableShape& shape_;
             /// @brief 検証済みの提供距離テーブル。
             const CheckedDistanceStore<Storage>& store_;
             /// @brief オプションの学習点 (with-points モード)。
             std::optional<MatrixRef<Storage>> x_;
             /// @brief 標準化済みの学習目的変数。
             std::span<const Storage> y_;
-            /// @brief 分解時に使用するジッタポリシー。
+            /// @brief 倍精度フォールバック用のオプション学習点。
+            std::optional<MatrixRef<double>> x_f64_;
+            /// @brief 倍精度フォールバック用の変換済み学習目的変数。
+            std::span<const double> y_f64_;
+            /// @brief 遅延構築・再利用される倍精度コンパイル済み距離カーネル。
+            std::shared_ptr<CompiledDistanceKernel<double>>& compiled64_;
+            /// @brief 遅延構築・再利用される倍精度検証済み距離ストア。
+            std::optional<CheckedDistanceStore<double>>& store64_;
             /// @brief 共有学習バッファ。
             FitBuffers& buffers_;
             /// @brief リーフ単位のグラム行列および ARD 差分キャッシュが有効な場合に true。
@@ -326,6 +424,8 @@ namespace cxxgpr
             LeafCache<Storage> leaf_cache_;
             /// @brief buffers_.core 内の現在の因子に対応するパラメータおよび MLL のスナップショット。
             detail::LastFactorTracker last_factor_;
+            /// @brief float 分解失敗時にのみ遅延確保される倍精度 RFP ワークスペース。
+            std::optional<detail::DoubleFallbackWorkspace> fallback_f64_;
         };
 
         /// @brief 混合精度ポリシー下での提供距離モデル向け反復改良線形システム。
@@ -653,14 +753,21 @@ namespace cxxgpr
             bool has_unshifted_opt_factor = false;
         };
 
-        /// @brief float RFP 目的関数に対してハイパーパラメータ最適化を実行し、カーネル/尤度パラメータを同期する。
+        /// @brief float RFP 目的関数 (分解失敗時は倍精度へ自動フォールバック) に対してハイパーパラメータ最適化を実行し、
+        /// カーネル/尤度パラメータを同期する。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<DistanceOptOutcome, GprError> optimize_distance_hyperparameters(
             const detail::DistanceTrainConfig<C>& cfg,
+            detail::DistanceTableRef<float> train,
+            const detail::DistanceTableShape& shape,
             CompiledDistanceKernel<float>& compiled,
             const CheckedDistanceStore<float>& active_store,
             std::optional<MatrixRef<float>> x_ref,
             std::span<const float> y_storage,
+            std::optional<MatrixRef<double>> x_f64_ref,
+            std::span<const double> y_f64,
+            std::shared_ptr<CompiledDistanceKernel<double>>& compiled64,
+            std::optional<CheckedDistanceStore<double>>& store64,
             FitBuffers& buffers,
             detail::DistanceFittedPayload<C>& payload,
             std::expected<optimizer::OptimizerResult, GprError> (*optimize_cb)(
@@ -673,8 +780,9 @@ namespace cxxgpr
             const std::size_t nk = compiled.num_params();
             DistanceOptOutcome outcome;
             {
-                DistanceObjective obj(
-                    compiled, likelihood, active_store, x_ref, y_storage, buffers, cfg.use_change_indices
+                DistanceObjective<C> obj(
+                    compiled, likelihood, cfg.kernel, train, shape, active_store, x_ref, y_storage, x_f64_ref, y_f64,
+                    compiled64, store64, buffers, cfg.use_change_indices
                 );
 
                 std::vector<double> init_params(obj.dim());
@@ -749,6 +857,8 @@ namespace cxxgpr
             std::vector<double>& x_f64,
             std::span<const double> y_f64,
             std::vector<float>& y_storage,
+            std::shared_ptr<CompiledDistanceKernel<double>>& compiled64,
+            std::optional<CheckedDistanceStore<double>>& store64,
             FitBuffers& buffers,
             DistanceOptOutcome& outcome,
             detail::DistanceFittedPayload<C>& payload
@@ -764,7 +874,10 @@ namespace cxxgpr
             // 倍精度改良ストアの構築および反復改良の実行前に、学習専用バッファを解放する。
             std::vector<Storage>{}.swap(y_storage);
 
-            auto compiled64 = std::make_shared<CompiledDistanceKernel<double>>(cfg.kernel.template compile<double>());
+            if (!compiled64)
+            {
+                compiled64 = std::make_shared<CompiledDistanceKernel<double>>(cfg.kernel.template compile<double>());
+            }
             if (auto sp = compiled64->set_params(std::span<const double>(outcome.opt_res.params.data(), nk));
                 !sp.has_value())
             {
@@ -775,8 +888,6 @@ namespace cxxgpr
             {
                 x64 = MatrixRef<double>(x_f64.data(), n, d, n);
             }
-
-            std::optional<CheckedDistanceStore<double>> store64;
             auto ensure_store64 = [&]() -> std::expected<const CheckedDistanceStore<double>*, GprError>
             {
                 if (store64.has_value())
@@ -1042,12 +1153,20 @@ namespace cxxgpr
             x_ref = MatrixRef<Storage>(payload.x_train.data(), prepared->n, prepared->d, prepared->n);
         }
 
+        std::optional<MatrixRef<double>> x_f64_ref;
+        if constexpr (with_points)
+        {
+            x_f64_ref = MatrixRef<double>(prepared->x_f64.data(), prepared->n, prepared->d, prepared->n);
+        }
+        std::shared_ptr<CompiledDistanceKernel<double>> compiled64;
+        std::optional<CheckedDistanceStore<double>> store64;
+
         const CheckedDistanceStore<Storage>* active_store = prepared->local_store.has_value()
             ? &*prepared->local_store
             : std::get<const CheckedDistanceStore<Storage>*>(train);
         auto outcome = optimize_distance_hyperparameters<C>(
-            cfg, *prepared->compiled, *active_store, x_ref, y_storage, *buffers, payload, optimize_cb,
-            optimize_ctx
+            cfg, train, prepared->shape, *prepared->compiled, *active_store, x_ref, y_storage, x_f64_ref, y_f64,
+            compiled64, store64, *buffers, payload, optimize_cb, optimize_ctx
         );
         if (!outcome.has_value())
         {
@@ -1056,7 +1175,7 @@ namespace cxxgpr
 
         if (auto rf = refine_and_finalize_distance_factor<C>(
                 cfg, train, prepared->shape, *prepared->compiled, prepared->local_store, active_store, x_ref,
-                prepared->x_f64, y_f64, y_storage, *buffers, *outcome, payload
+                prepared->x_f64, y_f64, y_storage, compiled64, store64, *buffers, *outcome, payload
             );
             !rf.has_value())
         {

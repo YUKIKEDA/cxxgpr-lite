@@ -181,4 +181,83 @@ namespace
         EXPECT_EQ(trainer.factor(neg_src, x_ref, y_train).error().code(), cxxgpr::GprErrorCode::InvalidDistance);
     }
 
+    TEST(DistanceGprTest, FitOptimizationLoopFallsBackToDoubleOnIllConditionedDistances)
+    {
+        const std::vector<double> x_ill{0.0, 1e-6, 0.5, 1.0, 1.5, 2.0};
+        const std::vector<double> y_ill{1.0, 1.0 + 1e-6, 0.85, 0.5, 0.0, -0.5};
+        constexpr std::size_t n = 6U;
+        const auto d2_train = pairwise_sq_dist(x_ill, n, x_ill, n, 1U);
+
+        const cxxgpr::ScalarDistance slot;
+        const auto dkernel = slot.rbf(cxxgpr::RbfKernel::create(1.0).value());
+        cxxgpr::DistanceSource train_src;
+        train_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_train.data(), n, n, n));
+
+        const auto tight_lik =
+            cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 1e-9).value()).value();
+
+        // DistanceOnly + NelderMead (DistanceSource 渡し、enable_leaf_cache == false 経路)。
+        auto nm_trainer = cxxgpr::DistanceGpr(dkernel)
+                              .with_likelihood(tight_lik)
+                              .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U));
+        auto nm_fitted = nm_trainer.fit(train_src, y_ill);
+        ASSERT_TRUE(nm_fitted.has_value()) << nm_fitted.error().message();
+        EXPECT_TRUE(nm_fitted->uses_f64_factor());
+        EXPECT_TRUE(std::isfinite(nm_fitted->neg_log_marginal_likelihood()));
+
+        auto nm_pred = nm_fitted->predict(train_src);
+        ASSERT_TRUE(nm_pred.has_value()) << nm_pred.error().message();
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_NEAR(nm_pred->mean[i], y_ill[i], 1e-3);
+            EXPECT_TRUE(std::isfinite(nm_pred->variance[i]));
+        }
+        auto nm_loo = nm_fitted->loo_predict();
+        ASSERT_TRUE(nm_loo.has_value()) << nm_loo.error().message();
+        ASSERT_EQ(nm_loo->mean.size(), n);
+
+        // DistanceOnly + FastSimulatedAnnealing (LeafCache + value_at_changes 経路)。
+        auto fsa_trainer =
+            cxxgpr::DistanceGpr(dkernel)
+                .with_likelihood(tight_lik)
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(23ULL).with_max_iterations(60U));
+        auto fsa_fitted = fsa_trainer.fit(train_src, y_ill);
+        ASSERT_TRUE(fsa_fitted.has_value()) << fsa_fitted.error().message();
+        EXPECT_TRUE(fsa_fitted->uses_f64_factor());
+        EXPECT_TRUE(std::isfinite(fsa_fitted->neg_log_marginal_likelihood()));
+
+        // 事前準備済み CheckedDistanceStore 渡し (promote_store_to_double 経路)。
+        auto prepared_store = dkernel.compile<float>().prepare_square(train_src);
+        ASSERT_TRUE(prepared_store.has_value()) << prepared_store.error().message();
+        auto store_fitted = nm_trainer.fit(*prepared_store, y_ill);
+        ASSERT_TRUE(store_fitted.has_value()) << store_fitted.error().message();
+        EXPECT_TRUE(store_fitted->uses_f64_factor());
+        auto prepared_cross = dkernel.compile<float>().prepare_cross(train_src);
+        ASSERT_TRUE(prepared_cross.has_value()) << prepared_cross.error().message();
+        auto store_pred = store_fitted->predict(*prepared_cross);
+        ASSERT_TRUE(store_pred.has_value()) << store_pred.error().message();
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_NEAR(store_pred->mean[i], y_ill[i], 1e-3);
+        }
+
+        // WithPoints + NelderMead 経路。
+        const auto wp_kernel =
+            slot.rbf(cxxgpr::RbfKernel::create(1.0).value())
+            + cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.2).value());
+        const cxxgpr::MatrixRef<double> x_ref(x_ill.data(), n, 1U, n);
+        auto wp_trainer = cxxgpr::DistanceGpr(wp_kernel)
+                              .with_likelihood(tight_lik)
+                              .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(60U));
+        auto wp_fitted = wp_trainer.fit(train_src, x_ref, y_ill);
+        ASSERT_TRUE(wp_fitted.has_value()) << wp_fitted.error().message();
+        EXPECT_TRUE(wp_fitted->uses_f64_factor());
+        auto wp_pred = wp_fitted->predict(train_src, x_ref);
+        ASSERT_TRUE(wp_pred.has_value()) << wp_pred.error().message();
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            EXPECT_NEAR(wp_pred->mean[i], y_ill[i], 1e-3);
+        }
+    }
+
 }  // namespace

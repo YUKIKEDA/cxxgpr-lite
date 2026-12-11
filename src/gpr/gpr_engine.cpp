@@ -46,23 +46,31 @@ namespace cxxgpr::detail
             /// 差分 LeafCache 評価を有効化する。
             /// @param[in,out] kernel 評価ごとにハイパーパラメータが更新されるコンパイル済みカーネルインスタンス。
             /// @param[in,out] likelihood 評価ごとに更新されるガウス観測ノイズ尤度。
+            /// @param[in] kernel_spec 倍精度フォールバック用のカーネル仕様。
             /// @param[in] x_train Storage 精度での変換済み学習特徴量行列 (n x d)。
             /// @param[in] y_train Storage 精度での長さ n の変換済み学習目的変数。
-            /// @param[in] jitter コレスキー安定化ジッタポリシー。
+            /// @param[in] x_train_f64 倍精度フォールバック用の変換済み学習特徴量行列 (n x d)。
+            /// @param[in] y_train_f64 倍精度フォールバック用の長さ n の変換済み学習目的変数。
             /// @param[in,out] buffers 事前確保済みの学習用ワークスペースバッファ。
             /// @param[in] enable_leaf_cache 最適化器が変更パラメータインデックスを供給する場合に true。
             GprObjective(
                 CompiledKernel<Storage>& kernel,
                 GaussianLikelihood& likelihood,
+                const KernelSpec& kernel_spec,
                 MatrixRef<Storage> x_train,
                 std::span<const Storage> y_train,
+                MatrixRef<double> x_train_f64,
+                std::span<const double> y_train_f64,
                 FitBuffers& buffers,
                 bool enable_leaf_cache
             ) :
                 kernel_(kernel),
                 likelihood_(likelihood),
+                kernel_spec_(kernel_spec),
                 x_train_(x_train),
                 y_train_(y_train),
+                x_train_f64_(x_train_f64),
+                y_train_f64_(y_train_f64),
                 buffers_(buffers),
                 enable_leaf_cache_(enable_leaf_cache),
                 last_factor_(kernel.num_params() + likelihood.num_params())
@@ -102,7 +110,7 @@ namespace cxxgpr::detail
             /// @param[in] params 長さ dim() の無制約ハイパーパラメータベクトル。
             /// @return 負の対数周辺尤度スカラー、またはパラメータ不正・コレスキー失敗時は GprError。
             /// @retval GprErrorCode::LengthMismatch params.size() != dim() の場合。
-            /// @retval GprErrorCode::CholeskyFailed ジッタ再試行後も行列分解に失敗した場合。
+            /// @retval GprErrorCode::CholeskyFailed 倍精度フォールバック後も行列分解に失敗した場合。
             [[nodiscard]] std::expected<double, GprError> value(std::span<const double> params) override
             {
                 last_factor_.invalidate();
@@ -116,6 +124,11 @@ namespace cxxgpr::detail
                     if (res.has_value())
                     {
                         last_factor_.record(params, *res);
+                        return res;
+                    }
+                    if (res.error().code() == GprErrorCode::CholeskyFailed)
+                    {
+                        return evaluate_f64_fallback(params);
                     }
                     return res;
                 }
@@ -160,13 +173,13 @@ namespace cxxgpr::detail
 
             /// @brief 前ステップから changed_indices のみが変化した場合に負の MLL を差分評価する。
             /// @details 変更されたカーネルリーフのみを非破壊試行モードで LeafCache 経由評価し、対角にノイズ分散を
-            /// 加算してジッタ付きで L を分解し、MLL を直接計算する。
+            /// 加算して L を分解し、MLL を直接計算する（float 失敗時は倍精度へ自動フォールバックする）。
             /// @param[in] params 長さ dim() の全ハイパーパラメータベクトル。
             /// @param[in] changed_indices 直前の評価ステップから変更されたパラメータインデックス。
             /// @return 負の対数周辺尤度スカラー、またはパラメータ不正・分解失敗時は GprError。
             /// @retval GprErrorCode::LengthMismatch params.size() != dim() の場合。
             /// @retval GprErrorCode::NonFiniteKernelValue 評価された MLL が非有限の場合。
-            /// @retval GprErrorCode::CholeskyFailed ジッタ再試行を使い切った後も分解に失敗した場合。
+            /// @retval GprErrorCode::CholeskyFailed 倍精度フォールバック後も分解に失敗した場合。
             [[nodiscard]] std::expected<double, GprError> value_at_changes(
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             ) override
@@ -220,14 +233,49 @@ namespace cxxgpr::detail
             }
 
         private:
+            [[nodiscard]] std::expected<double, GprError> evaluate_f64_fallback(std::span<const double> params)
+            {
+                if (!kernel_f64_.has_value())
+                {
+                    kernel_f64_.emplace(CompiledKernel<double>::from_spec(kernel_spec_));
+                }
+                if (!fallback_f64_.has_value())
+                {
+                    fallback_f64_.emplace();
+                }
+                if (auto ens = fallback_f64_->ensure(x_train_f64_.rows(), kernel_f64_->nested_depth());
+                    !ens.has_value())
+                {
+                    return std::unexpected(std::move(ens).error());
+                }
+                if (auto set = apply_kernel_and_likelihood_params(*kernel_f64_, likelihood_, params); !set.has_value())
+                {
+                    return std::unexpected(std::move(set).error());
+                }
+                if (auto ap = kernel_f64_->apply_points(
+                        x_train_f64_, fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
+                    );
+                    !ap.has_value())
+                {
+                    return std::unexpected(std::move(ap).error());
+                }
+                // buffers_.core.k_matrix には有効な float 因子が入らないため last_factor_ は更新しない。
+                return factor_assembled_k_rfp_and_mll<double>(likelihood_, y_train_f64_, *fallback_f64_);
+            }
+
             [[nodiscard]] std::expected<double, GprError> factor_from_assembled_k_and_mll(
                 std::span<const double> params
             )
             {
-                auto mll = factor_assembled_k_rfp_and_mll(likelihood_, y_train_, buffers_.core);
+                auto mll = factor_assembled_k_rfp_and_mll<float>(likelihood_, y_train_, buffers_.core);
                 if (mll.has_value())
                 {
                     last_factor_.record(params, *mll);
+                    return mll;
+                }
+                if (mll.error().code() == GprErrorCode::CholeskyFailed)
+                {
+                    return evaluate_f64_fallback(params);
                 }
                 return mll;
             }
@@ -236,10 +284,16 @@ namespace cxxgpr::detail
             CompiledKernel<Storage>& kernel_;
             /// @brief 最適化ステップごとに変更される観測ノイズ尤度。
             GaussianLikelihood& likelihood_;
+            /// @brief 倍精度フォールバック用のカーネル仕様。
+            const KernelSpec& kernel_spec_;
             /// @brief Storage 精度での変換済み学習特徴量行列 (n x d)。
             MatrixRef<Storage> x_train_;
             /// @brief Storage 精度での長さ n の変換済み学習目的変数。
             std::span<const Storage> y_train_;
+            /// @brief 倍精度フォールバック用の変換済み学習特徴量行列 (n x d)。
+            MatrixRef<double> x_train_f64_;
+            /// @brief 倍精度フォールバック用の長さ n の変換済み学習目的変数。
+            std::span<const double> y_train_f64_;
             /// @brief 共有学習用ワークスペースバッファ。
             FitBuffers& buffers_;
             /// @brief value_at_changes() 向けの差分 LeafCache 更新が有効な場合に true。
@@ -248,6 +302,10 @@ namespace cxxgpr::detail
             LeafCache<Storage> leaf_cache_;
             /// @brief buffers_.core 内の現在の因子に対応するパラメータおよび MLL のスナップショット。
             LastFactorTracker last_factor_;
+            /// @brief float 分解失敗時にのみ遅延構築される倍精度コンパイル済みカーネル。
+            std::optional<CompiledKernel<double>> kernel_f64_;
+            /// @brief float 分解失敗時にのみ遅延確保される倍精度 RFP ワークスペース。
+            std::optional<DoubleFallbackWorkspace> fallback_f64_;
         };
 
         /// @brief 下三角対称列パネルにより倍精度 B_f64 * v (およびオプションで ||B_f64||_inf) を
@@ -682,13 +740,17 @@ namespace cxxgpr::detail
         }
 
         const MatrixRef<Storage> x_train_ref(x_storage.data(), n, d, n);
+        const MatrixRef<double> x_f64_ref(x_f64.data(), n, d, n);
         GaussianLikelihood likelihood = cfg.likelihood;
         const std::size_t nk = compiled->num_params();
         optimizer::OptimizerResult opt_res;
         double final_mll = 0.0;
         bool has_unshifted_opt_factor = false;
         {
-            GprObjective obj(*compiled, likelihood, x_train_ref, y_storage, *buffers, use_leaf_cache);
+            GprObjective obj(
+                *compiled, likelihood, cfg.kernel_spec, x_train_ref, y_storage, x_f64_ref, y_f64, *buffers,
+                use_leaf_cache
+            );
 
             const std::size_t total_params = obj.dim();
             std::vector<double> init_params(total_params);
@@ -754,7 +816,6 @@ namespace cxxgpr::detail
 
         // 重み alpha を倍精度で反復改良する。
         {
-            const MatrixRef<double> x_f64_ref(x_f64.data(), n, d, n);
             if (auto ref_res = solve_mixed_reevaluate_payload(
                     updated_spec, *compiled, likelihood, x_f64_ref, x_train_ref, y_f64,
                     *buffers, cfg.optimize && has_unshifted_opt_factor, alpha_out, l_factor_f64_out, ref_summary,
@@ -796,19 +857,15 @@ namespace cxxgpr::detail
         };
     }
 
-    /// @brief 変換済みデータから直接 MixedPrecision<ReevaluateKernel> システムを分解および改良する。
-    /// @details 正のチェックポイント因子ジッタが指定された場合はそれを保持し、それ以外は @p jitter に委譲する。
-    /// 生入力に対する変換の再学習は行わない。
+    /// @brief 変換済みデータから直接混合精度システムを分解および反復改良する。
+    /// @details 生入力に対する変換の再学習は行わず、float 分解失敗・停滞時は倍精度 RFP へ自動フォールバックする。
     /// @param[in] spec 学習済みカーネル仕様。
     /// @param[in] likelihood 観測ノイズ尤度。
-    /// @param[in] jitter @p required_jitter がゼロのときに使用するジッタポリシー。
-    /// @param[in] kernel_exp 指数計算バックエンドモード。
-    /// @param[in] required_jitter 直接適用する正の保存済み因子ジッタ、またはゼロから探索する場合は 0.0。
     /// @param[in] x_f64 変換済みの倍精度学習特徴量 (n x d、列優先)。
     /// @param[in] x_f32 変換済みの単精度学習特徴量 (n x d、列優先)。
     /// @param[in] y_f64 長さ n の変換済み倍精度学習目的変数。
     /// @param[in] kernel_f32 コンパイル済み単精度カーネル評価器。
-    /// @return 成功時は再構築された因子・重み・MLL・採用ジッタ、失敗時は GprError。
+    /// @return 成功時は再構築された因子・重み・MLL、失敗時は GprError。
     std::expected<MixedReevaluateFactorResult, GprError> factor_mixed_reevaluate_transformed(
         const KernelSpec& spec,
         const GaussianLikelihood& likelihood,
