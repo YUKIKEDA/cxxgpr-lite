@@ -2,6 +2,7 @@
 /// @file inference_test.cpp
 /// @brief RK 専用事後平均／分散予測および LOO-CV の単体・性質テスト。
 
+#include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/workspace/workspace.hpp"
 
 #include <gtest/gtest.h>
@@ -16,7 +17,6 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-#include "cxxgpr/core/checked.hpp"
 
 #ifdef _OPENMP
 #    include <omp.h>
@@ -25,25 +25,43 @@
 namespace
 {
 
+    /// @brief `FittedFixture` の状態と補助操作を保持する内部型。
     struct FittedFixture
     {
+        /// @brief `likelihood` を保持するメンバまたは定数。
         cxxgpr::GaussianLikelihood likelihood;
+        /// @brief `x_train` を保持するメンバまたは定数。
         std::vector<float> x_train;
+        /// @brief `y_storage` を保持するメンバまたは定数。
         std::vector<float> y_storage;
+        /// @brief `y_refine` を保持するメンバまたは定数。
         std::vector<double> y_refine;
+        /// @brief `l_factor` を保持するメンバまたは定数。
         std::vector<float> l_factor;
+        /// @brief `alpha` を保持するメンバまたは定数。
         std::vector<double> alpha;
+        /// @brief `n` を保持するメンバまたは定数。
         std::size_t n = 0;
+        /// @brief `d` を保持するメンバまたは定数。
         std::size_t d = 0;
 
-        [[nodiscard]] cxxgpr::MatrixRef<float> x_ref() const noexcept
-        {
-            return {x_train.data(), n, d, d == 0 ? 1 : n};
-        }
+        /// @brief `x_ref` を実行する。
+        /// @return `x_ref` の計算結果。
+        [[nodiscard]] cxxgpr::MatrixRef<float> x_ref() const noexcept { return {x_train.data(), n, d, d == 0 ? 1 : n}; }
 
+        /// @brief `l_ref` を実行する。
+        /// @return `l_ref` の計算結果。
         [[nodiscard]] cxxgpr::RfpRef<float> l_ref() const noexcept { return {l_factor.data(), n}; }
     };
 
+    /// @brief `make_fitted_fixture` を実行する。
+    /// @param[in] compiled コンパイル済みカーネルインスタンス。
+    /// @param[in] x_vals `x_vals` パラメータ。
+    /// @param[in] y_vals `y_vals` パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] d 特徴量次元数。
+    /// @param[in] noise_sd `noise_sd` パラメータ。
+    /// @return `make_fitted_fixture` の計算結果。
     FittedFixture make_fitted_fixture(
         const cxxgpr::CompiledKernel<float>& compiled,
         const std::vector<double>& x_vals,
@@ -94,6 +112,8 @@ namespace
     }
 
     /// @brief オラクル検証用の倍精度による素朴な下三角前進代入 L * v = b。
+    /// @param[in] l_rfp `l_rfp` パラメータ。
+    /// @param[in,out] v `v` パラメータ。
     void forward_solve_lower(cxxgpr::RfpRef<float> l_rfp, std::vector<double>& v)
     {
         const std::size_t n = l_rfp.order();
@@ -108,6 +128,8 @@ namespace
         }
     }
 
+    /// @brief `WorkspaceInferenceTest.PredictMatchesDirectReferenceAndZeroAllocatesAfterWarmup`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(WorkspaceInferenceTest, PredictMatchesDirectReferenceAndZeroAllocatesAfterWarmup)
     {
         const auto spec = (cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.85).value())
@@ -118,15 +140,9 @@ namespace
         constexpr std::size_t n = 6U;
         constexpr std::size_t d = 2U;
         constexpr std::size_t m = 4U;
-        const std::vector<double> x_train_vals = {
-            -1.2, -0.4, 0.1, 0.7, 1.3, 1.9,
-            0.5, -0.9, 0.3, 1.1, -0.2, 0.8
-        };
+        const std::vector<double> x_train_vals = {-1.2, -0.4, 0.1, 0.7, 1.3, 1.9, 0.5, -0.9, 0.3, 1.1, -0.2, 0.8};
         const std::vector<double> y_train_vals = {1.1, -0.3, 0.7, 1.8, 0.2, -0.9};
-        const std::vector<float> x_query_vals = {
-            -0.8F, 0.2F, 0.9F, 1.5F,
-            0.1F, -0.5F, 0.7F, -0.1F
-        };
+        const std::vector<float> x_query_vals = {-0.8F, 0.2F, 0.9F, 1.5F, 0.1F, -0.5F, 0.7F, -0.1F};
 
         const auto kernel = cxxgpr::CompiledKernel<float>::from_spec(spec);
         auto fix = make_fitted_fixture(kernel, x_train_vals, y_train_vals, n, d, 0.15);
@@ -180,7 +196,7 @@ namespace
             std::vector<double> v(n, 0.0);
             for (std::size_t i = 0; i < n; ++i)
             {
-                const double k_ij = static_cast<double>(k_star[(j * n) + i]);
+                const auto k_ij = static_cast<double>(k_star[(j * n) + i]);
                 ref_mean += k_ij * fix.alpha[i];
                 v[i] = k_ij;
             }
@@ -197,16 +213,15 @@ namespace
         }
     }
 
+    /// @brief `WorkspaceInferenceTest.LooPredictMatchesExplicitLeaveOneOutReferenceAndZeroAlloc`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(WorkspaceInferenceTest, LooPredictMatchesExplicitLeaveOneOutReferenceAndZeroAlloc)
     {
         const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.9).value())
             * cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.5).value());
         constexpr std::size_t n = 6U;
         constexpr std::size_t d = 2U;
-        const std::vector<double> x_vals = {
-            -1.3, -0.5, 0.0, 0.6, 1.1, 1.7,
-            0.2, -0.8, 0.5, -0.1, 1.0, -0.4
-        };
+        const std::vector<double> x_vals = {-1.3, -0.5, 0.0, 0.6, 1.1, 1.7, 0.2, -0.8, 0.5, -0.1, 1.0, -0.4};
         const std::vector<double> y_vals = {0.8, -0.4, 1.2, 0.3, 1.6, -0.7};
 
         const auto kernel = cxxgpr::CompiledKernel<float>::from_spec(spec);
@@ -302,6 +317,8 @@ namespace
         }
     }
 
+    /// @brief `WorkspaceInferenceTest.OpenMpDeterminismAndNegativeControls`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(WorkspaceInferenceTest, OpenMpDeterminismAndNegativeControls)
     {
         const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value());
@@ -348,9 +365,7 @@ namespace
         for (std::size_t j = 0; j < m; ++j)
         {
             EXPECT_EQ(std::bit_cast<std::uint64_t>(p4->mean[j]), std::bit_cast<std::uint64_t>(p4_rep->mean[j]));
-            EXPECT_EQ(
-                std::bit_cast<std::uint64_t>(p4->variance[j]), std::bit_cast<std::uint64_t>(p4_rep->variance[j])
-            );
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(p4->variance[j]), std::bit_cast<std::uint64_t>(p4_rep->variance[j]));
             EXPECT_NEAR(p1->mean[j], p4->mean[j], 1e-5);
             EXPECT_NEAR(p1->variance[j], p4->variance[j], 1e-5);
         }

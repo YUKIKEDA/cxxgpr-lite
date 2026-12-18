@@ -225,7 +225,8 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief ホットパスでのメモリ確保なしに対数空間 `params` から `leaves` 内の全リーフハイパーパラメータをアトミックに更新します。
+    /// @brief ホットパスでのメモリ確保なしに対数空間 `params` から `leaves`
+    /// 内の全リーフハイパーパラメータをアトミックに更新します。
     /// @param[in,out] leaves 更新対象のコンパイル済みカーネルリーフベクタ。
     /// @param[in] params 長さ `expected_params` の対数空間パラメータスパン。
     /// @param[in] expected_params `leaves` 全体で期待される平坦化パラメータ数。
@@ -274,9 +275,6 @@ namespace cxxgpr::detail
         return std::visit([out](const auto& k) { return k.bounds_into(out); }, leaf);
     }
 
-
-
-
     /// @brief 二乗距離から `leaf` の矩形相互共分散行列を評価します。
     /// @details `eval_leaf_cross_dist` の公開ラッパーです。
     /// @tparam T 格納用浮動小数点スカラー型。
@@ -285,6 +283,13 @@ namespace cxxgpr::detail
     /// @param[out] out 出力の相互共分散行列。
     /// @param[in] validate_entries `true` の場合、`dist` の全要素が有限であることを検証します。
 
+    /// @brief `leaf_fill_diag` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] leaf 評価対象の単一カーネルリーフ。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[in,out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in] cached_ls `cached_ls` パラメータ。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_fill_diag(
         const KernelLeaf& leaf, MatrixRef<T> x, std::span<T> out, std::span<const double> cached_ls
@@ -343,7 +348,6 @@ namespace cxxgpr::detail
         }, leaf
         );
     }
-
 
     template std::expected<void, GprError> leaf_fill_diag<double>(
         const KernelLeaf&, MatrixRef<double>, std::span<double>, std::span<const double>

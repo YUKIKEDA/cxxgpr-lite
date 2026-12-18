@@ -25,14 +25,19 @@
 #    include <omp.h>
 #endif
 
-#include "linalg/blas_backend.hpp"
 #include "core/finite_simd.hpp"
+#include "linalg/blas_backend.hpp"
 
 namespace cxxgpr::linalg::rfp
 {
 
     namespace
     {
+        /// @brief `validate_matrix_view` を実行する。
+        /// @tparam MatView `MatView` テンプレート型パラメータ。
+        /// @param[in] mat `mat` パラメータ。
+        /// @param[in] require_square `require_square` パラメータ。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <typename MatView>
         [[nodiscard]] std::expected<void, GprError> validate_matrix_view(MatView mat, bool require_square)
         {
@@ -58,6 +63,10 @@ namespace cxxgpr::linalg::rfp
             return {};
         }
 
+        /// @brief `require_matrix_finite` を実行する。
+        /// @tparam T 評価スカラー型（`double` または `float`）。
+        /// @param[in] mat `mat` パラメータ。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> require_matrix_finite(MatrixRef<T> mat)
         {
@@ -81,6 +90,10 @@ namespace cxxgpr::linalg::rfp
             return {};
         }
 
+        /// @brief `require_span_finite` を実行する。
+        /// @tparam T 評価スカラー型（`double` または `float`）。
+        /// @param[in] values `values` パラメータ。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> require_span_finite(std::span<const T> values)
         {
@@ -91,6 +104,10 @@ namespace cxxgpr::linalg::rfp
             return {};
         }
 
+        /// @brief `as_ref` を実行する。
+        /// @tparam T 評価スカラー型（`double` または `float`）。
+        /// @param[in,out] mat `mat` パラメータ。
+        /// @return `as_ref` の計算結果。
         template <KernelScalarConcept T> [[nodiscard]] MatrixRef<T> as_ref(MatrixMut<T> mat) noexcept
         {
             return MatrixRef<T>(mat.data(), mat.rows(), mat.cols(), mat.col_stride());
@@ -218,82 +235,26 @@ namespace cxxgpr::linalg::rfp
         /// @brief 生のインプレース RFP コレスキー分解 (`DPFTRF` / `SPFTRF` 相当) を実行する。
         /// @tparam T スカラー型 (`double` または `float`)。
         /// @param[in,out] a インプレースで `L` に上書きされる検証済み RFP 行列。
+        /// @param[in] validation 入力有限性検査ポリシー。
         /// @return 成功時は 0、非 SPD 失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
         template <KernelScalarConcept T> [[nodiscard]] std::size_t run_rfp_cholesky_raw(RfpMut<T> a) noexcept
         {
             return cxxgpr::detail::blas_rfp_cholesky_in_place(a.order(), a.data());
         }
 
-        /// @brief 検証済み RFP `L` と行列 `rhs` に対する生の前進代入 `L * rhs = b`。
+        /// @brief 検証済み RFP `L` と行列 `rhs` に対するネイティブ MKL 前進代入 `L * rhs = b`。
         /// @tparam T スカラー型 (`double` または `float`)。
         /// @param[in] l 読み取り専用 RFP コレスキー因子。
         /// @param[in,out] rhs インプレースで更新される行列。
         template <KernelScalarConcept T> void run_rfp_solve_lower_matrix(RfpView<T> l, MatrixMut<T> rhs) noexcept
         {
-            const auto blk = rfp_blocks(l);
-            const std::size_t nrhs = rhs.cols();
-            const std::size_t ldx = rhs.col_stride();
-            T* const x1 = rhs.data();
-            if (nrhs == 1U)
-            {
-                cxxgpr::detail::blas_trsv_lower(false, false, blk.n1, blk.a11, blk.lda, x1);
-                if (blk.k > 0U)
-                {
-                    T* const x2 = x1 + blk.n1;
-                    cxxgpr::detail::blas_gemv(false, blk.k, blk.n1, T{-1}, blk.a21, blk.lda, x1, T{1}, x2);
-                    cxxgpr::detail::blas_trsv_upper(true, false, blk.k, blk.t22, blk.lda, x2);
-                }
-                return;
-            }
-            cxxgpr::detail::blas_trsm_lower(false, false, false, blk.n1, nrhs, T{1}, blk.a11, blk.lda, x1, ldx);
-            if (blk.k > 0U)
-            {
-                T* const x2 = x1 + blk.n1;
-                cxxgpr::detail::blas_gemm(
-                    false, false, blk.k, nrhs, blk.n1, T{-1}, blk.a21, blk.lda, x1, ldx, T{1}, x2, ldx
-                );
-                cxxgpr::detail::blas_trsm_upper(false, true, false, blk.k, nrhs, T{1}, blk.t22, blk.lda, x2, ldx);
-            }
+            cxxgpr::detail::blas_rfp_solve_lower_in_place(
+                l.order(), rhs.cols(), l.data(), rhs.data(), rhs.col_stride()
+            );
         }
 
-        /// @brief 検証済み RFP `L` と行列 `rhs` に対する生の後退代入 `L^T * rhs = b`。
-        /// @tparam T スカラー型 (`double` または `float`)。
-        /// @param[in] l 読み取り専用 RFP コレスキー因子。
-        /// @param[in,out] rhs インプレースで更新される行列。
-        template <KernelScalarConcept T>
-        void run_rfp_solve_lower_transpose_matrix(RfpView<T> l, MatrixMut<T> rhs) noexcept
-        {
-            const auto blk = rfp_blocks(l);
-            const std::size_t nrhs = rhs.cols();
-            const std::size_t ldx = rhs.col_stride();
-            T* const x1 = rhs.data();
-            if (nrhs == 1U)
-            {
-                if (blk.k > 0U)
-                {
-                    T* const x2 = x1 + blk.n1;
-                    cxxgpr::detail::blas_trsv_upper(false, false, blk.k, blk.t22, blk.lda, x2);
-                    cxxgpr::detail::blas_gemv(true, blk.k, blk.n1, T{-1}, blk.a21, blk.lda, x2, T{1}, x1);
-                }
-                cxxgpr::detail::blas_trsv_lower(true, false, blk.n1, blk.a11, blk.lda, x1);
-                return;
-            }
-            if (blk.k > 0U)
-            {
-                T* const x2 = x1 + blk.n1;
-                cxxgpr::detail::blas_trsm_upper(false, false, false, blk.k, nrhs, T{1}, blk.t22, blk.lda, x2, ldx);
-                cxxgpr::detail::blas_gemm(
-                    true, false, blk.n1, nrhs, blk.k, T{-1}, blk.a21, blk.lda, x2, ldx, T{1}, x1, ldx
-                );
-            }
-            cxxgpr::detail::blas_trsm_lower(false, true, false, blk.n1, nrhs, T{1}, blk.a11, blk.lda, x1, ldx);
-        }
-
-
-
-
-
-        /// @brief A11/A21 の行ブロック `[r0, min(r0 + 4, n1))` に対して昇格 `residual` と `row_abs_scratch` を計算する。
+        /// @brief A11/A21 の行ブロック `[r0, min(r0 + 4, n1))` に対して昇格 `residual` と `row_abs_scratch`
+        /// を計算する。
         /// @tparam BlocksT 分割 RFP ブロックポインタ構造体型。
         /// @param[in] blk `a_f32` 上の分割 RFP ブロックポインタ。
         /// @param[in] n 行列次数 (`n1 + k`)。
@@ -492,16 +453,39 @@ namespace cxxgpr::linalg::rfp
     /// @brief 非 SPD 失敗時に `GprError` を生成せず、例外非送出のインプレース RFP コレスキー分解を試行する。
     /// @tparam T スカラー型 (`double` または `float`)。
     /// @param[in,out] a 成功時に `L` で上書きされる可変 RFP 行列。
+    /// @param[in] validation 分解前に全要素の有限性走査を行うかどうか。
     /// @return SPD で分解成功なら true、非 SPD または非正対角なら false、不正入力時は `GprError`。
-    template <KernelScalarConcept T> std::expected<bool, GprError> rfp_try_cholesky_in_place(RfpMut<T> a)
+    template <KernelScalarConcept T>
+    std::expected<bool, GprError> rfp_try_cholesky_in_place(RfpMut<T> a, linalg::detail::FactorValidation validation)
     {
         if (const auto sz = validate_rfp_view(a); !sz.has_value())
         {
             return std::unexpected(sz.error());
         }
-        if (const auto fin = rfp_require_finite(a.as_ref()); !fin.has_value())
+        if (validation == linalg::detail::FactorValidation::Check)
         {
-            return std::unexpected(fin.error());
+            if (const auto fin = rfp_require_finite(a.as_ref()); !fin.has_value())
+            {
+                return std::unexpected(fin.error());
+            }
+        }
+        else
+        {
+            const auto pre_blk = rfp_blocks(a);
+            for (std::size_t j = 0U; j < pre_blk.n1; ++j)
+            {
+                if (!std::isfinite(pre_blk.a11[(j * pre_blk.lda) + j]))
+                {
+                    return false;
+                }
+            }
+            for (std::size_t j = 0U; j < pre_blk.k; ++j)
+            {
+                if (!std::isfinite(pre_blk.t22[(j * pre_blk.lda) + j]))
+                {
+                    return false;
+                }
+            }
         }
         const std::size_t fail = run_rfp_cholesky_raw(a);
         if (fail != 0U)
@@ -532,11 +516,14 @@ namespace cxxgpr::linalg::rfp
     /// @tparam T スカラー型 (`double` または `float`)。
     /// @param[in,out] a 成功時に `L` で上書きされる可変 RFP 行列。
     /// @param[in] stage エラー診断に付与されるコンテキストステージ。
+    /// @param[in] validation 因子検証モード。
     /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
-    std::expected<void, GprError> rfp_cholesky_in_place(RfpMut<T> a, CholeskyStage stage)
+    std::expected<void, GprError> rfp_cholesky_in_place(
+        RfpMut<T> a, CholeskyStage stage, linalg::detail::FactorValidation validation
+    )
     {
-        auto ok = rfp_try_cholesky_in_place(a);
+        auto ok = rfp_try_cholesky_in_place(a, validation);
         if (!ok.has_value())
         {
             return std::unexpected(std::move(ok).error());
@@ -547,8 +534,6 @@ namespace cxxgpr::linalg::rfp
         }
         return {};
     }
-
-
 
     /// @brief 密右辺行列 `B` と RFP コレスキー因子 `L` に対してインプレースで `L * X = B` を解く。
     /// @tparam T スカラー型 (`double` または `float`)。
@@ -603,8 +588,10 @@ namespace cxxgpr::linalg::rfp
         {
             return ok;
         }
-        run_rfp_solve_lower_matrix(l, rhs);
-        run_rfp_solve_lower_transpose_matrix(l, rhs);
+        if (!cxxgpr::detail::blas_rfp_solve_llt_in_place(l.order(), rhs.cols(), l.data(), rhs.data(), rhs.col_stride()))
+        {
+            return std::unexpected(GprError::non_positive_definite_matrix());
+        }
         return {};
     }
 
@@ -623,9 +610,10 @@ namespace cxxgpr::linalg::rfp
         {
             return ok;
         }
-        MatrixMut<T> mat(rhs.data(), l.order(), 1U, l.order());
-        run_rfp_solve_lower_matrix(l, mat);
-        run_rfp_solve_lower_transpose_matrix(l, mat);
+        if (!cxxgpr::detail::blas_rfp_solve_llt_in_place(l.order(), 1U, l.data(), rhs.data(), l.order()))
+        {
+            return std::unexpected(GprError::non_positive_definite_matrix());
+        }
         return {};
     }
 
@@ -668,8 +656,6 @@ namespace cxxgpr::linalg::rfp
         }
         return n;
     }
-
-
 
     /// @brief RFP スクラッチバッファのみを用い、binary64 で対角成分 `diag((L L^T)^{-1})` を計算する。
     /// @tparam T スカラー型 (`double` または `float`)。
@@ -779,14 +765,19 @@ namespace cxxgpr::linalg::rfp
         RfpView<float>, linalg::detail::FactorValidation
     );
 
+    template std::expected<bool, GprError> rfp_try_cholesky_in_place<double>(
+        RfpMut<double>, linalg::detail::FactorValidation
+    );
+    template std::expected<bool, GprError> rfp_try_cholesky_in_place<float>(
+        RfpMut<float>, linalg::detail::FactorValidation
+    );
 
-    template std::expected<bool, GprError> rfp_try_cholesky_in_place<double>(RfpMut<double>);
-    template std::expected<bool, GprError> rfp_try_cholesky_in_place<float>(RfpMut<float>);
-
-    template std::expected<void, GprError> rfp_cholesky_in_place<double>(RfpMut<double>, CholeskyStage);
-    template std::expected<void, GprError> rfp_cholesky_in_place<float>(RfpMut<float>, CholeskyStage);
-
-
+    template std::expected<void, GprError> rfp_cholesky_in_place<double>(
+        RfpMut<double>, CholeskyStage, linalg::detail::FactorValidation
+    );
+    template std::expected<void, GprError> rfp_cholesky_in_place<float>(
+        RfpMut<float>, CholeskyStage, linalg::detail::FactorValidation
+    );
 
     template std::expected<void, GprError> rfp_solve_lower_in_place<double>(
         RfpView<double>, MatrixMut<double>, linalg::detail::FactorValidation
@@ -813,7 +804,6 @@ namespace cxxgpr::linalg::rfp
     template std::expected<void, GprError> rfp_solve_llt_in_place<float>(
         RfpView<float>, std::span<float>, linalg::detail::FactorValidation
     );
-
 
     template std::expected<void, GprError> rfp_inv_diag_from_l<double>(
         RfpView<double>, RfpMut<double>, std::span<double>, linalg::detail::FactorValidation

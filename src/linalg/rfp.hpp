@@ -168,21 +168,25 @@ namespace cxxgpr::linalg::rfp
     /// @brief 非 SPD 失敗時に診断文字列を確保せず、インプレース RFP コレスキー分解を試行する。
     /// @tparam T スカラー型 (`double` または `float`)。
     /// @param[in,out] a 成功時に RFP コレスキー因子でインプレース上書きされる対称 RFP 行列。
+    /// @param[in] validation 分解前に全要素の有限性走査を行うかどうかを制御する。
     /// @return 成功時は `true`、非 SPD 時は `false`、空・オーバーフロー・非有限入力時は `GprError`。
-    template <KernelScalarConcept T> [[nodiscard]] std::expected<bool, GprError> rfp_try_cholesky_in_place(RfpMut<T> a);
+    template <KernelScalarConcept T>
+    [[nodiscard]] std::expected<bool, GprError> rfp_try_cholesky_in_place(
+        RfpMut<T> a, linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
+    );
 
     /// @brief インプレース RFP コレスキー分解を実行し、SPD でない場合は `CholeskyFailed` を返す。
     /// @tparam T スカラー型 (`double` または `float`)。
     /// @param[in,out] a 成功時に RFP コレスキー因子でインプレース上書きされる対称 RFP 行列。
     /// @param[in] stage 診断に記録される分解呼び出し箇所。
+    /// @param[in] validation 分解前に全要素の有限性走査を行うかどうかを制御する。
     /// @return 成功時は空の expected、失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> rfp_cholesky_in_place(
-        RfpMut<T> a, CholeskyStage stage = CholeskyStage::Fit
+        RfpMut<T> a,
+        CholeskyStage stage = CholeskyStage::Fit,
+        linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
     );
-
-
-
 
     /// @brief RFP コレスキー因子 `L` と列優先右辺行列 `rhs` に対し、インプレースで `L * X = B` を解く。
     /// @tparam T スカラー型 (`double` または `float`)。
@@ -236,8 +240,6 @@ namespace cxxgpr::linalg::rfp
         linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
     );
 
-
-
     /// @brief RFP スクラッチを用い、倍精度で逆行列対角成分 `(A^-1)_ii = ||L^-1 e_i||_2^2` を計算する。
     /// @tparam T スカラー型 (`double` または `float`)。
     /// @param[in] l 次数 `n` の入力 RFP コレスキー因子ビュー。
@@ -270,14 +272,19 @@ namespace cxxgpr::linalg::rfp
         RfpView<float>, linalg::detail::FactorValidation
     );
 
+    extern template std::expected<bool, GprError> rfp_try_cholesky_in_place<double>(
+        RfpMut<double>, linalg::detail::FactorValidation
+    );
+    extern template std::expected<bool, GprError> rfp_try_cholesky_in_place<float>(
+        RfpMut<float>, linalg::detail::FactorValidation
+    );
 
-    extern template std::expected<bool, GprError> rfp_try_cholesky_in_place<double>(RfpMut<double>);
-    extern template std::expected<bool, GprError> rfp_try_cholesky_in_place<float>(RfpMut<float>);
-
-    extern template std::expected<void, GprError> rfp_cholesky_in_place<double>(RfpMut<double>, CholeskyStage);
-    extern template std::expected<void, GprError> rfp_cholesky_in_place<float>(RfpMut<float>, CholeskyStage);
-
-
+    extern template std::expected<void, GprError> rfp_cholesky_in_place<double>(
+        RfpMut<double>, CholeskyStage, linalg::detail::FactorValidation
+    );
+    extern template std::expected<void, GprError> rfp_cholesky_in_place<float>(
+        RfpMut<float>, CholeskyStage, linalg::detail::FactorValidation
+    );
 
     extern template std::expected<void, GprError> rfp_solve_lower_in_place<double>(
         RfpView<double>, MatrixMut<double>, linalg::detail::FactorValidation
@@ -304,7 +311,6 @@ namespace cxxgpr::linalg::rfp
     extern template std::expected<void, GprError> rfp_solve_llt_in_place<float>(
         RfpView<float>, std::span<float>, linalg::detail::FactorValidation
     );
-
 
     extern template std::expected<void, GprError> rfp_inv_diag_from_l<double>(
         RfpView<double>, RfpMut<double>, std::span<double>, linalg::detail::FactorValidation

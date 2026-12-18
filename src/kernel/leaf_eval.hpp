@@ -80,9 +80,6 @@ namespace cxxgpr::detail
     /// @retval GprErrorCode::LengthMismatch `out.size() != leaf_num_params(leaf)` の場合。
     [[nodiscard]] std::expected<void, GprError> leaf_bounds_into(const KernelLeaf& leaf, std::span<Interval> out);
 
-
-
-
     /// @brief 二乗距離からリーフの矩形相互共分散行列を評価します。
     /// @details 等方性距離リーフ、`ConstantKernel`、および `WhiteKernel`（0を書き込み）をサポートします。
     /// @tparam T カーネル評価スカラー型（`double` または `float`）。
@@ -97,10 +94,7 @@ namespace cxxgpr::detail
     /// @retval GprErrorCode::UnsupportedKernelOperation `leaf` が点座標を必要とする場合。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_cross_dist(
-        const KernelLeaf& leaf,
-        MatrixRef<T> dist,
-        MatrixMut<T> out,
-        bool validate_entries = true
+        const KernelLeaf& leaf, MatrixRef<T> dist, MatrixMut<T> out, bool validate_entries = true
     );
 
     /// @brief 座標行列 `x1`, `x2` からリーフの矩形相互共分散行列を評価します。
@@ -145,32 +139,21 @@ namespace cxxgpr::detail
         const KernelLeaf& leaf, MatrixRef<T> x, std::span<T> out, std::span<const double> cached_ls = {}
     );
 
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// @brief 二乗距離から正方グラム行列を通常下三角RFP格納領域へ直接評価します。
     /// @tparam T 格納用浮動小数点スカラー型。
     /// @param[in] leaf カーネルリーフバリアント。
     /// @param[in] dist 列優先の `n x n` 二乗距離行列。
     /// @param[out] out 次数 `n` の通常下三角RFP出力先行列ビュー。
     /// @param[in] validate_entries `true` の場合、有効な `dist` 要素が有限であることを検証します。
+    /// @param[in] symmetric_upper `true` の場合、上三角もミラー済みとみなして `T22` を連続スライス参照します。
     /// @return 成功時は空の `expected`、検証または演算失敗時はエラー。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_dist_rfp(
         const KernelLeaf& leaf,
         MatrixRef<T> dist,
         RfpMut<T> out,
-        bool validate_entries = true
+        bool validate_entries = true,
+        bool symmetric_upper = false
     );
 
     /// @brief パック下三角二乗距離から正方グラム行列を通常下三角RFP格納領域へ
@@ -200,10 +183,7 @@ namespace cxxgpr::detail
     /// @return 成功時は空の `expected`、検証・次元・演算失敗時はエラー。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_points_rfp(
-        const KernelLeaf& leaf,
-        MatrixRef<T> x,
-        RfpMut<T> out,
-        std::span<const double> cached_ls = {}
+        const KernelLeaf& leaf, MatrixRef<T> x, RfpMut<T> out, std::span<const double> cached_ls = {}
     );
 
     /// @brief パック済みまたは借用された二乗差分からARDカーネルリーフを通常下三角RFP格納領域へ
@@ -217,11 +197,7 @@ namespace cxxgpr::detail
     /// @return 成功時は空の `expected`、検証・形状・演算失敗時はエラー。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> leaf_apply_ard_packed_rfp(
-        const KernelLeaf& leaf,
-        std::span<const double> ls,
-        std::span<const T> ard_packed,
-        std::size_t n,
-        RfpMut<T> out
+        const KernelLeaf& leaf, std::span<const double> ls, std::span<const T> ard_packed, std::size_t n, RfpMut<T> out
     );
 
     /// @brief ARDカーネルリーフを通常下三角RFP格納領域へインクリメンタルに直接評価します。
@@ -278,7 +254,5 @@ namespace cxxgpr::detail
         bool& s2_valid,
         std::size_t& inc_steps
     );
-
-
 
 }  // namespace cxxgpr::detail

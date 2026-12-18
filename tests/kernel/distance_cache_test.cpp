@@ -4,6 +4,11 @@
 
 #include "cxxgpr/kernel/distance_cache.hpp"
 
+#include "cxxgpr/core/checked.hpp"
+#include "cxxgpr/kernel/compiled.hpp"
+#include "cxxgpr/kernel/leaves.hpp"
+#include "cxxgpr/kernel/spec.hpp"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -11,14 +16,12 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-#include "cxxgpr/core/checked.hpp"
-#include "cxxgpr/kernel/compiled.hpp"
-#include "cxxgpr/kernel/leaves.hpp"
-#include "cxxgpr/kernel/spec.hpp"
 
 namespace
 {
 
+    /// @brief `DistanceCacheTest.ApplyCachedMatchesApplyPointsBitwiseAndZeroAlloc`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceCacheTest, ApplyCachedMatchesApplyPointsBitwiseAndZeroAlloc)
     {
         constexpr std::size_t n = 10U;
@@ -28,7 +31,7 @@ namespace
         {
             for (std::size_t r = 0; r < n; ++r)
             {
-                x_raw[(c * n) + r] = 0.17 * static_cast<double>(r + 1U) + 0.31 * static_cast<double>(c);
+                x_raw[(c * n) + r] = (0.17 * static_cast<double>(r + 1U)) + (0.31 * static_cast<double>(c));
             }
         }
         const cxxgpr::MatrixRef<double> x(x_raw.data(), n, d, n);
@@ -38,6 +41,7 @@ namespace
             + cxxgpr::KernelSpec(cxxgpr::MaternKernel::create(0.9, cxxgpr::MaternNu::ThreeHalves).value());
         const auto compiled = spec.compile<double>();
 
+        // 学習座標行列から密な対称二乗距離キャッシュを構築して直接評価と比較する。
         auto cache = cxxgpr::DistanceCache<double>::build(x);
         ASSERT_TRUE(cache.has_value());
 
@@ -47,17 +51,19 @@ namespace
         std::vector<double> scratch(rfp_len, 0.0);
         auto nested = compiled.make_rfp_nested_buffers(n);
 
-        ASSERT_TRUE(
-            compiled.apply_points(x, cxxgpr::RfpMut<double>(out_pts.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested)
-                .has_value()
-        );
+        ASSERT_TRUE(compiled
+                .apply_points(
+                    x, cxxgpr::RfpMut<double>(out_pts.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                )
+                .has_value());
         {
             const cxxgpr::test_support::NoAllocationScope scope;
-            ASSERT_TRUE(
-                compiled.apply_cached(
-                    x, *cache, cxxgpr::RfpMut<double>(out_cached.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
-                ).has_value()
-            );
+            ASSERT_TRUE(compiled
+                    .apply_cached(
+                        x, *cache, cxxgpr::RfpMut<double>(out_cached.data(), n),
+                        cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                    )
+                    .has_value());
             EXPECT_EQ(scope.delta_allocations(), 0U);
         }
 
@@ -72,6 +78,8 @@ namespace
         }
     }
 
+    /// @brief `DistanceCacheTest.FloatDistanceCacheMatchesAndRejectsWrongLength`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceCacheTest, FloatDistanceCacheMatchesAndRejectsWrongLength)
     {
         constexpr std::size_t n = 6U;
@@ -90,8 +98,17 @@ namespace
         std::vector<float> scratch(rfp_len, 0.0F);
         auto nested = compiled.make_rfp_nested_buffers(n);
 
-        ASSERT_TRUE(compiled.apply_points(x, cxxgpr::RfpMut<float>(out_pts.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested).has_value());
-        ASSERT_TRUE(compiled.apply_cached(x, *cache, cxxgpr::RfpMut<float>(out_cached.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested).has_value());
+        ASSERT_TRUE(compiled
+                .apply_points(
+                    x, cxxgpr::RfpMut<float>(out_pts.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested
+                )
+                .has_value());
+        ASSERT_TRUE(compiled
+                .apply_cached(
+                    x, *cache, cxxgpr::RfpMut<float>(out_cached.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n),
+                    nested
+                )
+                .has_value());
         for (std::size_t i = 0; i < rfp_len; ++i)
         {
             EXPECT_NEAR(out_cached[i], out_pts[i], 1e-6F);
@@ -99,8 +116,13 @@ namespace
 
         const cxxgpr::MatrixRef<float> bad_x(x_raw.data(), n - 1U, d, n - 1U);
         EXPECT_EQ(
-            compiled.apply_cached(bad_x, *cache, cxxgpr::RfpMut<float>(out_cached.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested)
-                .error().code(),
+            compiled
+                .apply_cached(
+                    bad_x, *cache, cxxgpr::RfpMut<float>(out_cached.data(), n),
+                    cxxgpr::RfpMut<float>(scratch.data(), n), nested
+                )
+                .error()
+                .code(),
             cxxgpr::GprErrorCode::LengthMismatch
         );
     }

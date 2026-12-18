@@ -15,16 +15,23 @@
 namespace
 {
 
+    /// @brief `TempDir` の状態と補助操作を保持する内部型。
     struct TempDir
     {
+        /// @brief `path` を保持するメンバまたは定数。
         std::filesystem::path path;
-        explicit TempDir(const std::string& name)
-            : path(std::filesystem::temp_directory_path() / ("cxxgpr_lite_" + name))
+
+        /// @brief `TempDir` インスタンスを構築する。
+        /// @param[in] name `name` パラメータ。
+        explicit TempDir(const std::string& name) :
+            path(std::filesystem::temp_directory_path() / ("cxxgpr_lite_" + name))
         {
             std::error_code ec;
             std::filesystem::remove_all(path, ec);
             std::filesystem::create_directories(path, ec);
         }
+
+        /// @brief `TempDir` の管理リソースを破棄する。
         ~TempDir()
         {
             std::error_code ec;
@@ -32,6 +39,10 @@ namespace
         }
     };
 
+    /// @brief `pairwise_sq_dist_1d` を実行する。
+    /// @param[in] a `a` パラメータ。
+    /// @param[in] b `b` パラメータ。
+    /// @return `pairwise_sq_dist_1d` の計算結果。
     std::vector<double> pairwise_sq_dist_1d(const std::vector<double>& a, const std::vector<double>& b)
     {
         std::vector<double> d2(a.size() * b.size(), 0.0);
@@ -46,6 +57,8 @@ namespace
         return d2;
     }
 
+    /// @brief `DistancePersistTest.DistanceOnlyRoundTripRefitAndIntoFittedSaved`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistancePersistTest, DistanceOnlyRoundTripRefitAndIntoFittedSaved)
     {
         TempDir dir("dist_persist_only");
@@ -68,13 +81,12 @@ namespace
         cxxgpr::DistanceSource cross_src;
         cross_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_cross.data(), n, m, n));
 
-        auto fitted = cxxgpr::DistanceGpr(dkernel)
-                          .with_optimizer(
-                              cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(7ULL).with_max_iterations(120U)
-                          )
-                          .with_noise_variance(0.05)
-                          .value()
-                          .fit(train_src, y_train);
+        auto fitted =
+            cxxgpr::DistanceGpr(dkernel)
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(7ULL).with_max_iterations(120U))
+                .with_noise_variance(0.05)
+                .value()
+                .fit(train_src, y_train);
         ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
 
         ASSERT_TRUE(cxxgpr::persist::save(*fitted, dir.path).has_value());
@@ -117,11 +129,11 @@ namespace
         ASSERT_TRUE(cxxgpr::persist::save(*refitted, dir2.path).has_value());
 
         // 型付き FittedDistanceGpr を復元する。
-        auto typed =
-            loaded->into_fitted_saved<cxxgpr::optimizer::FastSimulatedAnnealing>();
+        auto typed = loaded->into_fitted_saved<cxxgpr::optimizer::FastSimulatedAnnealing>();
         ASSERT_TRUE(typed.has_value()) << typed.error().message();
     }
 
+    /// @brief `DistancePersistTest.WithPointsRoundTrip` の動作・境界条件・契約を検証するテストケース。
     TEST(DistancePersistTest, WithPointsRoundTrip)
     {
         TempDir dir("dist_persist_with_points");
@@ -136,8 +148,7 @@ namespace
         const auto d2_cross = pairwise_sq_dist_1d(x_train, x_query);
 
         const cxxgpr::ScalarDistance slot;
-        const auto dkernel =
-            slot.matern(cxxgpr::MaternKernel::create(1.0, cxxgpr::MaternNu::ThreeHalves).value())
+        const auto dkernel = slot.matern(cxxgpr::MaternKernel::create(1.0, cxxgpr::MaternNu::ThreeHalves).value())
             + cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value());
 
         cxxgpr::DistanceSource train_src;

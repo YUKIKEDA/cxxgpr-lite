@@ -12,11 +12,10 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <immintrin.h>
 #include <limits>
 #include <optional>
 #include <utility>
-
-#    include <immintrin.h>
 
 namespace cxxgpr
 {
@@ -68,7 +67,6 @@ namespace cxxgpr
             return {.relative_residual = rel, .converged = rel < tol};
         }
 
-
     }  // namespace
 
     /// @brief 無限大ノルム max_i |values[i]| を返す。空の場合は 0.0。
@@ -106,6 +104,7 @@ namespace cxxgpr
         return evaluate_residual_scale(b_inf, inf_norm(residual), w, b, tol).converged;
     }
 
+    /// @brief `accept` を実行する。
     /// @return 常に true を返す。
     std::expected<bool, GprError> RefineSystem::accept(std::span<const double> /*w*/, double /*tol*/)
     {

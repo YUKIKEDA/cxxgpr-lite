@@ -2,13 +2,13 @@
 /// @file config_json_optimizer.cpp
 /// @brief ハイパーパラメータ最適化器およびリスタート設定の JSON シリアライズおよびデシリアライズ。
 
-#include "config_json_common.hpp"
-
 #include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include "config_json_common.hpp"
 
 namespace cxxgpr::persist::detail
 {
@@ -85,6 +85,7 @@ namespace cxxgpr::persist::detail
     /// @return 成功時は単一キーの JSON オブジェクト、カスタム状態のエンコード失敗時は GprError。
     [[nodiscard]] std::expected<nlohmann::json, GprError> encode_optimizer(const OptimizerVariant& opt)
     {
+        // 最適化器バリアントの具体型ごとに config.json 互換の単一キーオブジェクトを構築する。
         return std::visit(
             [](const auto& o) -> std::expected<nlohmann::json, GprError>
         {
@@ -135,7 +136,8 @@ namespace cxxgpr::persist::detail
 
     /// @brief レジストリファクトリを呼び出さずに単一キーの最適化器 JSON オブジェクトをデコードおよび検証する。
     /// @param[in] j トップレベル "optimizer" から読み込んだ JSON 値。
-    /// @return パース済みの OptimizerVariant とコンパクトな JSON テキストのペア、または PersistFailed(Config/InvalidPersistId)。
+    /// @return パース済みの OptimizerVariant とコンパクトな JSON テキストのペア、または
+    /// PersistFailed(Config/InvalidPersistId)。
     [[nodiscard]] std::expected<std::pair<OptimizerVariant, std::string>, GprError> decode_optimizer(
         const nlohmann::json& j
     )
@@ -178,10 +180,9 @@ namespace cxxgpr::persist::detail
             {
                 return std::unexpected(std::move(restarts).error());
             }
-            const auto opt =
-                optimizer::NelderMead{}.with_max_iterations(*max_iter).with_tolerance(*tol).with_restarts(
-                    restarts->count, restarts->seed
-                );
+            const auto opt = optimizer::NelderMead{}.with_max_iterations(*max_iter).with_tolerance(*tol).with_restarts(
+                restarts->count, restarts->seed
+            );
             return std::pair<OptimizerVariant, std::string>{OptimizerVariant(opt), compact};
         }
         if (key == "fsa")

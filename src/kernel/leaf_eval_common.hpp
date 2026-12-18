@@ -4,8 +4,6 @@
 
 #pragma once
 
-#include "kernel/leaf_eval.hpp"
-
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/linalg/parallel.hpp"
 
@@ -19,6 +17,7 @@
 #include <utility>
 
 #include "kernel/exp_simd.hpp"
+#include "kernel/leaf_eval.hpp"
 #include "kernel/rfp_ops.hpp"
 #include "linalg/rfp.hpp"
 
@@ -26,8 +25,7 @@
 #    include <omp.h>
 #endif
 
-
-
+/// @brief 内部実装名前空間 `cxxgpr::detail::leaf_eval_internal`。
 namespace cxxgpr::detail::leaf_eval_internal
 {
     /// @brief 次元ごとの `extra_scale / (ls[k]^2)` ARD重みに対するメモリ確保なしビュー。
@@ -74,9 +72,7 @@ namespace cxxgpr::detail::leaf_eval_internal
     /// @param[in] fn 逆二乗長さスケール重みビューを受け取るコールバック。
     /// @return `fn` が返した結果。
     template <KernelScalarConcept T, typename Fn>
-    [[nodiscard]] std::expected<void, GprError> with_ard_inv_ell2(
-        std::span<const double> ls, T extra_scale, Fn&& fn
-    )
+    [[nodiscard]] std::expected<void, GprError> with_ard_inv_ell2(std::span<const double> ls, T extra_scale, Fn&& fn)
     {
         constexpr std::size_t k_stack_cap = 256U;
         if (ls.size() <= k_stack_cap)
@@ -96,7 +92,6 @@ namespace cxxgpr::detail::leaf_eval_internal
         }
         return fn(ArdWeightView<T>{.precomputed = {}, .ls = ls, .extra_scale = extra_scale});
     }
-
 
     /// @brief 点座標行列が非空かつ全要素が有限値であることを検証します。
     /// @details 連続メモリアクセスのため列優先順で走査します。
@@ -129,8 +124,6 @@ namespace cxxgpr::detail::leaf_eval_internal
         }
         return {};
     }
-
-
 
     /// @brief 2つの点行間のユークリッド内積を計算します。
     /// @details 線形カーネル向けに $\sum_d x_1[\text{row1}, d] \cdot x_2[\text{row2}, d]$ を評価します。
@@ -194,7 +187,6 @@ namespace cxxgpr::detail::leaf_eval_internal
         return T{1};
     }
 
-
     /// @brief 連続列スライス `col_ptr[0..len)` に対して `periodic` 動径変換をインプレースで適用します。
     /// @details 二乗距離 `col_ptr[k] = d^2` を `-2 * sin^2(pi * sqrt(d^2) / period) / ell^2` に変換し、
     /// `exp_scaled_nonpos_in_place` によりベクトル化された指数関数を評価します。
@@ -237,7 +229,6 @@ namespace cxxgpr::detail::leaf_eval_internal
         detail::exp_scaled_nonpos_in_place(col_ptr, len, -alpha);
     }
 
-
     /// @brief 点行列の特徴次元数がARDカーネルリーフと一致することを検証します。
     /// @details `x_dim != expected` の場合、`GprErrorCode::DimensionMismatch` を返します。
     /// @tparam T 格納用浮動小数点スカラー型。
@@ -256,8 +247,5 @@ namespace cxxgpr::detail::leaf_eval_internal
     }
 
     // --- 各演算向けのディスパッチヘルパー ---
-
-
-
 
 }  // namespace cxxgpr::detail::leaf_eval_internal

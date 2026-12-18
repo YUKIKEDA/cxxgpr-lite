@@ -19,16 +19,23 @@
 namespace
 {
 
+    /// @brief `TempDir` の状態と補助操作を保持する内部型。
     struct TempDir
     {
+        /// @brief `path` を保持するメンバまたは定数。
         std::filesystem::path path;
-        explicit TempDir(const std::string& name)
-            : path(std::filesystem::temp_directory_path() / ("cxxgpr_lite_" + name))
+
+        /// @brief `TempDir` インスタンスを構築する。
+        /// @param[in] name `name` パラメータ。
+        explicit TempDir(const std::string& name) :
+            path(std::filesystem::temp_directory_path() / ("cxxgpr_lite_" + name))
         {
             std::error_code ec;
             std::filesystem::remove_all(path, ec);
             std::filesystem::create_directories(path, ec);
         }
+
+        /// @brief `TempDir` の管理リソースを破棄する。
         ~TempDir()
         {
             std::error_code ec;
@@ -36,6 +43,7 @@ namespace
         }
     };
 
+    /// @brief `PersistTest.SaveLoadPredictLooRefitAndIntoFittedSaved` の動作・境界条件・契約を検証するテストケース。
     TEST(PersistTest, SaveLoadPredictLooRefitAndIntoFittedSaved)
     {
         TempDir dir("persist_roundtrip");
@@ -46,10 +54,10 @@ namespace
         std::vector<double> y_train(n);
         for (std::size_t i = 0; i < n; ++i)
         {
-            const double t = -1.5 + 3.0 * static_cast<double>(i) / static_cast<double>(n - 1U);
+            const double t = -1.5 + ((3.0 * static_cast<double>(i)) / static_cast<double>(n - 1U));
             x_train[i] = t;
             x_train[n + i] = 0.6 * std::cos(t);
-            y_train[i] = 10.0 + 2.5 * std::sin(t) - 0.8 * x_train[n + i];
+            y_train[i] = 10.0 + (2.5 * std::sin(t)) - (0.8 * x_train[n + i]);
         }
         const cxxgpr::MatrixRef<double> x_ref(x_train.data(), n, d, n);
         const std::vector<double> x_query{-1.0, 0.0, 1.0, 0.3, 0.6, 0.2};
@@ -62,14 +70,13 @@ namespace
                 )
             + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(0.05).value());
 
-        auto trainer = cxxgpr::Gpr(spec)
-                           .with_optimizer(
-                               cxxgpr::optimizer::NelderMead{}.with_restarts(1U, 11ULL).with_max_iterations(100U)
-                           )
-                           .with_input_transform(cxxgpr::transform::StandardizeInput{})
-                           .with_target_transform(cxxgpr::transform::StandardizeTarget{})
-                           .with_noise_variance(0.08)
-                           .value();
+        auto trainer =
+            cxxgpr::Gpr(spec)
+                .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_restarts(1U, 11ULL).with_max_iterations(100U))
+                .with_input_transform(cxxgpr::transform::StandardizeInput{})
+                .with_target_transform(cxxgpr::transform::StandardizeTarget{})
+                .with_noise_variance(0.08)
+                .value();
 
         auto fitted = trainer.fit(x_ref, y_train);
         ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
@@ -128,6 +135,7 @@ namespace
         }
     }
 
+    /// @brief `PersistTest.RejectsMissingDirectoryAndInvalidFactorKind` の動作・境界条件・契約を検証するテストケース。
     TEST(PersistTest, RejectsMissingDirectoryAndInvalidFactorKind)
     {
         auto missing = cxxgpr::persist::LoadedGpr::load("/tmp/cxxgpr_lite_definitely_missing_dir_xyz");
@@ -137,10 +145,9 @@ namespace
         const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
         const std::vector<double> x{0.0, 1.0, 2.0};
         const std::vector<double> y{0.0, 1.0, 0.5};
-        auto fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec)
-                          .with_noise_variance(0.1)
-                          .value()
-                          .factor(cxxgpr::MatrixRef<double>(x.data(), 3U, 1U, 3U), y);
+        auto fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(0.1).value().factor(
+            cxxgpr::MatrixRef<double>(x.data(), 3U, 1U, 3U), y
+        );
         ASSERT_TRUE(fitted.has_value());
         ASSERT_TRUE(cxxgpr::persist::save(*fitted, dir.path).has_value());
 

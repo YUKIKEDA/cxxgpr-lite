@@ -2,6 +2,7 @@
 /// @file leaf_cache_test.cpp
 /// @brief RFP LeafCache の増分評価および OpenMP 決定論性の単体・性質テスト。
 
+#include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/workspace/workspace.hpp"
 
 #include <gtest/gtest.h>
@@ -16,7 +17,6 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-#include "cxxgpr/core/checked.hpp"
 
 #ifdef _OPENMP
 #    include <omp.h>
@@ -25,18 +25,23 @@
 namespace
 {
 
+    /// @brief `DummyNormalOptimizer` の状態と補助操作を保持する内部型。
     struct DummyNormalOptimizer
     {
     };
 
+    /// @brief `DummyFsaOptimizer` の状態と補助操作を保持する内部型。
     struct DummyFsaOptimizer
     {
+        /// @brief `uses_change_indices` を保持するメンバまたは定数。
         static constexpr bool uses_change_indices = true;
     };
 
     static_assert(!cxxgpr::optimizer_uses_change_indices_v<DummyNormalOptimizer>);
     static_assert(cxxgpr::optimizer_uses_change_indices_v<DummyFsaOptimizer>);
 
+    /// @brief `LeafCacheTest.RequireChangeIndicesAndBitwiseChecksRejectInvalidSteps`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(LeafCacheTest, RequireChangeIndicesAndBitwiseChecksRejectInvalidSteps)
     {
         EXPECT_EQ(
@@ -82,6 +87,8 @@ namespace
         ASSERT_TRUE(cache.prepare_step(p_neg_zero_only0, only_0, compiled, 3U).has_value());
     }
 
+    /// @brief `LeafCacheRfpTest.PrimeIncrementalAcceptRejectAndPoisonReuseZeroAlloc`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(LeafCacheRfpTest, PrimeIncrementalAcceptRejectAndPoisonReuseZeroAlloc)
     {
         const cxxgpr::KernelSpec spec =
@@ -197,6 +204,8 @@ namespace
         }
     }
 
+    /// @brief `LeafCacheRfpTest.OpenMpColumnParallelEvaluationIsBitwiseDeterministic`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(LeafCacheRfpTest, OpenMpColumnParallelEvaluationIsBitwiseDeterministic)
     {
         constexpr std::size_t n = 72U;
@@ -246,8 +255,8 @@ namespace
                     .has_value());
             EXPECT_TRUE(compiled
                     .apply_cached(
-                        x, *dcache, cxxgpr::RfpMut<double>(k_cached.data(), n), cxxgpr::RfpMut<double>(sc_rfp.data(), n),
-                        nested_rfp
+                        x, *dcache, cxxgpr::RfpMut<double>(k_cached.data(), n),
+                        cxxgpr::RfpMut<double>(sc_rfp.data(), n), nested_rfp
                     )
                     .has_value());
             EXPECT_TRUE(compiled
@@ -281,6 +290,8 @@ namespace
         }
     }
 
+    /// @brief `LeafCacheRfpTest.HighDimIncrementalArdZeroAllocMatchesFull`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(LeafCacheRfpTest, HighDimIncrementalArdZeroAllocMatchesFull)
     {
         for (const std::size_t d : {std::size_t{65U}, std::size_t{257U}})
@@ -323,8 +334,7 @@ namespace
                 ASSERT_TRUE(lcache
                         .evaluate_incremental(
                             compiled, x, nullptr, theta, only_0, total_params,
-                            cxxgpr::RfpMut<double>(out_inc.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n),
-                            nested
+                            cxxgpr::RfpMut<double>(out_inc.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
                         )
                         .has_value());
                 EXPECT_EQ(audit.delta_allocations(), 0U);
@@ -338,6 +348,100 @@ namespace
             {
                 EXPECT_NEAR(out_inc[i], out_ref[i], 1e-13);
             }
+        }
+    }
+
+    /// @brief 棄却されたリーフがベースライン復元された後、別リーフの連続棄却で無駄に再計算されないことを検証する。
+    TEST(LeafCacheRfpTest, RejectedLeafRestoredToBaselineIsNotReevaluatedOnSubsequentRejects)
+    {
+        constexpr std::size_t n = 8U;
+        const std::size_t rfp_n = cxxgpr::rfp_size(n);
+        std::vector<double> x_data(n);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            x_data[i] = 0.2 * static_cast<double>(i);
+        }
+        const cxxgpr::MatrixRef<double> x(x_data.data(), n, 1U, n);
+
+        const auto spec = (cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.5).value())
+                              * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value()))
+            + cxxgpr::KernelSpec(cxxgpr::MaternKernel::create(1.1, cxxgpr::MaternNu::ThreeHalves).value());
+        auto compiled = spec.compile<double>();
+
+        std::vector<double> baseline{std::log(1.5), std::log(0.8), std::log(1.1), std::log(0.05)};
+        cxxgpr::LeafCache<double> cache;
+        std::vector<double> out(rfp_n, 0.0);
+        std::vector<double> scratch(rfp_n, 0.0);
+        auto nested = compiled.make_rfp_nested_buffers(n);
+
+        ASSERT_TRUE(cache
+                .prime(
+                    compiled, x, nullptr, baseline, cxxgpr::RfpMut<double>(out.data(), n),
+                    cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                )
+                .has_value());
+
+        // Step 1: リーフ 1 (RbfKernel) を変更して棄却 -> stale_after_reject_[1] = 1。
+        auto trial1 = baseline;
+        trial1[1] = std::log(0.45);
+        ASSERT_TRUE(compiled.set_params(std::span<const double>(trial1.data(), 3U)).has_value());
+        const std::array<std::size_t, 1U> chg1{1U};
+        ASSERT_TRUE(cache
+                .evaluate_incremental(
+                    compiled, x, nullptr, trial1, chg1, 4U, cxxgpr::RfpMut<double>(out.data(), n),
+                    cxxgpr::RfpMut<double>(scratch.data(), n), nested, false
+                )
+                .has_value());
+        ASSERT_TRUE(cache.commit_candidate(false, compiled, x, nullptr).has_value());
+
+        // Step 2: リーフ 1 をベースラインに戻しつつリーフ 2 (MaternKernel) を変更して棄却。
+        // ここでリーフ 1 はベースラインへ復元済みとなるため stale_after_reject_[1] が 0 に戻る必要がある。
+        auto trial2 = baseline;
+        trial2[2] = std::log(1.65);
+        ASSERT_TRUE(compiled.set_params(std::span<const double>(trial2.data(), 3U)).has_value());
+        const std::array<std::size_t, 2U> chg2{1U, 2U};
+        ASSERT_TRUE(cache
+                .evaluate_incremental(
+                    compiled, x, nullptr, trial2, chg2, 4U, cxxgpr::RfpMut<double>(out.data(), n),
+                    cxxgpr::RfpMut<double>(scratch.data(), n), nested, false
+                )
+                .has_value());
+        ASSERT_TRUE(cache.commit_candidate(false, compiled, x, nullptr).has_value());
+
+        // リーフ 1 のスロットに番兵値を書き込み、Step 3（ノイズパラメータのみ変更）で上書きされないことを確認する。
+        const double saved_entry = cache.leaf_gram_rfp_mut(1U).data()[1];
+        cache.leaf_gram_rfp_mut(1U).data()[1] = -999.0;
+
+        auto trial3 = baseline;
+        trial3[3] = std::log(0.08);
+        ASSERT_TRUE(compiled.set_params(std::span<const double>(trial3.data(), 3U)).has_value());
+        const std::array<std::size_t, 2U> chg3{2U, 3U};
+        ASSERT_TRUE(cache
+                .evaluate_incremental(
+                    compiled, x, nullptr, trial3, chg3, 4U, cxxgpr::RfpMut<double>(out.data(), n),
+                    cxxgpr::RfpMut<double>(scratch.data(), n), nested, false
+                )
+                .has_value());
+        EXPECT_DOUBLE_EQ(cache.leaf_gram_rfp_mut(1U).data()[1], -999.0);
+        cache.leaf_gram_rfp_mut(1U).data()[1] = saved_entry;
+
+        // 番兵値を戻してベースライン結合結果がフル評価と厳密一致することも確認する。
+        ASSERT_TRUE(cache.commit_candidate(false, compiled, x, nullptr).has_value());
+        std::vector<double> out_ref(rfp_n, 0.0);
+        ASSERT_TRUE(compiled
+                .apply_points(
+                    x, cxxgpr::RfpMut<double>(out_ref.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                )
+                .has_value());
+        ASSERT_TRUE(cache
+                .evaluate_incremental(
+                    compiled, x, nullptr, baseline, std::array<std::size_t, 1U>{3U}, 4U,
+                    cxxgpr::RfpMut<double>(out.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested, false
+                )
+                .has_value());
+        for (std::size_t i = 0U; i < rfp_n; ++i)
+        {
+            EXPECT_NEAR(out[i], out_ref[i], 1e-13);
         }
     }
 

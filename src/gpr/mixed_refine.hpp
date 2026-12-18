@@ -70,7 +70,8 @@ namespace cxxgpr::detail
     /// @param[in] v1 列 `c + 1` のベクトル重み。
     /// @param[in] v2 列 `c + 2` のベクトル重み。
     /// @param[in] v3 列 `c + 3` のベクトル重み。
-    /// @param[in,out] lsum グローバル行 `col_begin + r_begin` から始まる狭義下三角行列ベクトル積アキュムレータスライス。
+    /// @param[in,out] lsum グローバル行 `col_begin + r_begin`
+    /// から始まる狭義下三角行列ベクトル積アキュムレータスライス。
     /// @param[in,out] labs `col_begin + r_begin` から始まる狭義下三角 l1 ノルムアキュムレータスライス。
     /// @param[in] len `[r_begin, r_end)` 内の連続行数。
     /// @param[in] compute_b_inf `labs` を更新する場合に true。
@@ -302,26 +303,63 @@ namespace cxxgpr::detail
         double& out_abs
     ) noexcept
     {
-        double u_sum = 0.0;
         if (!compute_b_inf)
         {
-            for (std::size_t k = 0U; k < len; ++k)
+            double s0 = 0.0;
+            double s1 = 0.0;
+            double s2 = 0.0;
+            double s3 = 0.0;
+            std::size_t k = 0U;
+            for (; k + 4U <= len; k += 4U)
             {
-                u_sum += col_ptr[k] * v_sub[k];
+                s0 += col_ptr[k] * v_sub[k];
+                s1 += col_ptr[k + 1U] * v_sub[k + 1U];
+                s2 += col_ptr[k + 2U] * v_sub[k + 2U];
+                s3 += col_ptr[k + 3U] * v_sub[k + 3U];
             }
-            out_sum = u_sum;
+            double tail = 0.0;
+            for (; k < len; ++k)
+            {
+                tail += col_ptr[k] * v_sub[k];
+            }
+            out_sum = (s0 + s1) + (s2 + s3) + tail;
             out_abs = 0.0;
             return;
         }
-        double u_abs = 0.0;
-        for (std::size_t k = 0U; k < len; ++k)
+        double s0 = 0.0;
+        double s1 = 0.0;
+        double s2 = 0.0;
+        double s3 = 0.0;
+        double a0 = 0.0;
+        double a1 = 0.0;
+        double a2 = 0.0;
+        double a3 = 0.0;
+        std::size_t k = 0U;
+        for (; k + 4U <= len; k += 4U)
         {
-            const double entry = col_ptr[k];
-            u_sum += entry * v_sub[k];
-            u_abs += std::abs(entry);
+            const double e0 = col_ptr[k];
+            const double e1 = col_ptr[k + 1U];
+            const double e2 = col_ptr[k + 2U];
+            const double e3 = col_ptr[k + 3U];
+            s0 += e0 * v_sub[k];
+            s1 += e1 * v_sub[k + 1U];
+            s2 += e2 * v_sub[k + 2U];
+            s3 += e3 * v_sub[k + 3U];
+            a0 += std::abs(e0);
+            a1 += std::abs(e1);
+            a2 += std::abs(e2);
+            a3 += std::abs(e3);
         }
-        out_sum = u_sum;
-        out_abs = u_abs;
+        double s_tail = 0.0;
+        double a_tail = 0.0;
+        for (; k < len; ++k)
+        {
+            const double e = col_ptr[k];
+            s_tail += e * v_sub[k];
+            a_tail += std::abs(e);
+        }
+        out_sum = (s0 + s1) + (s2 + s3) + s_tail;
+        out_abs = (a0 + a1) + (a2 + a3) + a_tail;
     }
 
     /// @brief 1 パネル分の対角成分および転置狭義下三角 (上三角) 寄与を累積する。

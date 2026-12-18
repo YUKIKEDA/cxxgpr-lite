@@ -24,11 +24,6 @@ namespace cxxgpr::detail
             std::size_t per_dim{0U};
         };
 
-
-
-
-
-
         /// @brief スタックローカルなARD更新向けの単一変更次元重み差分記述子。
         struct ArdDeltaDim
         {
@@ -217,19 +212,7 @@ namespace cxxgpr::detail
             return {};
         }
 
-
-
     }  // namespace
-
-
-
-
-
-
-
-
-
-
 
     namespace
     {
@@ -243,11 +226,7 @@ namespace cxxgpr::detail
         /// @param[in] diag_pos スライス内の対角要素インデックス。
         template <KernelScalarConcept T>
         void transform_ard_rfp_slice_from_s2(
-            const KernelLeaf& leaf,
-            const T* s2_ptr,
-            T* out_ptr,
-            std::size_t len,
-            std::size_t diag_pos
+            const KernelLeaf& leaf, const T* s2_ptr, T* out_ptr, std::size_t len, std::size_t diag_pos
         ) noexcept
         {
             if (out_ptr != s2_ptr)
@@ -424,6 +403,9 @@ namespace cxxgpr::detail
             {
                 std::copy_n(lower_col_ptr(col), len, dst);
             }
+
+            /// @brief 密行列の上三角が下三角と対称ミラー済みである場合は true。
+            bool symmetric_upper = false;
         };
 
         /// @brief 二乗距離を並列にRFPスライスへコピーし、各スライスに @p slice_fn を適用します。
@@ -438,22 +420,37 @@ namespace cxxgpr::detail
             const std::size_t n = src.n;
             if (src.dense.is_empty())
             {
-                // RFP レイアウトでパックされたスカラー距離テーブルは 1 次元連続配列として直接 SIMD 変換する。
+                // RFP レイアウトでパックされたスカラー距離テーブルは中間コピーなしの 1 パスで直接 SIMD 変換する。
                 const std::size_t total = rfp_size(n);
                 constexpr std::size_t k_chunk = 2048U;
                 const std::size_t chunks = (total + k_chunk - 1U) / k_chunk;
                 const T* const src_ptr = src.packed.data();
                 T* const out_ptr = out.data();
+                const auto chunks_s = static_cast<std::ptrdiff_t>(chunks);
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if (total >= 16384U && chunks > 1U)
 #endif
-                for (std::ptrdiff_t c_s = 0; c_s < static_cast<std::ptrdiff_t>(chunks); ++c_s)
+                for (std::ptrdiff_t c_s = 0; c_s < chunks_s; ++c_s)
                 {
                     const std::size_t off = static_cast<std::size_t>(c_s) * k_chunk;
                     const std::size_t len = std::min(k_chunk, total - off);
-                    std::copy_n(src_ptr + off, len, out_ptr + off);
-                    slice_fn(out_ptr + off, len);
+                    slice_fn(src_ptr + off, out_ptr + off, len);
                 }
+                return;
+            }
+            if (src.symmetric_upper)
+            {
+                // 上下三角が対称な密距離キャッシュでは A11/A21・T22 とも列優先の連続スライスを直接 1 パス変換する。
+                parallel_for_rfp_slices(
+                    n, 128U, [&](std::size_t s_begin, std::size_t s_end)
+                {
+                    for (std::size_t s = s_begin; s < s_end; ++s)
+                    {
+                        const auto sl = rfp_slice(out, s);
+                        slice_fn(&src.dense(sl.partner_begin, sl.anchor), sl.ptr, sl.len);
+                    }
+                }
+                );
                 return;
             }
             parallel_for_rfp_slices(
@@ -464,7 +461,7 @@ namespace cxxgpr::detail
                     const auto sl = rfp_slice(out, s);
                     if (sl.is_col_slice)
                     {
-                        src.copy_lower_col(sl.anchor, sl.ptr, sl.len);
+                        slice_fn(&src.dense(sl.anchor, sl.anchor), sl.ptr, sl.len);
                     }
                     else
                     {
@@ -472,8 +469,8 @@ namespace cxxgpr::detail
                         {
                             sl.ptr[k] = src.at_lower(sl.anchor, sl.partner_begin + k);
                         }
+                        slice_fn(sl.ptr, sl.ptr, sl.len);
                     }
-                    slice_fn(sl.ptr, sl.len);
                 }
             }
             );
@@ -495,8 +492,8 @@ namespace cxxgpr::detail
             {
                 const T ell = static_cast<T>(rbf->lengthscale());
                 const T neg_inv_2l2 = -T{1} / (T{2} * ell * ell);
-                eval_sq_dist_rfp_slices(src, out, [neg_inv_2l2](T* ptr, std::size_t len) noexcept {
-                    detail::exp_scaled_nonpos_in_place(ptr, len, neg_inv_2l2);
+                eval_sq_dist_rfp_slices(src, out, [neg_inv_2l2](const T* s_ptr, T* d_ptr, std::size_t len) noexcept {
+                    detail::exp_scaled_nonpos(s_ptr, d_ptr, len, neg_inv_2l2);
                 });
                 return {};
             }
@@ -505,8 +502,8 @@ namespace cxxgpr::detail
                 const T scale_sq =
                     matern_scale_sq<T>(mat->nu()) / static_cast<T>(mat->lengthscale() * mat->lengthscale());
                 const MaternNu nu = mat->nu();
-                eval_sq_dist_rfp_slices(src, out, [scale_sq, nu](T* ptr, std::size_t len) noexcept {
-                    detail::matern_s2_in_place(ptr, len, scale_sq, nu);
+                eval_sq_dist_rfp_slices(src, out, [scale_sq, nu](const T* s_ptr, T* d_ptr, std::size_t len) noexcept {
+                    detail::matern_s2(s_ptr, d_ptr, len, scale_sq, nu);
                 });
                 return {};
             }
@@ -516,9 +513,16 @@ namespace cxxgpr::detail
                 const T period = static_cast<T>(per->period());
                 const T neg_coeff = -T{2} / (ell * ell);
                 const T pi_p = std::numbers::pi_v<T> / period;
-                eval_sq_dist_rfp_slices(src, out, [neg_coeff, pi_p](T* ptr, std::size_t len) noexcept {
-                    transform_periodic_d2_slice_in_place(ptr, len, neg_coeff, pi_p);
-                });
+                eval_sq_dist_rfp_slices(
+                    src, out, [neg_coeff, pi_p](const T* s_ptr, T* d_ptr, std::size_t len) noexcept
+                {
+                    if (s_ptr != d_ptr)
+                    {
+                        std::copy_n(s_ptr, len, d_ptr);
+                    }
+                    transform_periodic_d2_slice_in_place(d_ptr, len, neg_coeff, pi_p);
+                }
+                );
                 return {};
             }
             if (const auto* rq = std::get_if<RationalQuadraticKernel>(&leaf))
@@ -526,9 +530,16 @@ namespace cxxgpr::detail
                 const T ell = static_cast<T>(rq->lengthscale());
                 const T alpha = static_cast<T>(rq->alpha());
                 const T w_scale = T{1} / (T{2} * alpha * ell * ell);
-                eval_sq_dist_rfp_slices(src, out, [w_scale, alpha](T* ptr, std::size_t len) noexcept {
-                    transform_rq_slice_in_place(ptr, len, w_scale, alpha);
-                });
+                eval_sq_dist_rfp_slices(
+                    src, out, [w_scale, alpha](const T* s_ptr, T* d_ptr, std::size_t len) noexcept
+                {
+                    if (s_ptr != d_ptr)
+                    {
+                        std::copy_n(s_ptr, len, d_ptr);
+                    }
+                    transform_rq_slice_in_place(d_ptr, len, w_scale, alpha);
+                }
+                );
                 return {};
             }
             if (const auto* ck = std::get_if<ConstantKernel>(&leaf))
@@ -552,6 +563,14 @@ namespace cxxgpr::detail
             );
         }
 
+        /// @brief `accum_points_sq_diff_slice` を実行する。
+        /// @tparam T 評価スカラー型（`double` または `float`）。
+        /// @param[out] dst 書き込み先の出力ビューまたは領域。
+        /// @param[in] x 入力特徴量座標ビュー。
+        /// @param[in] anchor `anchor` パラメータ。
+        /// @param[in] partner_begin `partner_begin` パラメータ。
+        /// @param[in] len `len` パラメータ。
+        /// @param[in] weights `weights` パラメータ。
         template <KernelScalarConcept T>
         inline void accum_points_sq_diff_slice(
             T* dst,
@@ -580,12 +599,9 @@ namespace cxxgpr::detail
                     const T wc = use_weights ? weights[dim + 2U] : T{1};
                     const T wd = use_weights ? weights[dim + 3U] : T{1};
                     detail::add_scaled_sq_diff_slice_4(
-                        tile_ptr,
-                        x.col(dim).data() + p_off, x(anchor, dim), wa,
-                        x.col(dim + 1U).data() + p_off, x(anchor, dim + 1U), wb,
-                        x.col(dim + 2U).data() + p_off, x(anchor, dim + 2U), wc,
-                        x.col(dim + 3U).data() + p_off, x(anchor, dim + 3U), wd,
-                        tlen
+                        tile_ptr, x.col(dim).data() + p_off, x(anchor, dim), wa, x.col(dim + 1U).data() + p_off,
+                        x(anchor, dim + 1U), wb, x.col(dim + 2U).data() + p_off, x(anchor, dim + 2U), wc,
+                        x.col(dim + 3U).data() + p_off, x(anchor, dim + 3U), wd, tlen
                     );
                 }
                 for (; dim < d; ++dim)
@@ -606,10 +622,7 @@ namespace cxxgpr::detail
         /// @param[in] slice_fn 二乗距離計算後に各スライスへ適用するインプレースのカーネル変換。
         template <KernelScalarConcept T, typename SliceFn>
         void eval_points_sq_dist_rfp_slices(
-            MatrixRef<T> x,
-            RfpMut<T> out,
-            ArdWeightView<T> weights,
-            SliceFn&& slice_fn
+            MatrixRef<T> x, RfpMut<T> out, ArdWeightView<T> weights, SliceFn&& slice_fn
         ) noexcept
         {
             const std::size_t n = x.rows();
@@ -627,6 +640,13 @@ namespace cxxgpr::detail
             );
         }
 
+        /// @brief `accum_rfp_packed_ard_chunk` を実行する。
+        /// @tparam T 評価スカラー型（`double` または `float`）。
+        /// @param[out] dst 書き込み先の出力ビューまたは領域。
+        /// @param[in] ard `ard` パラメータ。
+        /// @param[in] off `off` パラメータ。
+        /// @param[in] len `len` パラメータ。
+        /// @param[in] weights `weights` パラメータ。
         template <KernelScalarConcept T>
         inline void accum_rfp_packed_ard_chunk(
             T* dst, const ArdSquareView<T>& ard, std::size_t off, std::size_t len, ArdWeightView<T> weights
@@ -640,11 +660,8 @@ namespace cxxgpr::detail
             for (; dim + 4U <= d; dim += 4U)
             {
                 detail::axpy_slice_4(
-                    dst,
-                    base + (dim * per_dim), weights[dim],
-                    base + ((dim + 1U) * per_dim), weights[dim + 1U],
-                    base + ((dim + 2U) * per_dim), weights[dim + 2U],
-                    base + ((dim + 3U) * per_dim), weights[dim + 3U],
+                    dst, base + (dim * per_dim), weights[dim], base + ((dim + 1U) * per_dim), weights[dim + 1U],
+                    base + ((dim + 2U) * per_dim), weights[dim + 2U], base + ((dim + 3U) * per_dim), weights[dim + 3U],
                     len
                 );
             }
@@ -663,21 +680,20 @@ namespace cxxgpr::detail
         /// @param[in] slice_fn 合成された各RFPスライスに適用するインプレースのカーネル変換。
         template <KernelScalarConcept T, typename SliceFn>
         void eval_packed_ard_rfp_slices(
-            const ArdSquareView<T>& ard,
-            ArdWeightView<T> weights,
-            RfpMut<T> out,
-            SliceFn&& slice_fn
+            const ArdSquareView<T>& ard, ArdWeightView<T> weights, RfpMut<T> out, SliceFn&& slice_fn
         ) noexcept
         {
-            // RFP パック ARD バッファを L1 に収まる 1024 要素チャンク単位で 4 次元融合 SIMD 累算し、直後にカーネル変換する。
+            // RFP パック ARD バッファを L1 に収まる 1024 要素チャンク単位で 4 次元融合 SIMD
+            // 累算し、直後にカーネル変換する。
             const std::size_t total = ard.per_dim;
             constexpr std::size_t k_chunk = 1024U;
             const std::size_t chunks = (total + k_chunk - 1U) / k_chunk;
+            const auto chunks_s = static_cast<std::ptrdiff_t>(chunks);
             T* const out_ptr = out.data();
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if ((total * weights.size()) >= 16384U && chunks > 1U)
 #endif
-            for (std::ptrdiff_t c_s = 0; c_s < static_cast<std::ptrdiff_t>(chunks); ++c_s)
+            for (std::ptrdiff_t c_s = 0; c_s < chunks_s; ++c_s)
             {
                 const std::size_t off = static_cast<std::size_t>(c_s) * k_chunk;
                 const std::size_t len = std::min(k_chunk, total - off);
@@ -705,9 +721,7 @@ namespace cxxgpr::detail
                 {
                     const auto src_sl = rfp_slice(s2_rfp, s);
                     const auto dst_sl = rfp_slice(out, s);
-                    transform_ard_rfp_slice_from_s2(
-                        leaf, src_sl.ptr, dst_sl.ptr, dst_sl.len, dst_sl.diag_pos
-                    );
+                    transform_ard_rfp_slice_from_s2(leaf, src_sl.ptr, dst_sl.ptr, dst_sl.len, dst_sl.diag_pos);
                 }
             }
             );
@@ -723,6 +737,7 @@ namespace cxxgpr::detail
         /// @param[in] ls 現在のARD長さスケールベクトル。
         /// @param[in] prev_ls 以前にコミットされたARD長さスケールベクトル。
         /// @param[in] plan 変更次元を列挙する解析済み差分プラン。
+        /// @param[in] flat_off `flat_off` パラメータ。
         template <KernelScalarConcept T>
         void apply_ard_delta_rfp_slice(
             T* dst_ptr,
@@ -746,9 +761,7 @@ namespace cxxgpr::detail
                 if (use_supplied)
                 {
                     // RFP パック ARD では全スライスが連続配置のため転置側でも直接 SIMD axpy 可能。
-                    detail::axpy_slice(
-                        dst_ptr, ard.packed.data() + (dim * ard.per_dim) + flat_off, delta_w, sl.len
-                    );
+                    detail::axpy_slice(dst_ptr, ard.packed.data() + (dim * ard.per_dim) + flat_off, delta_w, sl.len);
                 }
                 else
                 {
@@ -831,9 +844,7 @@ namespace cxxgpr::detail
                         if (eval_out != nullptr)
                         {
                             const auto out_sl = rfp_slice(*eval_out, s);
-                            transform_ard_rfp_slice_from_s2(
-                                leaf, s2_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos
-                            );
+                            transform_ard_rfp_slice_from_s2(leaf, s2_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos);
                         }
                     }
                 }
@@ -851,13 +862,11 @@ namespace cxxgpr::detail
     /// @param[in] dist 下三角にペアワイズ二乗距離を保持する正方行列。
     /// @param[out] out 出力先の正方RFPバッファ。
     /// @param[in] validate_entries `true` の場合、下三角要素の有限性を検証します。
+    /// @param[in] symmetric_upper `true` の場合、ミラー済み上三角を用いて全スライスを連続処理します。
     /// @return 成功時は空の `expected`、検証またはリーフ評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_dist_rfp(
-        const KernelLeaf& leaf,
-        MatrixRef<T> dist,
-        RfpMut<T> out,
-        bool validate_entries
+        const KernelLeaf& leaf, MatrixRef<T> dist, RfpMut<T> out, bool validate_entries, bool symmetric_upper
     )
     {
         if (auto v = validate_rfp_dist(dist, out, validate_entries); !v.has_value())
@@ -865,7 +874,9 @@ namespace cxxgpr::detail
             return v;
         }
         return eval_leaf_dist_source_rfp(
-            leaf, SquareDistRfpSource<T>{.dense = dist, .packed = {}, .n = dist.rows()}, out
+            leaf,
+            SquareDistRfpSource<T>{.dense = dist, .packed = {}, .n = dist.rows(), .symmetric_upper = symmetric_upper},
+            out
         );
     }
 
@@ -879,11 +890,7 @@ namespace cxxgpr::detail
     /// @return 成功時は空の `expected`、検証またはリーフ評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_dist_packed_rfp(
-        const KernelLeaf& leaf,
-        std::span<const T> packed_lower,
-        std::size_t n,
-        RfpMut<T> out,
-        bool validate_entries
+        const KernelLeaf& leaf, std::span<const T> packed_lower, std::size_t n, RfpMut<T> out, bool validate_entries
     )
     {
         if (auto v = validate_rfp_packed_dist<T>(packed_lower, n, out, validate_entries); !v.has_value())
@@ -904,10 +911,7 @@ namespace cxxgpr::detail
     /// @return 成功時は空の `expected`、不正入力または評価失敗時は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_points_rfp(
-        const KernelLeaf& leaf,
-        MatrixRef<T> x,
-        RfpMut<T> out,
-        std::span<const double> cached_ls
+        const KernelLeaf& leaf, MatrixRef<T> x, RfpMut<T> out, std::span<const double> cached_ls
     )
     {
         if (auto v = validate_rfp_points(x, out); !v.has_value())
@@ -974,10 +978,9 @@ namespace cxxgpr::detail
                     return with_ard_inv_ell2<T>(
                         ls, T{1}, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
                     {
-                        eval_points_sq_dist_rfp_slices(
-                            x, out, weights, [c, nu](T* ptr, std::size_t len) noexcept
-                        { detail::matern_s2_in_place(ptr, len, c, nu); }
-                        );
+                        eval_points_sq_dist_rfp_slices(x, out, weights, [c, nu](T* ptr, std::size_t len) noexcept {
+                            detail::matern_s2_in_place(ptr, len, c, nu);
+                        });
                         return {};
                     }
                     );
@@ -1057,12 +1060,10 @@ namespace cxxgpr::detail
                             for (; dim + 4U <= d; dim += 4U)
                             {
                                 detail::axpy_slice_4(
-                                    tile_ptr,
-                                    x.col(dim).data() + p_off, x(sl.anchor, dim),
+                                    tile_ptr, x.col(dim).data() + p_off, x(sl.anchor, dim),
                                     x.col(dim + 1U).data() + p_off, x(sl.anchor, dim + 1U),
                                     x.col(dim + 2U).data() + p_off, x(sl.anchor, dim + 2U),
-                                    x.col(dim + 3U).data() + p_off, x(sl.anchor, dim + 3U),
-                                    tlen
+                                    x.col(dim + 3U).data() + p_off, x(sl.anchor, dim + 3U), tlen
                                 );
                             }
                             for (; dim < d; ++dim)
@@ -1102,11 +1103,7 @@ namespace cxxgpr::detail
     /// @return 成功時は空の `expected`、形状・長さスケール・リーフ種別が不正な場合は @c GprError。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_ard_packed_rfp(
-        const KernelLeaf& leaf,
-        std::span<const double> ls,
-        std::span<const T> ard_packed,
-        std::size_t n,
-        RfpMut<T> out
+        const KernelLeaf& leaf, std::span<const double> ls, std::span<const T> ard_packed, std::size_t n, RfpMut<T> out
     )
     {
         if (n == 0U || ls.empty() || out.is_empty() || out.data() == nullptr)
@@ -1160,10 +1157,9 @@ namespace cxxgpr::detail
             return with_ard_inv_ell2<T>(
                 ls, T{1}, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
             {
-                eval_packed_ard_rfp_slices(
-                    ard, weights, out, [rq_scale, alpha](T* ptr, std::size_t len) noexcept
-                { transform_rq_slice_in_place(ptr, len, rq_scale, alpha); }
-                );
+                eval_packed_ard_rfp_slices(ard, weights, out, [rq_scale, alpha](T* ptr, std::size_t len) noexcept {
+                    transform_rq_slice_in_place(ptr, len, rq_scale, alpha);
+                });
                 return {};
             }
             );
@@ -1224,9 +1220,8 @@ namespace cxxgpr::detail
                 s2_valid = false;
                 inc_steps = 0U;
             }
-            return mode.use_supplied
-                ? leaf_apply_ard_packed_rfp(leaf, ls, ard_packed, n, out)
-                : leaf_apply_points_rfp(leaf, x, out, ls);
+            return mode.use_supplied ? leaf_apply_ard_packed_rfp(leaf, ls, ard_packed, n, out)
+                                     : leaf_apply_points_rfp(leaf, x, out, ls);
         }
 
         constexpr std::size_t k_max_inc_steps = std::same_as<T, float> ? 16U : 64U;
@@ -1260,18 +1255,20 @@ namespace cxxgpr::detail
                     const auto out_sl = rfp_slice(out, s);
                     if (commit_s2)
                     {
-                        apply_ard_delta_rfp_slice(s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
-                        transform_ard_rfp_slice_from_s2(
-                            leaf, s2_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos
+                        apply_ard_delta_rfp_slice(
+                            s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x,
+                            ard, ls, prev_ls, plan
                         );
+                        transform_ard_rfp_slice_from_s2(leaf, s2_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos);
                     }
                     else
                     {
                         std::copy_n(s2_sl.ptr, s2_sl.len, out_sl.ptr);
-                        apply_ard_delta_rfp_slice(out_sl.ptr, static_cast<std::size_t>(out_sl.ptr - out.data()), out_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
-                        transform_ard_rfp_slice_from_s2(
-                            leaf, out_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos
+                        apply_ard_delta_rfp_slice(
+                            out_sl.ptr, static_cast<std::size_t>(out_sl.ptr - out.data()), out_sl, mode.use_supplied, x,
+                            ard, ls, prev_ls, plan
                         );
+                        transform_ard_rfp_slice_from_s2(leaf, out_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos);
                     }
                 }
             }
@@ -1286,9 +1283,8 @@ namespace cxxgpr::detail
 
         if (!commit_s2)
         {
-            return mode.use_supplied
-                ? leaf_apply_ard_packed_rfp(leaf, ls, ard_packed, n, out)
-                : leaf_apply_points_rfp(leaf, x, out, ls);
+            return mode.use_supplied ? leaf_apply_ard_packed_rfp(leaf, ls, ard_packed, n, out)
+                                     : leaf_apply_points_rfp(leaf, x, out, ls);
         }
 
         if (!mode.use_supplied)
@@ -1298,8 +1294,7 @@ namespace cxxgpr::detail
                 return v;
             }
         }
-        if (auto res = rebuild_ard_s2_rfp(leaf, ls, x, ard, mode.use_supplied, n, ard_s2_cache, &out);
-            !res.has_value())
+        if (auto res = rebuild_ard_s2_rfp(leaf, ls, x, ard, mode.use_supplied, n, ard_s2_cache, &out); !res.has_value())
         {
             return res;
         }
@@ -1374,7 +1369,10 @@ namespace cxxgpr::detail
                 for (std::size_t s = s_begin; s < s_end; ++s)
                 {
                     const auto s2_sl = rfp_slice(s2_rfp, s);
-                    apply_ard_delta_rfp_slice(s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x, ard, ls, prev_ls, plan);
+                    apply_ard_delta_rfp_slice(
+                        s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x,
+                        ard, ls, prev_ls, plan
+                    );
                     s2_sl.ptr[s2_sl.diag_pos] = T{0};
                 }
             }
@@ -1392,9 +1390,7 @@ namespace cxxgpr::detail
                 return v;
             }
         }
-        if (auto res = rebuild_ard_s2_rfp<T>(
-                leaf, ls, x, ard, mode.use_supplied, n, ard_s2_cache, nullptr
-            );
+        if (auto res = rebuild_ard_s2_rfp<T>(leaf, ls, x, ard, mode.use_supplied, n, ard_s2_cache, nullptr);
             !res.has_value())
         {
             return res;
@@ -1405,13 +1401,11 @@ namespace cxxgpr::detail
         return {};
     }
 
-
-
     template std::expected<void, GprError> leaf_apply_dist_rfp<double>(
-        const KernelLeaf&, MatrixRef<double>, RfpMut<double>, bool
+        const KernelLeaf&, MatrixRef<double>, RfpMut<double>, bool, bool
     );
     template std::expected<void, GprError> leaf_apply_dist_rfp<float>(
-        const KernelLeaf&, MatrixRef<float>, RfpMut<float>, bool
+        const KernelLeaf&, MatrixRef<float>, RfpMut<float>, bool, bool
     );
     template std::expected<void, GprError> leaf_apply_dist_packed_rfp<double>(
         const KernelLeaf&, std::span<const double>, std::size_t, RfpMut<double>, bool
@@ -1426,18 +1420,10 @@ namespace cxxgpr::detail
         const KernelLeaf&, MatrixRef<float>, RfpMut<float>, std::span<const double>
     );
     template std::expected<void, GprError> leaf_apply_ard_packed_rfp<double>(
-        const KernelLeaf&,
-        std::span<const double>,
-        std::span<const double>,
-        std::size_t,
-        RfpMut<double>
+        const KernelLeaf&, std::span<const double>, std::span<const double>, std::size_t, RfpMut<double>
     );
     template std::expected<void, GprError> leaf_apply_ard_packed_rfp<float>(
-        const KernelLeaf&,
-        std::span<const double>,
-        std::span<const float>,
-        std::size_t,
-        RfpMut<float>
+        const KernelLeaf&, std::span<const double>, std::span<const float>, std::size_t, RfpMut<float>
     );
     template std::expected<void, GprError> leaf_apply_ard_incremental_rfp<double>(
         const KernelLeaf&,

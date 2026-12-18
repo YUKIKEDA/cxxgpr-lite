@@ -16,6 +16,13 @@
 namespace
 {
 
+    /// @brief `pairwise_sq_dist` を実行する。
+    /// @param[in] a `a` パラメータ。
+    /// @param[in] na `na` パラメータ。
+    /// @param[in] b `b` パラメータ。
+    /// @param[in] nb `nb` パラメータ。
+    /// @param[in] d 特徴量次元数。
+    /// @return `pairwise_sq_dist` の計算結果。
     std::vector<double> pairwise_sq_dist(
         const std::vector<double>& a, std::size_t na, const std::vector<double>& b, std::size_t nb, std::size_t d
     )
@@ -37,6 +44,8 @@ namespace
         return d2;
     }
 
+    /// @brief `DistanceGprTest.DistanceOnlyMatchesPointGprAndOptimizesWithNelderMeadAndFsa`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceGprTest, DistanceOnlyMatchesPointGprAndOptimizesWithNelderMeadAndFsa)
     {
         constexpr std::size_t n = 10U;
@@ -46,10 +55,10 @@ namespace
         std::vector<double> y_train(n);
         for (std::size_t i = 0; i < n; ++i)
         {
-            const double t = -1.5 + 3.0 * static_cast<double>(i) / static_cast<double>(n - 1U);
+            const double t = -1.5 + ((3.0 * static_cast<double>(i)) / static_cast<double>(n - 1U));
             x_train[i] = t;
             x_train[n + i] = 0.5 * std::cos(t);
-            y_train[i] = std::sin(t) + 0.3 * x_train[n + i];
+            y_train[i] = std::sin(t) + (0.3 * x_train[n + i]);
         }
         const std::vector<double> x_query{-1.1, -0.2, 0.6, 1.3, 0.2, 0.4, 0.3, 0.1};
 
@@ -119,9 +128,7 @@ namespace
 
         auto dgpr_fsa =
             cxxgpr::DistanceGpr(dkernel)
-                .with_optimizer(
-                    cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(99ULL).with_max_iterations(200U)
-                )
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(99ULL).with_max_iterations(200U))
                 .with_noise_variance(0.1)
                 .value();
         auto dfitted_fsa = dgpr_fsa.fit(train_src, y_train);
@@ -129,6 +136,7 @@ namespace
         EXPECT_LE(dfitted_fsa->neg_log_marginal_likelihood(), dfitted_fixed->neg_log_marginal_likelihood() + 1e-6);
     }
 
+    /// @brief `DistanceGprTest.WithPointsTransformsAndNegativeControls` の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceGprTest, WithPointsTransformsAndNegativeControls)
     {
         constexpr std::size_t n = 8U;
@@ -141,8 +149,7 @@ namespace
         const auto d2_cross = pairwise_sq_dist(x_train, n, x_query, m, 1U);
 
         const cxxgpr::ScalarDistance slot;
-        const auto dkernel =
-            slot.matern(cxxgpr::MaternKernel::create(1.0, cxxgpr::MaternNu::ThreeHalves).value())
+        const auto dkernel = slot.matern(cxxgpr::MaternKernel::create(1.0, cxxgpr::MaternNu::ThreeHalves).value())
             + cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value());
 
         cxxgpr::DistanceSource train_src;
@@ -181,6 +188,8 @@ namespace
         EXPECT_EQ(trainer.factor(neg_src, x_ref, y_train).error().code(), cxxgpr::GprErrorCode::InvalidDistance);
     }
 
+    /// @brief `DistanceGprTest.FitOptimizationLoopFallsBackToDoubleOnIllConditionedDistances`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceGprTest, FitOptimizationLoopFallsBackToDoubleOnIllConditionedDistances)
     {
         const std::vector<double> x_ill{0.0, 1e-6, 0.5, 1.0, 1.5, 2.0};
@@ -197,9 +206,9 @@ namespace
             cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 1e-9).value()).value();
 
         // DistanceOnly + NelderMead (DistanceSource 渡し、enable_leaf_cache == false 経路)。
-        auto nm_trainer = cxxgpr::DistanceGpr(dkernel)
-                              .with_likelihood(tight_lik)
-                              .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U));
+        auto nm_trainer = cxxgpr::DistanceGpr(dkernel).with_likelihood(tight_lik).with_optimizer(
+            cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U)
+        );
         auto nm_fitted = nm_trainer.fit(train_src, y_ill);
         ASSERT_TRUE(nm_fitted.has_value()) << nm_fitted.error().message();
         EXPECT_TRUE(nm_fitted->uses_f64_factor());
@@ -217,10 +226,9 @@ namespace
         ASSERT_EQ(nm_loo->mean.size(), n);
 
         // DistanceOnly + FastSimulatedAnnealing (LeafCache + value_at_changes 経路)。
-        auto fsa_trainer =
-            cxxgpr::DistanceGpr(dkernel)
-                .with_likelihood(tight_lik)
-                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(23ULL).with_max_iterations(60U));
+        auto fsa_trainer = cxxgpr::DistanceGpr(dkernel).with_likelihood(tight_lik).with_optimizer(
+            cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(23ULL).with_max_iterations(60U)
+        );
         auto fsa_fitted = fsa_trainer.fit(train_src, y_ill);
         ASSERT_TRUE(fsa_fitted.has_value()) << fsa_fitted.error().message();
         EXPECT_TRUE(fsa_fitted->uses_f64_factor());
@@ -242,13 +250,12 @@ namespace
         }
 
         // WithPoints + NelderMead 経路。
-        const auto wp_kernel =
-            slot.rbf(cxxgpr::RbfKernel::create(1.0).value())
+        const auto wp_kernel = slot.rbf(cxxgpr::RbfKernel::create(1.0).value())
             + cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.2).value());
         const cxxgpr::MatrixRef<double> x_ref(x_ill.data(), n, 1U, n);
-        auto wp_trainer = cxxgpr::DistanceGpr(wp_kernel)
-                              .with_likelihood(tight_lik)
-                              .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(60U));
+        auto wp_trainer = cxxgpr::DistanceGpr(wp_kernel).with_likelihood(tight_lik).with_optimizer(
+            cxxgpr::optimizer::NelderMead{}.with_max_iterations(60U)
+        );
         auto wp_fitted = wp_trainer.fit(train_src, x_ref, y_ill);
         ASSERT_TRUE(wp_fitted.has_value()) << wp_fitted.error().message();
         EXPECT_TRUE(wp_fitted->uses_f64_factor());
@@ -260,6 +267,8 @@ namespace
         }
     }
 
+    /// @brief `DistanceGprTest.FitIllConditionedArdFsaHysteresisAndFactorReuseMatchesExactFactor`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceGprTest, FitIllConditionedArdFsaHysteresisAndFactorReuseMatchesExactFactor)
     {
         constexpr std::size_t n = 12U;
@@ -270,8 +279,8 @@ namespace
         {
             for (std::size_t row = 0U; row < n; ++row)
             {
-                x_ill[(col * n) + row] =
-                    std::sin(static_cast<double>((row * 7U) + (col * 5U) + 1U) * 0.31) + (0.2 * static_cast<double>(row));
+                x_ill[(col * n) + row] = std::sin(static_cast<double>((row * 7U) + (col * 5U) + 1U) * 0.31)
+                    + (0.2 * static_cast<double>(row));
             }
         }
         for (std::size_t col = 0U; col < d; ++col)
@@ -306,10 +315,9 @@ namespace
         const auto tight_lik =
             cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 1e-9).value()).value();
 
-        auto fsa_trainer =
-            cxxgpr::DistanceGpr(dkernel)
-                .with_likelihood(tight_lik)
-                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(42ULL).with_max_iterations(80U));
+        auto fsa_trainer = cxxgpr::DistanceGpr(dkernel).with_likelihood(tight_lik).with_optimizer(
+            cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(42ULL).with_max_iterations(80U)
+        );
         auto fitted = fsa_trainer.fit(train_src, y_ill);
         ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
         EXPECT_TRUE(fitted->uses_f64_factor());
@@ -324,6 +332,60 @@ namespace
         for (std::size_t i = 0U; i < n; ++i)
         {
             EXPECT_NEAR(pred->mean[i], y_ill[i], 1e-3);
+        }
+    }
+
+    /// @brief 奇数・偶数サンプル数で DistanceGpr の ConstantKernel・WhiteKernel 畳み込み LeafCache 結合が座標版 Gpr
+    /// と厳密一致することを検証する。
+    TEST(DistanceGprTest, ConstantAndWhiteLeafCacheCombineMatchesCoordGprForOddAndEvenN)
+    {
+        for (const std::size_t n : {std::size_t{15U}, std::size_t{16U}})
+        {
+            std::vector<double> x(n);
+            std::vector<double> y(n);
+            for (std::size_t i = 0U; i < n; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(n - 1U);
+                x[i] = t;
+                y[i] = std::sin(4.0 * t) + (0.25 * std::cos(9.0 * t));
+            }
+            const cxxgpr::MatrixRef<double> x_ref(x.data(), n, 1U, n);
+            const auto d2 = pairwise_sq_dist(x, n, x, n, 1U);
+
+            const cxxgpr::ScalarDistance slot;
+            const auto dkernel =
+                (cxxgpr::DistanceKernel<cxxgpr::DistanceOnly>(cxxgpr::ConstantKernel::create(1.4).value())
+                    * slot.rbf(cxxgpr::RbfKernel::create(0.35).value()))
+                + cxxgpr::DistanceKernel<cxxgpr::DistanceOnly>(cxxgpr::WhiteKernel::create(0.02).value());
+            const auto cspec = (cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.4).value())
+                                   * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.35).value()))
+                + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(0.02).value());
+
+            cxxgpr::DistanceSource train_src;
+            train_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2.data(), n, n, n));
+
+            const auto opt = cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(19ULL).with_max_iterations(45U);
+            auto d_fit =
+                cxxgpr::DistanceGpr(dkernel).with_optimizer(opt).with_noise_variance(1e-2).value().fit(train_src, y);
+            auto c_fit = cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(cspec, opt)
+                             .with_noise_variance(1e-2)
+                             .value()
+                             .fit(x_ref, y);
+            ASSERT_TRUE(d_fit.has_value()) << d_fit.error().message();
+            ASSERT_TRUE(c_fit.has_value()) << c_fit.error().message();
+            auto d_exact = d_fit->into_trainer().factor(train_src, y);
+            ASSERT_TRUE(d_exact.has_value()) << d_exact.error().message();
+            EXPECT_NEAR(d_fit->neg_log_marginal_likelihood(), d_exact->neg_log_marginal_likelihood(), 1e-12);
+            EXPECT_NEAR(d_fit->neg_log_marginal_likelihood(), c_fit->neg_log_marginal_likelihood(), 5e-5);
+
+            auto d_pred = d_fit->predict(train_src);
+            auto c_pred = c_fit->predict(x_ref);
+            ASSERT_TRUE(d_pred.has_value() && c_pred.has_value());
+            for (std::size_t i = 0U; i < n; ++i)
+            {
+                EXPECT_NEAR(d_pred->mean[i], c_pred->mean[i], 1e-10);
+                EXPECT_NEAR(d_pred->variance[i], c_pred->variance[i], 1e-6);
+            }
         }
     }
 

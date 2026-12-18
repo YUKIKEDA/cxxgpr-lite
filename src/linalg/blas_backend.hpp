@@ -73,8 +73,6 @@ namespace cxxgpr::detail
         std::size_t ldc
     ) noexcept;
 
-
-
     /// @brief 下三角行列 L に対し、インプレースで B <- op(L)^{-1} B または B <- B op(L)^{-T} を解く。
     /// @param[in] right_side true のとき X * op(L) = alpha * B、false のとき op(L) * X = alpha * B を解く。
     /// @param[in] trans_a 三角行列 L の転置フラグ。
@@ -259,20 +257,20 @@ namespace cxxgpr::detail
         float* y
     ) noexcept;
 
-
-
     /// @brief 列優先下三角 Rectangular Full Packed コレスキー因子の逆行列 `L <- L^{-1}` をインプレースで計算する。
     /// @param[in] n 行列の次数。
     /// @param[in,out] arf normal 下三角 RFP 配置の長さ `n * (n + 1) / 2` の連続バッファ。
     /// `L^{-1}` で上書きされる。
-    /// @return 成功時は true、いずれかのサブブロック逆行列計算が失敗またはサイズがバックエンド整数上限を超過した場合は false。
+    /// @return 成功時は true、いずれかのサブブロック逆行列計算が失敗またはサイズがバックエンド整数上限を超過した場合は
+    /// false。
     [[nodiscard]] bool blas_rfp_invert_in_place(std::size_t n, double* arf) noexcept;
 
     /// @brief `blas_rfp_invert_in_place` の単精度オーバーロード。
     /// @param[in] n 行列の次数。
     /// @param[in,out] arf normal 下三角 RFP 配置の長さ `n * (n + 1) / 2` の連続バッファ。
     /// `L^{-1}` で上書きされる。
-    /// @return 成功時は true、いずれかのサブブロック逆行列計算が失敗またはサイズがバックエンド整数上限を超過した場合は false。
+    /// @return 成功時は true、いずれかのサブブロック逆行列計算が失敗またはサイズがバックエンド整数上限を超過した場合は
+    /// false。
     [[nodiscard]] bool blas_rfp_invert_in_place(std::size_t n, float* arf) noexcept;
 
     /// @brief normal 下三角 RFP コレスキー分解 `A = L L^T` をインプレースで計算する。
@@ -291,9 +289,71 @@ namespace cxxgpr::detail
     /// `std::numeric_limits<std::size_t>::max()`。
     [[nodiscard]] std::size_t blas_rfp_cholesky_in_place(std::size_t n, float* arf) noexcept;
 
+    /// @brief normal 下三角 RFP コレスキー因子 `L` を用いて `(L * L^T) * X = B` をインプレース求解する。
+    /// @param[in] n 行列次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解 `X` で上書きされる列優先右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    /// @return 成功時は true、引数不正またはサイズ超過時は false。
+    [[nodiscard]] bool blas_rfp_solve_llt_in_place(
+        std::size_t n, std::size_t nrhs, const double* arf, double* b, std::size_t ldb
+    ) noexcept;
 
+    /// @brief `blas_rfp_solve_llt_in_place` の単精度オーバーロード。
+    /// @param[in] n 行列次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解 `X` で上書きされる列優先右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    /// @return 成功時は true、引数不正またはサイズ超過時は false。
+    [[nodiscard]] bool blas_rfp_solve_llt_in_place(
+        std::size_t n, std::size_t nrhs, const float* arf, float* b, std::size_t ldb
+    ) noexcept;
 
+    /// @brief normal 下三角 RFP コレスキー因子 `L` を用いて前進代入 `L * X = B` をインプレース求解する。
+    /// @param[in] n 行列次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解 `X` で上書きされる列優先右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    void blas_rfp_solve_lower_in_place(
+        std::size_t n, std::size_t nrhs, const double* arf, double* b, std::size_t ldb
+    ) noexcept;
 
+    /// @brief `blas_rfp_solve_lower_in_place` の単精度オーバーロード。
+    /// @param[in] n 行列次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解 `X` で上書きされる列優先右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    void blas_rfp_solve_lower_in_place(
+        std::size_t n, std::size_t nrhs, const float* arf, float* b, std::size_t ldb
+    ) noexcept;
+
+    /// @brief 列優先下三角対称行列に対する `y = alpha * A * x + beta * y` を計算する。
+    /// @param[in] n 対称行列 `A` の次数。
+    /// @param[in] alpha スカラー乗数。
+    /// @param[in] a 下三角を参照する対称行列ポインタ。
+    /// @param[in] lda `a` のリーディング次元。
+    /// @param[in] x 入力ベクトル（長さ `n`）。
+    /// @param[in] beta 出力ベクトルの既存値乗数。
+    /// @param[in,out] y 出力ベクトル（長さ `n`）。
+    void blas_symv_lower(
+        std::size_t n, double alpha, const double* a, std::size_t lda, const double* x, double beta, double* y
+    ) noexcept;
+
+    /// @brief 列優先上三角対称行列に対する `y = alpha * A * x + beta * y` を計算する。
+    /// @param[in] n 対称行列 `A` の次数。
+    /// @param[in] alpha スカラー乗数。
+    /// @param[in] a 上三角を参照する対称行列ポインタ。
+    /// @param[in] lda `a` のリーディング次元。
+    /// @param[in] x 入力ベクトル（長さ `n`）。
+    /// @param[in] beta 出力ベクトルの既存値乗数。
+    /// @param[in,out] y 出力ベクトル（長さ `n`）。
+    void blas_symv_upper(
+        std::size_t n, double alpha, const double* a, std::size_t lda, const double* x, double beta, double* y
+    ) noexcept;
 
     /// @brief 内積 sum_k static_cast<Accum>(a[k]) * static_cast<Accum>(b[k]) を累積計算する。
     /// @details OpenMP リージョン内で安全であり、固定インデックス順によりスレッド数に依存せずビット決定的。
@@ -337,6 +397,5 @@ namespace cxxgpr::detail
     {
         return dot_accum<double>(a, b, len);
     }
-
 
 }  // namespace cxxgpr::detail

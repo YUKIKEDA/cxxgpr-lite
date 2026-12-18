@@ -76,18 +76,18 @@ namespace
         // IEEE 754 uint64_t ビットキャストで検証し、1 ULP のズレも検出しつつ clang-tidy も満たす。
         cxxgpr::SeededRng unit_rng0(0);
         cxxgpr::SeededRng open_rng0(0);
-        for (std::size_t i = 0; i < expected_unit_bits_seed_0.size(); ++i)
+        for (const std::uint64_t expected_bits : expected_unit_bits_seed_0)
         {
-            EXPECT_EQ(std::bit_cast<std::uint64_t>(unit_rng0.unit()), expected_unit_bits_seed_0.at(i));
-            EXPECT_EQ(std::bit_cast<std::uint64_t>(open_rng0.open_unit()), expected_unit_bits_seed_0.at(i));
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(unit_rng0.unit()), expected_bits);
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(open_rng0.open_unit()), expected_bits);
         }
 
         cxxgpr::SeededRng unit_rng42(42);
         cxxgpr::SeededRng open_rng42(42);
-        for (std::size_t i = 0; i < expected_unit_bits_seed_42.size(); ++i)
+        for (const std::uint64_t expected_bits : expected_unit_bits_seed_42)
         {
-            EXPECT_EQ(std::bit_cast<std::uint64_t>(unit_rng42.unit()), expected_unit_bits_seed_42.at(i));
-            EXPECT_EQ(std::bit_cast<std::uint64_t>(open_rng42.open_unit()), expected_unit_bits_seed_42.at(i));
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(unit_rng42.unit()), expected_bits);
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(open_rng42.open_unit()), expected_bits);
         }
 
         // 同じシードはビット同一の状態と乱数を再現し、異なるシードは分岐する。

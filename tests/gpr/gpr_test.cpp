@@ -17,6 +17,8 @@
 namespace
 {
 
+    /// @brief `GprTest.FitWithNelderMeadAndFsaReducesMllAndPredictsAccurately`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(GprTest, FitWithNelderMeadAndFsaReducesMllAndPredictsAccurately)
     {
         constexpr std::size_t n = 16U;
@@ -26,7 +28,7 @@ namespace
         {
             const double t = -3.0 + (6.0 * static_cast<double>(i) / static_cast<double>(n - 1U));
             x_train[i] = t;
-            y_train[i] = std::sin(t) + 0.1 * std::cos(2.0 * t);
+            y_train[i] = std::sin(t) + (0.1 * std::cos(2.0 * t));
         }
         const cxxgpr::MatrixRef<double> x_ref(x_train.data(), n, 1U, n);
 
@@ -41,12 +43,11 @@ namespace
         EXPECT_TRUE(fixed_fitted->refinement_summary().has_value());
 
         // NelderMead による最適化。
-        auto nm_trainer = cxxgpr::Gpr(spec)
-                              .with_optimizer(
-                                  cxxgpr::optimizer::NelderMead{}.with_restarts(2U, 42ULL).with_max_iterations(300U)
-                              )
-                              .with_noise_variance(0.1)
-                              .value();
+        auto nm_trainer =
+            cxxgpr::Gpr(spec)
+                .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_restarts(2U, 42ULL).with_max_iterations(300U))
+                .with_noise_variance(0.1)
+                .value();
         const auto mem_est = nm_trainer.estimate_fit_memory(n, 1U);
         ASSERT_TRUE(mem_est.has_value());
         EXPECT_GT(mem_est->peak_bytes, 0U);
@@ -59,9 +60,7 @@ namespace
         // FastSimulatedAnnealing による最適化（増分 LeafCache 経路を実行）。
         auto fsa_trainer =
             cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec)
-                .with_optimizer(
-                    cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(123ULL).with_max_iterations(300U)
-                )
+                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(123ULL).with_max_iterations(300U))
                 .with_noise_variance(0.1)
                 .value();
         auto fsa_fitted = fsa_trainer.fit(x_ref, y_train);
@@ -80,7 +79,7 @@ namespace
         const double sigma2 = nm_fitted->likelihood().noise_variance();
         for (std::size_t j = 0; j < x_query.size(); ++j)
         {
-            const double truth = std::sin(x_query[j]) + 0.1 * std::cos(2.0 * x_query[j]);
+            const double truth = std::sin(x_query[j]) + (0.1 * std::cos(2.0 * x_query[j]));
             EXPECT_NEAR(pred_obs->mean[j], truth, 0.25);
             EXPECT_DOUBLE_EQ(pred_obs->mean[j], pred_lat->mean[j]);
             EXPECT_NEAR(pred_obs->variance[j] - pred_lat->variance[j], sigma2, 1e-10);
@@ -97,6 +96,7 @@ namespace
         }
     }
 
+    /// @brief `GprTest.TransformsLooRefitAndIntoTrainer` の動作・境界条件・契約を検証するテストケース。
     TEST(GprTest, TransformsLooRefitAndIntoTrainer)
     {
         constexpr std::size_t n = 10U;
@@ -105,11 +105,11 @@ namespace
         std::vector<double> y_train(n);
         for (std::size_t i = 0; i < n; ++i)
         {
-            const double x0 = 100.0 + 10.0 * static_cast<double>(i);
-            const double x1 = -5.0 + 0.5 * static_cast<double>(i);
+            const double x0 = 100.0 + (10.0 * static_cast<double>(i));
+            const double x1 = -5.0 + (0.5 * static_cast<double>(i));
             x_train[i] = x0;
             x_train[n + i] = x1;
-            y_train[i] = 500.0 + 25.0 * std::sin(0.2 * static_cast<double>(i)) + 3.0 * x1;
+            y_train[i] = 500.0 + (25.0 * std::sin(0.2 * static_cast<double>(i))) + (3.0 * x1);
         }
         const cxxgpr::MatrixRef<double> x_ref(x_train.data(), n, d, n);
 
@@ -149,6 +149,8 @@ namespace
         EXPECT_NEAR(factored_again->neg_log_marginal_likelihood(), refitted->neg_log_marginal_likelihood(), 1e-6);
     }
 
+    /// @brief `GprTest.DoublePrecisionRfpFallbackOnIllConditionedMatrixAndNegativeControls`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(GprTest, DoublePrecisionRfpFallbackOnIllConditionedMatrixAndNegativeControls)
     {
         const std::vector<double> x_ill{0.0, 1e-6, 1.0, 2.0};
@@ -156,7 +158,8 @@ namespace
         const cxxgpr::MatrixRef<double> x_ref(x_ill.data(), 4U, 1U, 4U);
 
         const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
-        const auto tight_lik = cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 10.0).value()).value();
+        const auto tight_lik =
+            cxxgpr::GaussianLikelihood::create(1e-10, cxxgpr::Interval::positive(1e-12, 10.0).value()).value();
         auto trainer = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_likelihood(tight_lik);
         auto fitted = trainer.factor(x_ref, y_ill);
         ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
@@ -182,6 +185,8 @@ namespace
         EXPECT_EQ(fitted->predict(bad_q_ref).error().code(), cxxgpr::GprErrorCode::DimensionMismatch);
     }
 
+    /// @brief `GprTest.FitOptimizationLoopFallsBackToDoubleOnIllConditionedMatrix`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(GprTest, FitOptimizationLoopFallsBackToDoubleOnIllConditionedMatrix)
     {
         const std::vector<double> x_ill{0.0, 1e-6, 0.5, 1.0, 1.5, 2.0};
@@ -200,9 +205,9 @@ namespace
         EXPECT_TRUE(fixed_fitted->uses_f64_factor());
 
         // NelderMead (enable_leaf_cache == false 経路) での最適化ループ内倍精度フォールバック。
-        auto nm_trainer = cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(spec)
-                              .with_likelihood(tight_lik)
-                              .with_optimizer(cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U));
+        auto nm_trainer = cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(spec).with_likelihood(tight_lik).with_optimizer(
+            cxxgpr::optimizer::NelderMead{}.with_max_iterations(80U)
+        );
         auto nm_fitted = nm_trainer.fit(x_ref, y_ill);
         ASSERT_TRUE(nm_fitted.has_value()) << nm_fitted.error().message();
         EXPECT_TRUE(nm_fitted->uses_f64_factor());
@@ -222,9 +227,9 @@ namespace
 
         // FastSimulatedAnnealing (LeafCache + value_at_changes 経路) での最適化ループ内倍精度フォールバック。
         auto fsa_trainer =
-            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec)
-                .with_likelihood(tight_lik)
-                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(17ULL).with_max_iterations(60U));
+            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec).with_likelihood(tight_lik).with_optimizer(
+                cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(17ULL).with_max_iterations(60U)
+            );
         auto fsa_fitted = fsa_trainer.fit(x_ref, y_ill);
         ASSERT_TRUE(fsa_fitted.has_value()) << fsa_fitted.error().message();
         EXPECT_TRUE(fsa_fitted->uses_f64_factor());
@@ -238,6 +243,8 @@ namespace
         }
     }
 
+    /// @brief `GprTest.FitIllConditionedArdFsaHysteresisAndFactorReuseMatchesExactFactor`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(GprTest, FitIllConditionedArdFsaHysteresisAndFactorReuseMatchesExactFactor)
     {
         constexpr std::size_t n = 12U;
@@ -248,8 +255,8 @@ namespace
         {
             for (std::size_t row = 0U; row < n; ++row)
             {
-                x_ill[(col * n) + row] =
-                    std::sin(static_cast<double>((row * 7U) + (col * 5U) + 1U) * 0.31) + (0.2 * static_cast<double>(row));
+                x_ill[(col * n) + row] = std::sin(static_cast<double>((row * 7U) + (col * 5U) + 1U) * 0.31)
+                    + (0.2 * static_cast<double>(row));
             }
         }
         // 末尾 2 点を 1e-6 だけ離して float Cholesky を確実に失敗させ、ヒステリシス + LeafCache<double> を駆動する。
@@ -269,9 +276,9 @@ namespace
 
         // 80 反復で 32 ステップ周期プローブを 2 回以上またぎ、LeafCache<double> 差分更新と最終因子再利用を検証する。
         auto fsa_trainer =
-            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec)
-                .with_likelihood(tight_lik)
-                .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(42ULL).with_max_iterations(80U));
+            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec).with_likelihood(tight_lik).with_optimizer(
+                cxxgpr::optimizer::FastSimulatedAnnealing{}.with_seed(42ULL).with_max_iterations(80U)
+            );
         auto fitted = fsa_trainer.fit(x_ref, y_ill);
         ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
         EXPECT_TRUE(fitted->uses_f64_factor());

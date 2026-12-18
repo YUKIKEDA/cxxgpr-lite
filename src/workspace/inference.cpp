@@ -20,24 +20,12 @@
 #    include <omp.h>
 #endif
 
+#include "linalg/blas_backend.hpp"
 #include "linalg/rfp.hpp"
 #include "workspace/predict_diagonal.hpp"
 
 namespace cxxgpr
 {
-    namespace detail
-    {
-        template <KernelScalarConcept AccumT, KernelScalarConcept T1, KernelScalarConcept T2>
-        [[nodiscard]] inline AccumT dot_accum(const T1* a, const T2* b, std::size_t n) noexcept
-        {
-            double sum = 0.0;
-            for (std::size_t i = 0U; i < n; ++i)
-            {
-                sum += static_cast<double>(a[i]) * static_cast<double>(b[i]);
-            }
-            return static_cast<AccumT>(sum);
-        }
-    }  // namespace detail
 
     namespace
     {
@@ -54,11 +42,8 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch l_factor が n x n でない、または alpha.size() != n の場合。
         /// @retval GprErrorCode::DimensionMismatch x_query.cols() != x_train.cols() の場合。
         /// @retval GprErrorCode::NonFiniteInput alpha に NaN または +/-Inf が含まれる場合。
-                [[nodiscard]] std::expected<void, GprError> validate_predict_inputs(
-            MatrixRef<float> x_train,
-            RfpRef<float> l_factor,
-            std::span<const double> alpha,
-            MatrixRef<float> x_query
+        [[nodiscard]] std::expected<void, GprError> validate_predict_inputs(
+            MatrixRef<float> x_train, RfpRef<float> l_factor, std::span<const double> alpha, MatrixRef<float> x_query
         )
         {
             // 検証順序を適用する: 非空 -> 因子および alpha 次元 -> 特徴量次元 -> 有限性。
@@ -112,7 +97,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::NonFiniteInput alpha または座標に NaN または +/-Inf が含まれる場合。
         /// @retval GprErrorCode::SizeOverflow ワークスペース次元が std::size_t をオーバーフローする場合。
         /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットがある場合。
-                [[nodiscard]] std::expected<void, GprError> compute_mean_and_v_into(
+        [[nodiscard]] std::expected<void, GprError> compute_mean_and_v_into(
             const CompiledKernel<float>& kernel,
             MatrixRef<float> x_train,
             RfpRef<float> l_factor,
@@ -203,7 +188,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow ワークスペースサイジングが std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットがある場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
-        std::expected<void, GprError> detail::predict_diagonal_into(
+    std::expected<void, GprError> detail::predict_diagonal_into(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
         MatrixRef<float> x_train,
@@ -275,6 +260,179 @@ namespace cxxgpr
         return {};
     }
 
+    /// @brief 倍精度交差カーネル評価を 1 回のみ列ブロック実行し、平均算出と単精度 L 求解・分散算出を融合する。
+    /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
+    /// @param[in] likelihood 学習済みガウス尤度。
+    /// @param[in] x_train_f64 倍精度学習座標。
+    /// @param[in] l_f32 検証済みの単精度 RFP コレスキー因子。
+    /// @param[in] alpha 改良済み倍精度重み。
+    /// @param[in] x_query_f64 倍精度クエリ座標。
+    /// @param[in] options 予測オプション。
+    /// @param[in,out] ws 再利用可能クエリワークスペース。
+    /// @param[out] out 出力予測モーメント。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
+    std::expected<void, GprError> detail::predict_mixed_streamed_into(
+        const CompiledKernel<double>& kernel_f64,
+        const GaussianLikelihood& likelihood,
+        MatrixRef<double> x_train_f64,
+        RfpRef<float> l_f32,
+        std::span<const double> alpha,
+        MatrixRef<double> x_query_f64,
+        const PredictOptions& options,
+        QueryWorkspace& ws,
+        Prediction<double>& out
+    )
+    {
+        const std::size_t n = x_train_f64.rows();
+        const std::size_t d = x_train_f64.cols();
+        const std::size_t m = x_query_f64.rows();
+        if (n == 0U || m == 0U || d == 0U || l_f32.is_empty() || l_f32.data() == nullptr || alpha.empty())
+        {
+            return std::unexpected(GprError::empty_input());
+        }
+        if (l_f32.order() != n || alpha.size() != n)
+        {
+            return std::unexpected(GprError::length_mismatch("factor or alpha size mismatch in prediction"));
+        }
+        if (x_query_f64.cols() != d)
+        {
+            return std::unexpected(GprError::dimension_mismatch(x_query_f64.cols(), d));
+        }
+
+        constexpr std::size_t k_stream_block_cols = 64U;
+        const std::size_t block_cols = std::min(m, k_stream_block_cols);
+        const std::size_t depth = kernel_f64.nested_depth();
+        auto diag_scratch_len = checked_mul(depth + 1U, m);
+        auto bxd = checked_mul(block_cols, d);
+        auto bnm = checked_mul(n, block_cols);
+        if (!diag_scratch_len.has_value())
+        {
+            return std::unexpected(std::move(diag_scratch_len).error());
+        }
+        if (!bxd.has_value())
+        {
+            return std::unexpected(std::move(bxd).error());
+        }
+        if (!bnm.has_value())
+        {
+            return std::unexpected(std::move(bnm).error());
+        }
+
+        if (ws.query_kss_f64.size() < m)
+        {
+            ws.query_kss_f64.resize(m);
+        }
+        if (ws.query_diag_scratch_f64.size() < *diag_scratch_len)
+        {
+            ws.query_diag_scratch_f64.resize(*diag_scratch_len);
+        }
+        if (auto diag = kernel_f64.fill_diag(
+                x_query_f64, std::span<double>(ws.query_kss_f64.data(), m), ws.query_diag_scratch_f64
+            );
+            !diag.has_value())
+        {
+            return diag;
+        }
+
+        if (ws.query_x_block_f64.size() < *bxd)
+        {
+            ws.query_x_block_f64.resize(*bxd);
+        }
+        if (ws.query_k_block_f64.size() < *bnm)
+        {
+            ws.query_k_block_f64.resize(*bnm);
+        }
+        if (ws.query_scratch_block_f64.size() < *bnm)
+        {
+            ws.query_scratch_block_f64.resize(*bnm);
+        }
+        if (ws.query_k_star.size() < *bnm)
+        {
+            ws.query_k_star.resize(*bnm);
+        }
+        if (ws.query_nested_f64.depth() < depth || ws.query_nested_f64.rows() < n
+            || ws.query_nested_f64.cols() < block_cols)
+        {
+            ws.query_nested_f64.resize(
+                std::max(ws.query_nested_f64.depth(), depth), std::max(ws.query_nested_f64.rows(), n),
+                std::max(ws.query_nested_f64.cols(), block_cols)
+            );
+        }
+
+        out.mean.resize(m);
+        out.variance.resize(m);
+        out.variance_kind = options.variance_kind;
+
+        for (std::size_t row_offset = 0U; row_offset < m; row_offset += block_cols)
+        {
+            const std::size_t cols_cur = std::min(block_cols, m - row_offset);
+            for (std::size_t feat = 0U; feat < d; ++feat)
+            {
+                std::copy_n(&x_query_f64(row_offset, feat), cols_cur, ws.query_x_block_f64.data() + (feat * cols_cur));
+            }
+            const MatrixRef<double> xqb_ref(ws.query_x_block_f64.data(), cols_cur, d, cols_cur);
+            const MatrixMut<double> kb64_mut(ws.query_k_block_f64.data(), n, cols_cur, n);
+            const MatrixMut<double> sb64_mut(ws.query_scratch_block_f64.data(), n, cols_cur, n);
+            if (auto ap = kernel_f64.apply_cross_points(x_train_f64, xqb_ref, kb64_mut, sb64_mut, ws.query_nested_f64);
+                !ap.has_value())
+            {
+                return ap;
+            }
+
+            const std::size_t block_elems = n * cols_cur;
+            const double* const kb64_ptr = ws.query_k_block_f64.data();
+            float* const kb32_ptr = ws.query_k_star.data();
+            const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if (block_elems >= 65536U)
+#endif
+            for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
+            {
+                const auto c = static_cast<std::size_t>(c_s);
+                const double* const col64 = kb64_ptr + (c * n);
+                float* const col32 = kb32_ptr + (c * n);
+                out.mean[row_offset + c] = detail::dot_accum<double>(col64, alpha.data(), n);
+                for (std::size_t r = 0U; r < n; ++r)
+                {
+                    col32[r] = static_cast<float>(col64[r]);
+                }
+            }
+
+            MatrixMut<float> kb32_mut(kb32_ptr, n, cols_cur, n);
+            if (auto sv = linalg::rfp::rfp_solve_lower_in_place(
+                    l_f32, kb32_mut, linalg::detail::FactorValidation::AlreadyValidated
+                );
+                !sv.has_value())
+            {
+                return sv;
+            }
+
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if (block_elems >= 65536U)
+#endif
+            for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
+            {
+                const auto c = static_cast<std::size_t>(c_s);
+                const float* const v_col = kb32_ptr + (c * n);
+                out.variance[row_offset + c] =
+                    ws.query_kss_f64[row_offset + c] - detail::dot_accum<double>(v_col, v_col, n);
+            }
+        }
+
+        const double noise_var =
+            (options.variance_kind == VarianceKind::Observation) ? likelihood.noise_variance() : 0.0;
+        for (std::size_t j = 0U; j < m; ++j)
+        {
+            const double latent_var = out.variance[j];
+            if (!std::isfinite(latent_var))
+            {
+                return std::unexpected(GprError::non_finite_kernel_value());
+            }
+            out.variance[j] = std::max(0.0, latent_var) + noise_var;
+        }
+        return {};
+    }
+
     /// @brief 事前確保済みバッファを用いて事後平均および対角予測分散を out へ計算する。
     /// @details compute_mean_and_v_into() を呼んで mu_* と V = L^-1 * K_* を得た後、ヒープ確保なしで
     /// workspace.query_kss に k(x*_j, x*_j) を評価し、max(0, k_** - ||v_j||_2^2) (+ sigma_n^2) を求める。
@@ -295,7 +453,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow ワークスペースサイジングが std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットがある場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
-        std::expected<void, GprError> predict_into(
+    std::expected<void, GprError> predict_into(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
         MatrixRef<float> x_train,
@@ -331,7 +489,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow ワークスペースサイジングが std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットがある場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
-        std::expected<Prediction<double>, GprError> predict(
+    std::expected<Prediction<double>, GprError> predict(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
         MatrixRef<float> x_train,
@@ -343,8 +501,7 @@ namespace cxxgpr
     )
     {
         Prediction<double> result;
-        if (auto res =
-                predict_into(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, result);
+        if (auto res = predict_into(kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, result);
             !res.has_value())
         {
             return std::unexpected(std::move(res).error());
@@ -371,7 +528,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor が特異または q_ii <= 0 を生じる場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 1 / q_ii、LOO 平均、または LOO 分散が非有限へ
     /// オーバーフローする場合。
-        std::expected<void, GprError> loo_predict_into(
+    std::expected<void, GprError> loo_predict_into(
         const GaussianLikelihood& likelihood,
         RfpRef<float> l_factor,
         std::span<const double> alpha,
@@ -432,7 +589,8 @@ namespace cxxgpr
             const Refine mean_i = y_train[i] - (alpha[i] / q_ii);
             const Refine var_i =
                 (options.variance_kind == VarianceKind::Observation) ? inv_q : std::max(Refine{0}, inv_q - noise_var);
-            // 非正規化の正の q_ii は上の > 0 検査を通過するが、1 / q_ii や alpha_i / q_ii は Inf にオーバーフローし得る。
+            // 非正規化の正の q_ii は上の > 0 検査を通過するが、1 / q_ii や alpha_i / q_ii は Inf
+            // にオーバーフローし得る。
             if (!std::isfinite(inv_q) || !std::isfinite(mean_i) || !std::isfinite(var_i))
             {
                 return std::unexpected(GprError::non_finite_kernel_value());
@@ -459,7 +617,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor が特異または q_ii <= 0 を生じる場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 1 / q_ii、LOO 平均、または LOO 分散が非有限へ
     /// オーバーフローする場合。
-        std::expected<Prediction<double>, GprError> loo_predict(
+    std::expected<Prediction<double>, GprError> loo_predict(
         const GaussianLikelihood& likelihood,
         RfpRef<float> l_factor,
         std::span<const double> alpha,
@@ -493,6 +651,13 @@ namespace cxxgpr
         return result;
     }
 
+    /// @brief `loo_predict_f64` を実行する。
+    /// @param[in] likelihood ガウス観測ノイズ尤度モデル。
+    /// @param[in] l_factor `l_factor` パラメータ。
+    /// @param[in] alpha `alpha` パラメータ。
+    /// @param[in] y_train 学習用目的変数スパン。
+    /// @param[in] options 予測または評価の動作オプション。
+    /// @return 成功時は計算結果、失敗時は `GprError`。
     std::expected<Prediction<double>, GprError> loo_predict_f64(
         const GaussianLikelihood& likelihood,
         RfpRef<double> l_factor,

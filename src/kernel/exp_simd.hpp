@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file exp_simd.hpp
 /// @brief カーネル評価向けの内部AVX-512、AVX2+FMA、SSE2およびポータブルSIMDバッチヘルパー。
-/// @details AVX-512、AVX2+FMA、SSE2およびポータブルC++23スカラーフォールバックにわたり、`FastApprox`（1-2 ULP Estrin）を用いた
-/// 連続列スライスプリミティブ（`scale_set_slice`、`axpy_slice`、`set_scaled_sq_diff_slice`、
+/// @details AVX-512、AVX2+FMA、SSE2およびポータブルC++23スカラーフォールバックにわたり、`FastApprox`（1-2 ULP
+/// Estrin）を用いた 連続列スライスプリミティブ（`scale_set_slice`、`axpy_slice`、`set_scaled_sq_diff_slice`、
 /// `add_scaled_sq_diff_slice`、`set_dot_slice`、`add_dot_slice`、`exp_scaled_nonpos_in_place`、
 /// および `matern_s2_in_place`）を提供します。
 #pragma once
 
+#include "cxxgpr/core/views.hpp"
 #include "cxxgpr/kernel/exp.hpp"
 #include "cxxgpr/kernel/leaves.hpp"
-#include "cxxgpr/core/views.hpp"
 
 #include <algorithm>
 #include <array>
@@ -159,8 +159,6 @@ namespace cxxgpr::detail
         const __m512i vexp_bits = _mm512_slli_epi32(_mm512_add_epi32(_mm512_castps_si512(vd_int), v127), 23);
         return _mm512_maskz_mul_ps(vmask, vp, _mm512_castsi512_ps(vexp_bits));
     }
-
-
 
 #endif
 
@@ -430,10 +428,6 @@ namespace cxxgpr::detail
         out1 = _mm256_and_ps(_mm256_mul_ps(vp1, _mm256_castsi256_ps(vexp1)), vmask1);
     }
 
-
-
-
-
 #endif
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -511,10 +505,6 @@ namespace cxxgpr::detail
         const __m128i vexp_bits = _mm_slli_epi32(_mm_add_epi32(_mm_castps_si128(vd_int), v127), 23);
         return _mm_and_ps(_mm_mul_ps(vp, _mm_castsi128_ps(vexp_bits)), vmask);
     }
-
-
-
-
 
 #endif
 
@@ -936,19 +926,22 @@ namespace cxxgpr::detail
     }
 
     /// @brief 4本の連続スライスを一括で `dst[k] += s0[k]*w0 + s1[k]*w1 + s2[k]*w2 + s3[k]*w3` と累積加算します。
-    /// @details 出力バッファ `dst` のロード/ストアを 4 次元あたり 1 回に集約し、高次元時の L1 キャッシュ帯域消費を削減します。
+    /// @details 出力バッファ `dst` のロード/ストアを 4 次元あたり 1 回に集約し、高次元時の L1
+    /// キャッシュ帯域消費を削減します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] dst 長さ `len` 以上の累積先バッファ。
+    /// @param[in] s0 第1入力スライス。
+    /// @param[in] w0 第1スライスのスカラー重み。
+    /// @param[in] s1 第2入力スライス。
+    /// @param[in] w1 第2スライスのスカラー重み。
+    /// @param[in] s2 第3入力スライス。
+    /// @param[in] w2 第3スライスのスカラー重み。
+    /// @param[in] s3 第4入力スライス。
+    /// @param[in] w3 第4スライスのスカラー重み。
+    /// @param[in] len 処理する連続要素数。
     template <KernelScalarConcept T>
     inline void axpy_slice_4(
-        T* dst,
-        const T* s0,
-        T w0,
-        const T* s1,
-        T w1,
-        const T* s2,
-        T w2,
-        const T* s3,
-        T w3,
-        std::size_t len
+        T* dst, const T* s0, T w0, const T* s1, T w1, const T* s2, T w2, const T* s3, T w3, std::size_t len
     ) noexcept
     {
         std::size_t k = 0U;
@@ -982,17 +975,10 @@ namespace cxxgpr::detail
                 for (; k + 4U <= len; k += 4U)
                 {
                     __m256d vd = _mm256_loadu_pd(dst + k);
-#    ifdef __FMA__
-                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s0 + k), vw0, vd);
-                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s1 + k), vw1, vd);
-                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s2 + k), vw2, vd);
-                    vd = _mm256_fmadd_pd(_mm256_loadu_pd(s3 + k), vw3, vd);
-#    else
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s0 + k), vw0));
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s1 + k), vw1));
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s2 + k), vw2));
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_loadu_pd(s3 + k), vw3));
-#    endif
+                    vd = simd_fmadd_pd(_mm256_loadu_pd(s0 + k), vw0, vd);
+                    vd = simd_fmadd_pd(_mm256_loadu_pd(s1 + k), vw1, vd);
+                    vd = simd_fmadd_pd(_mm256_loadu_pd(s2 + k), vw2, vd);
+                    vd = simd_fmadd_pd(_mm256_loadu_pd(s3 + k), vw3, vd);
                     _mm256_storeu_pd(dst + k, vd);
                 }
             }
@@ -1046,17 +1032,10 @@ namespace cxxgpr::detail
                 for (; k + 8U <= len; k += 8U)
                 {
                     __m256 vd = _mm256_loadu_ps(dst + k);
-#    ifdef __FMA__
-                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s0 + k), vw0, vd);
-                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s1 + k), vw1, vd);
-                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s2 + k), vw2, vd);
-                    vd = _mm256_fmadd_ps(_mm256_loadu_ps(s3 + k), vw3, vd);
-#    else
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s0 + k), vw0));
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s1 + k), vw1));
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s2 + k), vw2));
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_loadu_ps(s3 + k), vw3));
-#    endif
+                    vd = simd_fmadd_ps(_mm256_loadu_ps(s0 + k), vw0, vd);
+                    vd = simd_fmadd_ps(_mm256_loadu_ps(s1 + k), vw1, vd);
+                    vd = simd_fmadd_ps(_mm256_loadu_ps(s2 + k), vw2, vd);
+                    vd = simd_fmadd_ps(_mm256_loadu_ps(s3 + k), vw3, vd);
                     _mm256_storeu_ps(dst + k, vd);
                 }
             }
@@ -1088,6 +1067,21 @@ namespace cxxgpr::detail
 
     /// @brief 4本の連続特徴列スライスを一括で `dst[k] += sum_{m=0..3} (x_m[k] - r_m)^2 * w_m` と累積加算します。
     /// @details 出力バッファ `dst` のロード/ストアを 4 次元あたり 1 回に集約します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] dst 長さ `len` 以上の累積先バッファ。
+    /// @param[in] x0 第1特徴列スライス。
+    /// @param[in] r0 第1特徴のアンカースカラー座標。
+    /// @param[in] w0 第1特徴のスカラー重み。
+    /// @param[in] x1 第2特徴列スライス。
+    /// @param[in] r1 第2特徴のアンカースカラー座標。
+    /// @param[in] w1 第2特徴のスカラー重み。
+    /// @param[in] x2 第3特徴列スライス。
+    /// @param[in] r2 第3特徴のアンカースカラー座標。
+    /// @param[in] w2 第3特徴のスカラー重み。
+    /// @param[in] x3 第4特徴列スライス。
+    /// @param[in] r3 第4特徴のアンカースカラー座標。
+    /// @param[in] w3 第4特徴のスカラー重み。
+    /// @param[in] len 処理する連続要素数。
     template <KernelScalarConcept T>
     inline void add_scaled_sq_diff_slice_4(
         T* dst,
@@ -1153,17 +1147,10 @@ namespace cxxgpr::detail
                     const __m256d d1 = _mm256_sub_pd(_mm256_loadu_pd(x1 + k), vr1);
                     const __m256d d2 = _mm256_sub_pd(_mm256_loadu_pd(x2 + k), vr2);
                     const __m256d d3 = _mm256_sub_pd(_mm256_loadu_pd(x3 + k), vr3);
-#    ifdef __FMA__
-                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d0, d0), vw0, vd);
-                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d1, d1), vw1, vd);
-                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d2, d2), vw2, vd);
-                    vd = _mm256_fmadd_pd(_mm256_mul_pd(d3, d3), vw3, vd);
-#    else
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d0, d0), vw0));
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d1, d1), vw1));
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d2, d2), vw2));
-                    vd = _mm256_add_pd(vd, _mm256_mul_pd(_mm256_mul_pd(d3, d3), vw3));
-#    endif
+                    vd = simd_fmadd_pd(_mm256_mul_pd(d0, d0), vw0, vd);
+                    vd = simd_fmadd_pd(_mm256_mul_pd(d1, d1), vw1, vd);
+                    vd = simd_fmadd_pd(_mm256_mul_pd(d2, d2), vw2, vd);
+                    vd = simd_fmadd_pd(_mm256_mul_pd(d3, d3), vw3, vd);
                     _mm256_storeu_pd(dst + k, vd);
                 }
             }
@@ -1241,17 +1228,10 @@ namespace cxxgpr::detail
                     const __m256 d1 = _mm256_sub_ps(_mm256_loadu_ps(x1 + k), vr1);
                     const __m256 d2 = _mm256_sub_ps(_mm256_loadu_ps(x2 + k), vr2);
                     const __m256 d3 = _mm256_sub_ps(_mm256_loadu_ps(x3 + k), vr3);
-#    ifdef __FMA__
-                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d0, d0), vw0, vd);
-                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d1, d1), vw1, vd);
-                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d2, d2), vw2, vd);
-                    vd = _mm256_fmadd_ps(_mm256_mul_ps(d3, d3), vw3, vd);
-#    else
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d0, d0), vw0));
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d1, d1), vw1));
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d2, d2), vw2));
-                    vd = _mm256_add_ps(vd, _mm256_mul_ps(_mm256_mul_ps(d3, d3), vw3));
-#    endif
+                    vd = simd_fmadd_ps(_mm256_mul_ps(d0, d0), vw0, vd);
+                    vd = simd_fmadd_ps(_mm256_mul_ps(d1, d1), vw1, vd);
+                    vd = simd_fmadd_ps(_mm256_mul_ps(d2, d2), vw2, vd);
+                    vd = simd_fmadd_ps(_mm256_mul_ps(d3, d3), vw3, vd);
                     _mm256_storeu_ps(dst + k, vd);
                 }
             }
@@ -1293,13 +1273,14 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief `out[k] = exp(neg_scale * max(out[k], 0))` をインプレースで評価する共有SIMD＋スカラー指数カーネル。
+    /// @brief `dst[k] = exp(neg_scale * max(src[k], 0))` を単一パスで評価する共有SIMD＋スカラー指数カーネル。
     /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
-    /// @param[in,out] buf カーネル指数値で上書きされる非負値格納バッファ。
+    /// @param[in] src 非負二乗距離の入力バッファ（`dst` との同一ポインタエイリアス可）。
+    /// @param[out] dst カーネル指数値が書き込まれる出力バッファ。
     /// @param[in] len 変換する連続要素数。
     /// @param[in] neg_scale 指数変換前に適用する非正の乗数（例: `-0.5 / ell^2`）。
     template <KernelScalarConcept T>
-    inline void exp_scaled_nonpos_in_place(T* buf, std::size_t len, T neg_scale) noexcept
+    inline void exp_scaled_nonpos(const T* src, T* dst, std::size_t len, T neg_scale) noexcept
     {
         std::size_t k = 0U;
         if constexpr (std::same_as<T, double>)
@@ -1311,10 +1292,9 @@ namespace cxxgpr::detail
                 const __m512d vscale_in = _mm512_set1_pd(neg_scale);
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m512d vd = _mm512_max_pd(vzero, _mm512_loadu_pd(buf + k));
+                    const __m512d vd = _mm512_max_pd(vzero, _mm512_loadu_pd(src + k));
                     const __m512d arg = _mm512_mul_pd(vd, vscale_in);
-                    _mm512_storeu_pd(buf + k, fast_exp_nonpos_avx512_f64(arg));
-                
+                    _mm512_storeu_pd(dst + k, fast_exp_nonpos_avx512_f64(arg));
                 }
             }
 #endif
@@ -1325,23 +1305,20 @@ namespace cxxgpr::detail
                 const __m256d vscale_in = _mm256_set1_pd(neg_scale);
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m256d vd0 = _mm256_max_pd(vzero, _mm256_loadu_pd(buf + k));
-                    const __m256d vd1 = _mm256_max_pd(vzero, _mm256_loadu_pd(buf + k + 4U));
+                    const __m256d vd0 = _mm256_max_pd(vzero, _mm256_loadu_pd(src + k));
+                    const __m256d vd1 = _mm256_max_pd(vzero, _mm256_loadu_pd(src + k + 4U));
                     __m256d vo0{};
                     __m256d vo1{};
-                    fast_exp_nonpos_avx2_f64_x2(
-                        _mm256_mul_pd(vd0, vscale_in), _mm256_mul_pd(vd1, vscale_in), vo0, vo1
-                    );
-                
-                    _mm256_storeu_pd(buf + k, vo0);
-                    _mm256_storeu_pd(buf + k + 4U, vo1);
+                    fast_exp_nonpos_avx2_f64_x2(_mm256_mul_pd(vd0, vscale_in), _mm256_mul_pd(vd1, vscale_in), vo0, vo1);
+
+                    _mm256_storeu_pd(dst + k, vo0);
+                    _mm256_storeu_pd(dst + k + 4U, vo1);
                 }
                 for (; k + 4U <= len; k += 4U)
                 {
-                    const __m256d vd = _mm256_max_pd(vzero, _mm256_loadu_pd(buf + k));
+                    const __m256d vd = _mm256_max_pd(vzero, _mm256_loadu_pd(src + k));
                     const __m256d arg = _mm256_mul_pd(vd, vscale_in);
-                    _mm256_storeu_pd(buf + k, fast_exp_nonpos_avx2_f64(arg));
-                
+                    _mm256_storeu_pd(dst + k, fast_exp_nonpos_avx2_f64(arg));
                 }
             }
 #endif
@@ -1352,17 +1329,16 @@ namespace cxxgpr::detail
                 const __m128d vscale_in = _mm_set1_pd(neg_scale);
                 for (; k + 2U <= len; k += 2U)
                 {
-                    const __m128d vd = _mm_max_pd(vzero, _mm_loadu_pd(buf + k));
+                    const __m128d vd = _mm_max_pd(vzero, _mm_loadu_pd(src + k));
                     const __m128d arg = _mm_mul_pd(vd, vscale_in);
-                    _mm_storeu_pd(buf + k, fast_exp_nonpos_sse2_f64(arg));
-                
+                    _mm_storeu_pd(dst + k, fast_exp_nonpos_sse2_f64(arg));
                 }
             }
 #endif
             for (; k < len; ++k)
             {
-                const double d = buf[k] < 0.0 ? 0.0 : buf[k];
-                buf[k] = fast_exp_f64(d * neg_scale);
+                const double d = src[k] < 0.0 ? 0.0 : src[k];
+                dst[k] = fast_exp_f64(d * neg_scale);
             }
         }
         else
@@ -1374,10 +1350,9 @@ namespace cxxgpr::detail
                 const __m512 vscale_in = _mm512_set1_ps(neg_scale);
                 for (; k + 16U <= len; k += 16U)
                 {
-                    const __m512 vd = _mm512_max_ps(vzero, _mm512_loadu_ps(buf + k));
+                    const __m512 vd = _mm512_max_ps(vzero, _mm512_loadu_ps(src + k));
                     const __m512 arg = _mm512_mul_ps(vd, vscale_in);
-                    _mm512_storeu_ps(buf + k, fast_exp_nonpos_avx512_f32(arg));
-                
+                    _mm512_storeu_ps(dst + k, fast_exp_nonpos_avx512_f32(arg));
                 }
             }
 #endif
@@ -1388,23 +1363,20 @@ namespace cxxgpr::detail
                 const __m256 vscale_in = _mm256_set1_ps(neg_scale);
                 for (; k + 16U <= len; k += 16U)
                 {
-                    const __m256 vd0 = _mm256_max_ps(vzero, _mm256_loadu_ps(buf + k));
-                    const __m256 vd1 = _mm256_max_ps(vzero, _mm256_loadu_ps(buf + k + 8U));
+                    const __m256 vd0 = _mm256_max_ps(vzero, _mm256_loadu_ps(src + k));
+                    const __m256 vd1 = _mm256_max_ps(vzero, _mm256_loadu_ps(src + k + 8U));
                     __m256 vo0{};
                     __m256 vo1{};
-                    fast_exp_nonpos_avx2_f32_x2(
-                        _mm256_mul_ps(vd0, vscale_in), _mm256_mul_ps(vd1, vscale_in), vo0, vo1
-                    );
-                
-                    _mm256_storeu_ps(buf + k, vo0);
-                    _mm256_storeu_ps(buf + k + 8U, vo1);
+                    fast_exp_nonpos_avx2_f32_x2(_mm256_mul_ps(vd0, vscale_in), _mm256_mul_ps(vd1, vscale_in), vo0, vo1);
+
+                    _mm256_storeu_ps(dst + k, vo0);
+                    _mm256_storeu_ps(dst + k + 8U, vo1);
                 }
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m256 vd = _mm256_max_ps(vzero, _mm256_loadu_ps(buf + k));
+                    const __m256 vd = _mm256_max_ps(vzero, _mm256_loadu_ps(src + k));
                     const __m256 arg = _mm256_mul_ps(vd, vscale_in);
-                    _mm256_storeu_ps(buf + k, fast_exp_nonpos_avx2_f32(arg));
-                
+                    _mm256_storeu_ps(dst + k, fast_exp_nonpos_avx2_f32(arg));
                 }
             }
 #endif
@@ -1415,29 +1387,41 @@ namespace cxxgpr::detail
                 const __m128 vscale_in = _mm_set1_ps(neg_scale);
                 for (; k + 4U <= len; k += 4U)
                 {
-                    const __m128 vd = _mm_max_ps(vzero, _mm_loadu_ps(buf + k));
+                    const __m128 vd = _mm_max_ps(vzero, _mm_loadu_ps(src + k));
                     const __m128 arg = _mm_mul_ps(vd, vscale_in);
-                    _mm_storeu_ps(buf + k, fast_exp_nonpos_sse2_f32(arg));
-                
+                    _mm_storeu_ps(dst + k, fast_exp_nonpos_sse2_f32(arg));
                 }
             }
 #endif
             for (; k < len; ++k)
             {
-                const float d = buf[k] < 0.0F ? 0.0F : buf[k];
-                buf[k] = fast_exp_f32(d * neg_scale);
+                const float d = src[k] < 0.0F ? 0.0F : src[k];
+                dst[k] = fast_exp_f32(d * neg_scale);
             }
         }
     }
 
+    /// @brief `out[k] = exp(neg_scale * max(out[k], 0))` をインプレースで評価するラッパー。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] buf カーネル指数値で上書きされる非負値格納バッファ。
+    /// @param[in] len 変換する連続要素数。
+    /// @param[in] neg_scale 指数変換前に適用する非正の乗数。
+    template <KernelScalarConcept T>
+    inline void exp_scaled_nonpos_in_place(T* buf, std::size_t len, T neg_scale) noexcept
+    {
+        exp_scaled_nonpos(buf, buf, len, neg_scale);
+    }
 
-    /// @brief binary64で二乗距離スライスに対して動径Matern相関 `k(u)` を評価します。
+    /// @brief binary64で二乗距離スライスに対して動径Matern相関 `k(u)` を単一パス評価します。
     /// @details ハードウェア `sqrt`、2倍展開SIMD `exp(-u)`、および多項式乗算をレジスタ上で融合実行します。
-    /// @param[in,out] buf Maternカーネル値で上書きされる非負の `s^2` 要素バッファ。
-    /// @param[in] len `buf` 内の連続要素数。
+    /// @param[in] src 非負の `s^2` 入力バッファ（`dst` とのエイリアス可）。
+    /// @param[out] dst Maternカーネル値が書き込まれる出力バッファ。
+    /// @param[in] len 連続要素数。
     /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
     /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
-    inline void matern_s2_simd_f64(double* buf, std::size_t len, double scale_sq, MaternNu nu) noexcept
+    inline void matern_s2_simd_f64(
+        const double* src, double* dst, std::size_t len, double scale_sq, MaternNu nu
+    ) noexcept
     {
         std::size_t k = 0U;
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
@@ -1452,11 +1436,10 @@ namespace cxxgpr::detail
                 for (; k + 8U <= len; k += 8U)
                 {
                     const __m512d vu =
-                        _mm512_sqrt_pd(_mm512_mul_pd(_mm512_max_pd(vzero, _mm512_loadu_pd(buf + k)), vc));
+                        _mm512_sqrt_pd(_mm512_mul_pd(_mm512_max_pd(vzero, _mm512_loadu_pd(src + k)), vc));
                     const __m512d neg_u = _mm512_sub_pd(vzero, vu);
-                    const __m512d ve =
-                        fast_exp_nonpos_avx512_f64(neg_u);
-                    _mm512_storeu_pd(buf + k, ve);
+                    const __m512d ve = fast_exp_nonpos_avx512_f64(neg_u);
+                    _mm512_storeu_pd(dst + k, ve);
                 }
             }
             else if (nu == MaternNu::ThreeHalves)
@@ -1464,26 +1447,24 @@ namespace cxxgpr::detail
                 for (; k + 8U <= len; k += 8U)
                 {
                     const __m512d vu =
-                        _mm512_sqrt_pd(_mm512_mul_pd(_mm512_max_pd(vzero, _mm512_loadu_pd(buf + k)), vc));
+                        _mm512_sqrt_pd(_mm512_mul_pd(_mm512_max_pd(vzero, _mm512_loadu_pd(src + k)), vc));
                     const __m512d neg_u = _mm512_sub_pd(vzero, vu);
-                    const __m512d ve =
-                        fast_exp_nonpos_avx512_f64(neg_u);
+                    const __m512d ve = fast_exp_nonpos_avx512_f64(neg_u);
                     const __mmask8 mask_nz = _mm512_cmp_pd_mask(ve, vzero, _CMP_NEQ_UQ);
-                    _mm512_storeu_pd(buf + k, _mm512_maskz_mul_pd(mask_nz, _mm512_add_pd(vone, vu), ve));
+                    _mm512_storeu_pd(dst + k, _mm512_maskz_mul_pd(mask_nz, _mm512_add_pd(vone, vu), ve));
                 }
             }
             else
             {
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m512d vu2 = _mm512_mul_pd(_mm512_max_pd(vzero, _mm512_loadu_pd(buf + k)), vc);
+                    const __m512d vu2 = _mm512_mul_pd(_mm512_max_pd(vzero, _mm512_loadu_pd(src + k)), vc);
                     const __m512d vu = _mm512_sqrt_pd(vu2);
                     const __m512d neg_u = _mm512_sub_pd(vzero, vu);
-                    const __m512d ve =
-                        fast_exp_nonpos_avx512_f64(neg_u);
+                    const __m512d ve = fast_exp_nonpos_avx512_f64(neg_u);
                     const __mmask8 mask_nz = _mm512_cmp_pd_mask(ve, vzero, _CMP_NEQ_UQ);
                     const __m512d vpoly = simd_fmadd_pd(vu2, vinv3, _mm512_add_pd(vone, vu));
-                    _mm512_storeu_pd(buf + k, _mm512_maskz_mul_pd(mask_nz, vpoly, ve));
+                    _mm512_storeu_pd(dst + k, _mm512_maskz_mul_pd(mask_nz, vpoly, ve));
                 }
             }
         }
@@ -1500,23 +1481,23 @@ namespace cxxgpr::detail
                 for (; k + 8U <= len; k += 8U)
                 {
                     const __m256d vu0 =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k)), vc));
                     const __m256d vu1 =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k + 4U)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k + 4U)), vc));
                     __m256d ve0{};
                     __m256d ve1{};
                     fast_exp_nonpos_avx2_f64_x2(_mm256_sub_pd(vzero, vu0), _mm256_sub_pd(vzero, vu1), ve0, ve1);
-                
-                    _mm256_storeu_pd(buf + k, ve0);
-                    _mm256_storeu_pd(buf + k + 4U, ve1);
+
+                    _mm256_storeu_pd(dst + k, ve0);
+                    _mm256_storeu_pd(dst + k + 4U, ve1);
                 }
                 for (; k + 4U <= len; k += 4U)
                 {
                     const __m256d vu =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k)), vc));
                     const __m256d neg_u = _mm256_sub_pd(vzero, vu);
                     const __m256d ve = fast_exp_nonpos_avx2_f64(neg_u);
-                    _mm256_storeu_pd(buf + k, ve);
+                    _mm256_storeu_pd(dst + k, ve);
                 }
             }
             else if (nu == MaternNu::ThreeHalves)
@@ -1524,26 +1505,26 @@ namespace cxxgpr::detail
                 for (; k + 8U <= len; k += 8U)
                 {
                     const __m256d vu0 =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k)), vc));
                     const __m256d vu1 =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k + 4U)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k + 4U)), vc));
                     __m256d ve0{};
                     __m256d ve1{};
                     fast_exp_nonpos_avx2_f64_x2(_mm256_sub_pd(vzero, vu0), _mm256_sub_pd(vzero, vu1), ve0, ve1);
-                
+
                     const __m256d nz0 = _mm256_cmp_pd(ve0, vzero, _CMP_NEQ_UQ);
                     const __m256d nz1 = _mm256_cmp_pd(ve1, vzero, _CMP_NEQ_UQ);
-                    _mm256_storeu_pd(buf + k, _mm256_and_pd(_mm256_mul_pd(_mm256_add_pd(vone, vu0), ve0), nz0));
-                    _mm256_storeu_pd(buf + k + 4U, _mm256_and_pd(_mm256_mul_pd(_mm256_add_pd(vone, vu1), ve1), nz1));
+                    _mm256_storeu_pd(dst + k, _mm256_and_pd(_mm256_mul_pd(_mm256_add_pd(vone, vu0), ve0), nz0));
+                    _mm256_storeu_pd(dst + k + 4U, _mm256_and_pd(_mm256_mul_pd(_mm256_add_pd(vone, vu1), ve1), nz1));
                 }
                 for (; k + 4U <= len; k += 4U)
                 {
                     const __m256d vu =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k)), vc));
                     const __m256d neg_u = _mm256_sub_pd(vzero, vu);
                     const __m256d ve = fast_exp_nonpos_avx2_f64(neg_u);
                     const __m256d nz = _mm256_cmp_pd(ve, vzero, _CMP_NEQ_UQ);
-                    _mm256_storeu_pd(buf + k, _mm256_and_pd(_mm256_mul_pd(_mm256_add_pd(vone, vu), ve), nz));
+                    _mm256_storeu_pd(dst + k, _mm256_and_pd(_mm256_mul_pd(_mm256_add_pd(vone, vu), ve), nz));
                 }
             }
             else
@@ -1551,29 +1532,29 @@ namespace cxxgpr::detail
                 for (; k + 8U <= len; k += 8U)
                 {
                     const __m256d vu0 =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k)), vc));
                     const __m256d vu1 =
-                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k + 4U)), vc));
+                        _mm256_sqrt_pd(_mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k + 4U)), vc));
                     __m256d ve0{};
                     __m256d ve1{};
                     fast_exp_nonpos_avx2_f64_x2(_mm256_sub_pd(vzero, vu0), _mm256_sub_pd(vzero, vu1), ve0, ve1);
-                
+
                     const __m256d nz0 = _mm256_cmp_pd(ve0, vzero, _CMP_NEQ_UQ);
                     const __m256d nz1 = _mm256_cmp_pd(ve1, vzero, _CMP_NEQ_UQ);
                     const __m256d poly0 = simd_fmadd_pd(_mm256_mul_pd(vu0, vu0), vinv3, _mm256_add_pd(vone, vu0));
                     const __m256d poly1 = simd_fmadd_pd(_mm256_mul_pd(vu1, vu1), vinv3, _mm256_add_pd(vone, vu1));
-                    _mm256_storeu_pd(buf + k, _mm256_and_pd(_mm256_mul_pd(poly0, ve0), nz0));
-                    _mm256_storeu_pd(buf + k + 4U, _mm256_and_pd(_mm256_mul_pd(poly1, ve1), nz1));
+                    _mm256_storeu_pd(dst + k, _mm256_and_pd(_mm256_mul_pd(poly0, ve0), nz0));
+                    _mm256_storeu_pd(dst + k + 4U, _mm256_and_pd(_mm256_mul_pd(poly1, ve1), nz1));
                 }
                 for (; k + 4U <= len; k += 4U)
                 {
-                    const __m256d vu2 = _mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(buf + k)), vc);
+                    const __m256d vu2 = _mm256_mul_pd(_mm256_max_pd(vzero, _mm256_loadu_pd(src + k)), vc);
                     const __m256d vu = _mm256_sqrt_pd(vu2);
                     const __m256d neg_u = _mm256_sub_pd(vzero, vu);
                     const __m256d ve = fast_exp_nonpos_avx2_f64(neg_u);
                     const __m256d nz = _mm256_cmp_pd(ve, vzero, _CMP_NEQ_UQ);
                     const __m256d vpoly = simd_fmadd_pd(vu2, vinv3, _mm256_add_pd(vone, vu));
-                    _mm256_storeu_pd(buf + k, _mm256_and_pd(_mm256_mul_pd(vpoly, ve), nz));
+                    _mm256_storeu_pd(dst + k, _mm256_and_pd(_mm256_mul_pd(vpoly, ve), nz));
                 }
             }
         }
@@ -1589,70 +1570,71 @@ namespace cxxgpr::detail
             {
                 for (; k + 2U <= len; k += 2U)
                 {
-                    const __m128d vu = _mm_sqrt_pd(_mm_mul_pd(_mm_max_pd(vzero, _mm_loadu_pd(buf + k)), vc));
+                    const __m128d vu = _mm_sqrt_pd(_mm_mul_pd(_mm_max_pd(vzero, _mm_loadu_pd(src + k)), vc));
                     const __m128d neg_u = _mm_sub_pd(vzero, vu);
                     const __m128d ve = fast_exp_nonpos_sse2_f64(neg_u);
-                    _mm_storeu_pd(buf + k, ve);
+                    _mm_storeu_pd(dst + k, ve);
                 }
             }
             else if (nu == MaternNu::ThreeHalves)
             {
                 for (; k + 2U <= len; k += 2U)
                 {
-                    const __m128d vu = _mm_sqrt_pd(_mm_mul_pd(_mm_max_pd(vzero, _mm_loadu_pd(buf + k)), vc));
+                    const __m128d vu = _mm_sqrt_pd(_mm_mul_pd(_mm_max_pd(vzero, _mm_loadu_pd(src + k)), vc));
                     const __m128d neg_u = _mm_sub_pd(vzero, vu);
                     const __m128d ve = fast_exp_nonpos_sse2_f64(neg_u);
                     const __m128d nz = _mm_cmpneq_pd(ve, vzero);
-                    _mm_storeu_pd(buf + k, _mm_and_pd(_mm_mul_pd(_mm_add_pd(vone, vu), ve), nz));
+                    _mm_storeu_pd(dst + k, _mm_and_pd(_mm_mul_pd(_mm_add_pd(vone, vu), ve), nz));
                 }
             }
             else
             {
                 for (; k + 2U <= len; k += 2U)
                 {
-                    const __m128d vu2 = _mm_mul_pd(_mm_max_pd(vzero, _mm_loadu_pd(buf + k)), vc);
+                    const __m128d vu2 = _mm_mul_pd(_mm_max_pd(vzero, _mm_loadu_pd(src + k)), vc);
                     const __m128d vu = _mm_sqrt_pd(vu2);
                     const __m128d neg_u = _mm_sub_pd(vzero, vu);
                     const __m128d ve = fast_exp_nonpos_sse2_f64(neg_u);
                     const __m128d nz = _mm_cmpneq_pd(ve, vzero);
                     const __m128d vpoly = _mm_add_pd(_mm_add_pd(vone, vu), _mm_mul_pd(vu2, vinv3));
-                    _mm_storeu_pd(buf + k, _mm_and_pd(_mm_mul_pd(vpoly, ve), nz));
+                    _mm_storeu_pd(dst + k, _mm_and_pd(_mm_mul_pd(vpoly, ve), nz));
                 }
             }
         }
 #endif
         for (; k < len; ++k)
         {
-            const double raw = buf[k] < 0.0 ? 0.0 : buf[k];
+            const double raw = src[k] < 0.0 ? 0.0 : src[k];
             const double u2 = raw * scale_sq;
             const double u = std::sqrt(u2);
             const double e = fast_exp_f64(-u);
             if (nu == MaternNu::OneHalf)
             {
-                buf[k] = e;
+                dst[k] = e;
             }
             else if (e == 0.0)
             {
-                buf[k] = 0.0;
+                dst[k] = 0.0;
             }
             else if (nu == MaternNu::ThreeHalves)
             {
-                buf[k] = (1.0 + u) * e;
+                dst[k] = (1.0 + u) * e;
             }
             else
             {
-                buf[k] = (1.0 + u + (u2 / 3.0)) * e;
+                dst[k] = (1.0 + u + (u2 / 3.0)) * e;
             }
         }
     }
 
-    /// @brief binary32で二乗距離スライスに対して動径Matern相関 `k(u)` を評価します。
+    /// @brief binary32で二乗距離スライスに対して動径Matern相関 `k(u)` を単一パス評価します。
     /// @details ハードウェア `sqrt`、2倍展開SIMD `exp(-u)`、および多項式乗算をレジスタ上で融合実行します。
-    /// @param[in,out] buf Maternカーネル値で上書きされる非負の `s^2` 要素バッファ。
-    /// @param[in] len `buf` 内の連続要素数。
+    /// @param[in] src 非負の `s^2` 入力バッファ（`dst` とのエイリアス可）。
+    /// @param[out] dst Maternカーネル値が書き込まれる出力バッファ。
+    /// @param[in] len 連続要素数。
     /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
     /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
-    inline void matern_s2_simd_f32(float* buf, std::size_t len, float scale_sq, MaternNu nu) noexcept
+    inline void matern_s2_simd_f32(const float* src, float* dst, std::size_t len, float scale_sq, MaternNu nu) noexcept
     {
         std::size_t k = 0U;
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
@@ -1666,37 +1648,34 @@ namespace cxxgpr::detail
             {
                 for (; k + 16U <= len; k += 16U)
                 {
-                    const __m512 vu = _mm512_sqrt_ps(_mm512_mul_ps(_mm512_max_ps(vzero, _mm512_loadu_ps(buf + k)), vc));
+                    const __m512 vu = _mm512_sqrt_ps(_mm512_mul_ps(_mm512_max_ps(vzero, _mm512_loadu_ps(src + k)), vc));
                     const __m512 neg_u = _mm512_sub_ps(vzero, vu);
-                    const __m512 ve =
-                        fast_exp_nonpos_avx512_f32(neg_u);
-                    _mm512_storeu_ps(buf + k, ve);
+                    const __m512 ve = fast_exp_nonpos_avx512_f32(neg_u);
+                    _mm512_storeu_ps(dst + k, ve);
                 }
             }
             else if (nu == MaternNu::ThreeHalves)
             {
                 for (; k + 16U <= len; k += 16U)
                 {
-                    const __m512 vu = _mm512_sqrt_ps(_mm512_mul_ps(_mm512_max_ps(vzero, _mm512_loadu_ps(buf + k)), vc));
+                    const __m512 vu = _mm512_sqrt_ps(_mm512_mul_ps(_mm512_max_ps(vzero, _mm512_loadu_ps(src + k)), vc));
                     const __m512 neg_u = _mm512_sub_ps(vzero, vu);
-                    const __m512 ve =
-                        fast_exp_nonpos_avx512_f32(neg_u);
+                    const __m512 ve = fast_exp_nonpos_avx512_f32(neg_u);
                     const __mmask16 mask_nz = _mm512_cmp_ps_mask(ve, vzero, _CMP_NEQ_UQ);
-                    _mm512_storeu_ps(buf + k, _mm512_maskz_mul_ps(mask_nz, _mm512_add_ps(vone, vu), ve));
+                    _mm512_storeu_ps(dst + k, _mm512_maskz_mul_ps(mask_nz, _mm512_add_ps(vone, vu), ve));
                 }
             }
             else
             {
                 for (; k + 16U <= len; k += 16U)
                 {
-                    const __m512 vu2 = _mm512_mul_ps(_mm512_max_ps(vzero, _mm512_loadu_ps(buf + k)), vc);
+                    const __m512 vu2 = _mm512_mul_ps(_mm512_max_ps(vzero, _mm512_loadu_ps(src + k)), vc);
                     const __m512 vu = _mm512_sqrt_ps(vu2);
                     const __m512 neg_u = _mm512_sub_ps(vzero, vu);
-                    const __m512 ve =
-                        fast_exp_nonpos_avx512_f32(neg_u);
+                    const __m512 ve = fast_exp_nonpos_avx512_f32(neg_u);
                     const __mmask16 mask_nz = _mm512_cmp_ps_mask(ve, vzero, _CMP_NEQ_UQ);
                     const __m512 vpoly = simd_fmadd_ps(vu2, vinv3, _mm512_add_ps(vone, vu));
-                    _mm512_storeu_ps(buf + k, _mm512_maskz_mul_ps(mask_nz, vpoly, ve));
+                    _mm512_storeu_ps(dst + k, _mm512_maskz_mul_ps(mask_nz, vpoly, ve));
                 }
             }
         }
@@ -1713,22 +1692,22 @@ namespace cxxgpr::detail
                 for (; k + 16U <= len; k += 16U)
                 {
                     const __m256 vu0 =
-                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k)), vc));
+                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k)), vc));
                     const __m256 vu1 =
-                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k + 8U)), vc));
+                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k + 8U)), vc));
                     __m256 ve0{};
                     __m256 ve1{};
                     fast_exp_nonpos_avx2_f32_x2(_mm256_sub_ps(vzero, vu0), _mm256_sub_ps(vzero, vu1), ve0, ve1);
-                
-                    _mm256_storeu_ps(buf + k, ve0);
-                    _mm256_storeu_ps(buf + k + 8U, ve1);
+
+                    _mm256_storeu_ps(dst + k, ve0);
+                    _mm256_storeu_ps(dst + k + 8U, ve1);
                 }
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m256 vu = _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k)), vc));
+                    const __m256 vu = _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k)), vc));
                     const __m256 neg_u = _mm256_sub_ps(vzero, vu);
                     const __m256 ve = fast_exp_nonpos_avx2_f32(neg_u);
-                    _mm256_storeu_ps(buf + k, ve);
+                    _mm256_storeu_ps(dst + k, ve);
                 }
             }
             else if (nu == MaternNu::ThreeHalves)
@@ -1736,25 +1715,25 @@ namespace cxxgpr::detail
                 for (; k + 16U <= len; k += 16U)
                 {
                     const __m256 vu0 =
-                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k)), vc));
+                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k)), vc));
                     const __m256 vu1 =
-                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k + 8U)), vc));
+                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k + 8U)), vc));
                     __m256 ve0{};
                     __m256 ve1{};
                     fast_exp_nonpos_avx2_f32_x2(_mm256_sub_ps(vzero, vu0), _mm256_sub_ps(vzero, vu1), ve0, ve1);
-                
+
                     const __m256 nz0 = _mm256_cmp_ps(ve0, vzero, _CMP_NEQ_UQ);
                     const __m256 nz1 = _mm256_cmp_ps(ve1, vzero, _CMP_NEQ_UQ);
-                    _mm256_storeu_ps(buf + k, _mm256_and_ps(_mm256_mul_ps(_mm256_add_ps(vone, vu0), ve0), nz0));
-                    _mm256_storeu_ps(buf + k + 8U, _mm256_and_ps(_mm256_mul_ps(_mm256_add_ps(vone, vu1), ve1), nz1));
+                    _mm256_storeu_ps(dst + k, _mm256_and_ps(_mm256_mul_ps(_mm256_add_ps(vone, vu0), ve0), nz0));
+                    _mm256_storeu_ps(dst + k + 8U, _mm256_and_ps(_mm256_mul_ps(_mm256_add_ps(vone, vu1), ve1), nz1));
                 }
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m256 vu = _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k)), vc));
+                    const __m256 vu = _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k)), vc));
                     const __m256 neg_u = _mm256_sub_ps(vzero, vu);
                     const __m256 ve = fast_exp_nonpos_avx2_f32(neg_u);
                     const __m256 nz = _mm256_cmp_ps(ve, vzero, _CMP_NEQ_UQ);
-                    _mm256_storeu_ps(buf + k, _mm256_and_ps(_mm256_mul_ps(_mm256_add_ps(vone, vu), ve), nz));
+                    _mm256_storeu_ps(dst + k, _mm256_and_ps(_mm256_mul_ps(_mm256_add_ps(vone, vu), ve), nz));
                 }
             }
             else
@@ -1762,29 +1741,29 @@ namespace cxxgpr::detail
                 for (; k + 16U <= len; k += 16U)
                 {
                     const __m256 vu0 =
-                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k)), vc));
+                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k)), vc));
                     const __m256 vu1 =
-                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k + 8U)), vc));
+                        _mm256_sqrt_ps(_mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k + 8U)), vc));
                     __m256 ve0{};
                     __m256 ve1{};
                     fast_exp_nonpos_avx2_f32_x2(_mm256_sub_ps(vzero, vu0), _mm256_sub_ps(vzero, vu1), ve0, ve1);
-                
+
                     const __m256 nz0 = _mm256_cmp_ps(ve0, vzero, _CMP_NEQ_UQ);
                     const __m256 nz1 = _mm256_cmp_ps(ve1, vzero, _CMP_NEQ_UQ);
                     const __m256 poly0 = simd_fmadd_ps(_mm256_mul_ps(vu0, vu0), vinv3, _mm256_add_ps(vone, vu0));
                     const __m256 poly1 = simd_fmadd_ps(_mm256_mul_ps(vu1, vu1), vinv3, _mm256_add_ps(vone, vu1));
-                    _mm256_storeu_ps(buf + k, _mm256_and_ps(_mm256_mul_ps(poly0, ve0), nz0));
-                    _mm256_storeu_ps(buf + k + 8U, _mm256_and_ps(_mm256_mul_ps(poly1, ve1), nz1));
+                    _mm256_storeu_ps(dst + k, _mm256_and_ps(_mm256_mul_ps(poly0, ve0), nz0));
+                    _mm256_storeu_ps(dst + k + 8U, _mm256_and_ps(_mm256_mul_ps(poly1, ve1), nz1));
                 }
                 for (; k + 8U <= len; k += 8U)
                 {
-                    const __m256 vu2 = _mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(buf + k)), vc);
+                    const __m256 vu2 = _mm256_mul_ps(_mm256_max_ps(vzero, _mm256_loadu_ps(src + k)), vc);
                     const __m256 vu = _mm256_sqrt_ps(vu2);
                     const __m256 neg_u = _mm256_sub_ps(vzero, vu);
                     const __m256 ve = fast_exp_nonpos_avx2_f32(neg_u);
                     const __m256 nz = _mm256_cmp_ps(ve, vzero, _CMP_NEQ_UQ);
                     const __m256 vpoly = simd_fmadd_ps(vu2, vinv3, _mm256_add_ps(vone, vu));
-                    _mm256_storeu_ps(buf + k, _mm256_and_ps(_mm256_mul_ps(vpoly, ve), nz));
+                    _mm256_storeu_ps(dst + k, _mm256_and_ps(_mm256_mul_ps(vpoly, ve), nz));
                 }
             }
         }
@@ -1800,59 +1779,59 @@ namespace cxxgpr::detail
             {
                 for (; k + 4U <= len; k += 4U)
                 {
-                    const __m128 vu = _mm_sqrt_ps(_mm_mul_ps(_mm_max_ps(vzero, _mm_loadu_ps(buf + k)), vc));
+                    const __m128 vu = _mm_sqrt_ps(_mm_mul_ps(_mm_max_ps(vzero, _mm_loadu_ps(src + k)), vc));
                     const __m128 neg_u = _mm_sub_ps(vzero, vu);
                     const __m128 ve = fast_exp_nonpos_sse2_f32(neg_u);
-                    _mm_storeu_ps(buf + k, ve);
+                    _mm_storeu_ps(dst + k, ve);
                 }
             }
             else if (nu == MaternNu::ThreeHalves)
             {
                 for (; k + 4U <= len; k += 4U)
                 {
-                    const __m128 vu = _mm_sqrt_ps(_mm_mul_ps(_mm_max_ps(vzero, _mm_loadu_ps(buf + k)), vc));
+                    const __m128 vu = _mm_sqrt_ps(_mm_mul_ps(_mm_max_ps(vzero, _mm_loadu_ps(src + k)), vc));
                     const __m128 neg_u = _mm_sub_ps(vzero, vu);
                     const __m128 ve = fast_exp_nonpos_sse2_f32(neg_u);
                     const __m128 nz = _mm_cmpneq_ps(ve, vzero);
-                    _mm_storeu_ps(buf + k, _mm_and_ps(_mm_mul_ps(_mm_add_ps(vone, vu), ve), nz));
+                    _mm_storeu_ps(dst + k, _mm_and_ps(_mm_mul_ps(_mm_add_ps(vone, vu), ve), nz));
                 }
             }
             else
             {
                 for (; k + 4U <= len; k += 4U)
                 {
-                    const __m128 vu2 = _mm_mul_ps(_mm_max_ps(vzero, _mm_loadu_ps(buf + k)), vc);
+                    const __m128 vu2 = _mm_mul_ps(_mm_max_ps(vzero, _mm_loadu_ps(src + k)), vc);
                     const __m128 vu = _mm_sqrt_ps(vu2);
                     const __m128 neg_u = _mm_sub_ps(vzero, vu);
                     const __m128 ve = fast_exp_nonpos_sse2_f32(neg_u);
                     const __m128 nz = _mm_cmpneq_ps(ve, vzero);
                     const __m128 vpoly = _mm_add_ps(_mm_add_ps(vone, vu), _mm_mul_ps(vu2, vinv3));
-                    _mm_storeu_ps(buf + k, _mm_and_ps(_mm_mul_ps(vpoly, ve), nz));
+                    _mm_storeu_ps(dst + k, _mm_and_ps(_mm_mul_ps(vpoly, ve), nz));
                 }
             }
         }
 #endif
         for (; k < len; ++k)
         {
-            const float raw = buf[k] < 0.0F ? 0.0F : buf[k];
+            const float raw = src[k] < 0.0F ? 0.0F : src[k];
             const float u2 = raw * scale_sq;
             const float u = std::sqrt(u2);
             const float e = fast_exp_f32(-u);
             if (nu == MaternNu::OneHalf)
             {
-                buf[k] = e;
+                dst[k] = e;
             }
             else if (e == 0.0F)
             {
-                buf[k] = 0.0F;
+                dst[k] = 0.0F;
             }
             else if (nu == MaternNu::ThreeHalves)
             {
-                buf[k] = (1.0F + u) * e;
+                dst[k] = (1.0F + u) * e;
             }
             else
             {
-                buf[k] = (1.0F + u + (u2 / 3.0F)) * e;
+                dst[k] = (1.0F + u + (u2 / 3.0F)) * e;
             }
         }
     }
@@ -1865,17 +1844,36 @@ namespace cxxgpr::detail
     /// @param[in] len `buf` 内の連続要素数。
     /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
     /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
+    /// @brief 二乗距離バッファ `src` から動径Matern相関 `k(u)` を単一パスで `dst` へ評価します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in] src 非負の `s^2` 要素入力バッファ（`dst` とのエイリアス可）。
+    /// @param[out] dst Maternカーネル値が書き込まれる出力バッファ。
+    /// @param[in] len 連続要素数。
+    /// @param[in] scale_sq 正のMatern係数 `2 * nu`。
+    /// @param[in] nu Matern平滑度パラメータ。
     template <KernelScalarConcept T>
-    inline void matern_s2_in_place(T* buf, std::size_t len, T scale_sq, MaternNu nu) noexcept
+    inline void matern_s2(const T* src, T* dst, std::size_t len, T scale_sq, MaternNu nu) noexcept
     {
         if constexpr (std::same_as<T, double>)
         {
-            matern_s2_simd_f64(buf, len, scale_sq, nu);
+            matern_s2_simd_f64(src, dst, len, scale_sq, nu);
         }
         else
         {
-            matern_s2_simd_f32(buf, len, scale_sq, nu);
+            matern_s2_simd_f32(src, dst, len, scale_sq, nu);
         }
+    }
+
+    /// @brief 二乗距離バッファ `buf` に対して動径Matern相関をインプレースで評価します。
+    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
+    /// @param[in,out] buf 非負の `s^2` 入力を受け取りMaternカーネル値で上書きされる連続バッファ。
+    /// @param[in] len 連続要素数。
+    /// @param[in] scale_sq 正のMatern係数 `2 * nu`。
+    /// @param[in] nu Matern平滑度パラメータ。
+    template <KernelScalarConcept T>
+    inline void matern_s2_in_place(T* buf, std::size_t len, T scale_sq, MaternNu nu) noexcept
+    {
+        matern_s2(buf, buf, len, scale_sq, nu);
     }
 
 }  // namespace cxxgpr::detail
