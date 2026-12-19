@@ -104,7 +104,12 @@ namespace cxxgpr::optimizer
             }
 
             std::vector<std::size_t> order(n_verts);
+#if defined(__cpp_lib_ranges_iota) && (__cpp_lib_ranges_iota >= 202202L)
             std::ranges::iota(order, 0U);
+#else
+            // NOLINTNEXTLINE(modernize-use-ranges)
+            std::iota(order.begin(), order.end(), std::size_t{0});
+#endif
             auto sort_simplex = [&]()
             {
                 std::ranges::sort(order, [&](std::size_t a, std::size_t b) { return vals[a] < vals[b]; });

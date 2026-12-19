@@ -3,13 +3,13 @@
 /// @brief 宣言レイヤの合成可能カーネル式ツリー仕様。
 /// @details CompiledKernel<T> へコンパイルする前に、組み込みおよびカスタムカーネルリーフの
 /// 任意の和・積を倍精度で合成するための ParameterBinding、CoordMode、KernelLeaf、および KernelSpec を宣言する。
-/// 
+///
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/core/interval.hpp"
-#include "cxxgpr/kernel/leaves.hpp"
 #include "cxxgpr/core/views.hpp"
+#include "cxxgpr/kernel/leaves.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -109,7 +109,6 @@ namespace cxxgpr
 
         /// @brief 深いツリーでのスタック消費量を抑えるため、式ツリーを反復的に破棄する。
         ~KernelSpec() noexcept;
-
 
         /// @brief 2 つのカーネル仕様の和を構築する。
         /// @details k_sum(x, x') = lhs(x, x') + rhs(x, x') を不変な二項 AST ノードとして合成する。

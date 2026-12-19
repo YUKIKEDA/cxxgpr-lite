@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: 平均と分散を予測し、予測バッファを再利用し、1 個抜き交差検証（LOO）を実行する。
-#include <cxxgpr/core/rng.hpp>
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/optimizer/optimizer.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cxxgpr/core/rng.hpp>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/optimizer/optimizer.hpp>
 #include <iomanip>
 #include <iostream>
 #include <vector>
@@ -73,8 +72,8 @@ int main()
 
     // [variance-kind]
     const auto latent = fitted->predict(x_query, 4U, 1U, PredictOptions{.variance_kind = VarianceKind::Latent});
-    std::cout << "observation - latent variance = " << pred->variance[0] - latent->variance[0]
-              << " (noise variance " << fitted->likelihood().noise_variance() << ")\n";
+    std::cout << "observation - latent variance = " << pred->variance[0] - latent->variance[0] << " (noise variance "
+              << fitted->likelihood().noise_variance() << ")\n";
     // [end]
     ok = ok && std::abs(pred->variance[0] - latent->variance[0] - fitted->likelihood().noise_variance()) < 1e-6;
     ok = ok && latent->variance_kind == VarianceKind::Latent && pred->variance_kind == VarianceKind::Observation;
@@ -127,17 +126,17 @@ int main()
     // [errors]
     const std::array<double, 4> wrong{0.0, 1.0, 2.0, 3.0};
     const auto bad = fitted->predict(wrong, 2U, 2U);  // モデルは 1 特徴量で学習されている
-    std::cout << "two-column query: " << bad.error().message() << " (x_dim " << *bad.error().x_dim()
-              << ", expected " << *bad.error().expected_dim() << ")\n";
+    std::cout << "two-column query: " << bad.error().message() << " (x_dim " << *bad.error().x_dim() << ", expected "
+              << *bad.error().expected_dim() << ")\n";
     // [end]
     ok = ok && !bad && bad.error().code() == GprErrorCode::DimensionMismatch;
 
     // [rng]
     Xoshiro256PlusPlus rng(42U);
-    const double u = rng.unit();                  // [0, 1) 上の一様乱数
-    const double o = rng.open_unit();             // (0, 1) の厳密に内部の一様乱数
-    const std::uint64_t w = rng.next_u64();       // 生の 64 ビットワード
-    SeededRng copy(42U);                          // SeededRng は Xoshiro256PlusPlus のエイリアス
+    const double u = rng.unit();             // [0, 1) 上の一様乱数
+    const double o = rng.open_unit();        // (0, 1) の厳密に内部の一様乱数
+    const std::uint64_t w = rng.next_u64();  // 生の 64 ビットワード
+    SeededRng copy(42U);                     // SeededRng は Xoshiro256PlusPlus のエイリアス
     std::cout << "u = " << u << ", open = " << o << ", word = " << w
               << ", fresh generator equals advanced one: " << (copy == rng) << '\n';
     // [end]

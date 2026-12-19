@@ -26,6 +26,7 @@
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
 #include "core/finite_simd.hpp"
+#include "linalg/blas_backend.hpp"
 #include "persist/save_id.hpp"
 #include "persist_common.hpp"
 #include "safetensors.hpp"
@@ -206,7 +207,7 @@ namespace cxxgpr::persist
             }
 
             LoadedTypedState state;
-            state.y_transformed = y_trans;
+            state.y_transformed = std::move(y_trans);
 
             if (has_factor)
             {
@@ -261,11 +262,9 @@ namespace cxxgpr::persist
                 // RfpRef 経由で Cholesky 対角成分の正値性を検証し、抽出ペイロード用に MLL を計算する。
                 auto accumulate_factor_mll = [&](auto l_rfp) -> std::expected<double, GprError>
                 {
-                    double quad = 0.0;
                     double log_det = 0.0;
                     for (std::size_t i = 0; i < n; ++i)
                     {
-                        quad += state.y_transformed[i] * state.alpha_view[i];
                         const auto l_ii = static_cast<double>(l_rfp(i, i));
                         if (!(l_ii > 0.0) || !std::isfinite(l_ii))
                         {
@@ -277,8 +276,19 @@ namespace cxxgpr::persist
                         }
                         log_det += std::log(l_ii);
                     }
+                    const auto quad =
+                        cxxgpr::detail::dot_accum<double>(state.y_transformed.data(), state.alpha_view.data(), n);
                     const double log_2pi = std::log(2.0 * std::numbers::pi);
-                    return (0.5 * quad) + log_det + (0.5 * static_cast<double>(n) * log_2pi);
+                    const double mll = (0.5 * quad) + log_det + (0.5 * static_cast<double>(n) * log_2pi);
+                    if (!std::isfinite(mll))
+                    {
+                        return std::unexpected(
+                            GprError::persist_failed(
+                                PersistErrorKind::Tensor, "non-finite marginal likelihood from loaded factor"
+                            )
+                        );
+                    }
+                    return mll;
                 };
                 auto mll_res = !state.l_f64_view.empty()
                     ? accumulate_factor_mll(RfpRef<double>(state.l_f64_view.data(), n))
@@ -305,7 +315,7 @@ namespace cxxgpr::persist
             const MatrixRef<double> x_f64_ref(x_trans.data(), n, d, n);
             const MatrixRef<float> x_f32_ref(x_f32.data(), n, d, n);
             auto res = cxxgpr::detail::factor_mixed_reevaluate_transformed(
-                kernel_spec, likelihood, x_f64_ref, x_f32_ref, y_trans, ck_f32
+                kernel_spec, likelihood, x_f64_ref, x_f32_ref, state.y_transformed, ck_f32
             );
             if (!res.has_value())
             {

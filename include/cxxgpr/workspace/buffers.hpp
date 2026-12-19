@@ -129,13 +129,13 @@ namespace cxxgpr
         std::vector<Storage> query_kss;
         /// @brief ゼロアロケーション対角ツリー評価用スクラッチ（長さ (nested_depth + 1) * m 以上）。
         std::vector<Storage> query_diag_scratch;
-        /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度クエリ座標ブロック（min(m, 32) x d）。
+        /// @brief タイル並列倍精度クロスカーネル予測用のクエリ座標ブロック（n_slots x min(m, 64) x d）。
         std::vector<double> query_x_block_f64;
-        /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度相互共分散ブロック（n x min(m, 32)）。
+        /// @brief タイル並列倍精度クロスカーネル予測用の相互共分散ブロック（n_slots x n x min(m, 64)）。
         std::vector<double> query_k_block_f64;
-        /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度相互評価スクラッチブロック（n x min(m, 32)）。
+        /// @brief タイル並列倍精度クロスカーネル予測用の相互評価スクラッチブロック（n_slots x n x min(m, 64)）。
         std::vector<double> query_scratch_block_f64;
-        /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度ネストツリーバッファ（depth x n x min(m, 32)）。
+        /// @brief タイル並列倍精度クロスカーネル予測用のネストツリーバッファ（(n_slots * depth) x n x min(m, 64)）。
         NestedBuffers<double> query_nested_f64;
         /// @brief f64 因子保持時に使用する再利用可能な倍精度事前対角 k(x*_j, x*_j) バッファ（長さ m）。
         std::vector<double> query_kss_f64;

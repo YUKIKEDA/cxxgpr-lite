@@ -595,7 +595,8 @@ namespace cxxgpr
     {
     public:
         /// @brief デフォルト正区間を用いて ARD RQ カーネルを構築する。
-        /// @details 非空の lengthscales と alpha がすべて Interval::default_positive() の厳密な内部にあることを要求する。
+        /// @details 非空の lengthscales と alpha がすべて Interval::default_positive()
+        /// の厳密な内部にあることを要求する。
         /// @param[in] lengthscales ユーザー単位系の次元別正の長さスケール。
         /// @param[in] alpha 正のスケール混合形状パラメータ。
         /// @return 検証済みの RationalQuadraticArdKernel、または空・範囲外入力時は GprError。

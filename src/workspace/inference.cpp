@@ -190,13 +190,14 @@ namespace cxxgpr
         bool train_prevalidated
     )
     {
-        const std::size_t n = x_train_f64.rows();
-        const std::size_t d = x_train_f64.cols();
-        const std::size_t m = x_query_f64.rows();
-        if (n == 0U || m == 0U || d == 0U || l_f32.is_empty() || l_f32.data() == nullptr || alpha.empty())
+        if (x_train_f64.is_empty() || x_train_f64.data() == nullptr || x_query_f64.is_empty()
+            || x_query_f64.data() == nullptr || l_f32.is_empty() || l_f32.data() == nullptr || alpha.empty())
         {
             return std::unexpected(GprError::empty_input());
         }
+        const std::size_t n = x_train_f64.rows();
+        const std::size_t d = x_train_f64.cols();
+        const std::size_t m = x_query_f64.rows();
         if (l_f32.order() != n || alpha.size() != n)
         {
             return std::unexpected(GprError::length_mismatch("factor or alpha size mismatch in prediction"));
@@ -206,8 +207,7 @@ namespace cxxgpr
             return std::unexpected(GprError::dimension_mismatch(x_query_f64.cols(), d));
         }
 
-        constexpr std::size_t k_stream_block_cols = 64U;
-        const std::size_t block_cols = std::min(m, k_stream_block_cols);
+        const std::size_t block_cols = std::min(m, detail::k_predict_stream_block_cols);
         const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
         const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
         const std::size_t depth = kernel_f64.nested_depth();
@@ -244,6 +244,10 @@ namespace cxxgpr
         }
         if (!train_prevalidated)
         {
+            if (!detail::all_finite_simd(alpha.data(), n))
+            {
+                return std::unexpected(GprError::non_finite_input());
+            }
             for (std::size_t feat = 0U; feat < d; ++feat)
             {
                 if (!detail::all_finite_simd(&x_train_f64(0U, feat), n))

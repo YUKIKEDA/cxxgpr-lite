@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // README.md に掲載されているプログラム。CTest でコンパイル・実行されるようここに配置している。
+#include <array>
+#include <cmath>
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/transform/transform.hpp>
-
-#include <array>
-#include <cmath>
 #include <iostream>
 
 int main()

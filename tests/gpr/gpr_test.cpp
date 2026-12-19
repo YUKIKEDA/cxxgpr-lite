@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
+#include "omp_guard.hpp"
 
 namespace
 {
@@ -303,6 +304,139 @@ namespace
         {
             EXPECT_NEAR(pred->mean[i], y_ill[i], 1e-3);
         }
+    }
+
+    /// @brief QueryWorkspace::ensure がタイル並列ブロック幅を事前確保し、predict_f64_fallback_into
+    /// の初回呼び出しゼロ確保および空・非有限入力契約を満たすことを検証する。
+    TEST(GprTest, QueryWorkspaceEnsureZeroAllocFirstF64PredictAndFallbackInputContracts)
+    {
+        const cxxgpr::test_support::ScopedMaxThreadsGuard threads_guard(4U);
+        constexpr std::size_t n = 260U;
+        constexpr std::size_t m = 65U;
+        constexpr std::size_t d = 2U;
+        const auto spec = (cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.2).value())
+                              * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value()))
+            + cxxgpr::KernelSpec(
+                cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.7, 1.1}, cxxgpr::MaternNu::ThreeHalves).value()
+            );
+        const auto kernel64 = spec.compile<double>();
+        const auto lik = cxxgpr::GaussianLikelihood::create(1e-2).value();
+
+        std::vector<double> x_train(n * d);
+        std::vector<double> x_query(m * d);
+        std::vector<double> alpha(n);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            x_train[i] = static_cast<double>(i) * 0.02;
+            x_train[n + i] = std::cos(static_cast<double>(i) * 0.05);
+            alpha[i] = 0.01 * std::sin(static_cast<double>(i) * 0.1);
+        }
+        for (std::size_t j = 0U; j < m; ++j)
+        {
+            x_query[j] = static_cast<double>(j) * 0.07;
+            x_query[m + j] = std::sin(static_cast<double>(j) * 0.09);
+        }
+        const std::size_t rfp_len = cxxgpr::rfp_size(n);
+        std::vector<double> l_buf(rfp_len, 0.0);
+        cxxgpr::RfpMut<double> l_mut(l_buf.data(), n);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            l_mut(i, i) = 1.5;
+        }
+
+        const cxxgpr::MatrixRef<double> xt_ref(x_train.data(), n, d, n);
+        const cxxgpr::MatrixRef<double> xq_ref(x_query.data(), m, d, m);
+        const cxxgpr::RfpRef<double> l_ref = l_mut.as_ref();
+
+        cxxgpr::QueryWorkspace qws;
+        ASSERT_TRUE(qws.ensure(n, m, d, kernel64.nested_depth()).has_value());
+        cxxgpr::Prediction<double> out;
+        out.mean.resize(m);
+        out.variance.resize(m);
+        {
+            const cxxgpr::test_support::NoAllocationScope audit;
+            const auto ok = cxxgpr::detail::predict_f64_fallback_into(
+                kernel64, lik, xt_ref, l_ref, alpha, xq_ref, {}, qws, out, true
+            );
+            ASSERT_TRUE(ok.has_value()) << ok.error().message();
+            EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+
+        const cxxgpr::MatrixRef<double> empty_cols_q(x_query.data(), m, 0U, m);
+        EXPECT_EQ(
+            cxxgpr::detail::predict_f64_fallback_into(
+                kernel64, lik, xt_ref, l_ref, alpha, empty_cols_q, {}, qws, out, false
+            )
+                .error()
+                .code(),
+            cxxgpr::GprErrorCode::EmptyInput
+        );
+        EXPECT_EQ(
+            cxxgpr::detail::predict_f64_fallback_into(
+                kernel64, lik, xt_ref, cxxgpr::RfpRef<double>(nullptr, n), alpha, xq_ref, {}, qws, out, false
+            )
+                .error()
+                .code(),
+            cxxgpr::GprErrorCode::EmptyInput
+        );
+        EXPECT_EQ(
+            cxxgpr::detail::predict_f64_fallback_into(
+                kernel64, lik, xt_ref, l_ref, std::span<const double>{}, xq_ref, {}, qws, out, false
+            )
+                .error()
+                .code(),
+            cxxgpr::GprErrorCode::EmptyInput
+        );
+
+        std::vector<double> bad_alpha = alpha;
+        bad_alpha[3] = std::numeric_limits<double>::quiet_NaN();
+        EXPECT_EQ(
+            cxxgpr::detail::predict_f64_fallback_into(
+                kernel64, lik, xt_ref, l_ref, bad_alpha, xq_ref, {}, qws, out, false
+            )
+                .error()
+                .code(),
+            cxxgpr::GprErrorCode::NonFiniteInput
+        );
+    }
+
+    /// @brief n > 2048 の列ブロック再評価反復改良経路（GprRefineAdapter / block_reeval_matvec）が
+    /// 収束して正確な事後予測を返すことを検証する。
+    TEST(GprTest, FactorLargeSampleBlockReevalRefinementConvergesAndPredicts)
+    {
+        constexpr std::size_t n = 2050U;
+        constexpr std::size_t d = 2U;
+        std::vector<double> x_data(n * d);
+        std::vector<double> y_data(n);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            const double t = static_cast<double>(i) * 0.01;
+            const double x0 = t;
+            const double x1 = std::sin(t * 0.37) + (0.005 * static_cast<double>(i % 17U));
+            x_data[i] = x0;
+            x_data[n + i] = x1;
+            y_data[i] = std::sin(x0 * 0.4) + (0.3 * std::cos(x1));
+        }
+        const cxxgpr::MatrixRef<double> x_ref(x_data.data(), n, d, n);
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.35).value())
+            + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(1e-4).value());
+        auto fitted =
+            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(1e-2).value().factor(x_ref, y_data);
+        ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
+        EXPECT_FALSE(fitted->uses_f64_factor());
+        const auto summary = fitted->refinement_summary();
+        ASSERT_TRUE(summary.has_value());
+        if (summary.has_value())
+        {
+            EXPECT_EQ(summary->status, cxxgpr::RefinementStatus::Converged);
+        }
+        EXPECT_TRUE(std::isfinite(fitted->neg_log_marginal_likelihood()));
+
+        const std::array<double, 4> xq{x_data[10], x_data[1024], x_data[n + 10], x_data[n + 1024]};
+        auto pred = fitted->predict(cxxgpr::MatrixRef<double>(xq.data(), 2U, d, 2U));
+        ASSERT_TRUE(pred.has_value()) << pred.error().message();
+        EXPECT_NEAR(pred->mean[0], y_data[10], 5e-2);
+        EXPECT_NEAR(pred->mean[1], y_data[1024], 5e-2);
     }
 
 }  // namespace

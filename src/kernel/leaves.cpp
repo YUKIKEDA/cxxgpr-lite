@@ -156,7 +156,7 @@ namespace cxxgpr
             const std::size_t d = lengthscales.size();
             if (d <= k_stack_cap)
             {
-                std::array<std::optional<BoundedParam>, k_stack_cap> staged{};
+                std::array<double, k_stack_cap> staged_vals;
                 for (std::size_t i = 0U; i < d; ++i)
                 {
                     auto next = update_param_from_log(lengthscales[i], log_ls[i]);
@@ -164,7 +164,7 @@ namespace cxxgpr
                     {
                         return std::unexpected(std::move(next).error());
                     }
-                    staged[i] = *next;
+                    staged_vals[i] = next->value();
                 }
                 std::optional<BoundedParam> next_extra;
                 if (extra != nullptr)
@@ -178,10 +178,9 @@ namespace cxxgpr
                 }
                 for (std::size_t i = 0U; i < d; ++i)
                 {
-                    const auto& slot = staged[i];
-                    if (slot.has_value())
+                    if (auto committed = lengthscales[i].with_value(staged_vals[i]); committed.has_value())
                     {
-                        lengthscales[i] = *slot;
+                        lengthscales[i] = *committed;
                     }
                 }
                 if (extra != nullptr && next_extra.has_value())

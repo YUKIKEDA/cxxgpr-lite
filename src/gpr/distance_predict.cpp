@@ -225,8 +225,7 @@ namespace cxxgpr
                 xq_f64 = MatrixRef<double>(scratch.xq_double.data(), m, d_feat, m);
             }
 
-            constexpr std::size_t k_stream_block = 64U;
-            const std::size_t block_cols = std::min(m, k_stream_block);
+            const std::size_t block_cols = std::min(m, detail::k_predict_stream_block_cols);
             const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
             const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
             const std::size_t need_depth64 = payload.compiled64->nested_depth();
@@ -372,8 +371,7 @@ namespace cxxgpr
                 xq_f64 = MatrixRef<double>(scratch.xq_double.data(), m, d_feat, m);
             }
 
-            constexpr std::size_t k_stream_block = 64U;
-            const std::size_t block_cols = std::min(m, k_stream_block);
+            const std::size_t block_cols = std::min(m, detail::k_predict_stream_block_cols);
             const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
             const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
             const std::size_t need_depth64 = payload.compiled64->nested_depth();
@@ -671,6 +669,10 @@ namespace cxxgpr
         const double quad = detail::engine_dot_f64(std::span<const double>(payload.y_transformed), alpha);
         const double log_two_pi = std::log(2.0 * std::numbers::pi);
         payload.neg_log_marginal_likelihood = (0.5 * quad) + log_det_half + (0.5 * static_cast<double>(n) * log_two_pi);
+        if (!std::isfinite(payload.neg_log_marginal_likelihood))
+        {
+            return std::unexpected(tensor_error("non-finite marginal likelihood from loaded factor"));
+        }
 
         const std::size_t nk = kernel.num_params();
         std::vector<double> params(nk + 1U);

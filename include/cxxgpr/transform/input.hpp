@@ -110,7 +110,8 @@ namespace cxxgpr::transform
         /// @details 永続化可能なカスタム変換はこのメソッドをオーバーライドする。デフォルト実装は
         /// PersistFailed(NotPersistable) を返す。
         /// @return 成功時はシリアライズ済み JSON 状態文字列、永続化未対応時は GprError。
-        /// @retval GprErrorCode::PersistFailed オーバーライドされていない場合、PersistErrorKind::NotPersistable を伴う。
+        /// @retval GprErrorCode::PersistFailed オーバーライドされていない場合、PersistErrorKind::NotPersistable
+        /// を伴う。
         [[nodiscard]] virtual std::expected<std::string, GprError> persist_state_json() const;
     };
 
@@ -152,7 +153,8 @@ namespace cxxgpr::transform
         /// @details 永続化可能なカスタム変換はこのメソッドをオーバーライドする。デフォルト実装は
         /// PersistFailed(NotPersistable) を返す。
         /// @return 成功時はシリアライズ済み JSON 状態文字列、永続化未対応時は GprError。
-        /// @retval GprErrorCode::PersistFailed オーバーライドされていない場合、PersistErrorKind::NotPersistable を伴う。
+        /// @retval GprErrorCode::PersistFailed オーバーライドされていない場合、PersistErrorKind::NotPersistable
+        /// を伴う。
         [[nodiscard]] virtual std::expected<std::string, GprError> persist_state_json() const;
     };
 
@@ -459,7 +461,8 @@ namespace cxxgpr::transform
         /// @retval GprErrorCode::EmptyInput data_min または data_max が空の場合。
         /// @retval GprErrorCode::LengthMismatch data_max.size() != data_min.size() の場合。
         /// @retval GprErrorCode::NonFiniteInput data_min または data_max のいずれかの要素が非有限の場合。
-        /// @retval GprErrorCode::InvalidConfig range_lo または range_hi が非有限、あるいは range_hi <= range_lo の場合。
+        /// @retval GprErrorCode::InvalidConfig range_lo または range_hi が非有限、あるいは range_hi <= range_lo
+        /// の場合。
         /// @retval GprErrorCode::InvalidHyperparameter いずれかの列 c で data_min[c] > data_max[c] の場合。
         [[nodiscard]] static std::expected<FittedMinMaxInput, GprError> from_parts(
             std::vector<double> data_min, std::vector<double> data_max, double range_lo, double range_hi

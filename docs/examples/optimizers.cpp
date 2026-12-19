@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: 組込み最適化器を比較し、独自の目的関数を直接最適化し、カスタム最適化器を作成する。
-#include <cxxgpr/core/rng.hpp>
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/optimizer/optimizer.hpp>
-#include <cxxgpr/transform/transform.hpp>
-
 #include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cxxgpr/core/rng.hpp>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/optimizer/optimizer.hpp>
+#include <cxxgpr/transform/transform.hpp>
 #include <expected>
 #include <iomanip>
 #include <iostream>
@@ -92,6 +91,7 @@ namespace
             return best;
         }
     };
+
     // [end]
 
     // [objective]
@@ -130,10 +130,13 @@ namespace
         std::vector<double> target_;
         std::vector<double> weights_;
     };
+
     // [end]
 
     template <typename Optimizer>
-    bool run_on_gp(const std::string& name, const Optimizer& optimizer, std::span<const double> x, std::span<const double> y)
+    bool run_on_gp(
+        const std::string& name, const Optimizer& optimizer, std::span<const double> x, std::span<const double> y
+    )
     {
         const std::array<double, 1> length_scale{0.3};
         const auto kernel = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
@@ -179,14 +182,14 @@ int main()
         y[i] = truth(x[i]) + 0.05 * sample_normal(rng);
     }
     std::cout << "truth at 0.35 = " << truth(0.35) << '\n';
-    std::cout << std::left << std::setw(26) << "optimizer" << std::right << std::setw(7) << "iters"
-              << std::setw(11) << "converged" << std::setw(12) << "neg-log-ML" << std::setw(10) << "mean@0.35" << '\n';
+    std::cout << std::left << std::setw(26) << "optimizer" << std::right << std::setw(7) << "iters" << std::setw(11)
+              << "converged" << std::setw(12) << "neg-log-ML" << std::setw(10) << "mean@0.35" << '\n';
 
     // [compare]
     using namespace cxxgpr::optimizer;
     ok = run_on_gp("NelderMead", NelderMead{}.with_max_iterations(400), x, y) && ok;
-    ok = run_on_gp("FastSimulatedAnnealing", FastSimulatedAnnealing{}.with_max_iterations(400).with_seed(7), x, y)
-        && ok;
+    ok =
+        run_on_gp("FastSimulatedAnnealing", FastSimulatedAnnealing{}.with_max_iterations(400).with_seed(7), x, y) && ok;
     ok = run_on_gp("NelderMead + 3 restarts", NelderMead{}.with_max_iterations(400).with_restarts(3, 11), x, y) && ok;
     ok = run_on_gp("Fixed", Fixed{}, x, y) && ok;
     ok = run_on_gp("RandomSearch (custom)", RandomSearch{}, x, y) && ok;
@@ -206,9 +209,9 @@ int main()
         std::cerr << result.error().message() << '\n';
         return 1;
     }
-    std::cout << "NelderMead: converged = " << std::boolalpha << result->converged << ", iterations = "
-              << result->iterations << ", value = " << std::scientific << std::setprecision(2) << result->value
-              << std::fixed << std::setprecision(4) << '\n';
+    std::cout << "NelderMead: converged = " << std::boolalpha << result->converged
+              << ", iterations = " << result->iterations << ", value = " << std::scientific << std::setprecision(2)
+              << result->value << std::fixed << std::setprecision(4) << '\n';
     std::cout << "  parameters = ";
     for (const double theta : result->params)
     {
@@ -263,8 +266,8 @@ int main()
         return 1;
     }
     bounds->to_constrained(z, theta_back);
-    std::cout << "z = (" << z[0] << ", " << z[1] << ", " << z[2] << "); round trip error = "
-              << std::abs(theta_back[0] - theta[0]) << '\n';
+    std::cout << "z = (" << z[0] << ", " << z[1] << ", " << z[2]
+              << "); round trip error = " << std::abs(theta_back[0] - theta[0]) << '\n';
     // [end]
     ok = ok && std::abs(theta_back[0] - theta[0]) < 1e-12 && std::abs(z[2]) < 1e-12;
 

@@ -7,10 +7,11 @@
 #include "cxxgpr/workspace/buffers.hpp"
 
 #include "cxxgpr/core/checked.hpp"
-#include "cxxgpr/precision/refine.hpp"
 
 #include <algorithm>
 #include <utility>
+
+#include "workspace/predict_common.hpp"
 
 namespace cxxgpr
 {
@@ -126,28 +127,36 @@ namespace cxxgpr
             return std::unexpected(std::move(diag_scratch_len).error());
         }
 
-        const std::size_t block_cols = std::min(m, refinement_column_block);
-        auto bxd = checked_mul(block_cols, d);
-        if (!bxd.has_value())
+        const std::size_t block_cols = std::min(m, detail::k_predict_stream_block_cols);
+        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
+        const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
+        auto total_bxd = detail::checked_mul_all(n_slots, block_cols, d);
+        if (!total_bxd.has_value())
         {
-            return std::unexpected(std::move(bxd).error());
+            return std::unexpected(std::move(total_bxd).error());
         }
-        auto bnm = checked_mul(n, block_cols);
-        if (!bnm.has_value())
+        auto total_bnm = detail::checked_mul_all(n_slots, n, block_cols);
+        if (!total_bnm.has_value())
         {
-            return std::unexpected(std::move(bnm).error());
+            return std::unexpected(std::move(total_bnm).error());
         }
-        const std::size_t block_xd_len = *bxd;
-        const std::size_t block_nm_len = *bnm;
+        auto total_depth = checked_mul(n_slots, nested_depth);
+        if (!total_depth.has_value())
+        {
+            return std::unexpected(std::move(total_depth).error());
+        }
+        const std::size_t block_xd_len = *total_bxd;
+        const std::size_t block_nm_len = *total_bnm;
+        const std::size_t k_star_len = std::max(*nm, block_nm_len);
 
         // 同等以下サイズの後続クエリでヒープ確保を避けるため、単調増加で拡張する。
         if (query_xs.size() < *md)
         {
             query_xs.resize(*md);
         }
-        if (query_k_star.size() < *nm)
+        if (query_k_star.size() < k_star_len)
         {
-            query_k_star.resize(*nm);
+            query_k_star.resize(k_star_len);
         }
         if (query_scratch.size() < *nm)
         {
@@ -177,11 +186,11 @@ namespace cxxgpr
         {
             query_scratch_block_f64.resize(block_nm_len);
         }
-        if (query_nested_f64.depth() < nested_depth || query_nested_f64.rows() < n
+        if (query_nested_f64.depth() < *total_depth || query_nested_f64.rows() < n
             || query_nested_f64.cols() < block_cols)
         {
             query_nested_f64.resize(
-                std::max(query_nested_f64.depth(), nested_depth), std::max(query_nested_f64.rows(), n),
+                std::max(query_nested_f64.depth(), *total_depth), std::max(query_nested_f64.rows(), n),
                 std::max(query_nested_f64.cols(), block_cols)
             );
         }

@@ -214,6 +214,9 @@ namespace cxxgpr::detail
         return {};
     }
 
+    /// @brief ストリーミング予測および倍精度フォールバック予測で共有する 1 タイルあたりの最大クエリ列幅。
+    inline constexpr std::size_t k_predict_stream_block_cols = 64U;
+
     /// @brief 外側タイル並列予測で使用するワーカースロット数を決定する。
     /// @param[in] n 学習標本数。
     /// @param[in] m クエリ点数。

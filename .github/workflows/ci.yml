@@ -225,7 +225,7 @@ jobs:
               [ ! -f "$source" ] || clang-format --dry-run --Werror "$source"
             done
           else
-            clang-format --dry-run --Werror $(git ls-files 'include/*.hpp' 'src/*.hpp' 'src/*.cpp' 'tests/*.hpp' 'tests/*.cpp' 'qa/*.hpp' 'qa/*.cpp' 'benchmarks/*.hpp' 'benchmarks/*.cpp')
+            clang-format --dry-run --Werror $(git ls-files 'include/*.hpp' 'src/*.hpp' 'src/*.cpp' 'tests/*.hpp' 'tests/*.cpp' 'qa/*.hpp' 'qa/*.cpp' 'benchmarks/*.hpp' 'benchmarks/*.cpp' 'docs/examples/*.hpp' 'docs/examples/*.cpp')
           fi
       - name: Python lint and strict type check
         if: needs.changes.outputs.python == 'true'

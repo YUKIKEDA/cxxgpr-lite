@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // チュートリアル: 1 次元ガウス過程を sin(x) のノイズ付きサンプルに適合させ、
 // 新しい入力に対する予測平均と標準偏差を計算する。
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/transform/transform.hpp>
-
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/transform/transform.hpp>
 #include <iostream>
 
 int main()
@@ -78,8 +77,8 @@ int main()
     {
         const double sd = std::sqrt(pred->variance[i]);
         const double truth = std::sin(x_query[i]);
-        std::cout << "x = " << x_query[i] << "  mean = " << pred->mean[i] << "  std = " << sd
-                  << "  sin(x) = " << truth << '\n';
+        std::cout << "x = " << x_query[i] << "  mean = " << pred->mean[i] << "  std = " << sd << "  sin(x) = " << truth
+                  << '\n';
         // 事後平均はノイズなしの真の関数から 3 標準偏差以内になければならない。
         ok = ok && std::abs(pred->mean[i] - truth) < 3.0 * sd;
     }
