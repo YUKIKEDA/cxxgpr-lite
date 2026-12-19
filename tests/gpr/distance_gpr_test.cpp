@@ -165,6 +165,12 @@ namespace
                            .with_noise_variance(0.05)
                            .value();
 
+        const auto wp_est = trainer.estimate_fit_memory(n, 1U);
+        ASSERT_TRUE(wp_est.has_value());
+        const std::size_t expected_wp_fitted = (n * 1U * 2U * sizeof(double)) + (n * 3U * sizeof(double))
+            + (cxxgpr::rfp_size(n) * sizeof(float)) + (cxxgpr::rfp_size(n) * sizeof(float));
+        EXPECT_EQ(wp_est->fitted_bytes, expected_wp_fitted);
+
         const cxxgpr::MatrixRef<double> x_ref(x_train.data(), n, 1U, n);
         const cxxgpr::MatrixRef<double> xq_ref(x_query.data(), m, 1U, m);
         auto fitted = trainer.fit(train_src, x_ref, y_train);

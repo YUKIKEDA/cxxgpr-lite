@@ -321,7 +321,7 @@ namespace cxxgpr
         {
             std::expected<void, GprError> status;
             auto updated = update_params_node<Mode>(node, params, offset, status);
-            if (updated == nullptr)
+            if (!status.has_value())
             {
                 return std::unexpected(std::move(status).error());
             }

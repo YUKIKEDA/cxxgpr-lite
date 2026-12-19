@@ -1942,7 +1942,7 @@ namespace cxxgpr
         }
         const std::size_t local_store_bytes = cfg.retain_distances ? *store_s_res : 0U;
 
-        // 1. 学習データコピー: y_raw、y_f64、y_storage、y_transformed、alpha (+ x_f64、x_raw、x_train)。
+        // 1. 学習データコピー: y_raw、y_f64、y_storage、y_transformed、alpha (+ x_f64、x_raw、x_storage)。
         auto x_copy_res = checked_mul(nd, (2U * f64_bytes) + s_bytes);
         auto y_copy_res = checked_mul(n_samples, (2U * f64_bytes) + s_bytes + (2U * rf_bytes));
         if (!x_copy_res.has_value() || !y_copy_res.has_value())

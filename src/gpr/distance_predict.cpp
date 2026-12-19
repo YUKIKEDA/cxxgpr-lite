@@ -188,7 +188,10 @@ namespace cxxgpr
                 }
                 return payload.input_transform->apply(scratch.xq_double, m, payload.n_features);
             }
-            return {};
+            else
+            {
+                return {};
+            }
         }
 
         /// @brief 倍精度交差距離ストアを構築または昇格して `scratch.cross_store64` に格納する。
