@@ -74,8 +74,8 @@ namespace cxxgpr
         [[nodiscard]] MatrixMut<T> level(std::size_t index, std::size_t rows, std::size_t cols);
 
         /// @brief 通常下三角 RFP バッファの次元を再構成し、必要に応じてバッキングストレージを単調拡張する。
-        /// @details 通常下三角 RFP の評価および縮約のために `rfp_size(order)` スカラからなるバッファを `depth` 個保持し、
-        /// より小さい部分問題に対しても容量を保持し続ける。
+        /// @details 通常下三角 RFP の評価および縮約のために `rfp_size(order)` スカラからなるバッファを `depth`
+        /// 個保持し、 より小さい部分問題に対しても容量を保持し続ける。
         /// @param[in] depth RFP バッファの階層数。
         /// @param[in] order 各 RFP バッファ階層の行列次数 `n`。
         void resize_rfp(std::size_t depth, std::size_t order);
@@ -117,7 +117,7 @@ namespace cxxgpr
     /// @brief 組み込みリーフに対して静的ディスパッチを行う平坦化済み実行レイヤカーネルツリー。
     /// @details 倍精度の KernelSpec をスカラ型 T に特化した結合則平坦化済みの和・積実行ツリーへ
     /// コンパイルし、ゼロアロケーションのホットパスでグラム行列、相互共分散行列、および対角要素の評価を提供する。
-    /// 
+    ///
     /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CompiledKernel
     {
@@ -189,8 +189,6 @@ namespace cxxgpr
         /// @return リーフごとの ARD 次元数を示す長さ num_leaves() のスパン。
         [[nodiscard]] std::span<const std::size_t> ard_dims_per_leaf() const noexcept;
 
-
-
         /// @brief このカーネルおよび形状 rows x cols の出力行列向けにサイズ設定された NestedBuffers を確保する。
         /// @details 形状 rows x cols の中間行列を nested_depth() 個確保する。
         /// @param[in] rows 対象行列の行数。
@@ -198,8 +196,8 @@ namespace cxxgpr
         /// @return ゼロアロケーションのカーネル呼び出しに使用可能な事前サイズ済み NestedBuffers<T>。
         [[nodiscard]] NestedBuffers<T> make_nested_buffers(std::size_t rows, std::size_t cols) const;
 
-
-        /// @brief 次数 `order` の通常下三角 RFP 評価向けにサイズ設定された再利用可能な `NestedBuffers<T>` プールを確保する。
+        /// @brief 次数 `order` の通常下三角 RFP 評価向けにサイズ設定された再利用可能な `NestedBuffers<T>`
+        /// プールを確保する。
         /// @details RFP ストレージを `rfp_size(order)` スカラ × `nested_depth()` 階層に設定する。
         /// @param[in] order 行列次数 `n`。
         /// @return RFP 呼び出し向けに事前サイズ設定された `NestedBuffers<T>` インスタンス。
@@ -213,8 +211,8 @@ namespace cxxgpr
         [[nodiscard]] std::expected<void, GprError> get_params(std::span<double> out) const;
 
         /// @brief 対数空間の params から全リーフのパラメータをアトミックに更新する。
-        /// @details ステージングコピー上で各リーフスライスを検証し、コミット前にキャッシュ済み ARD 長さスケールを更新する。
-        /// 更新に失敗した場合、パラメータは変更されない。
+        /// @details ステージングコピー上で各リーフスライスを検証し、コミット前にキャッシュ済み ARD
+        /// 長さスケールを更新する。 更新に失敗した場合、パラメータは変更されない。
         /// @param[in] params 長さ num_params() の制約なし対数空間パラメータの入力スパン。
         /// @return 成功時は空の expected、個数不一致・非有限入力・範囲エラー時は GprError。
         /// @retval GprErrorCode::LengthMismatch params.size() != num_params() の場合。
@@ -233,10 +231,6 @@ namespace cxxgpr
         /// @details get_params() および set_params() と同一の順序で並ぶ。
         /// @return ParameterBinding 記述子ベクタへの const 参照。
         [[nodiscard]] const std::vector<ParameterBinding>& parameter_bindings() const noexcept;
-
-
-
-
 
         /// @brief 呼び出し側バッファを用いて矩形二乗距離行列から相互共分散行列を評価する。
         /// @details coord_mode() が距離行列をサポートしている必要がある（CoordMode::Dist または Either）。
@@ -331,20 +325,6 @@ namespace cxxgpr
         /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が非有限の場合。
         [[nodiscard]] std::expected<void, GprError> fill_diag(MatrixRef<T> x, std::span<T> out) const;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         /// @brief 平坦化パラメータ param_idx を所有する [0, num_leaves()) のリーフインデックスを返す。
         /// @details 範囲チェック後に bindings[param_idx].leaf_id を参照する。
         /// @param[in] param_idx 0 始まりの平坦化ハイパーパラメータインデックス。
@@ -352,20 +332,9 @@ namespace cxxgpr
         /// @retval GprErrorCode::IndexOutOfRange param_idx >= num_params() の場合。
         [[nodiscard]] std::expected<std::size_t, GprError> leaf_index_for_param(std::size_t param_idx) const;
 
-
-
-
-
-
-
-
-
-
-
-
-
         /// @brief 二乗距離行列から対称グラム行列を通常下三角 RFP ストレージへ直接評価する。
-        /// @details 全行列パディングを行わず、呼び出し側提供の RFP スクラッチと事前確保済み RFP ネストバッファを使用する。
+        /// @details 全行列パディングを行わず、呼び出し側提供の RFP スクラッチと事前確保済み RFP
+        /// ネストバッファを使用する。
         /// @param[in] dist 列優先の n x n 二乗距離行列。
         /// @param[out] out 次数 `n` の通常下三角 RFP 出力先グラム行列。
         /// @param[in,out] scratch 次数 `n` の非エイリアスな RFP スクラッチビュー。
@@ -427,16 +396,13 @@ namespace cxxgpr
             MatrixRef<T> x, const DistanceCache<T>& cache, RfpMut<T> out, RfpMut<T> scratch
         ) const;
 
-
-
         /// @brief コンパイル済みの 1 リーフをインクリメンタルに通常下三角 RFP ストレージへ直接評価する。
-        /// @details `cache` または非キャッシュ ARD インクリメンタル評価が有効な場合、RFP 順の ARD $s^2$ キャッシュ状態を
-        /// 維持する。
+        /// @details `cache` または非キャッシュ ARD インクリメンタル評価が有効な場合、RFP 順の ARD $s^2$
+        /// キャッシュ状態を 維持する。
         /// @param[in] leaf_idx `[0, num_leaves())` の範囲の 0 始まりリーフインデックス。
         /// @param[in] x 列優先の n x d 学習座標行列。
         /// @param[in] cache 任意の事前計算済み DistanceCache ポインタ、または `nullptr`。
         /// @param[out] out 次数 `n` の通常下三角 RFP 出力先グラム行列。
-        /// @param[in,out] nested 事前確保済みのネストバッファプール。
         /// @param[in,out] ard_s2_cache 呼び出し側所有の長さ `rfp_size(n)` の RFP 順 $s^2$ バッファ。
         /// @param[in,out] prev_ls 呼び出し側所有の長さスケールスナップショットバッファ。
         /// @param[in,out] s2_valid `ard_s2_cache` が `prev_ls` と一致している間は true。
@@ -448,7 +414,6 @@ namespace cxxgpr
             MatrixRef<T> x,
             const DistanceCache<T>* cache,
             RfpMut<T> out,
-            NestedBuffers<T>& nested,
             std::span<T> ard_s2_cache,
             std::span<double> prev_ls,
             bool& s2_valid,
@@ -486,7 +451,6 @@ namespace cxxgpr
         [[nodiscard]] std::expected<void, GprError> combine_from_leaf_grams(
             std::span<const RfpRef<T>> leaf_grams, RfpMut<T> out, RfpMut<T> scratch, NestedBuffers<T>& nested
         ) const;
-
 
     private:
         /// @brief 平坦化済みの和・積実行ノード、リーフ、およびバインディングを保持する Pimpl 状態。

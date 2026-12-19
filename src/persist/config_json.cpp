@@ -4,19 +4,18 @@
 /// @details カーネル、変換、および最適化器のサブツリーを専用のコーデック翻訳単位へ委譲しつつ、
 /// トップレベルの config.json エンベロープを組み立て、MAX_JSON_NESTING_DEPTH とスキーマ不変条件を強制する。
 
-#include "config_json_common.hpp"
-
 #include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <fstream>
-#include <sstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "config_json_common.hpp"
 #include "persist/save_id.hpp"
 
 namespace cxxgpr::persist::detail
@@ -38,7 +37,6 @@ namespace cxxgpr::persist::detail
         }
     }
 
-
     namespace
     {
         /// @brief 距離指定チェックポイントの distance セクションおよび距離カーネルをパースする。
@@ -47,7 +45,7 @@ namespace cxxgpr::persist::detail
         /// @param[in,out] cfg 距離カーネル記述とモードを受け取る設定構造体。
         /// @return 成功時は空の expected、セクションが不正または不整合な場合は GprError。
         [[nodiscard]] std::expected<void, GprError> parse_distance_section(
-            const nlohmann::json& root, const PersistRegistry& registry, ParsedConfig& cfg
+            const nlohmann::json& root, ParsedConfig& cfg
         )
         {
             const auto& dj = root["distance"];
@@ -98,7 +96,7 @@ namespace cxxgpr::persist::detail
                 }
             }
             ErrorSlot err;
-            decode_distance_node(root["kernel"], registry, 0U, desc.root, err);
+            decode_distance_node(root["kernel"], 0U, desc.root, err);
             if (err.has_value())
             {
                 return std::unexpected(std::move(*err));
@@ -113,7 +111,8 @@ namespace cxxgpr::persist::detail
     /// @details カーネル AST、境界付き尤度、未学習／学習済み変換、
     /// 反復改良サマリ、および距離キャッシュポリシーをエンコードする。
     /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
-    /// @return 成功時は整形済み JSON テキスト、いずれかのサブツリーまたはカスタムコンポーネントのエンコード失敗時は GprError。
+    /// @return 成功時は整形済み JSON テキスト、いずれかのサブツリーまたはカスタムコンポーネントのエンコード失敗時は
+    /// GprError。
     /// @retval GprErrorCode::PersistFailed カスタムカーネル／変換が永続化不可、または深度が 128 を超えた場合。
     std::expected<std::string, GprError> serialize_config_json(const SaveInput& input)
     {
@@ -213,7 +212,8 @@ namespace cxxgpr::persist::detail
     /// @param[in] registry カスタムカーネルおよび変換のデシリアライズファクトリを提供するレジストリ。
     /// @param[in] distance 距離指定チェックポイントをパースする場合は true、座標チェックポイントの場合は false。
     /// @return 成功時は検証済み ParsedConfig、I/O・JSON・バージョン・スキーマ失敗時は GprError。
-    /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
+    /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON
+    /// 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
     /// @retval GprErrorCode::UnsupportedPersistVersion format_version != FORMAT_VERSION の場合。
     static std::expected<ParsedConfig, GprError> parse_config_impl(
         const std::filesystem::path& path, const PersistRegistry& registry, bool distance
@@ -318,9 +318,8 @@ namespace cxxgpr::persist::detail
         }
         cfg.has_factor = root["has_factor"].get<bool>();
 
-        if (!root.contains("kernel") || !root.contains("likelihood")
-            || !root.contains("x_unfitted") || !root.contains("x_transform") || !root.contains("y_unfitted")
-            || !root.contains("y_transform"))
+        if (!root.contains("kernel") || !root.contains("likelihood") || !root.contains("x_unfitted")
+            || !root.contains("x_transform") || !root.contains("y_unfitted") || !root.contains("y_transform"))
         {
             return std::unexpected(config_err("missing required configuration sections"));
         }
@@ -331,14 +330,14 @@ namespace cxxgpr::persist::detail
             ErrorSlot err;
             if (distance)
             {
-                if (auto ds = parse_distance_section(root, registry, cfg); !ds.has_value())
+                if (auto ds = parse_distance_section(root, cfg); !ds.has_value())
                 {
                     return std::unexpected(std::move(ds).error());
                 }
             }
             else
             {
-                decode_kernel_node(root["kernel"], registry, 0U, cfg.kernel_spec, err);
+                decode_kernel_node(root["kernel"], 0U, cfg.kernel_spec, err);
                 if (err.has_value())
                 {
                     return std::unexpected(std::move(*err));
@@ -361,7 +360,6 @@ namespace cxxgpr::persist::detail
                 return std::unexpected(std::move(lik).error());
             }
             cfg.likelihood = *lik;
-
 
             decode_unfitted_input_node(root["x_unfitted"], registry, 0U, cfg.x_unfitted, err);
             if (err.has_value())
@@ -453,7 +451,6 @@ namespace cxxgpr::persist::detail
             return std::unexpected(std::move(*err));
         }
 
-
         nlohmann::json slots = nlohmann::json::array();
         for (const auto& slot : kernel.slots)
         {
@@ -515,7 +512,8 @@ namespace cxxgpr::persist::detail
     /// @param[in] path config.json のファイルシステムパス。
     /// @param[in] registry カスタムカーネルおよび変換のデシリアライズファクトリを提供するレジストリ。
     /// @return 成功時は検証済み ParsedConfig、I/O・JSON・バージョン・スキーマ失敗時は GprError。
-    /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
+    /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON
+    /// 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
     /// @retval GprErrorCode::UnsupportedPersistVersion format_version != FORMAT_VERSION の場合。
     std::expected<ParsedConfig, GprError> parse_config_json(
         const std::filesystem::path& path, const PersistRegistry& registry
@@ -528,7 +526,8 @@ namespace cxxgpr::persist::detail
     /// @param[in] path config.json のファイルシステムパス。
     /// @param[in] registry カスタムカーネルおよび変換のデシリアライズファクトリを提供するレジストリ。
     /// @return 成功時は検証済み ParsedConfig、I/O・JSON・バージョン・スキーマ失敗時は GprError。
-    /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
+    /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON
+    /// 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
     /// @retval GprErrorCode::UnsupportedPersistVersion format_version != FORMAT_VERSION の場合。
     std::expected<ParsedConfig, GprError> parse_distance_config_json(
         const std::filesystem::path& path, const PersistRegistry& registry

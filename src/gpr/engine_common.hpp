@@ -1002,13 +1002,18 @@ namespace cxxgpr::detail
         EvalCrossBlockFn&& eval_cross_block
     )
     {
-        if (k_block64.size() < n * block_cols)
+        auto bnm = checked_mul(n, block_cols);
+        if (!bnm.has_value())
         {
-            k_block64.resize(n * block_cols);
+            return std::unexpected(std::move(bnm).error());
         }
-        if (scratch_block64.size() < n * block_cols)
+        if (k_block64.size() < *bnm)
         {
-            scratch_block64.resize(n * block_cols);
+            k_block64.resize(*bnm);
+        }
+        if (scratch_block64.size() < *bnm)
+        {
+            scratch_block64.resize(*bnm);
         }
         if (nested64.depth() < need_depth64 || nested64.rows() < n || nested64.cols() < block_cols)
         {

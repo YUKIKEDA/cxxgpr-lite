@@ -363,8 +363,7 @@ namespace cxxgpr
                         std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2)
                 {
                     return detail::distance_apply_leaf_incremental(
-                        kernel_, leaf_idx, store_, x_, slot, core.nested, s2_buf, prev_ls, s2_valid, inc_steps,
-                        commit_s2
+                        kernel_, leaf_idx, store_, x_, slot, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
                     );
                 },
                     [&](std::span<const RfpRef<Storage>> views)
@@ -394,8 +393,7 @@ namespace cxxgpr
                         std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2)
                 {
                     return detail::distance_apply_leaf_incremental(
-                        kernel_, leaf_idx, store_, x_, slot, core.nested, s2_buf, prev_ls, s2_valid, inc_steps,
-                        commit_s2
+                        kernel_, leaf_idx, store_, x_, slot, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
                     );
                 },
                     [&](std::span<const RfpRef<Storage>> views)
@@ -438,8 +436,8 @@ namespace cxxgpr
                     if (use_direct && src_raw != nullptr)
                     {
                         return detail::distance_apply_source_leaf_incremental(
-                            *compiled64_, leaf_idx, *src_raw, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
-                            inc_steps, commit_s2
+                            *compiled64_, leaf_idx, *src_raw, x_f64_, slot, s2_buf, prev_ls, s2_valid, inc_steps,
+                            commit_s2
                         );
                     }
                     if (!store64_.has_value())
@@ -447,8 +445,7 @@ namespace cxxgpr
                         return std::unexpected(GprError::empty_input());
                     }
                     return detail::distance_apply_leaf_incremental(
-                        *compiled64_, leaf_idx, *store64_, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
-                        inc_steps, commit_s2
+                        *compiled64_, leaf_idx, *store64_, x_f64_, slot, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
                     );
                 },
                     [&](std::span<const RfpRef<double>> views)
@@ -488,8 +485,8 @@ namespace cxxgpr
                     if (use_direct && src_raw != nullptr)
                     {
                         return detail::distance_apply_source_leaf_incremental(
-                            *compiled64_, leaf_idx, *src_raw, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
-                            inc_steps, commit_s2
+                            *compiled64_, leaf_idx, *src_raw, x_f64_, slot, s2_buf, prev_ls, s2_valid, inc_steps,
+                            commit_s2
                         );
                     }
                     if (!store64_.has_value())
@@ -497,8 +494,7 @@ namespace cxxgpr
                         return std::unexpected(GprError::empty_input());
                     }
                     return detail::distance_apply_leaf_incremental(
-                        *compiled64_, leaf_idx, *store64_, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
-                        inc_steps, commit_s2
+                        *compiled64_, leaf_idx, *store64_, x_f64_, slot, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
                     );
                 },
                     [&](std::span<const RfpRef<double>> views)
@@ -1168,6 +1164,7 @@ namespace cxxgpr
         /// @param[in] cfg トレーナー構成パラメータ。
         /// @param[in,out] x_f64 倍精度に昇格された入力特徴量データ。
         /// @param[in,out] payload 学習済みモデル状態を保持するペイロード。
+        /// @param[out] x_storage `WithPoints` 時に単精度へ変換された学習座標バッファ。
         /// @param[in,out] y_f64 倍精度の目的変数スパン。
         /// @param[in,out] y_storage ストレージ精度に変換された目的変数バッファ。
         /// @return 成功時は空の `expected`、失敗時は `GprError`。
@@ -1176,6 +1173,7 @@ namespace cxxgpr
             const detail::DistanceTrainConfig<C>& cfg,
             std::vector<double>& x_f64,
             detail::DistanceFittedPayload<C>& payload,
+            [[maybe_unused]] std::vector<float>& x_storage,
             std::vector<double>& y_f64,
             std::vector<float>& y_storage
         )
@@ -1197,10 +1195,10 @@ namespace cxxgpr
                     return std::unexpected(std::move(ap).error());
                 }
                 payload.input_transform = std::shared_ptr<const transform::FittedInputTransform>(std::move(*fitted_in));
-                payload.x_train.resize(x_f64.size());
+                x_storage.resize(x_f64.size());
                 for (std::size_t i = 0; i < x_f64.size(); ++i)
                 {
-                    payload.x_train[i] = static_cast<Storage>(x_f64[i]);
+                    x_storage[i] = static_cast<Storage>(x_f64[i]);
                 }
             }
 
@@ -1767,7 +1765,6 @@ namespace cxxgpr
             .target_transform = nullptr,
             .x_raw = {},
             .y_raw = std::move(prepared->y_raw_f64),
-            .x_train = {},
             .x_train_f64 = {},
             .y_transformed = {},
             .l_factor = {},
@@ -1780,9 +1777,11 @@ namespace cxxgpr
             .refinement_summary = std::nullopt,
         };
 
+        std::vector<Storage> x_storage;
         std::vector<double> y_f64;
         std::vector<Storage> y_storage;
-        if (auto ft = fit_distance_transforms<C>(cfg, prepared->x_f64, payload, y_f64, y_storage); !ft.has_value())
+        if (auto ft = fit_distance_transforms<C>(cfg, prepared->x_f64, payload, x_storage, y_f64, y_storage);
+            !ft.has_value())
         {
             return std::unexpected(std::move(ft).error());
         }
@@ -1795,7 +1794,7 @@ namespace cxxgpr
         std::optional<MatrixRef<Storage>> x_ref;
         if constexpr (with_points)
         {
-            x_ref = MatrixRef<Storage>(payload.x_train.data(), prepared->n, prepared->d, prepared->n);
+            x_ref = MatrixRef<Storage>(x_storage.data(), prepared->n, prepared->d, prepared->n);
         }
 
         std::optional<MatrixRef<double>> x_f64_ref;

@@ -158,27 +158,6 @@ namespace cxxgpr::detail
             return validate_points(x2);
         }
 
-        /// @brief 2つの点行間の二乗ユークリッド距離を計算します。
-        /// @details スカラー型 `T` で $\sum_d (x_1[\text{row1}, d] - x_2[\text{row2}, d])^2$ を累積計算します。
-        /// @tparam T 格納用浮動小数点スカラー型。
-        /// @param[in] x1 第1の点座標行列。
-        /// @param[in] row1 `x1` 内の行インデックス。
-        /// @param[in] x2 第2の点座標行列。
-        /// @param[in] row2 `x2` 内の行インデックス。
-        /// @return 2点間の二乗ユークリッド距離。
-        template <KernelScalarConcept T>
-        [[nodiscard]] T sq_dist_points(MatrixRef<T> x1, std::size_t row1, MatrixRef<T> x2, std::size_t row2) noexcept
-        {
-            // 全特徴次元にわたって座標ごとの二乗差分を合算します。
-            T acc = T{0};
-            for (std::size_t d = 0; d < x1.cols(); ++d)
-            {
-                const T diff = x1(row1, d) - x2(row2, d);
-                acc += diff * diff;
-            }
-            return acc;
-        }
-
         /// @brief `elem_fn` を用いて距離行列から矩形相互出力行列を埋めます。
         /// @details 列数または総要素数が閾値を超えた場合にOpenMPで列方向に並列化します。
         /// @tparam T 格納用浮動小数点スカラー型。
@@ -589,20 +568,6 @@ namespace cxxgpr::detail
     {
         return eval_leaf_cross_points(leaf, x1, x2, out, cached_ls, coordinates_validated);
     }
-
-    /// @brief 点行列 `x` 上のカーネルリーフの対角成分 $k(x_i, x_i)$ を埋めます。
-    /// @details 定常等方性／ARDリーフは `1`、`ConstantKernel` は `constant()`、`WhiteKernel` は
-    /// `variance()` を埋め、`LinearKernel` は $\sigma^2 \|x_i\|_2^2$ を評価します。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in] leaf カーネルリーフバリアント。
-    /// @param[in] x 形状 `(n, d)` の入力点行列。
-    /// @param[out] out 長さ `n` の出力対角スパン。
-    /// @param[in] cached_ls 事前キャッシュ済みのARD長さスケール（空の場合は `leaf` を検査）。
-    /// @return 成功時は空の `expected`、検証・次元・評価失敗時はエラー。
-    /// @retval GprErrorCode::EmptyInput `x` が空の場合。
-    /// @retval GprErrorCode::LengthMismatch `out.size() != x.rows()` の場合。
-    /// @retval GprErrorCode::DimensionMismatch `x.cols()` がARDリーフの長さスケール数と異なる場合。
-    /// @retval GprErrorCode::NonFiniteInput `x` に非有限の座標が含まれる場合。
 
     template std::expected<void, GprError> leaf_apply_cross_dist<double>(
         const KernelLeaf&, MatrixRef<double>, MatrixMut<double>, bool

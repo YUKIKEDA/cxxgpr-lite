@@ -164,19 +164,18 @@ namespace cxxgpr
         /// @details check_query_shapes() の後に呼び出され、@p scratch の拡張専用座標バッファを再利用する。
         /// @tparam C 距離モード。
         /// @param[in] payload 学習済み状態。
-        /// @param[in,out] scratch ステージング済み座標を受け取るクエリバッファ。
-        /// @param[in] xq クエリ座標 (WithPoints では必須)。
+        /// @param[in,out] scratch 変換済み倍精度クエリ座標 `xq_double` を受け取るクエリバッファ。
+        /// @param[in] xq クエリ座標 (`WithPoints` では必須)。
         /// @param[in] m 交差テーブルによって定まるクエリ点数。
-        /// @return ステージング済み座標 (DistanceOnly では std::nullopt)、または GprError。
+        /// @return 成功時は空の expected、失敗時は `GprError`。
         template <DistanceModeConcept C>
-        [[nodiscard]] std::expected<std::optional<MatrixRef<float>>, GprError> stage_queries(
-            const detail::DistanceFittedPayload<C>& payload,
-            detail::DistanceQueryScratch<float>& scratch,
-            std::optional<detail::PointMatrixRef> xq,
-            std::size_t m
+        [[nodiscard]] std::expected<void, GprError> stage_queries_f64(
+            [[maybe_unused]] const detail::DistanceFittedPayload<C>& payload,
+            [[maybe_unused]] detail::DistanceQueryScratch<float>& scratch,
+            [[maybe_unused]] std::optional<detail::PointMatrixRef> xq,
+            [[maybe_unused]] std::size_t m
         )
         {
-            using Storage = float;
             if constexpr (std::same_as<C, WithPoints>)
             {
                 if (!xq.has_value())
@@ -187,52 +186,9 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(cp).error());
                 }
-                if (auto ap = payload.input_transform->apply(scratch.xq_double, m, payload.n_features); !ap.has_value())
-                {
-                    return std::unexpected(std::move(ap).error());
-                }
-                scratch.xq.resize(scratch.xq_double.size());
-                for (std::size_t i = 0; i < scratch.xq_double.size(); ++i)
-                {
-                    scratch.xq[i] = static_cast<float>(scratch.xq_double[i]);
-                }
-                return std::optional<MatrixRef<float>>(MatrixRef<float>(scratch.xq.data(), m, payload.n_features, m));
+                return payload.input_transform->apply(scratch.xq_double, m, payload.n_features);
             }
-            else
-            {
-                (void)payload;
-                (void)scratch;
-                (void)xq;
-                (void)m;
-                return std::optional<MatrixRef<Storage>>{};
-            }
-        }
-
-        /// @brief double ステージングバッファを介して平均ベクトルへ目的変数逆変換を適用する。
-        /// @tparam Refine 出力スカラー型。
-        /// @param[in] tf 学習済み目的変数変換。
-        /// @param[in,out] values インプレースで変換される値。
-        /// @param[in,out] tmp double ステージングバッファ。
-        /// @return 成功時は空の expected、失敗時は GprError。
-        [[nodiscard]] std::expected<void, GprError> inverse_mean(
-            const transform::FittedTargetTransform& tf, std::span<double> values, std::vector<double>& tmp
-        )
-        {
-            (void)tmp;
-            return tf.inverse_transform_mean(values);
-        }
-
-        /// @brief 分散へ目的変数逆変換をインプレースで適用する。
-        /// @param[in] tf 学習済み目的変数変換。
-        /// @param[in,out] values インプレースで変換される分散。
-        /// @param[in,out] tmp 呼び出し元の対称性のために保持された未使用ステージングバッファ。
-        /// @return 成功時は空の expected、失敗時は GprError。
-        [[nodiscard]] std::expected<void, GprError> inverse_variance(
-            const transform::FittedTargetTransform& tf, std::span<double> values, std::vector<double>& tmp
-        )
-        {
-            (void)tmp;
-            return tf.inverse_transform_variance(values);
+            return {};
         }
 
         /// @brief 倍精度交差距離ストアを構築または昇格して `scratch.cross_store64` に格納する。
@@ -257,191 +213,6 @@ namespace cxxgpr
             return detail::promote_cross_store_into_double(
                 compiled64, *std::get<const CheckedDistanceStore<float>*>(cross), scratch.cross_store64
             );
-        }
-
-        /// @brief 交差テーブル値を検証し、K(X, X*)、事後平均、および V = L^-1 K(X, X*) を計算する。
-        /// @details check_query_shapes() および stage_queries() の後に呼び出される。@p scratch
-        /// の交差ストアと密バッファは 単調増加し、サイズ検査付きルーチンには有効な n x m ビューのみを渡す。
-        /// @tparam C 距離モード。
-        /// @param[in] payload 学習済み状態。
-        /// @param[in,out] scratch クエリバッファ。成功時 k_star が V を保持する。
-        /// @param[in] cross 矩形 n x m テーブルまたは事前検証済み交差ストア。
-        /// @param[in] cross_shape check_query_shapes() が返した形状。
-        /// @param[in] xq_staged ステージング済みクエリ座標 (WithPoints)。
-        /// @param[out] mean_t 変換後スケールでの長さ m の事後平均。
-        /// @return 成功時は空の expected、失敗時は GprError。
-        template <DistanceModeConcept C>
-        [[nodiscard]] std::expected<void, GprError> cross_and_solve(
-            const detail::DistanceFittedPayload<C>& payload,
-            detail::DistanceQueryScratch<float>& scratch,
-            detail::DistanceTableRef<float> cross,
-            detail::DistanceTableShape cross_shape,
-            std::optional<MatrixRef<float>> xq_staged,
-            std::vector<double>& mean_t
-        )
-        {
-            using Storage = float;
-            using Refine = double;
-            const std::size_t n = payload.n_train;
-            const std::size_t m = cross_shape.cols;
-
-            const CheckedDistanceStore<Storage>* active_cross = nullptr;
-            if (const auto* src_ptr = std::get_if<const DistanceSource*>(&cross))
-            {
-                auto cross_store =
-                    detail::fill_distance_store(*payload.compiled, **src_ptr, cross_shape, false, scratch.cross_store);
-                if (!cross_store.has_value())
-                {
-                    return std::unexpected(std::move(cross_store).error());
-                }
-                active_cross = *cross_store;
-            }
-            else
-            {
-                active_cross = std::get<const CheckedDistanceStore<Storage>*>(cross);
-            }
-            auto nm = checked_mul(n, m);
-            if (!nm.has_value())
-            {
-                return std::unexpected(std::move(nm).error());
-            }
-            if (scratch.k_star.size() < *nm)
-            {
-                scratch.k_star.resize(*nm);
-            }
-            if (scratch.scratch.size() < *nm)
-            {
-                scratch.scratch.resize(*nm);
-            }
-            if (scratch.nested.depth() < payload.compiled->nested_depth() || scratch.nested.rows() < n
-                || scratch.nested.cols() < m)
-            {
-                scratch.nested.resize(
-                    std::max(scratch.nested.depth(), payload.compiled->nested_depth()),
-                    std::max(scratch.nested.rows(), n), std::max(scratch.nested.cols(), m)
-                );
-            }
-            std::optional<MatrixRef<Storage>> x_train;
-            if constexpr (std::same_as<C, WithPoints>)
-            {
-                x_train = MatrixRef<Storage>(payload.x_train.data(), n, payload.n_features, n);
-            }
-            MatrixMut<Storage> k_star(scratch.k_star.data(), n, m, n);
-            MatrixMut<Storage> k_scratch(scratch.scratch.data(), n, m, n);
-            if (auto ap =
-                    payload.compiled->apply_cross(*active_cross, x_train, xq_staged, k_star, k_scratch, scratch.nested);
-                !ap.has_value())
-            {
-                return std::unexpected(std::move(ap).error());
-            }
-
-            // 変換後スケールでの平均: 倍精度での K*^T alpha (幅 32 ブロック化 K*)。
-            mean_t.resize(m);
-            {
-                if (payload.compiled64)
-                {
-                    auto active_cross64_res =
-                        build_cross_store64<Storage>(*payload.compiled64, cross, cross_shape, scratch);
-                    if (!active_cross64_res.has_value())
-                    {
-                        return std::unexpected(std::move(active_cross64_res).error());
-                    }
-                    const CheckedDistanceStore<double>* active_cross64 = *active_cross64_res;
-
-                    std::optional<MatrixRef<double>> x_train64;
-                    const std::size_t d_feat = payload.n_features;
-                    if constexpr (std::same_as<C, WithPoints>)
-                    {
-                        x_train64 = MatrixRef<double>(payload.x_train_f64.data(), n, d_feat, n);
-                    }
-                    const std::size_t block_cols = std::min(m, refinement_column_block);
-                    if (scratch.k_block64.size() < n * block_cols)
-                    {
-                        scratch.k_block64.resize(n * block_cols);
-                    }
-                    if (scratch.scratch_block64.size() < n * block_cols)
-                    {
-                        scratch.scratch_block64.resize(n * block_cols);
-                    }
-                    const std::size_t need_depth64 = payload.compiled64->nested_depth();
-                    if (scratch.nested64.depth() < need_depth64 || scratch.nested64.rows() < n
-                        || scratch.nested64.cols() < block_cols)
-                    {
-                        scratch.nested64.resize(
-                            std::max(scratch.nested64.depth(), need_depth64), std::max(scratch.nested64.rows(), n),
-                            std::max(scratch.nested64.cols(), block_cols)
-                        );
-                    }
-                    if constexpr (std::same_as<C, WithPoints>)
-                    {
-                        if (scratch.xq_block64.size() < block_cols * d_feat)
-                        {
-                            scratch.xq_block64.resize(block_cols * d_feat);
-                        }
-                    }
-
-                    for (std::size_t col_begin = 0U; col_begin < m; col_begin += block_cols)
-                    {
-                        const std::size_t cols_cur = std::min(block_cols, m - col_begin);
-                        std::optional<MatrixRef<double>> xq_block_f64;
-                        if constexpr (std::same_as<C, WithPoints>)
-                        {
-                            for (std::size_t feat = 0U; feat < d_feat; ++feat)
-                            {
-                                for (std::size_t c = 0U; c < cols_cur; ++c)
-                                {
-                                    scratch.xq_block64[(feat * cols_cur) + c] =
-                                        scratch.xq_double[(feat * m) + col_begin + c];
-                                }
-                            }
-                            xq_block_f64 = MatrixRef<double>(scratch.xq_block64.data(), cols_cur, d_feat, cols_cur);
-                        }
-                        MatrixMut<double> kb64(scratch.k_block64.data(), n, cols_cur, n);
-                        MatrixMut<double> sb64(scratch.scratch_block64.data(), n, cols_cur, n);
-                        if (auto ap64 = detail::distance_apply_cross_col_block<double>(
-                                *payload.compiled64, *active_cross64, x_train64, xq_block_f64, col_begin,
-                                col_begin + cols_cur, kb64, sb64, scratch.nested64
-                            );
-                            !ap64.has_value())
-                        {
-                            return std::unexpected(std::move(ap64).error());
-                        }
-                        const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
-#endif
-                        for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
-                        {
-                            const auto c = static_cast<std::size_t>(c_s);
-                            const double* k_col = scratch.k_block64.data() + (c * n);
-                            mean_t[col_begin + c] = detail::dot_accum<double>(k_col, payload.alpha.data(), n);
-                        }
-                    }
-                }
-                else
-                {
-                    const auto m_signed = static_cast<std::ptrdiff_t>(m);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * m) >= 65536U)
-#endif
-                    for (std::ptrdiff_t col = 0; col < m_signed; ++col)
-                    {
-                        const Storage* k_col = scratch.k_star.data() + (static_cast<std::size_t>(col) * n);
-                        mean_t[static_cast<std::size_t>(col)] =
-                            detail::dot_accum<Refine>(k_col, payload.alpha.data(), n);
-                    }
-                }
-            }
-
-            const RfpRef<Storage> l_ref(payload.l_factor.data(), n);
-            if (auto sv = linalg::rfp::rfp_solve_lower_in_place(
-                    l_ref, k_star, linalg::detail::FactorValidation::AlreadyValidated
-                );
-                !sv.has_value())
-            {
-                return std::unexpected(std::move(sv).error());
-            }
-            return {};
         }
 
         /// @brief float 交差ストアを構築せず、保持された L_f64 RFP を用いて厳密な倍精度予測を計算する。
@@ -555,12 +326,11 @@ namespace cxxgpr
             {
                 return res;
             }
-            if (auto r = inverse_mean(*payload.target_transform, std::span<double>(out.mean), scratch.mean_tmp);
-                !r.has_value())
+            if (auto r = payload.target_transform->inverse_transform_mean(out.mean); !r.has_value())
             {
                 return r;
             }
-            return inverse_variance(*payload.target_transform, std::span<double>(out.variance), scratch.var_tmp);
+            return payload.target_transform->inverse_transform_variance(out.variance);
         }
 
         /// @brief 単精度 L 因子と倍精度ブロック交差評価を融合し、二重コピーと二重カーネル評価を省く。
@@ -768,12 +538,11 @@ namespace cxxgpr
             {
                 return fin;
             }
-            if (auto r = inverse_mean(*payload.target_transform, std::span<double>(out.mean), scratch.mean_tmp);
-                !r.has_value())
+            if (auto r = payload.target_transform->inverse_transform_mean(out.mean); !r.has_value())
             {
                 return r;
             }
-            return inverse_variance(*payload.target_transform, std::span<double>(out.variance), scratch.var_tmp);
+            return payload.target_transform->inverse_transform_variance(out.variance);
         }
 
     }  // namespace
@@ -797,89 +566,27 @@ namespace cxxgpr
         Prediction<double>& out
     )
     {
-        using Storage = float;
-        using Refine = double;
-        const std::size_t n = payload.n_train;
-
         auto shapes = check_query_shapes<C>(payload, cross, std::nullopt, xq);
         if (!shapes.has_value())
         {
             return std::unexpected(std::move(shapes).error());
         }
-        const std::size_t m = shapes->cross.cols;
-        auto xq_staged = stage_queries<C>(payload, scratch, xq, m);
-        if (!xq_staged.has_value())
+        if (auto staged = stage_queries_f64<C>(payload, scratch, xq, shapes->cross.cols); !staged.has_value())
         {
-            return std::unexpected(std::move(xq_staged).error());
+            return staged;
         }
-        if (!payload.l_factor_f64.view().empty() && payload.compiled64)
+        if (!payload.l_factor_f64.view().empty())
         {
             return predict_distance_f64_fallback_into<C>(payload, scratch, cross, shapes->cross, options, out);
         }
-        if (payload.compiled64)
-        {
-            return predict_distance_mixed_streamed_into<C>(payload, scratch, cross, shapes->cross, options, out);
-        }
-        if (auto solved = cross_and_solve<C>(payload, scratch, cross, shapes->cross, *xq_staged, out.mean);
-            !solved.has_value())
-        {
-            return solved;
-        }
-
-        if (scratch.k_ss.size() < m)
-        {
-            scratch.k_ss.resize(m);
-        }
-        if (auto diag = fill_distance_diag(
-                *payload.compiled, m, *xq_staged, std::span<Storage>(scratch.k_ss.data(), m), scratch.diag_scratch
-            );
-            !diag.has_value())
-        {
-            return diag;
-        }
-        out.variance.resize(m);
-        out.variance_kind = options.variance_kind;
-        const Refine noise = (options.variance_kind == VarianceKind::Observation)
-            ? static_cast<Refine>(payload.likelihood.noise_variance())
-            : Refine{0};
-        const auto m_signed = static_cast<std::ptrdiff_t>(m);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * m) >= 65536U)
-#endif
-        for (std::ptrdiff_t col = 0; col < m_signed; ++col)
-        {
-            const auto j = static_cast<std::size_t>(col);
-            const Storage* v_col = scratch.k_star.data() + (j * n);
-            const auto sq = detail::dot_accum<Refine>(v_col, v_col, n);
-            out.variance[j] = static_cast<Refine>(scratch.k_ss[j]) - sq;
-        }
-        for (std::size_t j = 0; j < m; ++j)
-        {
-            const Refine latent = out.variance[j];
-            if (!std::isfinite(latent))
-            {
-                return std::unexpected(GprError::non_finite_kernel_value());
-            }
-            out.variance[j] = std::max(Refine{0}, latent) + noise;
-        }
-
-        if (auto r = inverse_mean(*payload.target_transform, std::span<Refine>(out.mean), scratch.mean_tmp);
-            !r.has_value())
-        {
-            return r;
-        }
-        return inverse_variance(*payload.target_transform, std::span<Refine>(out.variance), scratch.var_tmp);
+        return predict_distance_mixed_streamed_into<C>(payload, scratch, cross, shapes->cross, options, out);
     }
 
-    /// @brief 提供距離からクエリ点における完全な事後共分散を予測する。
+    /// @brief 提供距離モデル上で元の目的変数スケールの閉形式 Leave-One-Out 予測を計算する。
     /// @tparam C 距離モード。
     /// @param[in] payload 学習済み状態。
-    /// @param[in,out] scratch 再利用可能なクエリバッファ。
-    /// @param[in] cross 学習点とクエリ点間の交差二乗距離。
-    /// @param[in] query クエリ点間の二乗距離。
-    /// @param[in] xq オプションのクエリ点 (with-points モード)。
     /// @param[in] options 予測オプション。
-    /// @return 予測共分散、または GprError。
+    /// @return LOO 予測モーメント、または GprError。
     template <DistanceModeConcept C>
     std::expected<Prediction<double>, GprError> detail::loo_distance(
         const DistanceFittedPayload<C>& payload, const PredictOptions& options
@@ -897,7 +604,6 @@ namespace cxxgpr
     /// @tparam C 距離モード。
     /// @param[in] kernel 学習済みハイパーパラメータを保持するカーネル。
     /// @param[in] likelihood 学習済みノイズ分散を保持する尤度。
-    /// @param[in] kernel_exp カーネル評価の指数計算モード。
     /// @param[in] train カーネルスロットに束縛された正方学習距離テーブル。
     /// @param[in] x_raw 生の学習座標、列優先 n x n_features (WithPoints のみ)。
     /// @param[in] n_features 座標次元 (DistanceOnly では 0)。
@@ -946,7 +652,6 @@ namespace cxxgpr
         {
             return std::unexpected(tensor_error("factor tensor has the wrong size"));
         }
-        bool holds_f64_factor = false;
         double log_det_half = 0.0;
         if (auto l_err = std::visit(
                 [&](auto l_span) -> std::expected<void, GprError>
@@ -973,7 +678,6 @@ namespace cxxgpr
                 }
                 log_det_half += std::log(static_cast<double>(diag));
             }
-            holds_f64_factor = std::same_as<Elem, double>;
             return {};
         }, l_factor
             );
@@ -1010,7 +714,6 @@ namespace cxxgpr
             .target_transform = target_transform,
             .x_raw = {},
             .y_raw = std::vector<double>(y_raw.begin(), y_raw.end()),
-            .x_train = {},
             .x_train_f64 = {},
             .y_transformed = {},
             .l_factor = {},
@@ -1044,7 +747,6 @@ namespace cxxgpr
             }
         }, l_factor
         );
-        (void)holds_f64_factor;
         if constexpr (with_points)
         {
             if (!input_transform || x_raw.size() != n * n_features)
@@ -1057,14 +759,12 @@ namespace cxxgpr
             {
                 return std::unexpected(std::move(ap).error());
             }
-            payload.x_train.resize(x_t.size());
-            for (std::size_t i = 0; i < x_t.size(); ++i)
+            for (const double v : x_t)
             {
-                if (!std::isfinite(x_t[i]))
+                if (!std::isfinite(v))
                 {
                     return std::unexpected(tensor_error("non-finite value after applying the input transform"));
                 }
-                payload.x_train[i] = static_cast<Storage>(x_t[i]);
             }
             payload.x_train_f64 = std::move(x_t);
             payload.input_transform = input_transform;

@@ -948,11 +948,6 @@ namespace cxxgpr
 
         // --- 外部提供 ARD の評価・勾配・ヘシアン ---
 
-        /// @brief 事前計算済みの二乗逆数重みを用いて、要素 @c (row, col) の ARD スケール済み二乗距離 $s^2$ を
-        /// 計算する。
-        /// @details `(n, n)` の下三角パックスラブにわたる内側ループの浮動小数点除算を回避する。
-        /// @param[in] packed 下三角パック形式の次元別二乗距離バッファ。
-        /// @param[in] n 正方行列次数。
         /// @brief パック済み正方 ARD 二乗差に対する軽量な非所有アダプタ。
         struct ArdSquareView
         {
@@ -1305,14 +1300,9 @@ namespace cxxgpr
         /// @param[in] slot_at 外部提供スカラー距離スロットインデックス。
         /// @param[in] store 検証済みの正方距離ストア。
         /// @param[out] out 出力先の正方 RFP バッファ。
-        /// @param[in,out] nested 呼び出し側所有のネストスクラッチバッファ。
         /// @return 成功時は空の expected、評価失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> apply_scalar_square_slot_rfp(
-            const KernelLeaf& kl,
-            std::size_t slot_at,
-            const CheckedDistanceStore<T>& store,
-            RfpMut<T> out,
-            NestedBuffers<T>& /*nested*/
+            const KernelLeaf& kl, std::size_t slot_at, const CheckedDistanceStore<T>& store, RfpMut<T> out
         ) const
         {
             return detail::leaf_apply_dist_packed_rfp(
@@ -1343,7 +1333,6 @@ namespace cxxgpr
         /// @param[in] store 事前検証済みの正方 CheckedDistanceStore。
         /// @param[in] x 座標ベースリーフ用の任意の座標行列。
         /// @param[out] out 出力先の正方 RFP バッファ。
-        /// @param[in,out] nested 呼び出し側所有のネストスクラッチバッファ。
         /// @param[out] err 失敗時に最初に発生したエラーを設定する。
         /// @return 成功時は true、@p err が設定された場合は false。
         [[nodiscard]] CXXGPR_NOINLINE bool eval_square_leaf_rfp_step(
@@ -1351,15 +1340,12 @@ namespace cxxgpr
             const CheckedDistanceStore<T>& store,
             std::optional<MatrixRef<T>> x,
             RfpMut<T> out,
-            NestedBuffers<T>& nested,
             std::optional<GprError>& err
         ) const
         {
             if (const auto* s = std::get_if<SuppliedScalarRef>(&term))
             {
-                return capture_expected(
-                    apply_scalar_square_slot_rfp(leaves[s->leaf_idx], s->slot_at, store, out, nested), err
-                );
+                return capture_expected(apply_scalar_square_slot_rfp(leaves[s->leaf_idx], s->slot_at, store, out), err);
             }
             if (const auto* a = std::get_if<SuppliedArdRef>(&term))
             {
@@ -1407,21 +1393,19 @@ namespace cxxgpr
             std::optional<GprError>& err;
         };
 
-        /// @brief 距離カーネル式の部分木を正方 RFP バッファへ再帰的に評価する。
-        /// @param[in] term 評価対象の部分木ルートノード。
-        /// @param[out] out 出力先の正方 RFP バッファ。
-        /// @param[in,out] scratch @p out と同次数の非エイリアスな一時 RFP バッファ。
-        /// @param[in] level_idx 現在のネストバッファ再帰深さ。
-        /// @param[in] ctx 共有評価コンテキスト。
-        /// @return 成功時は true、@c ctx.err にエラーが記録された場合は false。
         /// @brief 距離評価器全体で RFP と Matrix バッファ操作を統一する共有の木評価アダプタ。
         /// @tparam BufT 評価バッファビュー型。
         /// @tparam LeafFn リーフ評価コールバック型。
+        /// @param[in] term 評価対象の部分木ルートノード。
+        /// @param[out] out 出力先バッファ。
+        /// @param[in,out] scratch 非エイリアスな一時バッファ。
+        /// @param[in] level_idx 現在のネストバッファ再帰深さ。
         /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
         /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
         /// @param[in] rows 対象行列の行数。
         /// @param[in] cols 対象行列の列数。
-        /// @param[in] leaf_fn `leaf_fn` パラメータ。
+        /// @param[in] leaf_fn リーフ評価コールバック。
+        /// @return 成功時は true、`err` 書き込み後は false。
         template <typename BufT, typename LeafFn>
         [[nodiscard]] bool eval_tree_buf(
             const Term& term,
@@ -1564,7 +1548,7 @@ namespace cxxgpr
             return eval_tree_buf<RfpMut<T>>(
                 term, out, scratch, level_idx, ctx.nested, ctx.err, out.order(), out.order(),
                 [this, &ctx](const Term& t, RfpMut<T> dst, std::size_t)
-            { return eval_square_leaf_rfp_step(t, ctx.store, ctx.x, dst, ctx.nested, ctx.err); }
+            { return eval_square_leaf_rfp_step(t, ctx.store, ctx.x, dst, ctx.err); }
             );
         }
 
@@ -1607,7 +1591,6 @@ namespace cxxgpr
         /// @param[in] store 事前検証済みの正方距離ストア。
         /// @param[in] x 座標ベースリーフ用の任意の座標行列。
         /// @param[out] out 出力先の正方 RFP バッファ。
-        /// @param[in,out] nested 呼び出し側所有のネストスクラッチバッファ。
         /// @param[in,out] ard_s2_cache RFP ストレージ内のキャッシュ済み ARD スケール済み二乗距離。
         /// @param[in,out] prev_ls @p ard_s2_cache に対応する前回キャッシュ済み ARD 長さスケール。
         /// @param[in,out] s2_valid @p ard_s2_cache が有効なキャッシュ値を保持しているかどうか。
@@ -1619,7 +1602,6 @@ namespace cxxgpr
             const CheckedDistanceStore<T>& store,
             std::optional<MatrixRef<T>> x,
             RfpMut<T> out,
-            NestedBuffers<T>& nested,
             std::span<T> ard_s2_cache,
             std::span<double> prev_ls,
             bool& s2_valid,
@@ -1650,13 +1632,13 @@ namespace cxxgpr
             }
             if (meta.kind == LeafKind::SuppliedScalar)
             {
-                return apply_scalar_square_slot_rfp(kl, meta.slot_at, store, out, nested);
+                return apply_scalar_square_slot_rfp(kl, meta.slot_at, store, out);
             }
             std::optional<GprError> err;
             const CoordLeafRef ref{
                 .leaf_idx = leaf_idx, .param_begin = meta.param_begin, .param_count = meta.param_count
             };
-            if (!eval_square_leaf_rfp_step(Term(ref), store, x, out, nested, err))
+            if (!eval_square_leaf_rfp_step(Term(ref), store, x, out, err))
             {
                 return std::unexpected(
                     err.has_value() ? std::move(*err) : GprError::unsupported_kernel_operation("leaf evaluation failed")
@@ -1712,7 +1694,6 @@ namespace cxxgpr
         /// @param[in] term 結合対象の現在の式ノード。
         /// @param[in] leaf_grams リーフインデックスで添字付けされた事前評価済み RFP グラムビュー。
         /// @param[out] out 出力先の正方 RFP バッファ。
-        /// @param[in,out] scratch @p out と同次数の非エイリアスな一時 RFP バッファ。
         /// @param[in,out] nested 呼び出し側所有のネスト RFP バッファプール。
         /// @param[in] level_idx @p nested 内の現在の再帰深さインデックス。
         /// @param[out] err 失敗時に GprError を設定する。
@@ -1721,7 +1702,6 @@ namespace cxxgpr
             const Term& term,
             std::span<const RfpRef<T>> leaf_grams,
             RfpMut<T> out,
-            RfpMut<T> /*scratch*/,
             NestedBuffers<T>& nested,
             std::size_t level_idx,
             std::optional<GprError>& err
@@ -1797,8 +1777,6 @@ namespace cxxgpr
         /// @param[in] col_begin @p store 内のクロス開始列インデックス（含む）。
         /// @param[in] col_end @p store 内のクロス終了列インデックス（含まない）。
         /// @param[out] out 出力先のクロス共分散行列ビュー。
-        /// @param[in,out] nested ネスト部分式用の多階層スクラッチワークスペース。
-        /// @param[in] level_idx @p nested 内の現在の再帰深さ。
         /// @param[out] err 失敗時にエラーを設定する。
         /// @return 成功時は true、@p err 書き込み後は false。
         [[nodiscard]] CXXGPR_NOINLINE bool eval_cross_leaf_step(
@@ -1809,8 +1787,6 @@ namespace cxxgpr
             std::size_t col_begin,
             std::size_t col_end,
             MatrixMut<T> out,
-            NestedBuffers<T>& /*nested*/,
-            std::size_t /*level_idx*/,
             std::optional<GprError>& err
         ) const
         {
@@ -1880,12 +1856,8 @@ namespace cxxgpr
         {
             return eval_tree_buf<MatrixMut<T>>(
                 term, out, scratch, level_idx, ctx.nested, ctx.err, out.rows(), out.cols(),
-                [this, &ctx](const Term& t, MatrixMut<T> dst, std::size_t lvl)
-            {
-                return eval_cross_leaf_step(
-                    t, ctx.store, ctx.x1, ctx.x2, ctx.col_begin, ctx.col_end, dst, ctx.nested, lvl, ctx.err
-                );
-            }
+                [this, &ctx](const Term& t, MatrixMut<T> dst, std::size_t /*lvl*/)
+            { return eval_cross_leaf_step(t, ctx.store, ctx.x1, ctx.x2, ctx.col_begin, ctx.col_end, dst, ctx.err); }
             );
         }
 
@@ -2430,15 +2402,13 @@ namespace cxxgpr
 
         /// @brief コンパイル済み項 @p term の対角成分 $k(x_i, x_i)$ を @p out に再帰的に評価する。
         /// @param[in] term コンパイル済み AST ノード。
-        /// @param[in] n 対角要素数。
         /// @param[in] x 座標ベースリーフ用の任意の座標行列。
-        /// @param[out] out 長さ @p n の出力対角スパン。
+        /// @param[out] out 出力対角スパン。
         /// @param[in,out] scratch_vec @p level_idx * @p out.size() で分割される平坦スクラッチベクタ。
         /// @param[in] level_idx @p scratch_vec 内の現在の再帰深さ。
         /// @return 成功時は空の expected、評価失敗時は構造化 @c GprError。
         [[nodiscard]] std::expected<void, GprError> eval_fill_diag(
             const Term& term,
-            std::size_t /*n*/,
             std::optional<MatrixRef<T>> x,
             std::span<T> out,
             std::vector<T>& scratch_vec,
@@ -2460,10 +2430,6 @@ namespace cxxgpr
             }
             return {};
         }
-
-        /// @brief @c CheckedDistanceStore の検証・tidy 修復・パック確保を集約する内部ヘルパー。
-        /// @details スロット対応・有限性・厳密または @c tidy_rel_tol_ 許容内の非負性と対称性、
-        /// オーバーフロー検査付きの @c T へのスカラー縮小変換、およびキャッシュ効率の良いパッキングを強制する。
     };
 
     /// @brief `kernel_num_scalar_slots` を実行する。
@@ -2543,7 +2509,7 @@ namespace cxxgpr
         {
             scratch.resize(*needed);
         }
-        return kernel.impl_->eval_fill_diag(kernel.impl_->root, n, x, out, scratch, 0);
+        return kernel.impl_->eval_fill_diag(kernel.impl_->root, x, out, scratch, 0);
     }
 
     /// @brief @p kernel 内の平坦化されたカーネルリーフ数を返す。
@@ -2665,7 +2631,6 @@ namespace cxxgpr
     /// @param[in] store 事前検証済みの正方 CheckedDistanceStore。
     /// @param[in] x 座標ベースリーフ用の任意の座標行列。
     /// @param[out] out 出力先の正方 RFP バッファ。
-    /// @param[in,out] nested 呼び出し側所有のネストスクラッチバッファ。
     /// @param[in,out] ard_s2_cache RFP ストレージ内のキャッシュ済み ARD スケール済み二乗距離。
     /// @param[in,out] prev_ls @p ard_s2_cache に対応する長さスケールベクタ。
     /// @param[in,out] s2_valid @p ard_s2_cache の有効フラグ。
@@ -2679,7 +2644,6 @@ namespace cxxgpr
         const CheckedDistanceStore<T>& store,
         std::optional<MatrixRef<T>> x,
         RfpMut<T> out,
-        NestedBuffers<T>& nested,
         std::span<T> ard_s2_cache,
         std::span<double> prev_ls,
         bool& s2_valid,
@@ -2700,7 +2664,7 @@ namespace cxxgpr
             return vp;
         }
         return kernel.impl_->eval_leaf_incremental_rfp(
-            leaf_idx, store, x, out, nested, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
+            leaf_idx, store, x, out, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
         );
     }
 
@@ -2782,7 +2746,7 @@ namespace cxxgpr
             }
         }
         std::optional<GprError> err;
-        if (!kernel.impl_->eval_combine_term_rfp_rec(kernel.impl_->root, leaf_grams, out, scratch, nested, 0U, err))
+        if (!kernel.impl_->eval_combine_term_rfp_rec(kernel.impl_->root, leaf_grams, out, nested, 0U, err))
         {
             return std::unexpected(
                 err.has_value() ? std::move(*err) : GprError::unsupported_kernel_operation("leaf gram combine failed")
@@ -2862,10 +2826,7 @@ namespace cxxgpr
 
     // --- CompiledDistanceKernel<T> ---
 
-    /// @brief コンパイル済み PIMPL 状態から @c CompiledDistanceKernel を構築する。
-    /// @tparam T スカラー評価型（@c double または @c float）。
-
-    /// @brief `CompiledDistanceKernel` インスタンスを構築する。
+    /// @brief コンパイル済み PIMPL 状態から `CompiledDistanceKernel` インスタンスを構築する。
     /// @tparam T 評価スカラー型（`double` または `float`）。
     /// @param[in] impl `impl` パラメータ。
     template <KernelScalarConcept T>
@@ -3243,13 +3204,6 @@ namespace cxxgpr
         return DistanceStoreBuilder::check_point_cols(kernel, cols);
     }
 
-    /// @brief テーブル値を再利用可能ストアへ検証格納する（distance_store.hpp を参照）。
-    /// @tparam T 格納スカラー型。
-    /// @param[in] kernel コンパイル済みカーネル。
-    /// @param[in] source 検証対象の供給データ。
-    /// @param[in] shape 構造検査から得た形状。
-    /// @param[in] is_square 正方ストアなら true。
-
     /// @brief `fill_distance_diag` を実行する。
     /// @return 空の expected、または GprError。
     /// @tparam T 評価スカラー型（`double` または `float`）。
@@ -3600,7 +3554,6 @@ namespace cxxgpr
     /// @param[in] source 呼び出し元提供の正方距離ソース。
     /// @param[in] x 任意の学習点座標ビュー。
     /// @param[out] out 出力 RFP リーフグラムスロット。
-    /// @param[in,out] nested ネストバッファプール。
     /// @param[in,out] ard_s2_cache ARD 重み付き二乗距離キャッシュ。
     /// @param[in,out] prev_ls 前回確定時の長さスケール配列。
     /// @param[in,out] s2_valid `ard_s2_cache` の有効フラグ。
@@ -3613,7 +3566,6 @@ namespace cxxgpr
         const DistanceSource& source,
         std::optional<MatrixRef<double>> x,
         RfpMut<double> out,
-        NestedBuffers<double>& /*nested*/,
         std::span<double> ard_s2_cache,
         std::span<double> prev_ls,
         bool& s2_valid,
@@ -4290,7 +4242,6 @@ namespace cxxgpr
     /// @param[in] source 呼び出し元から供給された距離ソース。
     /// @param[in] x 入力特徴量座標ビュー。
     /// @param[out] out 計算結果の書き込み先出力バッファ。
-    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
     /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
     /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
     /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
@@ -4303,7 +4254,6 @@ namespace cxxgpr
         const DistanceSource& source,
         std::optional<MatrixRef<double>> x,
         RfpMut<double> out,
-        NestedBuffers<double>& nested,
         std::span<double> ard_s2_cache,
         std::span<double> prev_ls,
         bool& s2_valid,
@@ -4312,7 +4262,7 @@ namespace cxxgpr
     )
     {
         return DistanceStoreBuilder::apply_source_leaf_incremental_rfp(
-            kernel, leaf_idx, source, x, out, nested, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
+            kernel, leaf_idx, source, x, out, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
         );
     }
 
@@ -4510,7 +4460,6 @@ namespace cxxgpr
     /// @param[in] store 事前検証済みの正方 @c CheckedDistanceStore。
     /// @param[in] x 座標ベースリーフ用の任意の座標行列。
     /// @param[out] out 出力先の正方 RFP バッファ。
-    /// @param[in,out] nested 呼び出し側所有のネストスクラッチバッファ。
     /// @param[in,out] ard_s2_cache RFP ストレージ内のキャッシュ済み ARD スケール済み二乗距離。
     /// @param[in,out] prev_ls @p ard_s2_cache に対応する長さスケール。
     /// @param[in,out] s2_valid @p ard_s2_cache の有効フラグ。
@@ -4524,7 +4473,6 @@ namespace cxxgpr
         const CheckedDistanceStore<T>& store,
         std::optional<MatrixRef<T>> x,
         RfpMut<T> out,
-        NestedBuffers<T>& nested,
         std::span<T> ard_s2_cache,
         std::span<double> prev_ls,
         bool& s2_valid,
@@ -4533,7 +4481,7 @@ namespace cxxgpr
     )
     {
         return DistanceStoreBuilder::apply_leaf_incremental_rfp(
-            kernel, leaf_idx, store, x, out, nested, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
+            kernel, leaf_idx, store, x, out, ard_s2_cache, prev_ls, s2_valid, inc_steps, commit_s2
         );
     }
 
@@ -4591,7 +4539,6 @@ namespace cxxgpr
         const CheckedDistanceStore<float>&,
         std::optional<MatrixRef<float>>,
         RfpMut<float>,
-        NestedBuffers<float>&,
         std::span<float>,
         std::span<double>,
         bool&,
@@ -4621,7 +4568,6 @@ namespace cxxgpr
         const CheckedDistanceStore<double>&,
         std::optional<MatrixRef<double>>,
         RfpMut<double>,
-        NestedBuffers<double>&,
         std::span<double>,
         std::span<double>,
         bool&,

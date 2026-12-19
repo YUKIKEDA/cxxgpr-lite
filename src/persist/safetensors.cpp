@@ -222,7 +222,8 @@ namespace cxxgpr::persist::detail
     /// @param[in] path model.safetensors のファイルシステムパス。
     /// @return MappedSafetensors への共有ハンドル。I/O・ヘッダ・境界エラー時は GprError。
     /// @retval GprErrorCode::PersistFailed ヘッダサイズ、アライメント、JSON、dtype、またはオフセットが不正な場合。
-    /// @retval GprErrorCode::SizeOverflow テンソルシェイプの要素積またはバイトサイズが std::size_t をオーバーフローした場合。
+    /// @retval GprErrorCode::SizeOverflow テンソルシェイプの要素積またはバイトサイズが std::size_t
+    /// をオーバーフローした場合。
     std::expected<std::shared_ptr<const MappedSafetensors>, GprError> MappedSafetensors::open(
         const std::filesystem::path& path
     )
@@ -284,7 +285,8 @@ namespace cxxgpr::persist::detail
         std::unordered_map<std::string, TensorRecord> records;
         std::optional<std::string> parsed_save_id;
 
-        // すべてのテンソル記述子エントリについて dtype、オーバーフロー安全なシェイプ、アライメント、およびバイト境界を検証する。
+        // すべてのテンソル記述子エントリについて
+        // dtype、オーバーフロー安全なシェイプ、アライメント、およびバイト境界を検証する。
         for (const auto& [name, meta] : header_json.items())
         {
             if (name == "__metadata__")
@@ -390,7 +392,8 @@ namespace cxxgpr::persist::detail
                     GprError::persist_failed(PersistErrorKind::Tensor, "tensor data_offsets out of bounds")
                 );
             }
-            // mmap によるゼロコピー F64 読み取りを有効にするため、すべてのテンソル開始オフセットに 8 バイトアライメントを強制する。
+            // mmap によるゼロコピー F64 読み取りを有効にするため、すべてのテンソル開始オフセットに 8
+            // バイトアライメントを強制する。
             if (((data_base + off_begin) % 8U) != 0U)
             {
                 return std::unexpected(
@@ -417,14 +420,6 @@ namespace cxxgpr::persist::detail
         result->records_ = std::move(records);
         result->save_id_ = std::move(parsed_save_id);
         return result;
-    }
-
-    /// @brief Safetensors ヘッダインデックスに name という名前のテンソルが存在するかを判定する。
-    /// @param[in] name 問い合わせるテンソルキー名。
-    /// @return records_ に name が存在する場合は true。
-    bool MappedSafetensors::contains(std::string_view name) const
-    {
-        return records_.contains(std::string(name));
     }
 
     /// @brief Safetensors インデックスにテンソル @p name が存在する場合、その宣言済み dtype を返す。

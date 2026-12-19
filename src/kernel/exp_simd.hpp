@@ -1836,14 +1836,6 @@ namespace cxxgpr::detail
         }
     }
 
-    /// @brief 二乗距離バッファ `buf` に対して動径Matern相関 `k(u)` をインプレースで評価します。
-    /// @details `s^2 >= 0` を保持する `buf[k]` を、1-2 ULP `FastApprox` 下の融合SIMDベクトル経路により
-    /// `u = sqrt(scale_sq * s^2)` で評価したMatern `nu` 値で上書きします。
-    /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
-    /// @param[in,out] buf Maternカーネル値で上書きされる非負の `s^2` 要素バッファ。
-    /// @param[in] len `buf` 内の連続要素数。
-    /// @param[in] scale_sq 正のMatern係数 `2 * nu`（`1`、`3`、または `5`）。
-    /// @param[in] nu Matern平滑度パラメータ（`OneHalf`、`ThreeHalves`、または `FiveHalves`）。
     /// @brief 二乗距離バッファ `src` から動径Matern相関 `k(u)` を単一パスで `dst` へ評価します。
     /// @tparam T 格納用浮動小数点スカラー型（`double` または `float`）。
     /// @param[in] src 非負の `s^2` 要素入力バッファ（`dst` とのエイリアス可）。

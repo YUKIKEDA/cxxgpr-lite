@@ -275,14 +275,6 @@ namespace cxxgpr::detail
         return std::visit([out](const auto& k) { return k.bounds_into(out); }, leaf);
     }
 
-    /// @brief 二乗距離から `leaf` の矩形相互共分散行列を評価します。
-    /// @details `eval_leaf_cross_dist` の公開ラッパーです。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in] leaf カーネルリーフバリアント。
-    /// @param[in] dist 入力の矩形二乗距離行列。
-    /// @param[out] out 出力の相互共分散行列。
-    /// @param[in] validate_entries `true` の場合、`dist` の全要素が有限であることを検証します。
-
     /// @brief `leaf_fill_diag` を実行する。
     /// @tparam T 評価スカラー型（`double` または `float`）。
     /// @param[in] leaf 評価対象の単一カーネルリーフ。

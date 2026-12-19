@@ -2,8 +2,6 @@
 /// @file distance_spec.cpp
 /// @brief 距離カーネル AST、DSL スロット、DistanceSource 束縛、および永続化向け記述・再構築ブリッジ。
 
-#include "kernel/distance_internal.hpp"
-
 #include "cxxgpr/core/checked.hpp"
 
 #include <atomic>
@@ -16,6 +14,7 @@
 
 #include "core/noinline.hpp"
 #include "kernel/distance_desc.hpp"
+#include "kernel/distance_internal.hpp"
 #include "kernel/leaf_eval.hpp"
 
 namespace cxxgpr
@@ -27,8 +26,6 @@ namespace cxxgpr
         /// @details スロット ID に必要なのはスロット間の一意性のみでありスレッド間メモリ同期は不要なため、
         /// relaxed メモリ順序でインクリメントする。
         std::atomic<std::uint64_t> g_next_slot_id{1};
-
-
 
         /// @brief 1 つのリーフの対数空間パラメータを、独立したスタックフレームで offset 位置に書き込む。
         /// @details リーフ問い合わせ時の std::expected 一時オブジェクトを再帰走査のフレーム外に保つ。
@@ -63,7 +60,6 @@ namespace cxxgpr
         }
 
     }  // namespace
-
 
     /// @brief 深い距離カーネル木でスタックオーバーフローを起こさないよう、合成部分木を反復的に破棄する。
     /// @tparam Mode 距離カーネルモードタグ（`DistanceOnly` または `WithPoints`）。
@@ -1137,7 +1133,6 @@ namespace cxxgpr
     /// （または列優先クロスブロック）、および下三角パックまたは密形式の次元別 ARD ブロックを保持する。
     /// @tparam T 格納浮動小数点スカラー型。
 
-
     /// @brief DistanceKernel の木構造とスロットを構造記述に変換する。
     /// @tparam C 距離モード。
     /// @param[in] kernel 記述対象のカーネル。
@@ -1147,8 +1142,6 @@ namespace cxxgpr
     {
         return DistanceKernelAccess::describe<C>(kernel);
     }
-
-
 
     namespace
     {
@@ -1471,22 +1464,12 @@ namespace cxxgpr
         return kernel;
     }
 
-    /// @brief 供給データの構造を検証する（distance_store.hpp を参照）。
-    /// @tparam T 格納スカラー型。
-    /// @param[in] kernel コンパイル済みカーネル。
-    /// @param[in] source 未検証の供給データ。
-    /// @param[in] is_square 訓練用供給データなら true。
-    /// @return 共通のテーブル形状、または GprError。
-
-
     template class DistanceKernel<DistanceOnly>;
     template class DistanceKernel<WithPoints>;
     template detail::DistanceKernelDesc detail::describe_distance_kernel<DistanceOnly>(
         const DistanceKernel<DistanceOnly>&
     );
-    template detail::DistanceKernelDesc detail::describe_distance_kernel<WithPoints>(
-        const DistanceKernel<WithPoints>&
-    );
+    template detail::DistanceKernelDesc detail::describe_distance_kernel<WithPoints>(const DistanceKernel<WithPoints>&);
     template std::expected<DistanceKernel<DistanceOnly>, GprError> detail::build_distance_kernel<DistanceOnly>(
         const detail::DistanceKernelDesc&
     );

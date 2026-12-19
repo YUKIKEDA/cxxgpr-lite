@@ -88,7 +88,6 @@ namespace cxxgpr
         /// @param[in] alpha Refine 精度で事前求解された重みベクトル A^-1 * y。
         /// @param[in] x_query 列優先の m x d クエリ座標行列。
         /// @param[in,out] workspace K_* および続く V = L^-1 * K_* を格納する再利用可能クエリワークスペース。
-        /// @param[in] validation モデルが検証済み因子を所有しているかどうか。
         /// @param[out] out_mean 事後平均 mu_* を受け取る長さ m にリサイズされる出力ベクトル。
         /// @return 成功時は空の expected、不正入力・カーネルエラー・求解失敗時は GprError。
         /// @retval GprErrorCode::EmptyInput 入力が空の場合。
@@ -104,8 +103,7 @@ namespace cxxgpr
             std::span<const double> alpha,
             MatrixRef<float> x_query,
             QueryWorkspace& workspace,
-            std::vector<double>& out_mean,
-            linalg::detail::FactorValidation validation = linalg::detail::FactorValidation::Check
+            std::vector<double>& out_mean
         )
         {
             using Storage = float;
@@ -156,7 +154,9 @@ namespace cxxgpr
             }
 
             // 後続の分散/共分散射影のため、K_* をインプレースで V = L^-1 * K_* に上書きする。
-            if (auto solve = linalg::rfp::rfp_solve_lower_in_place(l_factor, k_star_mut, validation);
+            if (auto solve = linalg::rfp::rfp_solve_lower_in_place(
+                    l_factor, k_star_mut, linalg::detail::FactorValidation::Check
+                );
                 !solve.has_value())
             {
                 return solve;
@@ -166,99 +166,6 @@ namespace cxxgpr
         }
 
     }  // namespace
-
-    /// @brief 事前確保済みバッファを用いて事後平均および対角予測分散を out へ計算する。
-    /// @details compute_mean_and_v_into() を呼んで mu_* と V = L^-1 * K_* を得た後、ヒープ確保なしで
-    /// workspace.query_kss に k(x*_j, x*_j) を評価し、max(0, k_** - ||v_j||_2^2) (+ sigma_n^2) を求める。
-    /// @param[in] kernel Storage 精度のコンパイル済み実行層カーネル木。
-    /// @param[in] likelihood sigma_n^2 を提供する観測ガウスノイズ尤度。
-    /// @param[in] x_train Storage 精度の列優先 n x d 学習特徴量行列。
-    /// @param[in] l_factor A = K + sigma_n^2 I の正方 n x n 下三角コレスキー因子 L。
-    /// @param[in] alpha Refine 精度の事前求解済み重みベクトル A^-1 * y (長さ n)。
-    /// @param[in] x_query Storage 精度の列優先 m x d クエリ特徴量行列。
-    /// @param[in] options 潜在分散または観測分散を選択する予測設定。
-    /// @param[in,out] workspace 必要に応じて拡張される再利用可能クエリ予測ワークスペース。
-    /// @param[in] validation モデルが検証済み因子を所有しているかどうか。
-    /// @param[out] out 長さ m の平均および分散ベクトルが格納される出力先 Prediction 構造体。
-    /// @return 成功時は空の expected、不正入力・次元・三角求解失敗時は GprError。
-    /// @retval GprErrorCode::EmptyInput x_train、x_query、l_factor、または alpha が空の場合。
-    /// @retval GprErrorCode::LengthMismatch l_factor が n x n でない、または alpha.size() != n の場合。
-    /// @retval GprErrorCode::DimensionMismatch x_query.cols() != x_train.cols() または ARD 次元と不一致の場合。
-    /// @retval GprErrorCode::NonFiniteInput alpha または座標に NaN または +/-Inf が含まれる場合。
-    /// @retval GprErrorCode::SizeOverflow ワークスペースサイジングが std::size_t をオーバーフローする場合。
-    /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットがある場合。
-    /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf の場合。
-    std::expected<void, GprError> detail::predict_diagonal_into(
-        const CompiledKernel<float>& kernel,
-        const GaussianLikelihood& likelihood,
-        MatrixRef<float> x_train,
-        RfpRef<float> l_factor,
-        std::span<const double> alpha,
-        MatrixRef<float> x_query,
-        const PredictOptions& options,
-        QueryWorkspace& workspace,
-        Prediction<double>& out,
-        linalg::detail::FactorValidation validation
-    )
-    {
-        using Storage = float;
-        using Refine = double;
-
-        if (auto mv =
-                compute_mean_and_v_into(kernel, x_train, l_factor, alpha, x_query, workspace, out.mean, validation);
-            !mv.has_value())
-        {
-            return mv;
-        }
-
-        // 事前確保済みの対角スクラッチを用いて事前自己分散 k(x*_j, x*_j) を評価する。
-        const std::size_t n = x_train.rows();
-        const std::size_t m = x_query.rows();
-        std::span<Storage> kss_span(workspace.query_kss.data(), m);
-        if (auto diag = kernel.fill_diag(x_query, kss_span, workspace.query_diag_scratch); !diag.has_value())
-        {
-            return diag;
-        }
-
-        out.variance.resize(m);
-        out.variance_kind = options.variance_kind;
-
-        // 潜在 f* ではなくノイズ付き観測を予測する場合にのみ観測ノイズ分散を加算する。
-        const Refine noise_var = (options.variance_kind == VarianceKind::Observation)
-            ? static_cast<Refine>(likelihood.noise_variance())
-            : Refine{0};
-        const Storage* v_ptr = workspace.query_k_star.data();
-        const Storage* kss_ptr = workspace.query_kss.data();
-        Refine* var_ptr = out.variance.data();
-
-        // 各クエリ列について、クランプ前の潜在分散 k(x*_j, x*_j) - ||V_:,j||_2^2 を格納する。
-        const auto m_signed = static_cast<std::ptrdiff_t>(m);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * m) >= 65536U)
-#endif
-        for (std::ptrdiff_t col_idx = 0; col_idx < m_signed; ++col_idx)
-        {
-            const auto j = static_cast<std::size_t>(col_idx);
-            const Storage* v_col = v_ptr + (j * n);
-            const auto sq_norm = detail::dot_accum<Refine>(v_col, v_col, n);
-            const auto prior_var = static_cast<Refine>(kss_ptr[j]);
-            var_ptr[j] = prior_var - sq_norm;
-        }
-
-        // クランプ前に非有限の潜在分散を拒否する: max(0, NaN) と max(0, -Inf) はいずれも暗黙に
-        // 0 となってしまうため。その後、丸め誤差による負値を 0 にクランプして観測ノイズを加算する。
-        for (std::size_t j = 0; j < m; ++j)
-        {
-            const Refine latent_var = var_ptr[j];
-            if (!std::isfinite(latent_var))
-            {
-                return std::unexpected(GprError::non_finite_kernel_value());
-            }
-            var_ptr[j] = std::max(Refine{0}, latent_var) + noise_var;
-        }
-
-        return {};
-    }
 
     /// @brief 倍精度交差カーネル評価を 1 回のみ列ブロック実行し、平均算出と単精度 L 求解・分散算出を融合する。
     /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
@@ -465,10 +372,57 @@ namespace cxxgpr
         Prediction<double>& out
     )
     {
-        return detail::predict_diagonal_into(
-            kernel, likelihood, x_train, l_factor, alpha, x_query, options, workspace, out,
-            linalg::detail::FactorValidation::Check
-        );
+        using Storage = float;
+        using Refine = double;
+
+        if (auto mv = compute_mean_and_v_into(kernel, x_train, l_factor, alpha, x_query, workspace, out.mean);
+            !mv.has_value())
+        {
+            return mv;
+        }
+
+        const std::size_t n = x_train.rows();
+        const std::size_t m = x_query.rows();
+        std::span<Storage> kss_span(workspace.query_kss.data(), m);
+        if (auto diag = kernel.fill_diag(x_query, kss_span, workspace.query_diag_scratch); !diag.has_value())
+        {
+            return diag;
+        }
+
+        out.variance.resize(m);
+        out.variance_kind = options.variance_kind;
+
+        const Refine noise_var = (options.variance_kind == VarianceKind::Observation)
+            ? static_cast<Refine>(likelihood.noise_variance())
+            : Refine{0};
+        const Storage* v_ptr = workspace.query_k_star.data();
+        const Storage* kss_ptr = workspace.query_kss.data();
+        Refine* var_ptr = out.variance.data();
+
+        const auto m_signed = static_cast<std::ptrdiff_t>(m);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((n * m) >= 65536U)
+#endif
+        for (std::ptrdiff_t col_idx = 0; col_idx < m_signed; ++col_idx)
+        {
+            const auto j = static_cast<std::size_t>(col_idx);
+            const Storage* v_col = v_ptr + (j * n);
+            const auto sq_norm = detail::dot_accum<Refine>(v_col, v_col, n);
+            const auto prior_var = static_cast<Refine>(kss_ptr[j]);
+            var_ptr[j] = prior_var - sq_norm;
+        }
+
+        for (std::size_t j = 0; j < m; ++j)
+        {
+            const Refine latent_var = var_ptr[j];
+            if (!std::isfinite(latent_var))
+            {
+                return std::unexpected(GprError::non_finite_kernel_value());
+            }
+            var_ptr[j] = std::max(Refine{0}, latent_var) + noise_var;
+        }
+
+        return {};
     }
 
     /// @brief クエリ点 x_query に対する事後平均および対角予測分散を計算する。

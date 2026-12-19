@@ -52,7 +52,8 @@ namespace cxxgpr
     /// @brief GPR の fit() または factor() 呼び出しに対するヒープメモリ使用量の見積もり（バイト単位）。
     /// @details 通常パスのピークメモリ、最悪時の倍精度 RFP フォールバックピークメモリ
     /// （倍精度フォールバックが発火しない場合は peak_bytes と等しい）、定常状態の学習済みモデルメモリ、
-    /// および主要ワークスペースバッファの内訳を保持する。fit() や factor() へ渡される呼び出し元所有の入力バッファは含まない。
+    /// および主要ワークスペースバッファの内訳を保持する。fit() や factor()
+    /// へ渡される呼び出し元所有の入力バッファは含まない。
     struct FitMemoryEstimate
     {
         /// @brief 通常実行パスにおけるピークヒープメモリ（バイト）。
@@ -100,8 +101,6 @@ namespace cxxgpr
             KernelSpec kernel_spec;
             /// @brief 最終最適化分散で更新されたガウス観測ノイズ尤度。
             GaussianLikelihood likelihood;
-            /// @brief Storage 精度に一致するコンパイル済みカーネル評価器。
-            std::shared_ptr<const CompiledKernel<Storage>> compiled_kernel;
             /// @brief 混合精度予測で使用される倍精度コンパイル済みカーネル評価器。
             std::shared_ptr<const CompiledKernel<double>> compiled_kernel_f64;
             /// @brief 学習およびクエリ特徴量行列に適用される学習済み入力変換。
@@ -112,10 +111,7 @@ namespace cxxgpr
             std::vector<double> x_raw;
             /// @brief 変換前の生の学習目的変数（倍精度、n_train）。
             std::vector<double> y_raw;
-            /// @brief Storage 精度へキャストされた変換済み列優先学習特徴量（n_train * n_features）。
-            std::vector<Storage> x_train;
             /// @brief 混合精度予測で使用される倍精度の変換済み学習特徴量。
-            ///
             std::vector<double> x_train_f64;
             /// @brief Refine 精度へキャストされた変換済み学習目的変数（n_train）。
             std::vector<Refine> y_transformed;
@@ -182,16 +178,13 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch y.size() != x.rows() の場合。
         /// @retval GprErrorCode::NonFiniteInput x または y に NaN あるいは Inf が含まれる場合。
         /// @retval GprErrorCode::CholeskyFailed 行列分解に失敗した場合。
-                [[nodiscard]] std::expected<FittedPayload, GprError> train_or_factor_payload(
-            const TrainConfig& cfg,
-            PointMatrixRef x,
-            TargetSpanRef y,
-            OptimizeCallback optimize_cb,
-            void* optimize_ctx
+        [[nodiscard]] std::expected<FittedPayload, GprError> train_or_factor_payload(
+            const TrainConfig& cfg, PointMatrixRef x, TargetSpanRef y, OptimizeCallback optimize_cb, void* optimize_ctx
         );
 
         /// @brief クエリ行列 xs を検証し、事後予測を out へ実行して逆目的変数スケーリングを適用する。
-        /// @details 同規模以上のバッチで一度ウォームアップすれば、ワークスペースバッファを再利用してヒープ確保を回避する。
+        /// @details
+        /// 同規模以上のバッチで一度ウォームアップすれば、ワークスペースバッファを再利用してヒープ確保を回避する。
         /// @param[in] payload 因子、重み、および変換を保持する学習済みモデルペイロード。
         /// @param[in] xs 倍精度または単精度の列優先クエリ特徴量行列（m x d）。
         /// @param[in] options 予測分散オプション。
@@ -202,7 +195,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::DimensionMismatch xs.cols() != payload.n_features の場合。
         /// @retval GprErrorCode::NonFiniteInput xs に NaN または Inf が含まれる場合。
         /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf になった場合。
-                [[nodiscard]] std::expected<void, GprError> fitted_predict_into(
+        [[nodiscard]] std::expected<void, GprError> fitted_predict_into(
             const FittedPayload& payload,
             PointMatrixRef xs,
             const PredictOptions& options,
@@ -216,28 +209,8 @@ namespace cxxgpr
         /// @param[in] options 予測分散オプション。
         /// @return LOO 平均および分散を格納した Prediction<Refine>。失敗時は GprError。
         /// @retval GprErrorCode::NonFiniteKernelValue 逆スケーリングが非有限値を生じた場合。
-                [[nodiscard]] std::expected<Prediction<double>, GprError> fitted_loo_predict(
+        [[nodiscard]] std::expected<Prediction<double>, GprError> fitted_loo_predict(
             const FittedPayload& payload, const PredictOptions& options
-        );
-
-        /// @brief 幅 32 ブロックで倍精度事後平均寄与 mu = K_*^T * alpha を計算する。
-        /// @details ウォームアップ後にヒープ確保を行わない再利用ワークスペースバッファを用い、最大幅
-        /// refinement_column_block (32) の倍精度列ブロックで相互共分散 K(X_train_f64, X_query_f64) を評価し、
-        /// 行昇順で内積を累積する。
-        /// @param[in] kernel_f64 倍精度コンパイル済みカーネル評価器。
-        /// @param[in] x_train_f64 倍精度の変換済み学習特徴量（n x d、列優先）。
-        /// @param[in] x_query_f64 倍精度の変換済みクエリ特徴量（m x d、列優先）。
-        /// @param[in] alpha 長さ n の倍精度重みベクトル。
-        /// @param[in,out] ws 事前サイズ確保済みの倍精度列ブロックスクラッチを保持する再利用可能クエリワークスペース。
-        /// @param[out] out_mean 変換後スケールの長さ m の出力事後平均ベクトル。
-        /// @return 成功時は空の expected、カーネル評価失敗時は GprError。
-        [[nodiscard]] std::expected<void, GprError> compute_reeval_cross_mean_f64(
-            const CompiledKernel<double>& kernel_f64,
-            MatrixRef<double> x_train_f64,
-            MatrixRef<double> x_query_f64,
-            std::span<const double> alpha,
-            QueryWorkspace& ws,
-            std::span<double> out_mean
         );
 
         /// @brief 保持されている L_f64 RFP 因子を用いて倍精度事後平均および対角分散を計算する。
@@ -253,7 +226,7 @@ namespace cxxgpr
         /// @param[in,out] ws 呼び出し間で再利用される変更可能クエリワークスペース。
         /// @param[out] out 変換後スケールで書き込まれる出力 Prediction<double>。
         /// @return 成功時は空の expected、カーネル評価・解法・分散計算失敗時は GprError。
-                [[nodiscard]] std::expected<void, GprError> predict_f64_fallback_into(
+        [[nodiscard]] std::expected<void, GprError> predict_f64_fallback_into(
             const CompiledKernel<double>& kernel_f64,
             const GaussianLikelihood& likelihood,
             MatrixRef<double> x_train_f64,
@@ -315,9 +288,6 @@ namespace cxxgpr
             return opt.optimize(obj, initial_params);
         }
 
-
-
-
         /// @brief Gpr::estimate_*_memory() から estimate_gpr_memory() へ渡される構成バンドル。
         struct EstimateConfig
         {
@@ -330,15 +300,15 @@ namespace cxxgpr
             /// @brief 最適化が目的関数値のみを使用する場合（勾配や W 行列なし）は true。
         };
 
-        /// @brief Gpr::fit() または factor() のピーク、フォールバック時ピーク、学習済み、およびバッファ別ヒープバイト数を見積もる。
+        /// @brief Gpr::fit() または factor()
+        /// のピーク、フォールバック時ピーク、学習済み、およびバッファ別ヒープバイト数を見積もる。
         /// @param[in] cfg トレーナー構成フラグおよびカーネル仕様。
         /// @param[in] n_samples 学習行数 n。
         /// @param[in] n_features 学習特徴量列数 d。
         /// @return 成功時は FitMemoryEstimate、次元無効時は EmptyInput または SizeOverflow。
-                [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
+        [[nodiscard]] std::expected<FitMemoryEstimate, GprError> estimate_gpr_memory(
             const EstimateConfig& cfg, std::size_t n_samples, std::size_t n_features
         );
-
 
     }  // namespace detail
 
@@ -360,10 +330,8 @@ namespace cxxgpr
     /// @attention 1.0 未満のバージョン（0.x）では、テンプレート既定値や補助診断フィールドが変更される場合がある。
     /// @see FittedGpr, KernelSpec
     /// @tparam O ハイパーパラメータ最適化器型（既定は optimizer::NelderMead）。
-    template <typename O = optimizer::NelderMead>
-    class Gpr
+    template <typename O = optimizer::NelderMead> class Gpr
     {
-
     public:
         /// @brief カーネル仕様と任意の最適化器から未学習 GPR トレーナーを構築する。
         /// @details ノイズ分散 1e-2、恒等入力／目的変数変換、自動倍精度 RFP フォールバック付き
@@ -503,9 +471,7 @@ namespace cxxgpr
         /// @pre `x` は形状 `(n, d)` の有限な列優先データを指し、`y.size() == x.rows()` を満たすこと。
         /// @post エラー時、`*this` は一切変更されない。
         /// @see factor(), FittedGpr::predict(), FittedGpr::predict_into()
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(
-            MatrixRef<double> x, std::span<const double> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(MatrixRef<double> x, std::span<const double> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/true);
         }
@@ -514,9 +480,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の単精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の単精度学習目的変数ベクトル。
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(
-            MatrixRef<float> x, std::span<const float> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(MatrixRef<float> x, std::span<const float> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/true);
         }
@@ -525,9 +489,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の単精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の倍精度学習目的変数ベクトル。
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(
-            MatrixRef<float> x, std::span<const double> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(MatrixRef<float> x, std::span<const double> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/true);
         }
@@ -536,9 +498,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の倍精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の単精度学習目的変数ベクトル。
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(
-            MatrixRef<double> x, std::span<const float> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(MatrixRef<double> x, std::span<const float> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/true);
         }
@@ -553,7 +513,8 @@ namespace cxxgpr
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
         /// @retval GprErrorCode::EmptyInput x_col_major または y が空、あるいは n_rows または n_cols が 0 の場合。
         /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローする場合。
-        /// @retval GprErrorCode::LengthMismatch x_col_major.size() != n_rows * n_cols または y.size() != n_rows の場合。
+        /// @retval GprErrorCode::LengthMismatch x_col_major.size() != n_rows * n_cols または y.size() != n_rows
+        /// の場合。
         /// @retval GprErrorCode::NonFiniteInput 入力に NaN または Inf が含まれる場合。
         /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> fit(
@@ -632,9 +593,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch y.size() != x.rows() の場合。
         /// @retval GprErrorCode::NonFiniteInput x または y に NaN あるいは Inf が含まれる場合。
         /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
-            MatrixRef<double> x, std::span<const double> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(MatrixRef<double> x, std::span<const double> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/false);
         }
@@ -643,9 +602,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の単精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の単精度学習目的変数ベクトル。
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
-            MatrixRef<float> x, std::span<const float> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(MatrixRef<float> x, std::span<const float> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/false);
         }
@@ -654,9 +611,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の単精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の倍精度学習目的変数ベクトル。
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
-            MatrixRef<float> x, std::span<const double> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(MatrixRef<float> x, std::span<const double> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/false);
         }
@@ -665,9 +620,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の倍精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の単精度学習目的変数ベクトル。
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
-            MatrixRef<double> x, std::span<const float> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(MatrixRef<double> x, std::span<const float> y) const
         {
             return run_impl(detail::PointMatrixRef(x), detail::TargetSpanRef(y), /*optimize=*/false);
         }
@@ -682,7 +635,8 @@ namespace cxxgpr
         /// @return 成功時は新しく構築された FittedGpr、失敗時は *this を変更せず GprError。
         /// @retval GprErrorCode::EmptyInput x_col_major または y が空、あるいは n_rows または n_cols が 0 の場合。
         /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローする場合。
-        /// @retval GprErrorCode::LengthMismatch x_col_major.size() != n_rows * n_cols または y.size() != n_rows の場合。
+        /// @retval GprErrorCode::LengthMismatch x_col_major.size() != n_rows * n_cols または y.size() != n_rows
+        /// の場合。
         /// @retval GprErrorCode::NonFiniteInput 入力に NaN または Inf が含まれる場合。
         /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> factor(
@@ -852,9 +806,7 @@ namespace cxxgpr
                 return std::unexpected(std::move(payload).error());
             }
             // ペイロード構築が成功した後でのみ FittedGpr を構築し未学習変換をクローンする。
-            return FittedGpr<O>(
-                std::move(*payload), optimizer_, input_transform_->clone(), target_transform_->clone()
-            );
+            return FittedGpr<O>(std::move(*payload), optimizer_, input_transform_->clone(), target_transform_->clone());
         }
 
         /// @brief 初期カーネル式仕様およびハイパーパラメータ境界。
@@ -875,8 +827,7 @@ namespace cxxgpr
     /// クエリバッチで一度ウォームアップすれば predict_into() でのヒープ確保をゼロにする。
     /// @tparam O into_trainer() および refit() のために保持される最適化器ポリシー型。
     /// @tparam K カーネル仕様型（KernelSpec）。
-    template <typename O = optimizer::NelderMead>
-    class FittedGpr
+    template <typename O = optimizer::NelderMead> class FittedGpr
     {
     public:
         /// @brief 学習特徴量およびコレスキー因子に使用される格納スカラー型。
@@ -892,13 +843,11 @@ namespace cxxgpr
             payload_{
                 .kernel_spec = other.payload_.kernel_spec,
                 .likelihood = other.payload_.likelihood,
-                .compiled_kernel = other.payload_.compiled_kernel,
                 .compiled_kernel_f64 = other.payload_.compiled_kernel_f64,
                 .input_transform = other.payload_.input_transform->clone(),
                 .target_transform = other.payload_.target_transform->clone(),
                 .x_raw = other.payload_.x_raw,
                 .y_raw = other.payload_.y_raw,
-                .x_train = other.payload_.x_train,
                 .x_train_f64 = other.payload_.x_train_f64,
                 .y_transformed = other.payload_.y_transformed,
                 .l_factor = other.payload_.l_factor,
@@ -906,7 +855,7 @@ namespace cxxgpr
                 .alpha = other.payload_.alpha,
                 .n_train = other.payload_.n_train,
                 .n_features = other.payload_.n_features,
-                    .neg_log_marginal_likelihood = other.payload_.neg_log_marginal_likelihood,
+                .neg_log_marginal_likelihood = other.payload_.neg_log_marginal_likelihood,
                 .refinement_summary = other.payload_.refinement_summary,
                 .optimizer_result = other.payload_.optimizer_result,
             },
@@ -1212,9 +1161,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::LengthMismatch y.size() != x.rows() の場合。
         /// @retval GprErrorCode::NonFiniteInput x または y に NaN あるいは Inf が含まれる場合。
         /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
-            MatrixRef<double> x, std::span<const double> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(MatrixRef<double> x, std::span<const double> y) const
         {
             return into_trainer().fit(x, y);
         }
@@ -1223,9 +1170,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の単精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の単精度学習目的変数ベクトル。
         /// @return 成功時は新しく学習された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
-            MatrixRef<float> x, std::span<const float> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(MatrixRef<float> x, std::span<const float> y) const
         {
             return into_trainer().fit(x, y);
         }
@@ -1234,9 +1179,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の単精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の倍精度学習目的変数ベクトル。
         /// @return 成功時は新しく学習された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
-            MatrixRef<float> x, std::span<const double> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(MatrixRef<float> x, std::span<const double> y) const
         {
             return into_trainer().fit(x, y);
         }
@@ -1245,9 +1188,7 @@ namespace cxxgpr
         /// @param[in] x 列優先の倍精度学習特徴量行列（n x d）。
         /// @param[in] y 長さ n の単精度学習目的変数ベクトル。
         /// @return 成功時は新しく学習された FittedGpr、失敗時は *this を変更せず GprError。
-        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
-            MatrixRef<double> x, std::span<const float> y
-        ) const
+        [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(MatrixRef<double> x, std::span<const float> y) const
         {
             return into_trainer().fit(x, y);
         }
@@ -1262,7 +1203,8 @@ namespace cxxgpr
         /// @return 成功時は新しく学習された FittedGpr、失敗時は *this を変更せず GprError。
         /// @retval GprErrorCode::EmptyInput x_col_major または y が空、あるいは n_rows または n_cols が 0 の場合。
         /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローする場合。
-        /// @retval GprErrorCode::LengthMismatch x_col_major.size() != n_rows * n_cols または y.size() != n_rows の場合。
+        /// @retval GprErrorCode::LengthMismatch x_col_major.size() != n_rows * n_cols または y.size() != n_rows
+        /// の場合。
         /// @retval GprErrorCode::NonFiniteInput 入力に NaN または Inf が含まれる場合。
         /// @retval GprErrorCode::CholeskyFailed コレスキー分解に失敗した場合。
         [[nodiscard]] std::expected<FittedGpr<O>, GprError> refit(
@@ -1360,7 +1302,8 @@ namespace cxxgpr
         [[nodiscard]] std::span<const Refine> alpha() const noexcept { return payload_.alpha; }
 
         /// @brief A = K + (sigma_n^2 + j) I の通常下三角 RFP コレスキー因子 L を返す。
-        /// @details 学習時に直接倍精度コレスキー分解へフォールバックした場合は空となる。代わりに l_factor_f64() を参照すること。
+        /// @details 学習時に直接倍精度コレスキー分解へフォールバックした場合は空となる。代わりに l_factor_f64()
+        /// を参照すること。
         /// @return 次数 n_train() の RfpRef<Storage> ビュー。倍精度フォールバック因子が有効な場合は空ビュー。
         [[nodiscard]] RfpRef<Storage> l_factor() const noexcept
         {
@@ -1372,17 +1315,12 @@ namespace cxxgpr
         /// @return 次数 n_train() の RfpRef<double> ビュー。それ以外の場合は空ビュー。
         [[nodiscard]] RfpRef<double> l_factor_f64() const noexcept
         {
-            return {
-                payload_.l_factor_f64.data(), payload_.l_factor_f64.empty() ? std::size_t{0} : payload_.n_train
-            };
+            return {payload_.l_factor_f64.data(), payload_.l_factor_f64.empty() ? std::size_t{0} : payload_.n_train};
         }
 
         /// @brief 推論および因子シリアライズが倍精度 RFP コレスキー因子を使用しているか報告する。
         /// @return 学習時に倍精度フォールバック因子を保持した場合は true。
-        [[nodiscard]] bool uses_f64_factor() const noexcept
-        {
-            return !payload_.l_factor_f64.empty();
-        }
+        [[nodiscard]] bool uses_f64_factor() const noexcept { return !payload_.l_factor_f64.empty(); }
 
         /// @brief 学習済み入力変換を返す。
         /// @return 学習済み入力特徴量変換への const 参照。

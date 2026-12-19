@@ -7,12 +7,13 @@
 #include "cxxgpr/workspace/leaf_cache.hpp"
 
 #include "cxxgpr/core/checked.hpp"
-#include "workspace/leaf_cache_ops.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <utility>
+
+#include "workspace/leaf_cache_ops.hpp"
 
 namespace cxxgpr
 {
@@ -51,8 +52,8 @@ namespace cxxgpr
 
     /// @brief normal 下三角 RFP 格納向けにリーフグラムスロットを確保/リサイズする。容量が十分なら保持する。
     /// @details n_leaves・order_・メタデータベクトル・リーフ別 ARD 容量がすでに十分なら短絡終了する。
-    /// そうでなければオーバーフローを検査し、O(n^2) の RFP グラム + ARD s^2 スロットおよび O(d) の長さスケールスナップショットを動的に確保して
-    /// 初期化済み状態をリセットする。
+    /// そうでなければオーバーフローを検査し、O(n^2) の RFP グラム + ARD s^2 スロットおよび O(d)
+    /// の長さスケールスナップショットを動的に確保して 初期化済み状態をリセットする。
     /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
     /// @param[in] n_leaves 平坦化 CompiledKernel 木内のカーネルリーフ数。
     /// @param[in] n 学習サンプル数 (行列次数)。
@@ -72,8 +73,7 @@ namespace cxxgpr
 
         // 形状および ARD 容量がすでに十分な場合は、初期化済み状態と既存容量を保持する。
         bool can_reuse =
-            (n_leaves_ == n_leaves && order_ == n && dirty_.size() == n_leaves
-                && rfp_views_.size() == n_leaves
+            (n_leaves_ == n_leaves && order_ == n && dirty_.size() == n_leaves && rfp_views_.size() == n_leaves
                 && ard_s2_offsets_.size() == n_leaves && ard_ls_offsets_.size() == n_leaves
                 && ard_ls_capacities_.size() == n_leaves && ard_s2_valid_.size() == n_leaves
                 && ard_inc_steps_.size() == n_leaves && trial_modified_.size() == n_leaves
@@ -251,9 +251,8 @@ namespace cxxgpr
         return detail::LeafCacheOps::commit_candidate(
             *this, accepted,
             [&](std::size_t leaf_idx, std::span<T> s2_buf, std::span<double> prev_ls, bool& s2_valid,
-                std::size_t& inc_steps) {
-                return kernel.commit_leaf_ard_s2_rfp(leaf_idx, x, dist_cache, s2_buf, prev_ls, s2_valid, inc_steps);
-            }
+                std::size_t& inc_steps)
+        { return kernel.commit_leaf_ard_s2_rfp(leaf_idx, x, dist_cache, s2_buf, prev_ls, s2_valid, inc_steps); }
         );
     }
 
@@ -290,16 +289,17 @@ namespace cxxgpr
         }
         return detail::LeafCacheOps::evaluate_incremental(
             *this, kernel.num_leaves(), x.rows(), kernel.ard_dims_per_leaf(), params, change_indices,
-            kernel.num_params(),
-            [&kernel](std::size_t param_idx) { return kernel.leaf_index_for_param(param_idx); }, total_params,
-            commit_immediately,
+            kernel.num_params(), [&kernel](std::size_t param_idx) { return kernel.leaf_index_for_param(param_idx); },
+            total_params, commit_immediately,
             [&](std::size_t leaf_idx, RfpMut<T> slot, std::span<T> s2_buf, std::span<double> prev_ls, bool& s2_valid,
-                std::size_t& inc_steps, bool commit_s2) {
-                return kernel.apply_leaf_incremental(
-                    leaf_idx, x, dist_cache, slot, nested, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
-                );
-            },
-            [&](std::span<const RfpRef<T>> views) { return kernel.combine_from_leaf_grams(views, out, scratch, nested); }
+                std::size_t& inc_steps, bool commit_s2)
+        {
+            return kernel.apply_leaf_incremental(
+                leaf_idx, x, dist_cache, slot, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
+            );
+        },
+            [&](std::span<const RfpRef<T>> views)
+        { return kernel.combine_from_leaf_grams(views, out, scratch, nested); }
         );
     }
 
@@ -331,15 +331,16 @@ namespace cxxgpr
         return detail::LeafCacheOps::prime(
             *this, kernel.num_leaves(), x.rows(), kernel.ard_dims_per_leaf(), params,
             [&](std::size_t leaf_idx, RfpMut<T> slot, std::span<T> s2_buf, std::span<double> prev_ls, bool& s2_valid,
-                std::size_t& inc_steps, bool commit_s2) {
-                return kernel.apply_leaf_incremental(
-                    leaf_idx, x, dist_cache, slot, nested, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
-                );
-            },
-            [&](std::span<const RfpRef<T>> views) { return kernel.combine_from_leaf_grams(views, out, scratch, nested); }
+                std::size_t& inc_steps, bool commit_s2)
+        {
+            return kernel.apply_leaf_incremental(
+                leaf_idx, x, dist_cache, slot, s2_buf, prev_ls, s2_valid, inc_steps, commit_s2
+            );
+        },
+            [&](std::span<const RfpRef<T>> views)
+        { return kernel.combine_from_leaf_grams(views, out, scratch, nested); }
         );
     }
-
 
     /// @brief leaf_idx に対するキャッシュ済みグラム行列の可変 normal 下三角 RFP ビューを返す。
     /// @tparam T KernelScalarConcept を満たす浮動小数点カーネルスカラー型。
