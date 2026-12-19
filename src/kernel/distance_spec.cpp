@@ -116,46 +116,37 @@ namespace cxxgpr
         /// @tparam Mode 距離カーネルモードタグ（`DistanceOnly` または `WithPoints`）。
         template <DistanceModeConcept Mode> using Node = DistanceKernel<Mode>::InternalNode;
 
-        /// @brief `DistanceOnly` AST ノードを `Node<Mode>` 木へ変換する。
-        /// @details `Mode` が `DistanceOnly` のときは直接コピーし、`WithPoints` へ昇格するときは
-        /// `InternalNode<WithPoints>` ノードを再帰的に再構築する。
-        /// @tparam Mode 変換先の距離カーネルモードタグ。
+        /// @brief `DistanceOnly` AST ノードを `Node<WithPoints>` 木へ再帰的に昇格変換する。
         /// @param[in] src 変換元の `DistanceOnly` AST ノード。
-        /// @return 昇格された `Node<Mode>` への共有不変ポインタ。
-        template <DistanceModeConcept Mode>
-        static std::shared_ptr<const Node<Mode>> promote_node(const DistanceKernel<DistanceOnly>::InternalNode& src)
+        /// @return 昇格された `Node<WithPoints>` への共有不変ポインタ。
+        static std::shared_ptr<const Node<WithPoints>> promote_node(
+            const DistanceKernel<DistanceOnly>::InternalNode& src
+        )
         {
-            if constexpr (std::same_as<Mode, DistanceOnly>)
+            if (const auto* s = std::get_if<SuppliedScalarNode>(&src.data))
             {
-                return std::make_shared<const Node<Mode>>(src);
+                return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = *s});
             }
-            else
+            if (const auto* a = std::get_if<SuppliedArdNode>(&src.data))
             {
-                if (const auto* s = std::get_if<SuppliedScalarNode>(&src.data))
-                {
-                    return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = *s});
-                }
-                if (const auto* a = std::get_if<SuppliedArdNode>(&src.data))
-                {
-                    return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = *a});
-                }
-                if (const auto* c = std::get_if<CoordLeafNode>(&src.data))
-                {
-                    return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = *c});
-                }
-                if (const auto* sum = std::get_if<DistanceKernel<DistanceOnly>::InternalNode::Sum>(&src.data))
-                {
-                    auto lhs_ptr = promote_node<WithPoints>(*sum->lhs);
-                    auto rhs_ptr = promote_node<WithPoints>(*sum->rhs);
-                    Node<WithPoints>::Sum snode{.lhs = std::move(lhs_ptr), .rhs = std::move(rhs_ptr)};
-                    return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = std::move(snode)});
-                }
-                const auto& prod = std::get<DistanceKernel<DistanceOnly>::InternalNode::Product>(src.data);
-                auto lhs_ptr = promote_node<WithPoints>(*prod.lhs);
-                auto rhs_ptr = promote_node<WithPoints>(*prod.rhs);
-                Node<WithPoints>::Product pnode{.lhs = std::move(lhs_ptr), .rhs = std::move(rhs_ptr)};
-                return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = std::move(pnode)});
+                return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = *a});
             }
+            if (const auto* c = std::get_if<CoordLeafNode>(&src.data))
+            {
+                return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = *c});
+            }
+            if (const auto* sum = std::get_if<DistanceKernel<DistanceOnly>::InternalNode::Sum>(&src.data))
+            {
+                auto lhs_ptr = promote_node(*sum->lhs);
+                auto rhs_ptr = promote_node(*sum->rhs);
+                Node<WithPoints>::Sum snode{.lhs = std::move(lhs_ptr), .rhs = std::move(rhs_ptr)};
+                return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = std::move(snode)});
+            }
+            const auto& prod = std::get<DistanceKernel<DistanceOnly>::InternalNode::Product>(src.data);
+            auto lhs_ptr = promote_node(*prod.lhs);
+            auto rhs_ptr = promote_node(*prod.rhs);
+            Node<WithPoints>::Product pnode{.lhs = std::move(lhs_ptr), .rhs = std::move(rhs_ptr)};
+            return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = std::move(pnode)});
         }
 
         /// @brief 座標ベースの `KernelSpec` 木を `Node<WithPoints>` 座標リーフノード群へ変換する。
@@ -344,9 +335,9 @@ namespace cxxgpr
             std::expected<void, GprError>& status
         )
         {
-            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
+            auto clone_with_params = [&](const KernelLeaf& src, auto&& wrap_fn) -> std::shared_ptr<const Node<Mode>>
             {
-                KernelLeaf copy = s->leaf;
+                KernelLeaf copy = src;
                 const std::size_t count = detail::leaf_num_params(copy);
                 if (auto res = detail::leaf_set_params(copy, params.subspan(offset, count)); !res.has_value())
                 {
@@ -354,34 +345,24 @@ namespace cxxgpr
                     return nullptr;
                 }
                 offset += count;
-                return std::make_shared<const Node<Mode>>(Node<Mode>{
-                    .data = SuppliedScalarNode{.slot = s->slot, .leaf = std::move(copy)}
+                return std::make_shared<const Node<Mode>>(Node<Mode>{.data = wrap_fn(std::move(copy))});
+            };
+            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
+            {
+                return clone_with_params(s->leaf, [slot = s->slot](KernelLeaf&& leaf) {
+                    return SuppliedScalarNode{.slot = slot, .leaf = std::move(leaf)};
                 });
             }
             if (const auto* a = std::get_if<SuppliedArdNode>(&node.data))
             {
-                KernelLeaf copy = a->leaf;
-                const std::size_t count = detail::leaf_num_params(copy);
-                if (auto res = detail::leaf_set_params(copy, params.subspan(offset, count)); !res.has_value())
-                {
-                    status = std::unexpected(std::move(res).error());
-                    return nullptr;
-                }
-                offset += count;
-                return std::make_shared<const Node<Mode>>(Node<Mode>{
-                    .data = SuppliedArdNode{.slot = a->slot, .dims = a->dims, .leaf = std::move(copy)}
+                return clone_with_params(a->leaf, [slot = a->slot, dims = a->dims](KernelLeaf&& leaf) {
+                    return SuppliedArdNode{.slot = slot, .dims = dims, .leaf = std::move(leaf)};
                 });
             }
             // 呼び出し側はリーフのみを渡すため、残りの選択肢は座標リーフである。
-            KernelLeaf copy = std::get<CoordLeafNode>(node.data).leaf;
-            const std::size_t count = detail::leaf_num_params(copy);
-            if (auto res = detail::leaf_set_params(copy, params.subspan(offset, count)); !res.has_value())
-            {
-                status = std::unexpected(std::move(res).error());
-                return nullptr;
-            }
-            offset += count;
-            return std::make_shared<const Node<Mode>>(Node<Mode>{.data = CoordLeafNode{.leaf = std::move(copy)}});
+            return clone_with_params(std::get<CoordLeafNode>(node.data).leaf, [](KernelLeaf&& leaf) {
+                return CoordLeafNode{.leaf = std::move(leaf)};
+            });
         }
 
         /// @brief 更新済みの 2 つの部分木を独立したスタックフレームで和または積ノードに結合する。
@@ -811,7 +792,7 @@ namespace cxxgpr
     template <DistanceModeConcept Mode>
     DistanceKernel<Mode>::DistanceKernel(const DistanceKernel<DistanceOnly>& other)
         requires std::same_as<Mode, WithPoints>
-        : root_(DistanceKernelAccess::promote_node<WithPoints>(*other.root_))
+        : root_(DistanceKernelAccess::promote_node(*other.root_))
     {
     }
 
@@ -1126,13 +1107,6 @@ namespace cxxgpr
         return *this;
     }
 
-    // --- CheckedDistanceStore<T> ---
-
-    /// @brief 検証済み（および必要に応じ修復済み）の `CheckedDistanceStore<T>` を支える内部ストレージ。
-    /// @details スロットメタデータ、形状フラグ、下三角パックまたは密形式のスカラー二乗距離テーブル
-    /// （または列優先クロスブロック）、および下三角パックまたは密形式の次元別 ARD ブロックを保持する。
-    /// @tparam T 格納浮動小数点スカラー型。
-
     /// @brief DistanceKernel の木構造とスロットを構造記述に変換する。
     /// @tparam C 距離モード。
     /// @param[in] kernel 記述対象のカーネル。
@@ -1323,11 +1297,12 @@ namespace cxxgpr
             bool sum, std::optional<DistanceKernel<C>>& lhs, std::optional<DistanceKernel<C>>&& rhs
         )
         {
-            // 呼び出し側は両部分木の再構築後にのみ結合するため、ここでは両方とも値を保持している。
-            if (lhs.has_value() && rhs.has_value())
+            // 呼び出し側は両部分木の再構築成功後にのみ結合するため、両方とも必ず値を保持している。
+            if (!lhs.has_value() || !rhs.has_value())
             {
-                lhs = sum ? (std::move(*lhs) + std::move(*rhs)) : (std::move(*lhs) * std::move(*rhs));
+                return;
             }
+            lhs = sum ? (std::move(*lhs) + std::move(*rhs)) : (std::move(*lhs) * std::move(*rhs));
         }
 
         /// @brief 記述された 1 つの部分木を out に再帰的に再構築する。

@@ -5,36 +5,23 @@
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/distance_gpr.hpp"
 #include "cxxgpr/workspace/inference.hpp"
-#include "cxxgpr/workspace/leaf_cache.hpp"
 
 #include <algorithm>
-#include <atomic>
-#include <bit>
 #include <cmath>
-#include <cstdint>
-#include <limits>
+#include <cstddef>
 #include <numbers>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
-
-#if defined(_M_X64) || defined(__x86_64__)
-#    include <immintrin.h>
-#endif
-
-#ifdef _OPENMP
-#    include <omp.h>
-#endif
+#include <vector>
 
 #include "core/finite_simd.hpp"
 #include "gpr/distance_engine_common.hpp"
 #include "gpr/engine_common.hpp"
-#include "gpr/mixed_refine.hpp"
 #include "kernel/cross_level.hpp"
 #include "kernel/distance_store.hpp"
-#include "linalg/blas_backend.hpp"
-#include "linalg/factor_validation.hpp"
-#include "linalg/rfp.hpp"
-#include "workspace/leaf_cache_ops.hpp"
 
 namespace cxxgpr
 {
@@ -42,35 +29,22 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief 構造・長さ・次元が検証済みのクエリにおける各テーブルの形状。
-        struct QueryShapes
-        {
-            /// @brief 交差テーブルの形状 (n_train x m)。
-            detail::DistanceTableShape cross;
-            /// @brief クエリ間テーブルの形状 (m x m、呼び出しがこれらを受け取る場合)。
-            detail::DistanceTableShape query;
-        };
-
-        /// @brief テーブル値や座標を読み取らずに、クエリ検証の形状フェーズを実行する。
-        /// @details 順序: 未指定または空のクエリ点に対する EmptyInput (WithPoints)、交差テーブルと
-        /// クエリ間テーブルの構造チェック、学習サイズに対する交差行数・クエリ点数に対するクエリ点行数および
-        /// クエリ間次数の LengthMismatch、ARD テーブル数および学習特徴量に対するクエリ点列数の
-        /// DimensionMismatch。
+        /// @brief テーブル値や座標を読み取らずに、交差距離テーブルおよびクエリ座標の形状フェーズを検証する。
+        /// @details 順序: 未指定または空のクエリ点に対する EmptyInput (`WithPoints`)、交差テーブル構造チェック、
+        /// 学習サイズに対する交差行数およびクエリ点数に対するクエリ座標行数の LengthMismatch、
+        /// ARD テーブル数および学習特徴量に対するクエリ座標列数の DimensionMismatch。
         /// @tparam C 距離モード。
         /// @param[in] payload 学習済み状態。
-        /// @param[in] cross 交差テーブル (n_train x m)。
-        /// @param[in] query クエリ間テーブル (m x m)、受け取らない呼び出しでは nullptr。
-        /// @param[in] xq オプションのクエリ座標 (WithPoints)。
-        /// @return テーブル形状、または最初に違反した GprError。
+        /// @param[in] cross 交差テーブル (`n_train x m`)。
+        /// @param[in] xq オプションのクエリ座標 (`WithPoints`)。
+        /// @return 検証済みの交差テーブル形状、または最初に違反した `GprError`。
         template <DistanceModeConcept C>
-        [[nodiscard]] std::expected<QueryShapes, GprError> check_query_shapes(
+        [[nodiscard]] std::expected<detail::DistanceTableShape, GprError> check_query_shapes(
             const detail::DistanceFittedPayload<C>& payload,
             detail::DistanceTableRef<float> cross,
-            std::optional<detail::DistanceTableRef<float>> query,
             std::optional<detail::PointMatrixRef> xq
         )
         {
-            using Storage = float;
             std::size_t xq_rows = 0U;
             std::size_t xq_cols = 0U;
             if constexpr (std::same_as<C, WithPoints>)
@@ -92,55 +66,34 @@ namespace cxxgpr
                     return std::unexpected(GprError::empty_input());
                 }
             }
-            auto check_table_struct = [&payload](
-                                          detail::DistanceTableRef<Storage> tbl, bool is_square
-                                      ) -> std::expected<detail::DistanceTableShape, GprError>
+            auto cross_shape = std::visit(
+                [&payload](auto ptr) -> std::expected<detail::DistanceTableShape, GprError>
             {
-                return std::visit(
-                    [&payload, is_square](auto ptr) -> std::expected<detail::DistanceTableShape, GprError>
+                using PtrT = std::decay_t<decltype(ptr)>;
+                if constexpr (std::same_as<PtrT, const DistanceSource*>)
                 {
-                    using PtrT = std::decay_t<decltype(ptr)>;
-                    if constexpr (std::same_as<PtrT, const DistanceSource*>)
-                    {
-                        return detail::check_distance_structure(*payload.compiled, *ptr, is_square);
-                    }
-                    else
-                    {
-                        return detail::validate_store_for_kernel(*payload.compiled, *ptr, is_square);
-                    }
-                }, tbl
-                );
-            };
-            auto cross_shape = check_table_struct(cross, false);
+                    return detail::check_distance_structure(*payload.compiled, *ptr, false);
+                }
+                else
+                {
+                    return detail::validate_store_for_kernel(*payload.compiled, *ptr, false);
+                }
+            }, cross
+            );
             if (!cross_shape.has_value())
             {
                 return std::unexpected(std::move(cross_shape).error());
             }
-            QueryShapes shapes{.cross = *cross_shape, .query = {}};
-            if (query.has_value())
-            {
-                auto query_shape = check_table_struct(*query, true);
-                if (!query_shape.has_value())
-                {
-                    return std::unexpected(std::move(query_shape).error());
-                }
-                shapes.query = *query_shape;
-            }
-            if (shapes.cross.rows != payload.n_train)
+            if (cross_shape->rows != payload.n_train)
             {
                 return std::unexpected(GprError::length_mismatch("cross tables must have one row per training point"));
             }
-            const std::size_t m = shapes.cross.cols;
             if constexpr (std::same_as<C, WithPoints>)
             {
-                if (xq_rows != m)
+                if (xq_rows != cross_shape->cols)
                 {
                     return std::unexpected(GprError::length_mismatch("query coordinate rows must match the tables"));
                 }
-            }
-            if (query.has_value() && shapes.query.rows != m)
-            {
-                return std::unexpected(GprError::length_mismatch("query tables must match the cross tables"));
             }
             if (const auto* cross_src = std::get_if<const DistanceSource*>(&cross))
             {
@@ -150,17 +103,6 @@ namespace cxxgpr
                     return std::unexpected(std::move(counts).error());
                 }
             }
-            if (query.has_value())
-            {
-                if (const auto* query_src = std::get_if<const DistanceSource*>(&*query))
-                {
-                    if (auto counts = detail::check_distance_ard_counts(*payload.compiled, **query_src);
-                        !counts.has_value())
-                    {
-                        return std::unexpected(std::move(counts).error());
-                    }
-                }
-            }
             if constexpr (std::same_as<C, WithPoints>)
             {
                 if (xq_cols != payload.n_features)
@@ -168,7 +110,7 @@ namespace cxxgpr
                     return std::unexpected(GprError::dimension_mismatch(xq_cols, payload.n_features));
                 }
             }
-            return shapes;
+            return *cross_shape;
         }
 
         /// @brief クエリ座標の有限性を検証し、変換後の値をスクラッチ領域にステージングする。
@@ -311,13 +253,6 @@ namespace cxxgpr
             {
                 return diag;
             }
-            if constexpr (std::same_as<C, WithPoints>)
-            {
-                if (!detail::all_finite_simd(payload.x_train_f64.data(), payload.x_train_f64.size()))
-                {
-                    return std::unexpected(GprError::non_finite_input());
-                }
-            }
 
             const RfpRef<double> l_f64_ref(payload.l_factor_f64.view().data(), n);
             if (auto res = detail::run_f64_fallback_predict_blocks(
@@ -357,11 +292,7 @@ namespace cxxgpr
             {
                 return res;
             }
-            if (auto r = payload.target_transform->inverse_transform_mean(out.mean); !r.has_value())
-            {
-                return r;
-            }
-            return payload.target_transform->inverse_transform_variance(out.variance);
+            return detail::apply_target_inverse_prediction(*payload.target_transform, out);
         }
 
         /// @brief 単精度 L 因子と倍精度ブロック交差評価を融合し、二重コピーと二重カーネル評価を省く。
@@ -446,13 +377,6 @@ namespace cxxgpr
             const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
             const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
             const std::size_t need_depth64 = payload.compiled64->nested_depth();
-            auto per_slot_bnm = checked_mul(n, block_cols);
-            auto total_bnm = detail::checked_mul_all(n_slots, n, block_cols);
-            auto total_depth = checked_mul(n_slots, need_depth64);
-            if (!per_slot_bnm.has_value() || !total_bnm.has_value() || !total_depth.has_value())
-            {
-                return std::unexpected(GprError::size_overflow());
-            }
             if constexpr (std::same_as<C, WithPoints>)
             {
                 auto total_bxd = detail::checked_mul_all(n_slots, block_cols, d_feat);
@@ -476,49 +400,15 @@ namespace cxxgpr
             {
                 return diag;
             }
-            if constexpr (std::same_as<C, WithPoints>)
-            {
-                if (!detail::all_finite_simd(payload.x_train_f64.data(), payload.x_train_f64.size()))
-                {
-                    return std::unexpected(GprError::non_finite_input());
-                }
-            }
 
-            if (scratch.k_block64.size() < *total_bnm)
-            {
-                scratch.k_block64.resize(*total_bnm);
-            }
-            if (scratch.scratch_block64.size() < *total_bnm)
-            {
-                scratch.scratch_block64.resize(*total_bnm);
-            }
-            if (scratch.k_star.size() < *total_bnm)
-            {
-                scratch.k_star.resize(*total_bnm);
-            }
-            if (scratch.nested64.depth() < *total_depth || scratch.nested64.rows() < n
-                || scratch.nested64.cols() < block_cols)
-            {
-                scratch.nested64.resize(
-                    std::max(scratch.nested64.depth(), *total_depth), std::max(scratch.nested64.rows(), n),
-                    std::max(scratch.nested64.cols(), block_cols)
-                );
-            }
-
-            out.mean.resize(m);
-            out.variance.resize(m);
-            out.variance_kind = options.variance_kind;
             const RfpRef<Storage> l_ref(payload.l_factor.data(), n);
-
-            auto eval_tile = [&](std::size_t tile_idx, std::size_t slot_idx) -> std::optional<GprError>
+            if (auto res = detail::run_mixed_streamed_predict_blocks(
+                    n, m, block_cols, need_depth64, l_ref, payload.alpha,
+                    std::span<const double>(scratch.k_ss64.data(), m), payload.likelihood, options, scratch.k_block64,
+                    scratch.scratch_block64, scratch.k_star, scratch.nested64, out, n_slots,
+                    [&](std::size_t col_begin, std::size_t cols_cur, std::size_t slot_idx, MatrixMut<double> kb64,
+                        MatrixMut<double> sb64)
             {
-                const std::size_t col_begin = tile_idx * block_cols;
-                const std::size_t cols_cur = std::min(block_cols, m - col_begin);
-                const std::size_t slot_off = slot_idx * (*per_slot_bnm);
-                double* const kb64_ptr = scratch.k_block64.data() + slot_off;
-                double* const sb64_ptr = scratch.scratch_block64.data() + slot_off;
-                Storage* const kb32_ptr = scratch.k_star.data() + slot_off;
-
                 std::optional<MatrixRef<double>> xq_block_f64;
                 if constexpr (std::same_as<C, WithPoints>)
                 {
@@ -531,129 +421,25 @@ namespace cxxgpr
                     }
                     xq_block_f64 = MatrixRef<double>(xq_slot, cols_cur, d_feat, cols_cur);
                 }
-                MatrixMut<double> kb64(kb64_ptr, n, cols_cur, n);
-                MatrixMut<double> sb64(sb64_ptr, n, cols_cur, n);
+                const detail::ScopedCrossEvalHint cross_hint(slot_idx * need_depth64, true);
+                if (direct_source)
                 {
-                    const detail::ScopedCrossEvalHint cross_hint(slot_idx * need_depth64, true);
-                    auto ap64 = direct_source ? detail::distance_apply_source_cross_col_block(
-                                                    *payload.compiled64, **src_ptr, x_train64, xq_block_f64, col_begin,
-                                                    col_begin + cols_cur, kb64, sb64, scratch.nested64
-                                                )
-                                              : detail::distance_apply_cross_col_block<double>(
-                                                    *payload.compiled64, *active_cross64, x_train64, xq_block_f64,
-                                                    col_begin, col_begin + cols_cur, kb64, sb64, scratch.nested64
-                                                );
-                    if (!ap64.has_value())
-                    {
-                        return std::move(ap64).error();
-                    }
-                }
-
-                [[maybe_unused]] const std::size_t block_elems = n * cols_cur;
-                const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (block_elems >= 65536U && omp_in_parallel() == 0)
-#endif
-                for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
-                {
-                    const auto c = static_cast<std::size_t>(c_s);
-                    const double* const col64 = kb64_ptr + (c * n);
-                    Storage* const col32 = kb32_ptr + (c * n);
-                    out.mean[col_begin + c] = detail::dot_accum<double>(col64, payload.alpha.data(), n);
-                    std::size_t r = 0U;
-#ifdef __AVX2__
-                    for (; r + 4U <= n; r += 4U)
-                    {
-                        _mm_storeu_ps(col32 + r, _mm256_cvtpd_ps(_mm256_loadu_pd(col64 + r)));
-                    }
-#endif
-                    for (; r < n; ++r)
-                    {
-                        col32[r] = static_cast<Storage>(col64[r]);
-                    }
-                }
-
-                MatrixMut<Storage> kb32_mut(kb32_ptr, n, cols_cur, n);
-                if (auto sv = linalg::rfp::rfp_solve_lower_in_place(
-                        l_ref, kb32_mut, linalg::detail::FactorValidation::AlreadyValidated
+                    return detail::distance_apply_source_cross_col_block(
+                        *payload.compiled64, **src_ptr, x_train64, xq_block_f64, col_begin, col_begin + cols_cur, kb64,
+                        sb64, scratch.nested64
                     );
-                    !sv.has_value())
-                {
-                    return std::move(sv).error();
                 }
-
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (block_elems >= 65536U && omp_in_parallel() == 0)
-#endif
-                for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
-                {
-                    const auto c = static_cast<std::size_t>(c_s);
-                    const Storage* const v_col = kb32_ptr + (c * n);
-                    out.variance[col_begin + c] =
-                        scratch.k_ss64[col_begin + c] - detail::dot_accum<double>(v_col, v_col, n);
-                }
-                return std::nullopt;
-            };
-
-#ifdef _OPENMP
-            if (n_slots >= 2U)
-            {
-                std::optional<GprError> first_err;
-                std::size_t first_err_tile = num_tiles;
-                std::atomic<bool> failed{false};
-                const auto num_tiles_s = static_cast<std::ptrdiff_t>(num_tiles);
-#    pragma omp parallel num_threads(static_cast<int>(n_slots))
-                {
-                    const auto slot_idx = static_cast<std::size_t>(omp_get_thread_num());
-#    pragma omp for schedule(static)
-                    for (std::ptrdiff_t t_s = 0; t_s < num_tiles_s; ++t_s)
-                    {
-                        if (failed.load(std::memory_order_relaxed))
-                        {
-                            continue;
-                        }
-                        const auto t = static_cast<std::size_t>(t_s);
-                        if (auto tile_err = eval_tile(t, slot_idx); tile_err.has_value())
-                        {
-                            failed.store(true, std::memory_order_relaxed);
-#    pragma omp critical(cxxgpr_dist_predict_stream_tile_err)
-                            {
-                                if (t < first_err_tile)
-                                {
-                                    first_err_tile = t;
-                                    first_err = std::move(*tile_err);
-                                }
-                            }
-                        }
-                    }
-                }
-                if (first_err.has_value())
-                {
-                    return std::unexpected(std::move(*first_err));
-                }
+                return detail::distance_apply_cross_col_block<double>(
+                    *payload.compiled64, *active_cross64, x_train64, xq_block_f64, col_begin, col_begin + cols_cur,
+                    kb64, sb64, scratch.nested64
+                );
             }
-            else
-#endif
+                );
+                !res.has_value())
             {
-                for (std::size_t t = 0U; t < num_tiles; ++t)
-                {
-                    if (auto tile_err = eval_tile(t, 0U); tile_err.has_value())
-                    {
-                        return std::unexpected(std::move(*tile_err));
-                    }
-                }
+                return res;
             }
-
-            if (auto fin = detail::finalize_predict_variances(payload.likelihood, options.variance_kind, out.variance);
-                !fin.has_value())
-            {
-                return fin;
-            }
-            if (auto r = payload.target_transform->inverse_transform_mean(out.mean); !r.has_value())
-            {
-                return r;
-            }
-            return payload.target_transform->inverse_transform_variance(out.variance);
+            return detail::apply_target_inverse_prediction(*payload.target_transform, out);
         }
 
     }  // namespace
@@ -677,20 +463,20 @@ namespace cxxgpr
         Prediction<double>& out
     )
     {
-        auto shapes = check_query_shapes<C>(payload, cross, std::nullopt, xq);
-        if (!shapes.has_value())
+        auto cross_shape = check_query_shapes<C>(payload, cross, xq);
+        if (!cross_shape.has_value())
         {
-            return std::unexpected(std::move(shapes).error());
+            return std::unexpected(std::move(cross_shape).error());
         }
-        if (auto staged = stage_queries_f64<C>(payload, scratch, xq, shapes->cross.cols); !staged.has_value())
+        if (auto staged = stage_queries_f64<C>(payload, scratch, xq, cross_shape->cols); !staged.has_value())
         {
             return staged;
         }
         if (!payload.l_factor_f64.view().empty())
         {
-            return predict_distance_f64_fallback_into<C>(payload, scratch, cross, shapes->cross, options, out);
+            return predict_distance_f64_fallback_into<C>(payload, scratch, cross, *cross_shape, options, out);
         }
-        return predict_distance_mixed_streamed_into<C>(payload, scratch, cross, shapes->cross, options, out);
+        return predict_distance_mixed_streamed_into<C>(payload, scratch, cross, *cross_shape, options, out);
     }
 
     /// @brief 提供距離モデル上で元の目的変数スケールの閉形式 Leave-One-Out 予測を計算する。
@@ -772,18 +558,15 @@ namespace cxxgpr
             {
                 return std::unexpected(tensor_error("factor tensor has the wrong size"));
             }
-            const RfpRef<Elem> l_rfp(l_span.data(), n);
-            for (const Elem val : l_span)
+            if (!detail::all_finite_simd(l_span.data(), l_span.size()))
             {
-                if (!std::isfinite(val))
-                {
-                    return std::unexpected(tensor_error("factor contains a non-finite value"));
-                }
+                return std::unexpected(tensor_error("factor contains a non-finite value"));
             }
+            const RfpRef<Elem> l_rfp(l_span.data(), n);
             for (std::size_t j = 0; j < n; ++j)
             {
                 const Elem diag = l_rfp(j, j);
-                if (!std::isfinite(diag) || diag <= Elem{0})
+                if (!(diag > Elem{0}))
                 {
                     return std::unexpected(tensor_error("factor diagonal must be finite and positive"));
                 }
@@ -796,12 +579,9 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(l_err).error());
         }
-        for (const auto a : alpha)
+        if (!detail::all_finite_simd(alpha.data(), alpha.size()))
         {
-            if (!std::isfinite(a))
-            {
-                return std::unexpected(tensor_error("weights contain a non-finite value"));
-            }
+            return std::unexpected(tensor_error("weights contain a non-finite value"));
         }
 
         auto compiled = std::make_shared<CompiledDistanceKernel<Storage>>(kernel.template compile<Storage>());
@@ -870,12 +650,9 @@ namespace cxxgpr
             {
                 return std::unexpected(std::move(ap).error());
             }
-            for (const double v : x_t)
+            if (!detail::all_finite_simd(x_t.data(), x_t.size()))
             {
-                if (!std::isfinite(v))
-                {
-                    return std::unexpected(tensor_error("non-finite value after applying the input transform"));
-                }
+                return std::unexpected(tensor_error("non-finite value after applying the input transform"));
             }
             payload.x_train_f64 = std::move(x_t);
             payload.input_transform = input_transform;
@@ -886,18 +663,13 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(tf).error());
         }
-        payload.y_transformed.resize(n);
-        double quad = 0.0;
-        for (std::size_t i = 0; i < n; ++i)
+        if (!detail::all_finite_simd(y_t.data(), y_t.size()))
         {
-            if (!std::isfinite(y_t[i]))
-            {
-                return std::unexpected(tensor_error("non-finite value after applying the target transform"));
-            }
-            payload.y_transformed[i] = static_cast<Refine>(y_t[i]);
-            quad += y_t[i] * static_cast<double>(alpha[i]);
+            return std::unexpected(tensor_error("non-finite value after applying the target transform"));
         }
-        constexpr double log_two_pi = 1.8378770664093454835606594728112;
+        payload.y_transformed = std::move(y_t);
+        const double quad = detail::engine_dot_f64(std::span<const double>(payload.y_transformed), alpha);
+        const double log_two_pi = std::log(2.0 * std::numbers::pi);
         payload.neg_log_marginal_likelihood = (0.5 * quad) + log_det_half + (0.5 * static_cast<double>(n) * log_two_pi);
 
         const std::size_t nk = kernel.num_params();

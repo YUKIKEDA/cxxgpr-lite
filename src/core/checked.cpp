@@ -8,11 +8,11 @@
 
 #include "cxxgpr/core/views.hpp"
 
-#include <algorithm>
-#include <cmath>
 #include <expected>
 #include <format>
 #include <limits>
+
+#include "core/finite_simd.hpp"
 
 namespace cxxgpr
 {
@@ -28,10 +28,8 @@ namespace cxxgpr
         /// @retval GprErrorCode::NonFiniteInput いずれかの要素が NaN または +/-Inf の場合。
         template <typename T> std::expected<void, GprError> require_finite_impl(std::span<const T> values) noexcept
         {
-            // std::isfinite は非正規化数を許容し、NaN および +/-Inf を拒否する。
-            const bool all_finite =
-                std::all_of(values.begin(), values.end(), [](T value) noexcept { return std::isfinite(value); });
-            if (!all_finite)
+            // SIMD ビットマスク検査により非正規化数を許容し、NaN および +/-Inf を拒否する。
+            if (!detail::all_finite_simd(values.data(), values.size()))
             {
                 return std::unexpected(GprError::non_finite_input());
             }
@@ -69,6 +67,44 @@ namespace cxxgpr
                 );
             }
             return *expected;
+        }
+
+        /// @brief 形状を検証した上で連続列優先スパンを `MatrixRef<T>` としてラップする共通実装。
+        /// @tparam T 行列要素スカラー型（`double` または `float`）。
+        /// @param[in] data 連続した列優先行列データ。
+        /// @param[in] n_rows 宣言された行数。
+        /// @param[in] n_cols 宣言された列数。
+        /// @return 検証済みの `MatrixRef<T>`、または形状違反時の `GprError`。
+        template <typename T>
+        [[nodiscard]] std::expected<MatrixRef<T>, GprError> matrix_view_from_span_impl(
+            std::span<const T> data, std::size_t n_rows, std::size_t n_cols
+        )
+        {
+            if (auto len = validate_shape_header(data.size(), n_rows, n_cols, "matrix"); !len.has_value())
+            {
+                return std::unexpected(std::move(len).error());
+            }
+            return MatrixRef<T>(data.data(), n_rows, n_cols, n_rows);
+        }
+
+        /// @brief 空の目的変数スパンを先に拒否した上で学習特徴量スパンを `MatrixRef<XScalar>` にラップする。
+        /// @tparam XScalar 特徴量スカラー型。
+        /// @tparam YScalar 目的変数スカラー型。
+        /// @param[in] x 連続した列優先の学習特徴量データ。
+        /// @param[in] n_rows 宣言された行数。
+        /// @param[in] n_cols 宣言された列数。
+        /// @param[in] y 学習目的変数ベクトル。
+        /// @return 検証済みの `MatrixRef<XScalar>`、または違反時の `GprError`。
+        template <typename XScalar, typename YScalar>
+        [[nodiscard]] std::expected<MatrixRef<XScalar>, GprError> training_view_from_span_impl(
+            std::span<const XScalar> x, std::size_t n_rows, std::size_t n_cols, std::span<const YScalar> y
+        )
+        {
+            if (y.empty())
+            {
+                return std::unexpected(GprError::empty_input());
+            }
+            return matrix_view_from_span_impl(x, n_rows, n_cols);
         }
 
     }  // namespace
@@ -239,9 +275,9 @@ namespace cxxgpr
         }
 
         /// @brief 次元に対する長さを検証した上で、生の列優先スパンを MatrixRef としてラップする。
-        /// @details ポインタを束縛する前に EmptyInput -> SizeOverflow -> LengthMismatch の順で共通の形状チェックを適用し、
-        /// スパン末尾を超えるビューが構築されないようにする。空スパンはポインタが非 null であっても
-        /// 読み取り可能な要素を指していない可能性があるため拒否する。
+        /// @details ポインタを束縛する前に EmptyInput -> SizeOverflow -> LengthMismatch
+        /// の順で共通の形状チェックを適用し、 スパン末尾を超えるビューが構築されないようにする。空スパンはポインタが非
+        /// null であっても 読み取り可能な要素を指していない可能性があるため拒否する。
         /// @param[in] data 連続した列優先行列データ。
         /// @param[in] n_rows 宣言された行数。
         /// @param[in] n_cols 宣言された列数。
@@ -253,12 +289,7 @@ namespace cxxgpr
             std::span<const double> data, std::size_t n_rows, std::size_t n_cols
         )
         {
-            // ビューは data.size() == n_rows * n_cols が確定した後にのみ構築する。
-            if (auto len = validate_shape_header(data.size(), n_rows, n_cols, "matrix"); !len.has_value())
-            {
-                return std::unexpected(std::move(len).error());
-            }
-            return MatrixRef<double>(data.data(), n_rows, n_cols, n_rows);
+            return matrix_view_from_span_impl(data, n_rows, n_cols);
         }
 
         /// @brief 形状を検証した上で、生の単精度列優先スパンを MatrixRef<float> としてラップする。
@@ -270,34 +301,20 @@ namespace cxxgpr
             std::span<const float> data, std::size_t n_rows, std::size_t n_cols
         )
         {
-            if (auto len = validate_shape_header(data.size(), n_rows, n_cols, "matrix"); !len.has_value())
-            {
-                return std::unexpected(std::move(len).error());
-            }
-            return MatrixRef<float>(data.data(), n_rows, n_cols, n_rows);
+            return matrix_view_from_span_impl(data, n_rows, n_cols);
         }
 
         /// @brief 空の目的変数ベクトルを先に拒否した上で、生の列優先学習スパンを MatrixRef としてラップする。
-        /// @details 両引数にわたって EmptyInput が SizeOverflow や LengthMismatch より優先されるよう、
-        /// x の形状チェックより先に y の空チェックを行い、その後 matrix_view_from_span() に委譲する。
         /// @param[in] x 連続した列優先の学習特徴量データ。
         /// @param[in] n_rows 宣言された行数。
         /// @param[in] n_cols 宣言された列数。
         /// @param[in] y 学習目的変数ベクトル。
         /// @return リーディング次元 n_rows のビュー、または空・オーバーフロー・不一致形状に対する GprError。
-        /// @retval GprErrorCode::EmptyInput x または y が空、n_rows == 0、または n_cols == 0 の場合。
-        /// @retval GprErrorCode::SizeOverflow n_rows * n_cols が std::size_t をオーバーフローする場合。
-        /// @retval GprErrorCode::LengthMismatch x.size() != n_rows * n_cols の場合。
         std::expected<MatrixRef<double>, GprError> training_view_from_span(
             std::span<const double> x, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         )
         {
-            // 検証順序において、空の目的変数は x のあらゆるサイズエラーより優先される。
-            if (y.empty())
-            {
-                return std::unexpected(GprError::empty_input());
-            }
-            return matrix_view_from_span(x, n_rows, n_cols);
+            return training_view_from_span_impl(x, n_rows, n_cols, y);
         }
 
         /// @brief 空の目的変数ベクトルを先に拒否した上で、double 目的変数を伴う生の float 学習スパンをラップする。
@@ -310,11 +327,7 @@ namespace cxxgpr
             std::span<const float> x, std::size_t n_rows, std::size_t n_cols, std::span<const double> y
         )
         {
-            if (y.empty())
-            {
-                return std::unexpected(GprError::empty_input());
-            }
-            return matrix_view_from_span(x, n_rows, n_cols);
+            return training_view_from_span_impl(x, n_rows, n_cols, y);
         }
 
         /// @brief 空の目的変数ベクトルを先に拒否した上で、float 目的変数を伴う生の double 学習スパンをラップする。
@@ -327,11 +340,7 @@ namespace cxxgpr
             std::span<const double> x, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         )
         {
-            if (y.empty())
-            {
-                return std::unexpected(GprError::empty_input());
-            }
-            return matrix_view_from_span(x, n_rows, n_cols);
+            return training_view_from_span_impl(x, n_rows, n_cols, y);
         }
 
         /// @brief 空の目的変数ベクトルを先に拒否した上で、float 目的変数を伴う生の float 学習スパンをラップする。
@@ -344,11 +353,7 @@ namespace cxxgpr
             std::span<const float> x, std::size_t n_rows, std::size_t n_cols, std::span<const float> y
         )
         {
-            if (y.empty())
-            {
-                return std::unexpected(GprError::empty_input());
-            }
-            return matrix_view_from_span(x, n_rows, n_cols);
+            return training_view_from_span_impl(x, n_rows, n_cols, y);
         }
 
     }  // namespace detail

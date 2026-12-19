@@ -85,8 +85,7 @@ namespace cxxgpr
         /// @retval GprErrorCode::EmptyInput n == 0 の場合。
         /// @retval GprErrorCode::SizeOverflow rfp_size(n) が std::size_t をオーバーフローする場合。
         [[nodiscard]] static std::expected<FitBuffers, GprError> create(
-            std::size_t n,
-            bool enable_distance_cache = true
+            std::size_t n, bool enable_distance_cache = true
         );
 
         /// @brief コアの分解および評価用スクラッチバッファ。
@@ -112,15 +111,14 @@ namespace cxxgpr
         /// @param[in] nested_depth カーネルツリーのネストバッファ深さ。
         /// @return 成功時は空の expected、空次元またはサイズオーバーフロー時は GprError。
         /// @retval GprErrorCode::EmptyInput n == 0、m == 0、または d == 0 の場合。
-        /// @retval GprErrorCode::SizeOverflow m * d、n * m、または (nested_depth + 1) * m が std::size_t をオーバーフローする場合。
+        /// @retval GprErrorCode::SizeOverflow m * d、n * m、または (nested_depth + 1) * m が std::size_t
+        /// をオーバーフローする場合。
         [[nodiscard]] std::expected<void, GprError> ensure(
             std::size_t n, std::size_t m, std::size_t d, std::size_t nested_depth
         );
 
         /// @brief 倍精度の変換済みクエリ特徴量（m x d、列優先）。
         std::vector<double> query_xs;
-        /// @brief Storage スカラー型へキャストされたクエリ特徴量（m x d、列優先）。
-        std::vector<Storage> query_x;
         /// @brief 相互共分散 k(X, X*)、その後は L^-1 K_*（n x m、列優先）。
         std::vector<Storage> query_k_star;
         /// @brief 相互共分散ツリー評価用スクラッチ（n x m、列優先）。
@@ -150,9 +148,5 @@ namespace cxxgpr
         /// @brief 現在の特徴量次元容量 d。
         std::size_t dims = 0;
     };
-
-
-
-
 
 }  // namespace cxxgpr

@@ -21,7 +21,7 @@ BUILD_ROOT_FILES = frozenset(
     }
 )
 PYTHON_CONFIG_FILES = frozenset({"ruff.toml", "pyrightconfig.json", "pyproject.toml"})
-BUILD_PREFIXES = ("include/", "src/", "tests/", "qa/", "cmake/")
+BUILD_PREFIXES = ("include/", "src/", "tests/", "qa/", "cmake/", "docs/examples/")
 BENCH_PREFIXES = ("benchmarks/", "include/", "src/", "cmake/")
 CPP_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"})
 
@@ -107,7 +107,7 @@ def select(paths: list[str], *, full: bool = False) -> dict[str, bool]:
 
         if (
             path in {"docs/internal/conventions.md", "tools/qa/doc_check.py"}
-            or path.startswith(("include/", ".agents/rules/"))
+            or path.startswith(("include/", ".agents/rules/", "docs/examples/"))
             or _is_markdown(path)
         ):
             flags["doc"] = True

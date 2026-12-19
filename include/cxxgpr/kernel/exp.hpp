@@ -52,15 +52,15 @@ namespace cxxgpr
             1.393364393e-03F,
         };
 
-        /// @brief `|n| < 2048` に対して `n * hi` が厳密になるよう下位 11 ビットの仮数部を 0 にした binary64 の `ln(2)` 上位部。
-        /// 
+        /// @brief `|n| < 2048` に対して `n * hi` が厳密になるよう下位 11 ビットの仮数部を 0 にした binary64 の `ln(2)`
+        /// 上位部。
         inline constexpr double k_fast_exp_ln2_hi_f64 = std::bit_cast<double>(0x3fe62e42fefa3800ULL);
         /// @brief `k_fast_exp_ln2_hi_f64` と対になる binary64 の `ln(2)` 下位補正部。
         inline constexpr double k_fast_exp_ln2_lo_f64 = std::bit_cast<double>(0x3d2ef35793c76730ULL);
         /// @brief 整数べき範囲縮小用の単精度 `1 / ln(2)` 乗数。
         inline constexpr float k_fast_exp_log2e_f32 = std::bit_cast<float>(0x3fb8aa3bU);
-        /// @brief `|n| < 256` に対して `n * hi` が厳密になるよう下位 8 ビットの仮数部を 0 にした binary32 の `ln(2)` 上位部。
-        /// 
+        /// @brief `|n| < 256` に対して `n * hi` が厳密になるよう下位 8 ビットの仮数部を 0 にした binary32 の `ln(2)`
+        /// 上位部。
         inline constexpr float k_fast_exp_ln2_hi_f32 = std::bit_cast<float>(0x3f317200U);
         /// @brief `k_fast_exp_ln2_hi_f32` と対になる binary32 の `ln(2)` 下位補正部。
         inline constexpr float k_fast_exp_ln2_lo_f32 = std::bit_cast<float>(0x35bfbe8eU);

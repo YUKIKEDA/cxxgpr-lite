@@ -33,4 +33,4 @@ What was changed, and why the result changes.
 
 ## Records
 
-No result-change records are registered yet. The first platform qualification (initial registration of `numeric-canary`) is treated as creation of a new baseline.
+- [0001: Rename legacy `eigen_llt.*` keys to `cholesky_llt.*` in the `numeric-canary` MSVC baseline](0001-rename-canary-cholesky-keys.md)

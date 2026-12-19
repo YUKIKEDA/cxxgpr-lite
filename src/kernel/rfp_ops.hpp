@@ -56,22 +56,22 @@ namespace cxxgpr::detail
         return ((col * ((2U * n) - col - 1U)) / 2U) + row;
     }
 
-    /// @brief `s` 番目の連続通常下三角RFPスライス（`s in [0, rfp.order())`）を変更可能な記述子として返します。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in] rfp 変更可能な通常下三角RFP行列ビュー。
-    /// @param[in] s `[0, rfp.order())` 内のスライスインデックス。
-    /// @return `0 <= k < len` の `(anchor, partner_begin + k)` を覆う変更可能な連続スライス記述子。
-    template <KernelScalarConcept T> [[nodiscard]] inline RfpSlice<T> rfp_slice(RfpMut<T> rfp, std::size_t s) noexcept
+    /// @brief 通常下三角 RFP バッファの `s` 番目の連続スライス記述子を構築する共通実装。
+    /// @tparam ElemT 要素型（`T` または `const T`）。
+    /// @param[in] base RFP 配列の先頭ポインタ。
+    /// @param[in] n 正方行列次数。
+    /// @param[in] s `[0, n)` 内のスライスインデックス。
+    /// @return `0 <= k < len` の `(anchor, partner_begin + k)` を覆う連続スライス記述子。
+    template <typename ElemT>
+    [[nodiscard]] inline RfpSlice<ElemT> rfp_slice_from_raw(ElemT* base, std::size_t n, std::size_t s) noexcept
     {
-        const std::size_t n = rfp.order();
         const std::size_t n1 = (n + 1U) / 2U;
         const bool is_odd = (n & 1U) != 0U;
         const std::size_t lda = is_odd ? n : (n + 1U);
-        T* const base = rfp.data();
         if (s < n1)
         {
-            T* const a11 = is_odd ? base : (base + 1U);
-            return RfpSlice<T>{
+            ElemT* const a11 = is_odd ? base : (base + 1U);
+            return RfpSlice<ElemT>{
                 .ptr = &a11[(s * lda) + s],
                 .len = n - s,
                 .anchor = s,
@@ -81,8 +81,8 @@ namespace cxxgpr::detail
             };
         }
         const std::size_t r = s - n1;
-        T* const t22 = is_odd ? (base + n) : base;
-        return RfpSlice<T>{
+        ElemT* const t22 = is_odd ? (base + n) : base;
+        return RfpSlice<ElemT>{
             .ptr = &t22[r * lda],
             .len = r + 1U,
             .anchor = s,
@@ -90,6 +90,16 @@ namespace cxxgpr::detail
             .diag_pos = r,
             .is_col_slice = false,
         };
+    }
+
+    /// @brief `s` 番目の連続通常下三角RFPスライス（`s in [0, rfp.order())`）を変更可能な記述子として返します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] rfp 変更可能な通常下三角RFP行列ビュー。
+    /// @param[in] s `[0, rfp.order())` 内のスライスインデックス。
+    /// @return `0 <= k < len` の `(anchor, partner_begin + k)` を覆う変更可能な連続スライス記述子。
+    template <KernelScalarConcept T> [[nodiscard]] inline RfpSlice<T> rfp_slice(RfpMut<T> rfp, std::size_t s) noexcept
+    {
+        return rfp_slice_from_raw<T>(rfp.data(), rfp.order(), s);
     }
 
     /// @brief `s` 番目の連続通常下三角RFPスライス（`s in [0, rfp.order())`）を読み取り専用の記述子として返します。
@@ -100,33 +110,7 @@ namespace cxxgpr::detail
     template <KernelScalarConcept T>
     [[nodiscard]] inline RfpSlice<const T> rfp_slice(RfpRef<T> rfp, std::size_t s) noexcept
     {
-        const std::size_t n = rfp.order();
-        const std::size_t n1 = (n + 1U) / 2U;
-        const bool is_odd = (n & 1U) != 0U;
-        const std::size_t lda = is_odd ? n : (n + 1U);
-        const T* const base = rfp.data();
-        if (s < n1)
-        {
-            const T* const a11 = is_odd ? base : (base + 1U);
-            return RfpSlice<const T>{
-                .ptr = &a11[(s * lda) + s],
-                .len = n - s,
-                .anchor = s,
-                .partner_begin = s,
-                .diag_pos = 0U,
-                .is_col_slice = true,
-            };
-        }
-        const std::size_t r = s - n1;
-        const T* const t22 = is_odd ? (base + n) : base;
-        return RfpSlice<const T>{
-            .ptr = &t22[r * lda],
-            .len = r + 1U,
-            .anchor = s,
-            .partner_begin = n1,
-            .diag_pos = r,
-            .is_col_slice = false,
-        };
+        return rfp_slice_from_raw<const T>(rfp.data(), rfp.order(), s);
     }
 
     /// @brief スライス `[0, s)` にわたる累積RFP要素数を返します。

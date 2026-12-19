@@ -11,7 +11,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -24,13 +23,11 @@ namespace
 
     /// @brief GprErrorCode を無名テスト名前空間に導入する。
     using cxxgpr::GprErrorCode;
-    /// @brief メモリ確保の AuditMode 列挙型を無名テスト名前空間に導入する。
-    using cxxgpr::test_support::AuditMode;
     /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
 
     /// @brief parallel_for_lower_blocks() が各列をゼロアロケーションでちょうど 1 回訪問することを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内でスレッド数 {1, 2, 4, 8} にわたり実行し、
+    /// @details NoAllocationScope 内でスレッド数 {1, 2, 4, 8} にわたり実行し、
     /// [0, 129) の各列がちょうど 1 回訪問されることを表明する。
     TEST(ParallelLinalgTest, ParallelForLowerBlocksVisitsEachColumnOnceWithZeroAllocations)
     {
@@ -42,7 +39,7 @@ namespace
             std::vector<int> visits(n, 0);
             // ワーカーディスパッチ全体で並列ループ本体が動的メモリ確保を行わないことを監査する。
             {
-                const NoAllocationScope audit(AuditMode::CppOnly);
+                const NoAllocationScope audit;
                 cxxgpr::linalg::parallel_for_lower_blocks(
                     n, threads, [&](std::size_t col_begin, std::size_t col_end)
                 {

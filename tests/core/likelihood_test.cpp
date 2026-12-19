@@ -164,7 +164,7 @@ namespace
     }
 
     /// @brief GaussianLikelihood のすべてのホットパス操作がヒープメモリを一切確保しないことを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内で get_params、set_params、bounds_into
+    /// @details NoAllocationScope 内で get_params、set_params、bounds_into
     /// を実行し、確保増分ゼロを表明する。
     TEST(GaussianLikelihoodTest, HotPathOperationsAllocateZero)
     {
@@ -179,7 +179,7 @@ namespace
         bool all_ok = false;
         // GTest のメモリ確保を起こさずに 1 つのスコープ内で全パラメータ操作を監査する。
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+            cxxgpr::test_support::NoAllocationScope scope;
             const bool ok1 = lik->get_params(params).has_value();
             const bool ok2 = lik->set_params(updated).has_value();
             const bool ok3 = lik->bounds_into(ivs).has_value();

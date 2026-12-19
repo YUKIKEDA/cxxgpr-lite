@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 /// @brief 変換実装向けの内部検証および数値要約ヘルパー。
 namespace cxxgpr::transform::detail
@@ -161,6 +162,24 @@ namespace cxxgpr::transform::detail
             return span;
         }
         return 1.0;
+    }
+
+    /// @brief 多相変換スマートポインタのベクタをディープクローンする（ヌル要素はスキップ）。
+    /// @tparam Ptr `clone()` メソッドを公開するスマートポインタ型。
+    /// @param[in] src 多相変換ポインタのコピー元ベクタ。
+    /// @return `src` 内のすべての非ヌル要素のディープコピーを保持するベクタ。
+    template <typename Ptr> [[nodiscard]] inline std::vector<Ptr> clone_ptr_vec(const std::vector<Ptr>& src)
+    {
+        std::vector<Ptr> out;
+        out.reserve(src.size());
+        for (const auto& item : src)
+        {
+            if (item != nullptr)
+            {
+                out.push_back(item->clone());
+            }
+        }
+        return out;
     }
 
 }  // namespace cxxgpr::transform::detail

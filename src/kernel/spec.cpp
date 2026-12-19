@@ -101,51 +101,8 @@ namespace cxxgpr
     namespace
     {
 
-        /// @brief 2つの子ノードの CoordMode 要件を合成ノードの要件へ結合します。
-        /// @details CoordMode::Either が単位元として機能し、Dist と Points を結合すると
-        /// CoordMode::Mixed になります。
-        /// @param[in] a 左の子部分木の座標モード。
-        /// @param[in] b 右の子部分木の座標モード。
-        /// @return 両部分木をカバーする結合後の CoordMode。
-        [[nodiscard]] CoordMode combine_coord_mode(CoordMode a, CoordMode b) noexcept
-        {
-            // Either（Constant/White）は独自の入力表現制約を課しません。
-            if (a == b)
-            {
-                return a;
-            }
-            if (a == CoordMode::Either)
-            {
-                return b;
-            }
-            if (b == CoordMode::Either)
-            {
-                return a;
-            }
-            return CoordMode::Mixed;
-        }
-
-        /// @brief リーフの対数空間パラメータ取得を detail::leaf_get_params に委譲します。
-        /// @details KernelSpecAccess に対する一貫したバリアントディスパッチを維持します。
-        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
-        /// @param[out] out サイズ detail::leaf_num_params(leaf) の出力先スパン。
-        /// @return 成功時は空の `expected`、失敗時はリーフからの `GprError`。
-        /// @retval GprErrorCode::LengthMismatch `out.size()` がリーフのパラメータ数と一致しない場合。
-        [[nodiscard]] std::expected<void, GprError> leaf_get_params(const KernelLeaf& leaf, std::span<double> out)
-        {
-            return detail::leaf_get_params(leaf, out);
-        }
-
-        /// @brief リーフの開区間取得を detail::leaf_bounds_into に委譲します。
-        /// @details KernelSpecAccess に対する一貫したバリアントディスパッチを維持します。
-        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
-        /// @param[out] out サイズ detail::leaf_num_params(leaf) の出力先スパン。
-        /// @return 成功時は空の `expected`、失敗時はリーフからの `GprError`。
-        /// @retval GprErrorCode::LengthMismatch `out.size()` がリーフのパラメータ数と一致しない場合。
-        [[nodiscard]] std::expected<void, GprError> leaf_bounds_into(const KernelLeaf& leaf, std::span<Interval> out)
-        {
-            return detail::leaf_bounds_into(leaf, out);
-        }
+        /// @brief 共通の座標モード結合ヘルパーを導入する。
+        using detail::combine_coord_mode;
 
         /// @brief 独立したスタックフレーム内で1つのリーフの対数空間パラメータを `offset` 位置に書き込みます。
         /// @details リーフ照会の一時オブジェクト std::expected を再帰走査のスタックフレーム外に分離します。
@@ -159,7 +116,7 @@ namespace cxxgpr
         )
         {
             const std::size_t count = detail::leaf_num_params(leaf);
-            status = leaf_get_params(leaf, out.subspan(offset, count));
+            status = detail::leaf_get_params(leaf, out.subspan(offset, count));
             return offset + count;
         }
 
@@ -175,7 +132,7 @@ namespace cxxgpr
         )
         {
             const std::size_t count = detail::leaf_num_params(leaf);
-            status = leaf_bounds_into(leaf, out.subspan(offset, count));
+            status = detail::leaf_bounds_into(leaf, out.subspan(offset, count));
             return offset + count;
         }
 
@@ -392,7 +349,6 @@ namespace cxxgpr
     /// @details `leaf` を基底の `NodeVariant` へムーブします。
     /// @param[in] leaf 組み込みまたはカスタムカーネルリーフ値。
     KernelSpec::KernelSpec(KernelLeaf leaf) : node_(std::move(leaf)) {}
-
 
     /// @brief 2つのカーネル仕様の和を構築します。
     /// @details 共有不変の子ノードを確保し、`SumNode` でラップします。

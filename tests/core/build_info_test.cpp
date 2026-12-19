@@ -12,8 +12,8 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
-#include <fstream>
 #include <array>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -106,7 +106,7 @@ namespace
         const std::array<double, 4> b{2.0, -0.1, 0.3, 0.8};
         std::array<double, 4> c{0.0, 0.0, 0.0, 0.0};
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+            cxxgpr::test_support::NoAllocationScope scope;
             c[0] = (a[0] * b[0]) + (a[1] * b[2]);
             c[1] = (a[0] * b[1]) + (a[1] * b[3]);
             c[2] = (a[2] * b[0]) + (a[3] * b[2]);
@@ -119,14 +119,12 @@ namespace
     }
 
     /// @brief NoAllocationScope が動的な C++ ヒープ確保を検出することを検証する負の対照テスト。
-    /// @details AuditMode::CppOnly 内で std::vector を確保して delta_allocations() >= 1 を確認し、
+    /// @details NoAllocationScope 内で std::vector を確保して delta_allocations() >= 1 を確認し、
     /// 明示的なチェックなしでも AssertZeroOnExit がスコープ破棄時に非致命的失敗を報告することを検証する。
     TEST(AllocationAuditTest, DynamicVectorAllocationIsDetected)
     {
         {
-            cxxgpr::test_support::NoAllocationScope scope(
-                cxxgpr::test_support::AuditMode::CppOnly, cxxgpr::test_support::AuditExpectation::Manual
-            );
+            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditExpectation::Manual);
             const std::vector<double> dynamic_buf(64, 1.25);
             // delta_allocations() の前にヒープ確保された vector が最適化で除去されないようにする。
             cxxgpr::test_support::touch_for_test(dynamic_buf.data());
@@ -135,7 +133,7 @@ namespace
 
         EXPECT_NONFATAL_FAILURE(
             {
-                const cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+                const cxxgpr::test_support::NoAllocationScope scope;
                 const std::vector<double> dynamic_buf(64, 1.25);
                 cxxgpr::test_support::touch_for_test(dynamic_buf.data());
             },

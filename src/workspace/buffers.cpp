@@ -22,7 +22,7 @@ namespace cxxgpr
     /// @return 確保済み WorkspaceCore、または n == 0 もしくは rfp_size(n) オーバーフロー時は GprError。
     /// @retval GprErrorCode::EmptyInput n == 0 の場合。
     /// @retval GprErrorCode::SizeOverflow rfp_size(n) が std::size_t をオーバーフローする場合。
-        std::expected<WorkspaceCore, GprError> WorkspaceCore::create(std::size_t n)
+    std::expected<WorkspaceCore, GprError> WorkspaceCore::create(std::size_t n)
     {
         // サイズゼロのワークスペースを拒否し、rfp_size(n) の整数オーバーフローをガードする。
         if (n == 0U)
@@ -99,8 +99,9 @@ namespace cxxgpr
     /// @param[in] nested_depth カーネル木のネストバッファ深度。
     /// @return 成功時は空の expected、空サイズまたはサイズオーバーフロー時は GprError。
     /// @retval GprErrorCode::EmptyInput n == 0、m == 0、または d == 0 の場合。
-    /// @retval GprErrorCode::SizeOverflow m * d、n * m、または (nested_depth + 1) * m が std::size_t をオーバーフローする場合。
-        std::expected<void, GprError> QueryWorkspace::ensure(
+    /// @retval GprErrorCode::SizeOverflow m * d、n * m、または (nested_depth + 1) * m が std::size_t
+    /// をオーバーフローする場合。
+    std::expected<void, GprError> QueryWorkspace::ensure(
         std::size_t n, std::size_t m, std::size_t d, std::size_t nested_depth
     )
     {
@@ -143,10 +144,6 @@ namespace cxxgpr
         if (query_xs.size() < *md)
         {
             query_xs.resize(*md);
-        }
-        if (query_x.size() < *md)
-        {
-            query_x.resize(*md);
         }
         if (query_k_star.size() < *nm)
         {
@@ -201,9 +198,5 @@ namespace cxxgpr
         dims = d;
         return {};
     }
-
-
-
-
 
 }  // namespace cxxgpr

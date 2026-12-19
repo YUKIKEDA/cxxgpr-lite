@@ -106,7 +106,7 @@ namespace
     }
 
     /// @brief MatrixMut の変更、MatrixRef 変換、col() 反復がヒープ確保ゼロであることを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内で 3x3 行列を走査し、
+    /// @details NoAllocationScope 内で 3x3 行列を走査し、
     /// 追跡された確保増分がゼロかつ累積和が 32.0 であることを確認する。
     TEST(ViewsTest, ViewAccessAndColumnSlicingAllocateZero)
     {
@@ -115,7 +115,7 @@ namespace
         std::size_t delta = 1;
         // 元の合計は 45。要素 (2, 1) を 6 から -7 に変えると合計が 13 減って 32 になる。
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+            cxxgpr::test_support::NoAllocationScope scope;
             cxxgpr::MatrixMut<double> mut(buf.data(), 3U, 3U);
             mut(2, 1) = -7.0;
             const cxxgpr::MatrixRef<double> ref = mut.as_ref();
@@ -324,7 +324,7 @@ namespace
     }
 
     /// @brief 成功する View::from_span() 呼び出しがヒープメモリを確保しないことを確認する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内でビューを構築し確保増分を確認する。
+    /// @details NoAllocationScope 内でビューを構築し確保増分を確認する。
     /// @tparam View MatrixRef<T> または MatrixMut<T>。
     /// @param[in] view_name 失敗時に出力する View 名。
     template <typename View> void check_from_span_allocates_zero(const char* view_name)
@@ -334,7 +334,7 @@ namespace
         bool ok = false;
         std::size_t delta = 1;
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+            cxxgpr::test_support::NoAllocationScope scope;
             const auto view = View::from_span(buf.span_at(0U, 8U), 4U, 2U);
             ok = view.has_value();
             cxxgpr::test_support::touch_for_test(&ok);
@@ -442,7 +442,7 @@ namespace
 
             std::size_t delta = 1;
             {
-                cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+                cxxgpr::test_support::NoAllocationScope scope;
                 for (std::size_t col = 0U; col < n; ++col)
                 {
                     for (std::size_t row = col; row < n; ++row)

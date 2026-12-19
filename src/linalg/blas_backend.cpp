@@ -8,7 +8,6 @@
 #include "cxxgpr/linalg/parallel.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <concepts>
 #include <cstddef>

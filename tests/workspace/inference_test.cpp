@@ -18,10 +18,7 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-
-#ifdef _OPENMP
-#    include <omp.h>
-#endif
+#include "omp_guard.hpp"
 
 namespace
 {
@@ -348,20 +345,19 @@ namespace
         cxxgpr::QueryWorkspace qws4;
         cxxgpr::QueryWorkspace qws4_rep;
 
-#ifdef _OPENMP
-        const int saved = omp_get_max_threads();
-        omp_set_num_threads(1);
-#endif
-        auto p1 = cxxgpr::predict(kernel, fix.likelihood, fix.x_ref(), fix.l_ref(), fix.alpha, xq_ref, {}, qws1);
-#ifdef _OPENMP
-        omp_set_num_threads(4);
-#endif
-        auto p4 = cxxgpr::predict(kernel, fix.likelihood, fix.x_ref(), fix.l_ref(), fix.alpha, xq_ref, {}, qws4);
-        auto p4_rep =
-            cxxgpr::predict(kernel, fix.likelihood, fix.x_ref(), fix.l_ref(), fix.alpha, xq_ref, {}, qws4_rep);
-#ifdef _OPENMP
-        omp_set_num_threads(saved);
-#endif
+        auto p1 = [&]
+        {
+            const cxxgpr::test_support::ScopedMaxThreadsGuard guard(1U);
+            return cxxgpr::predict(kernel, fix.likelihood, fix.x_ref(), fix.l_ref(), fix.alpha, xq_ref, {}, qws1);
+        }();
+        auto [p4, p4_rep] = [&]
+        {
+            const cxxgpr::test_support::ScopedMaxThreadsGuard guard(4U);
+            return std::pair{
+                cxxgpr::predict(kernel, fix.likelihood, fix.x_ref(), fix.l_ref(), fix.alpha, xq_ref, {}, qws4),
+                cxxgpr::predict(kernel, fix.likelihood, fix.x_ref(), fix.l_ref(), fix.alpha, xq_ref, {}, qws4_rep),
+            };
+        }();
         ASSERT_TRUE(p1.has_value() && p4.has_value() && p4_rep.has_value());
         for (std::size_t j = 0; j < m; ++j)
         {

@@ -123,3 +123,9 @@ docs-coverage: docs-xml
 [windows]
 docs-examples:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/dev/build_examples.ps1
+
+[unix]
+docs-examples:
+    cmake --preset linux-release -DCXXGPR_BUILD_EXAMPLES=ON
+    cmake --build --preset linux-release
+    ctest --preset linux-release -L examples

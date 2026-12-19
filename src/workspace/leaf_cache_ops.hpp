@@ -7,7 +7,6 @@
 #include "cxxgpr/workspace/leaf_cache.hpp"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>

@@ -36,6 +36,13 @@ class CiScopeTest(unittest.TestCase):
         self.assertTrue(flags["doc"])
         self.assertTrue(flags["checks"])
 
+    def test_docs_example_cpp_triggers_build_format_and_doc(self) -> None:
+        flags = select(["docs/examples/first_regression.cpp"])
+        self.assertTrue(flags["build"])
+        self.assertTrue(flags["format"])
+        self.assertTrue(flags["doc"])
+        self.assertTrue(flags["checks"])
+
     def test_benchmark_change_triggers_benchmark_and_arch(self) -> None:
         flags = select(["benchmarks/exact_bench.cpp"])
         self.assertTrue(flags["benchmark"])

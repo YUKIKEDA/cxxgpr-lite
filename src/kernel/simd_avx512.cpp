@@ -9,6 +9,8 @@
 
 #include <cstdint>
 
+#include "kernel/simd_math_constants.hpp"
+
 #if defined(_M_X64) || defined(__x86_64__)
 #    include <immintrin.h>
 #endif
@@ -20,54 +22,6 @@ namespace cxxgpr::detail::avx512
 
     namespace
     {
-
-        /// @brief binary64 `fast_exp` 用の `log2(e)` 定数。
-        constexpr double k_log2e_f64 = __builtin_bit_cast(double, std::uint64_t{0x3ff71547652b82feULL});
-        /// @brief binary64 `fast_exp` 用の `ln(2)` 上位部（`0x3fe62e42fefa3800`）。
-        constexpr double k_ln2_hi_f64 = __builtin_bit_cast(double, std::uint64_t{0x3fe62e42fefa3800ULL});
-        /// @brief binary64 `fast_exp` 用の `ln(2)` 下位部（`0x3d2ef35793c76730`）。
-        constexpr double k_ln2_lo_f64 = 0x1.ef35793c76730p-45;
-        /// @brief binary64 `fast_exp` の 0 次係数。
-        constexpr double k_exp_c0_f64 = 1.0;
-        /// @brief binary64 `fast_exp` の 2 次係数。
-        constexpr double k_exp_c2_f64 = 5.00000000000000111e-01;
-        /// @brief binary64 `fast_exp` の 3 次係数。
-        constexpr double k_exp_c3_f64 = 1.66666666666666713e-01;
-        /// @brief binary64 `fast_exp` の 4 次係数。
-        constexpr double k_exp_c4_f64 = 4.16666666666241567e-02;
-        /// @brief binary64 `fast_exp` の 5 次係数。
-        constexpr double k_exp_c5_f64 = 8.33333333332614105e-03;
-        /// @brief binary64 `fast_exp` の 6 次係数。
-        constexpr double k_exp_c6_f64 = 1.38888889171985878e-03;
-        /// @brief binary64 `fast_exp` の 7 次係数。
-        constexpr double k_exp_c7_f64 = 1.98412698748021734e-04;
-        /// @brief binary64 `fast_exp` の 8 次係数。
-        constexpr double k_exp_c8_f64 = 2.48015213198796721e-05;
-        /// @brief binary64 `fast_exp` の 9 次係数。
-        constexpr double k_exp_c9_f64 = 2.75572554238798413e-06;
-        /// @brief binary64 `fast_exp` の 10 次係数。
-        constexpr double k_exp_c10_f64 = 2.76200769161133283e-07;
-        /// @brief binary64 `fast_exp` の 11 次係数。
-        constexpr double k_exp_c11_f64 = 2.51052070646442396e-08;
-
-        /// @brief binary32 `fast_exp` 用の `log2(e)` 定数（`0x3fb8aa3b`）。
-        constexpr float k_log2e_f32 = __builtin_bit_cast(float, std::uint32_t{0x3fb8aa3bU});
-        /// @brief binary32 `fast_exp` 用の `ln(2)` 上位部（`0x3f317200`）。
-        constexpr float k_ln2_hi_f32 = __builtin_bit_cast(float, std::uint32_t{0x3f317200U});
-        /// @brief binary32 `fast_exp` 用の `ln(2)` 下位部（`0x35bfbe8e`）。
-        constexpr float k_ln2_lo_f32 = 0x1.7f7d1cp-20F;
-        /// @brief binary32 `fast_exp` の 0 次係数。
-        constexpr float k_exp_c0_f32 = 1.0F;
-        /// @brief binary32 `fast_exp` の 2 次係数。
-        constexpr float k_exp_c2_f32 = 5.000000000e-01F;
-        /// @brief binary32 `fast_exp` の 3 次係数。
-        constexpr float k_exp_c3_f32 = 1.666657627e-01F;
-        /// @brief binary32 `fast_exp` の 4 次係数。
-        constexpr float k_exp_c4_f32 = 4.166646674e-02F;
-        /// @brief binary32 `fast_exp` の 5 次係数。
-        constexpr float k_exp_c5_f32 = 8.363175206e-03F;
-        /// @brief binary32 `fast_exp` の 6 次係数。
-        constexpr float k_exp_c6_f32 = 1.393364393e-03F;
 
         /// @brief 8 レーン未満の端数要素に対する binary64 マスクを生成する。
         /// @param[in] rem 残り要素数（`1 <= rem < 8`）。
@@ -91,10 +45,10 @@ namespace cxxgpr::detail::avx512
         [[nodiscard]] __m512d exp_nonpos_pd(__m512d vx_raw) noexcept
         {
             const __m512d vmin_x = _mm512_set1_pd(-708.0);
-            const __m512d vlog2e = _mm512_set1_pd(k_log2e_f64);
-            const __m512d vmagic = _mm512_set1_pd(6755399441055744.0);
-            const __m512d vln2_hi = _mm512_set1_pd(k_ln2_hi_f64);
-            const __m512d vln2_lo = _mm512_set1_pd(k_ln2_lo_f64);
+            const __m512d vlog2e = _mm512_set1_pd(simd_math::k_exp_log2e_f64);
+            const __m512d vmagic = _mm512_set1_pd(simd_math::k_round_magic_f64);
+            const __m512d vln2_hi = _mm512_set1_pd(simd_math::k_exp_ln2_hi_f64);
+            const __m512d vln2_lo = _mm512_set1_pd(simd_math::k_exp_ln2_lo_f64);
             const __m512i v1023 = _mm512_set1_epi64(1023LL);
 
             const __mmask8 vmask = _mm512_cmp_pd_mask(vx_raw, vmin_x, _CMP_NLT_UQ);
@@ -107,12 +61,17 @@ namespace cxxgpr::detail::avx512
             const __m512d vg4 = _mm512_mul_pd(vg2, vg2);
             const __m512d vg8 = _mm512_mul_pd(vg4, vg4);
 
-            const __m512d p01 = _mm512_add_pd(_mm512_set1_pd(k_exp_c0_f64), vg);
-            const __m512d p23 = _mm512_fmadd_pd(_mm512_set1_pd(k_exp_c3_f64), vg, _mm512_set1_pd(k_exp_c2_f64));
-            const __m512d p45 = _mm512_fmadd_pd(_mm512_set1_pd(k_exp_c5_f64), vg, _mm512_set1_pd(k_exp_c4_f64));
-            const __m512d p67 = _mm512_fmadd_pd(_mm512_set1_pd(k_exp_c7_f64), vg, _mm512_set1_pd(k_exp_c6_f64));
-            const __m512d p89 = _mm512_fmadd_pd(_mm512_set1_pd(k_exp_c9_f64), vg, _mm512_set1_pd(k_exp_c8_f64));
-            const __m512d pab = _mm512_fmadd_pd(_mm512_set1_pd(k_exp_c11_f64), vg, _mm512_set1_pd(k_exp_c10_f64));
+            const __m512d p01 = _mm512_add_pd(_mm512_set1_pd(simd_math::k_exp_c0_f64), vg);
+            const __m512d p23 =
+                _mm512_fmadd_pd(_mm512_set1_pd(simd_math::k_exp_c3_f64), vg, _mm512_set1_pd(simd_math::k_exp_c2_f64));
+            const __m512d p45 =
+                _mm512_fmadd_pd(_mm512_set1_pd(simd_math::k_exp_c5_f64), vg, _mm512_set1_pd(simd_math::k_exp_c4_f64));
+            const __m512d p67 =
+                _mm512_fmadd_pd(_mm512_set1_pd(simd_math::k_exp_c7_f64), vg, _mm512_set1_pd(simd_math::k_exp_c6_f64));
+            const __m512d p89 =
+                _mm512_fmadd_pd(_mm512_set1_pd(simd_math::k_exp_c9_f64), vg, _mm512_set1_pd(simd_math::k_exp_c8_f64));
+            const __m512d pab =
+                _mm512_fmadd_pd(_mm512_set1_pd(simd_math::k_exp_c11_f64), vg, _mm512_set1_pd(simd_math::k_exp_c10_f64));
 
             const __m512d p03 = _mm512_fmadd_pd(p23, vg2, p01);
             const __m512d p47 = _mm512_fmadd_pd(p67, vg2, p45);
@@ -130,10 +89,10 @@ namespace cxxgpr::detail::avx512
         [[nodiscard]] __m512 exp_nonpos_ps(__m512 vx_raw) noexcept
         {
             const __m512 vmin_x = _mm512_set1_ps(-87.0F);
-            const __m512 vlog2e = _mm512_set1_ps(k_log2e_f32);
-            const __m512 vmagic = _mm512_set1_ps(12582912.0F);
-            const __m512 vln2_hi = _mm512_set1_ps(k_ln2_hi_f32);
-            const __m512 vln2_lo = _mm512_set1_ps(k_ln2_lo_f32);
+            const __m512 vlog2e = _mm512_set1_ps(simd_math::k_exp_log2e_f32);
+            const __m512 vmagic = _mm512_set1_ps(simd_math::k_round_magic_f32);
+            const __m512 vln2_hi = _mm512_set1_ps(simd_math::k_exp_ln2_hi_f32);
+            const __m512 vln2_lo = _mm512_set1_ps(simd_math::k_exp_ln2_lo_f32);
             const __m512i v127 = _mm512_set1_epi32(127);
 
             const __mmask16 vmask = _mm512_cmp_ps_mask(vx_raw, vmin_x, _CMP_NLT_UQ);
@@ -145,12 +104,14 @@ namespace cxxgpr::detail::avx512
             const __m512 vg2 = _mm512_mul_ps(vg, vg);
             const __m512 vg4 = _mm512_mul_ps(vg2, vg2);
 
-            const __m512 p01 = _mm512_add_ps(_mm512_set1_ps(k_exp_c0_f32), vg);
-            const __m512 p23 = _mm512_fmadd_ps(_mm512_set1_ps(k_exp_c3_f32), vg, _mm512_set1_ps(k_exp_c2_f32));
-            const __m512 p45 = _mm512_fmadd_ps(_mm512_set1_ps(k_exp_c5_f32), vg, _mm512_set1_ps(k_exp_c4_f32));
+            const __m512 p01 = _mm512_add_ps(_mm512_set1_ps(simd_math::k_exp_c0_f32), vg);
+            const __m512 p23 =
+                _mm512_fmadd_ps(_mm512_set1_ps(simd_math::k_exp_c3_f32), vg, _mm512_set1_ps(simd_math::k_exp_c2_f32));
+            const __m512 p45 =
+                _mm512_fmadd_ps(_mm512_set1_ps(simd_math::k_exp_c5_f32), vg, _mm512_set1_ps(simd_math::k_exp_c4_f32));
 
             const __m512 p03 = _mm512_fmadd_ps(p23, vg2, p01);
-            const __m512 p46 = _mm512_fmadd_ps(_mm512_set1_ps(k_exp_c6_f32), vg2, p45);
+            const __m512 p46 = _mm512_fmadd_ps(_mm512_set1_ps(simd_math::k_exp_c6_f32), vg2, p45);
             const __m512 vp = _mm512_fmadd_ps(p46, vg4, p03);
 
             const __m512i vexp_bits = _mm512_slli_epi32(_mm512_add_epi32(_mm512_castps_si512(vd_int), v127), 23);
@@ -165,7 +126,7 @@ namespace cxxgpr::detail::avx512
             const __m512d vone = _mm512_set1_pd(1.0);
             const __m512d vtwo = _mm512_set1_pd(2.0);
             const __m512d vhalf = _mm512_set1_pd(0.5);
-            const __m512i voffset = _mm512_set1_epi64(0x00095F619980C433LL);
+            const __m512i voffset = _mm512_set1_epi64(simd_math::k_log1p_offset_f64);
             const __m512i v1023 = _mm512_set1_epi64(1023LL);
             const __m512i v1022 = _mm512_set1_epi64(1022LL);
 
@@ -192,13 +153,13 @@ namespace cxxgpr::detail::avx512
             const __m512d vz = _mm512_mul_pd(vs, vs);
             const __m512d vw2 = _mm512_mul_pd(vz, vz);
 
-            const __m512d vlg1 = _mm512_set1_pd(6.666666666666735130e-01);
-            const __m512d vlg2 = _mm512_set1_pd(3.999999999940941908e-01);
-            const __m512d vlg3 = _mm512_set1_pd(2.857142874366239149e-01);
-            const __m512d vlg4 = _mm512_set1_pd(2.222219843214978396e-01);
-            const __m512d vlg5 = _mm512_set1_pd(1.818357216161805012e-01);
-            const __m512d vlg6 = _mm512_set1_pd(1.531383769920937332e-01);
-            const __m512d vlg7 = _mm512_set1_pd(1.479819860511658591e-01);
+            const __m512d vlg1 = _mm512_set1_pd(simd_math::k_log1p_lg1_f64);
+            const __m512d vlg2 = _mm512_set1_pd(simd_math::k_log1p_lg2_f64);
+            const __m512d vlg3 = _mm512_set1_pd(simd_math::k_log1p_lg3_f64);
+            const __m512d vlg4 = _mm512_set1_pd(simd_math::k_log1p_lg4_f64);
+            const __m512d vlg5 = _mm512_set1_pd(simd_math::k_log1p_lg5_f64);
+            const __m512d vlg6 = _mm512_set1_pd(simd_math::k_log1p_lg6_f64);
+            const __m512d vlg7 = _mm512_set1_pd(simd_math::k_log1p_lg7_f64);
 
             const __m512d vt1 = _mm512_mul_pd(vw2, _mm512_fmadd_pd(vw2, _mm512_fmadd_pd(vw2, vlg6, vlg4), vlg2));
             const __m512d vt2 = _mm512_mul_pd(
@@ -208,8 +169,8 @@ namespace cxxgpr::detail::avx512
             const __m512d vhfsq = _mm512_mul_pd(vhalf, _mm512_mul_pd(vf, vf));
             const __m512d vdk = _mm512_cvtepi64_pd(vk);
 
-            const __m512d vln2_hi = _mm512_set1_pd(__builtin_bit_cast(double, std::uint64_t{0x3fe62e42fee00000ULL}));
-            const __m512d vln2_lo = _mm512_set1_pd(1.90821492927058770002e-10);
+            const __m512d vln2_hi = _mm512_set1_pd(simd_math::k_log1p_ln2_hi_f64);
+            const __m512d vln2_lo = _mm512_set1_pd(simd_math::k_log1p_ln2_lo_f64);
             const __m512d vcorr = _mm512_fmadd_pd(vs, _mm512_add_pd(vhfsq, vr), _mm512_fmadd_pd(vdk, vln2_lo, vc));
             return _mm512_fnmadd_pd(vone, _mm512_sub_pd(_mm512_sub_pd(vhfsq, vcorr), vf), _mm512_mul_pd(vdk, vln2_hi));
         }
@@ -222,7 +183,7 @@ namespace cxxgpr::detail::avx512
             const __m512 vone = _mm512_set1_ps(1.0F);
             const __m512 vtwo = _mm512_set1_ps(2.0F);
             const __m512 vhalf = _mm512_set1_ps(0.5F);
-            const __m512i voffset = _mm512_set1_epi32(0x004AFB0D);
+            const __m512i voffset = _mm512_set1_epi32(simd_math::k_log1p_offset_f32);
             const __m512i v127 = _mm512_set1_epi32(127);
             const __m512i v126 = _mm512_set1_epi32(126);
 
@@ -248,10 +209,10 @@ namespace cxxgpr::detail::avx512
             const __m512 vs = _mm512_div_ps(vf, _mm512_add_ps(vtwo, vf));
             const __m512 vz = _mm512_mul_ps(vs, vs);
 
-            const __m512 vlg1 = _mm512_set1_ps(0.6666666865348816F);
-            const __m512 vlg2 = _mm512_set1_ps(0.4000000059604645F);
-            const __m512 vlg3 = _mm512_set1_ps(0.2857142984867096F);
-            const __m512 vlg4 = _mm512_set1_ps(0.2222219854593277F);
+            const __m512 vlg1 = _mm512_set1_ps(simd_math::k_log1p_lg1_f32);
+            const __m512 vlg2 = _mm512_set1_ps(simd_math::k_log1p_lg2_f32);
+            const __m512 vlg3 = _mm512_set1_ps(simd_math::k_log1p_lg3_f32);
+            const __m512 vlg4 = _mm512_set1_ps(simd_math::k_log1p_lg4_f32);
 
             const __m512 vr = _mm512_mul_ps(
                 vz, _mm512_fmadd_ps(vz, _mm512_fmadd_ps(vz, _mm512_fmadd_ps(vz, vlg4, vlg3), vlg2), vlg1)
@@ -259,8 +220,8 @@ namespace cxxgpr::detail::avx512
             const __m512 vhfsq = _mm512_mul_ps(vhalf, _mm512_mul_ps(vf, vf));
             const __m512 vdk = _mm512_cvtepi32_ps(vk);
 
-            const __m512 vln2_hi = _mm512_set1_ps(__builtin_bit_cast(float, std::uint32_t{0x3f317200U}));
-            const __m512 vln2_lo = _mm512_set1_ps(1.428606765330187e-06F);
+            const __m512 vln2_hi = _mm512_set1_ps(simd_math::k_log1p_ln2_hi_f32);
+            const __m512 vln2_lo = _mm512_set1_ps(simd_math::k_log1p_ln2_lo_f32);
             const __m512 vcorr = _mm512_fmadd_ps(vs, _mm512_add_ps(vhfsq, vr), _mm512_fmadd_ps(vdk, vln2_lo, vc));
             return _mm512_fnmadd_ps(vone, _mm512_sub_ps(_mm512_sub_ps(vhfsq, vcorr), vf), _mm512_mul_ps(vdk, vln2_hi));
         }
@@ -1355,15 +1316,15 @@ namespace cxxgpr::detail::avx512
         const __m512d vinv_p = _mm512_set1_pd(inv_period);
         const __m512d vneg_c = _mm512_set1_pd(neg_two_inv_ell2);
 
-        const __m512d vpi_hi = _mm512_set1_pd(__builtin_bit_cast(double, std::uint64_t{0x400921fb54442d18ULL}));
-        const __m512d vpi_lo = _mm512_set1_pd(1.224646799147353207173764029458396604625692124678e-16);
-        const __m512d vc1 = _mm512_set1_pd(-5.1677127800499700292460525111835658670375e+00);
-        const __m512d vc2 = _mm512_set1_pd(2.5501640398773454438561957236351854131279e+00);
-        const __m512d vc3 = _mm512_set1_pd(-5.9926452932079207671726659777637959571546e-01);
-        const __m512d vc4 = _mm512_set1_pd(8.2145886611128226867461533881213807026207e-02);
-        const __m512d vc5 = _mm512_set1_pd(-7.3704309457143497885579480189958173437530e-03);
-        const __m512d vc6 = _mm512_set1_pd(4.6630280576761252516608694265103463689505e-04);
-        const __m512d vc7 = _mm512_set1_pd(-2.1915353447830215882158565516244140417811e-05);
+        const __m512d vpi_hi = _mm512_set1_pd(simd_math::k_sinpi_pi_hi_f64);
+        const __m512d vpi_lo = _mm512_set1_pd(simd_math::k_sinpi_pi_lo_f64);
+        const __m512d vc1 = _mm512_set1_pd(simd_math::k_sinpi_c1_f64);
+        const __m512d vc2 = _mm512_set1_pd(simd_math::k_sinpi_c2_f64);
+        const __m512d vc3 = _mm512_set1_pd(simd_math::k_sinpi_c3_f64);
+        const __m512d vc4 = _mm512_set1_pd(simd_math::k_sinpi_c4_f64);
+        const __m512d vc5 = _mm512_set1_pd(simd_math::k_sinpi_c5_f64);
+        const __m512d vc6 = _mm512_set1_pd(simd_math::k_sinpi_c6_f64);
+        const __m512d vc7 = _mm512_set1_pd(simd_math::k_sinpi_c7_f64);
 
         std::size_t k = 0U;
         for (; k < len; k += 8U)
@@ -1424,12 +1385,12 @@ namespace cxxgpr::detail::avx512
         const __m512 vinv_p = _mm512_set1_ps(inv_period);
         const __m512 vneg_c = _mm512_set1_ps(neg_two_inv_ell2);
 
-        const __m512 vpi_hi = _mm512_set1_ps(__builtin_bit_cast(float, std::uint32_t{0x40490fdbU}));
-        const __m512 vpi_lo = _mm512_set1_ps(-8.742277657347586e-08F);
-        const __m512 vc1 = _mm512_set1_ps(-5.167712688446045F);
-        const __m512 vc2 = _mm512_set1_ps(2.550163984298706F);
-        const __m512 vc3 = _mm512_set1_ps(-0.5992645025253296F);
-        const __m512 vc4 = _mm512_set1_ps(0.08214588463306427F);
+        const __m512 vpi_hi = _mm512_set1_ps(simd_math::k_sinpi_pi_hi_f32);
+        const __m512 vpi_lo = _mm512_set1_ps(simd_math::k_sinpi_pi_lo_f32);
+        const __m512 vc1 = _mm512_set1_ps(simd_math::k_sinpi_c1_f32);
+        const __m512 vc2 = _mm512_set1_ps(simd_math::k_sinpi_c2_f32);
+        const __m512 vc3 = _mm512_set1_ps(simd_math::k_sinpi_c3_f32);
+        const __m512 vc4 = _mm512_set1_ps(simd_math::k_sinpi_c4_f32);
 
         std::size_t k = 0U;
         for (; k < len; k += 16U)

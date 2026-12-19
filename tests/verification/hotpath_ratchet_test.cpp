@@ -26,6 +26,7 @@
 #endif
 
 #include "allocation_audit.hpp"
+#include "omp_guard.hpp"
 
 namespace
 {
@@ -68,7 +69,7 @@ namespace
             {
                 auto bufs = cxxgpr::FitBuffers::create(n, cache_dist).value();
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
-                const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                const cxxgpr::test_support::NoAllocationScope audit;
                 ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
                 EXPECT_EQ(audit.delta_allocations(), 0U);
             }
@@ -83,7 +84,7 @@ namespace
             ASSERT_TRUE(fitted.has_value());
             cxxgpr::Prediction<double> out;
             ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
@@ -125,7 +126,7 @@ namespace
             ASSERT_TRUE(fitted.has_value());
             cxxgpr::Prediction<double> out;
             ASSERT_TRUE(fitted->predict_into(cs, out).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(fitted->predict_into(cs, out).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
@@ -172,7 +173,7 @@ namespace
             ASSERT_TRUE(fitted.has_value());
             cxxgpr::Prediction<double> out;
             ASSERT_TRUE(fitted->predict_into(cs, out).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(fitted->predict_into(cs, out).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
@@ -217,7 +218,7 @@ namespace
             const cxxgpr::MatrixRef<float> xf(x_f32.data(), n, d, n);
             auto bufs = cxxgpr::FitBuffers::create(n, false).value();
             ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(cxxgpr::factor_and_mll(compiled, lik, xf, y_f32, bufs).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
@@ -242,7 +243,7 @@ namespace
             }
             auto ard_mod = ard_only;
             ASSERT_TRUE(ard_mod.set_params(params2).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(lcache
                     .evaluate_incremental(
                         ard_mod, xf, nullptr, params2, all_changed, d, bufs.core.k_mut(), bufs.core.exp_mut(),
@@ -261,7 +262,7 @@ namespace
             ASSERT_TRUE(fitted.has_value());
             cxxgpr::Prediction<double> out;
             ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(fitted->predict_into(qr, out).has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
         }
@@ -306,7 +307,7 @@ namespace
                         cxxgpr::RfpMut<float>(scratch.data(), n), nested
                     )
                     .has_value());
-            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+            const cxxgpr::test_support::NoAllocationScope audit;
             ASSERT_TRUE(compiled
                     .apply(
                         *store, std::nullopt, cxxgpr::RfpMut<float>(out.data(), n),
@@ -317,46 +318,8 @@ namespace
         }
     }
 
-    /// @brief テスト終了時に OpenMP 最大スレッド数を元の値へ復元する RAII ガード。
-    class ScopedMaxThreadsGuard final
-    {
-    public:
-        /// @brief 指定した最大スレッド数へ一時変更する。
-        /// @param[in] threads 設定するスレッド数。
-        explicit ScopedMaxThreadsGuard(std::size_t threads) noexcept
-#ifdef _OPENMP
-            :
-            prev_(omp_get_max_threads())
-#endif
-        {
-#ifdef _OPENMP
-            omp_set_num_threads(static_cast<int>(threads));
-#else
-            (void)threads;
-#endif
-        }
-
-        /// @brief コピー構築を禁止する。
-        ScopedMaxThreadsGuard(const ScopedMaxThreadsGuard&) = delete;
-
-        /// @brief コピー代入を禁止する。
-        /// @return 自身の参照。
-        ScopedMaxThreadsGuard& operator=(const ScopedMaxThreadsGuard&) = delete;
-
-        /// @brief 退避していた最大スレッド数を復元する。
-        ~ScopedMaxThreadsGuard() noexcept
-        {
-#ifdef _OPENMP
-            omp_set_num_threads(prev_);
-#endif
-        }
-
-    private:
-#ifdef _OPENMP
-        /// @brief 変更前の OpenMP 最大スレッド数。
-        int prev_{1};
-#endif
-    };
+    /// @brief OpenMP スレッド数復元ガードのテストスコープ導入宣言。
+    using cxxgpr::test_support::ScopedMaxThreadsGuard;
 
     /// @brief 外側タイル並列 `predict_into` のスレッド数不変ビット決定性・ゼロ確保・事前組み立て改良・LOO `T22`
     /// タイル境界を検証する。
@@ -417,7 +380,7 @@ namespace
                 cxxgpr::Prediction<double> pred_nt;
                 ASSERT_TRUE(fitted->predict_into(qr, pred_nt).has_value());
                 {
-                    const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                    const cxxgpr::test_support::NoAllocationScope audit;
                     ASSERT_TRUE(fitted->predict_into(qr, pred_nt).has_value());
                     EXPECT_EQ(audit.delta_allocations(), 0U) << "n=" << n << " nt=" << nt;
                 }
@@ -509,7 +472,7 @@ namespace
                 cxxgpr::Prediction<double> fb_4t;
                 ASSERT_TRUE(fb_fitted->predict_into(q_ill_ref, fb_4t).has_value());
                 {
-                    const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                    const cxxgpr::test_support::NoAllocationScope audit;
                     ASSERT_TRUE(fb_fitted->predict_into(q_ill_ref, fb_4t).has_value());
                     EXPECT_EQ(audit.delta_allocations(), 0U);
                 }
@@ -596,7 +559,7 @@ namespace
                 cxxgpr::Prediction<double> dpred_4t;
                 ASSERT_TRUE(dfitted->predict_into(cs, dpred_4t).has_value());
                 {
-                    const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                    const cxxgpr::test_support::NoAllocationScope audit;
                     ASSERT_TRUE(dfitted->predict_into(cs, dpred_4t).has_value());
                     EXPECT_EQ(audit.delta_allocations(), 0U);
                 }

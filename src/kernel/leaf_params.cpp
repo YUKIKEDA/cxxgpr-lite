@@ -304,7 +304,7 @@ namespace cxxgpr::detail
                 || std::is_same_v<LeafT, RationalQuadraticArdKernel>)
             {
                 const std::size_t ls_dim = !cached_ls.empty() ? cached_ls.size() : k.lengthscales().size();
-                if (auto d = check_ard_dim<T>(x.cols(), ls_dim); !d.has_value())
+                if (auto d = check_ard_dim(x.cols(), ls_dim); !d.has_value())
                 {
                     return d;
                 }

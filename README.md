@@ -18,7 +18,7 @@
 | **予測・評価** | 予測平均 + 対角分散（`Observation` / `Latent`）+ 閉形式 LOO-CV | 全共分散行列（`predict_covariance`）、事後サンプリング（`sample`） |
 | **カーネル** | 全組込みカーネル（Constant, White, RBF, Matern, Periodic, Linear, RQ, 各 ARD, 距離カーネル）と `+`/`*` 合成 | `CustomKernel`, `CustomKernelFactory` |
 | **Jitter** | 直接 Cholesky 分解 + 失敗時の double RFP 自動フォールバック | `JitterPolicy`, `JitterSchedule`, 適応 Jitter 再試行ループ |
-| **対象環境** | Windows MSVC + Intel oneMKL（主対象）、Linux Clang + Intel oneMKL（検証・CI 用） | MKL 以外の BLAS/プラットフォーム分岐 |
+| **対象環境** | Windows MSVC + Intel oneMKL（主対象）、Linux GCC 14+ / Clang 18+ + Intel oneMKL（検証・CI 用） | MKL 以外の BLAS/プラットフォーム分岐 |
 
 ### コード規模の比較（実測）
 
@@ -29,7 +29,7 @@
 
 ## 必要環境
 
-- **コンパイラ**: C++23 対応（Windows: MSVC 2022 以降、Linux: Clang 18+ / `libc++`）
+- **コンパイラ**: C++23 対応（Windows: MSVC 2022 以降、Linux: GCC 14+ または Clang 18+）
 - **ビルドツール**: CMake 3.25+、Ninja
 - **線形代数**: Intel oneMKL（必須: `find_package(MKL CONFIG REQUIRED)`）
 - **依存ライブラリ**: `nlohmann_json`（>= 3.12）、OpenMP、GoogleTest（テストビルド時）

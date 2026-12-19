@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file mixed_refine.hpp
-/// @brief スケール付き float RFP コレスキー求解、ブロック化倍精度対称行列ベクトル積、および Krylov 非使用 IR。
+/// @brief スケール付き float RFP コレスキー求解、ブロック化倍精度対称行列ベクトル積、および定常反復改良。
 /// @details 座標ベースと提供距離ベースのエンジン間で共有される内部数値ヘルパー。float RFP コレスキー因子から
 /// 倍精度反復解を改良し、分解失敗や残差収縮停滞時には即座に直接倍精度
 /// RFP コレスキーへフォールバックする。
@@ -26,7 +26,7 @@
 #include "linalg/factor_validation.hpp"
 #include "linalg/rfp.hpp"
 
-/// @brief 内部 Krylov 非使用の混合精度反復改良ヘルパー。
+/// @brief 内部の混合精度定常反復改良ヘルパー。
 namespace cxxgpr::detail
 {
 
@@ -608,7 +608,7 @@ namespace cxxgpr::detail
         return {.relative_residual = rel, .converged = rel < tol};
     }
 
-    /// @brief Krylov 非使用の定常 IR と早期脱出を用いて MixedPrecision<ReevaluateKernel> 下で alpha を改良する。
+    /// @brief 定常反復改良と早期フォールバック判定を用いて MixedPrecision<ReevaluateKernel> 下で alpha を改良する。
     /// @details 厳密なブロック化倍精度行列ベクトル積に対し、スケール付き float RFP 三角求解を用いて最大
     /// max_refinement_corrections 回の定常ステップを実行する。収縮が遅い (`r_inf / prev_r_inf > 0.25`)、非有限残差、
     /// 求解失敗、または max_refinement_corrections 超過時には即座に改良スクラッチを解放して

@@ -9,7 +9,6 @@
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/workspace/inference.hpp"
-#include "cxxgpr/workspace/mll.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,7 +25,7 @@
 
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
-#include "linalg/rfp.hpp"
+#include "core/finite_simd.hpp"
 #include "persist/save_id.hpp"
 #include "persist_common.hpp"
 #include "safetensors.hpp"
@@ -150,20 +149,30 @@ namespace cxxgpr::persist
             mutable QueryWorkspace query_ws;
         };
 
-        /// @brief パース済み設定とマップ済み safetensors から LoadedTypedState を構築する。
-        /// @details 復元された変換を生の (x, y) へ適用して有限性を検査し、has_factor が true ならゼロコピー
-        /// mmap F64 / 所有 F32 因子をバインドし、has_factor が false なら factor_and_mll() で L と alpha を
-        /// 再構築する。
-        /// @param[in] cfg パース済みチェックポイントメタデータと複製された変換。
+        /// @brief 復元済み設定とマップ済み safetensors から LoadedTypedState を構築する。
+        /// @details 復元された変換を生の `(x, y)` へ適用して有限性を検査し、`has_factor` が true ならゼロコピー
+        /// mmap F64 / 所有 F32 因子をバインドし、`has_factor` が false なら
+        /// `factor_mixed_reevaluate_transformed()` で `L` と `alpha` を再構築する。
+        /// @param[in] n 学習サンプル数。
+        /// @param[in] d 学習特徴量次元数。
+        /// @param[in] has_factor 因子テンソル `l`・`alpha` が保存されている場合は true。
+        /// @param[in] kernel_spec 復元されたカーネル仕様。
+        /// @param[in] likelihood 復元されたガウス観測ノイズ尤度。
+        /// @param[in] x_transform 復元された学習済み入力変換。
+        /// @param[in] y_transform 復元された学習済み出力変換。
         /// @param[in] st マップ済みメモリを生かし続ける検証済み MappedSafetensors ハンドル。
         /// @param[in] x_raw 倍精度の生列優先学習特徴量（n * d）。
         /// @param[in] y_raw 倍精度の生学習ターゲット（n）。
         /// @param[out] out_is_mmap L がゼロコピー mmap に直接裏付けられている場合にのみ true が設定される出力フラグ。
         /// @return 成功時は構築された LoadedTypedState、変換・テンソル・因子失敗時は GprError。
-        /// @retval GprErrorCode::PersistFailed 変換失敗、テンソル検証失敗、または L_ii <= 0 の場合。
-        /// @retval GprErrorCode::CholeskyFailed has_factor が false のときの因子再構築に失敗した場合。
         [[nodiscard]] std::expected<LoadedTypedState, GprError> build_typed_state(
-            const detail::ParsedConfig& cfg,
+            std::size_t n,
+            std::size_t d,
+            bool has_factor,
+            const KernelSpec& kernel_spec,
+            const GaussianLikelihood& likelihood,
+            const transform::FittedInputTransform& x_transform,
+            const transform::FittedTargetTransform& y_transform,
             const std::shared_ptr<const detail::MappedSafetensors>& st,
             std::span<const double> x_raw,
             std::span<const double> y_raw,
@@ -171,59 +180,35 @@ namespace cxxgpr::persist
         )
         {
             using Storage = float;
-            using Refine = double;
 
-            const std::size_t n = cfg.n;
-            const std::size_t d = cfg.d;
-            if (!cfg.kernel_spec.has_value() || !cfg.likelihood.has_value())
-            {
-                return std::unexpected(
-                    GprError::persist_failed(PersistErrorKind::Config, "missing kernel or likelihood configuration")
-                );
-            }
-
-            // 学習済みの入力変換および出力変換を生の double テンソルへ再適用し、有限性を検証する。
+            // 学習済みの入力変換および出力変換を生の double テンソルへ再適用し、SIMD で有限性を検証する。
             std::vector<double> x_trans(x_raw.begin(), x_raw.end());
-            if (auto ap = cfg.x_transform->apply(x_trans, n, d); !ap.has_value())
+            if (auto ap = x_transform.apply(x_trans, n, d); !ap.has_value())
             {
                 return std::unexpected(std::move(ap).error());
             }
             std::vector<double> y_trans(y_raw.begin(), y_raw.end());
-            if (auto tf = cfg.y_transform->transform(y_trans); !tf.has_value())
+            if (auto tf = y_transform.transform(y_trans); !tf.has_value())
             {
                 return std::unexpected(std::move(tf).error());
             }
-            for (const double v : x_trans)
+            if (!cxxgpr::detail::all_finite_simd(x_trans.data(), x_trans.size()))
             {
-                if (!std::isfinite(v))
-                {
-                    return std::unexpected(
-                        GprError::persist_failed(
-                            PersistErrorKind::Tensor, "non-finite value after applying x_transform"
-                        )
-                    );
-                }
+                return std::unexpected(
+                    GprError::persist_failed(PersistErrorKind::Tensor, "non-finite value after applying x_transform")
+                );
             }
-            for (const double v : y_trans)
+            if (!cxxgpr::detail::all_finite_simd(y_trans.data(), y_trans.size()))
             {
-                if (!std::isfinite(v))
-                {
-                    return std::unexpected(
-                        GprError::persist_failed(
-                            PersistErrorKind::Tensor, "non-finite value after applying y_transform"
-                        )
-                    );
-                }
+                return std::unexpected(
+                    GprError::persist_failed(PersistErrorKind::Tensor, "non-finite value after applying y_transform")
+                );
             }
 
             LoadedTypedState state;
-            state.y_transformed.resize(n);
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                state.y_transformed[i] = static_cast<Refine>(y_trans[i]);
-            }
+            state.y_transformed = y_trans;
 
-            if (cfg.has_factor)
+            if (has_factor)
             {
                 auto rfp_len = checked_rfp_size(n);
                 if (!rfp_len.has_value())
@@ -272,33 +257,15 @@ namespace cxxgpr::persist
                     state.alpha_owned.assign(a_sp->begin(), a_sp->end());
                     state.alpha_view = state.alpha_owned;
                 }
+
                 // RfpRef 経由で Cholesky 対角成分の正値性を検証し、抽出ペイロード用に MLL を計算する。
-                double quad = 0.0;
-                double log_det = 0.0;
-                if (!state.l_f64_view.empty())
+                auto accumulate_factor_mll = [&](auto l_rfp) -> std::expected<double, GprError>
                 {
-                    const RfpRef<double> l_rfp(state.l_f64_view.data(), n);
+                    double quad = 0.0;
+                    double log_det = 0.0;
                     for (std::size_t i = 0; i < n; ++i)
                     {
-                        quad += static_cast<double>(state.y_transformed[i]) * static_cast<double>(state.alpha_view[i]);
-                        const double l_ii = l_rfp(i, i);
-                        if (!(l_ii > 0.0) || !std::isfinite(l_ii))
-                        {
-                            return std::unexpected(
-                                GprError::persist_failed(
-                                    PersistErrorKind::Tensor, "loaded Cholesky factor has non-positive diagonal"
-                                )
-                            );
-                        }
-                        log_det += std::log(l_ii);
-                    }
-                }
-                else
-                {
-                    const RfpRef<Storage> l_rfp(state.l_view.data(), n);
-                    for (std::size_t i = 0; i < n; ++i)
-                    {
-                        quad += static_cast<double>(state.y_transformed[i]) * static_cast<double>(state.alpha_view[i]);
+                        quad += state.y_transformed[i] * state.alpha_view[i];
                         const auto l_ii = static_cast<double>(l_rfp(i, i));
                         if (!(l_ii > 0.0) || !std::isfinite(l_ii))
                         {
@@ -310,19 +277,26 @@ namespace cxxgpr::persist
                         }
                         log_det += std::log(l_ii);
                     }
+                    const double log_2pi = std::log(2.0 * std::numbers::pi);
+                    return (0.5 * quad) + log_det + (0.5 * static_cast<double>(n) * log_2pi);
+                };
+                auto mll_res = !state.l_f64_view.empty()
+                    ? accumulate_factor_mll(RfpRef<double>(state.l_f64_view.data(), n))
+                    : accumulate_factor_mll(RfpRef<Storage>(state.l_view.data(), n));
+                if (!mll_res.has_value())
+                {
+                    return std::unexpected(std::move(mll_res).error());
                 }
-                const double log_2pi = std::log(2.0 * std::numbers::pi);
-                state.neg_log_marginal_likelihood = (0.5 * quad) + log_det + (0.5 * static_cast<double>(n) * log_2pi);
-                auto ck64 =
-                    std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(*cfg.kernel_spec));
-                state.compiled_kernel_f64 = std::move(ck64);
+                state.neg_log_marginal_likelihood = *mll_res;
+                state.compiled_kernel_f64 =
+                    std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(kernel_spec));
                 state.x_train_f64 = std::move(x_trans);
                 return state;
             }
 
             // 変換済みデータと保存設定から L と alpha を再構築する（has_factor == false）。
             out_is_mmap = false;
-            const CompiledKernel<Storage> ck_f32 = CompiledKernel<Storage>::from_spec(*cfg.kernel_spec);
+            const CompiledKernel<Storage> ck_f32 = CompiledKernel<Storage>::from_spec(kernel_spec);
             std::vector<Storage> x_f32(x_trans.size());
             for (std::size_t i = 0; i < x_trans.size(); ++i)
             {
@@ -331,7 +305,7 @@ namespace cxxgpr::persist
             const MatrixRef<double> x_f64_ref(x_trans.data(), n, d, n);
             const MatrixRef<float> x_f32_ref(x_f32.data(), n, d, n);
             auto res = cxxgpr::detail::factor_mixed_reevaluate_transformed(
-                *cfg.kernel_spec, *cfg.likelihood, x_f64_ref, x_f32_ref, y_trans, ck_f32
+                kernel_spec, likelihood, x_f64_ref, x_f32_ref, y_trans, ck_f32
             );
             if (!res.has_value())
             {
@@ -385,14 +359,22 @@ namespace cxxgpr::persist
                 }
                 for (std::size_t col = 0U; col < d; ++col)
                 {
-                    for (std::size_t row = 0U; row < m; ++row)
+                    const auto* const src_col = &xs(0U, col);
+                    if (!cxxgpr::detail::all_finite_simd(src_col, m))
                     {
-                        const auto val = static_cast<double>(xs(row, col));
-                        if (!std::isfinite(val))
+                        return std::unexpected(GprError::non_finite_input());
+                    }
+                    double* const dst_col = st.query_ws.query_xs.data() + (col * m);
+                    if constexpr (std::same_as<decltype(xs), MatrixRef<double>>)
+                    {
+                        std::copy_n(src_col, m, dst_col);
+                    }
+                    else
+                    {
+                        for (std::size_t row = 0U; row < m; ++row)
                         {
-                            return std::unexpected(GprError::non_finite_input());
+                            dst_col[row] = static_cast<double>(src_col[row]);
                         }
-                        st.query_ws.query_xs[(col * m) + row] = val;
                     }
                 }
                 const std::span<double> staged(st.query_ws.query_xs.data(), *md);
@@ -441,7 +423,7 @@ namespace cxxgpr::persist
                 const RfpRef<double> l_f64_ref(st.l_f64_view.data(), n);
                 if (auto pr = cxxgpr::detail::predict_f64_fallback_into(
                         *st.compiled_kernel_f64, lik, x_train_f64_ref, l_f64_ref, st.alpha_view, *xq_f64, options,
-                        st.query_ws, out
+                        st.query_ws, out, true
                     );
                     !pr.has_value())
                 {
@@ -453,7 +435,7 @@ namespace cxxgpr::persist
                 const RfpRef<Storage> l_ref(st.l_view.data(), n);
                 if (auto pr = cxxgpr::detail::predict_mixed_streamed_into(
                         *st.compiled_kernel_f64, lik, x_train_f64_ref, l_ref, st.alpha_view, *xq_f64, options,
-                        st.query_ws, out
+                        st.query_ws, out, true
                     );
                     !pr.has_value())
                 {
@@ -709,31 +691,15 @@ namespace cxxgpr::persist
             .optimizer_config_json = std::move(cfg->optimizer_config_json),
         });
 
-        detail::ParsedConfig cfg_view{
-            .n = impl->n,
-            .d = impl->d,
-            .has_factor = impl->has_factor,
-            .kernel_spec = impl->kernel_spec,
-            .likelihood = impl->likelihood,
-            .x_unfitted = impl->x_unfitted->clone(),
-            .x_transform = impl->x_transform->clone(),
-            .y_unfitted = impl->y_unfitted->clone(),
-            .y_transform = impl->y_transform->clone(),
-            .distance_kernel = std::nullopt,
-            .distance_with_points = false,
-            .save_id = std::nullopt,
-            .optimizer = std::nullopt,
-            .optimizer_config_json = std::nullopt,
-        };
-
+        auto s = build_typed_state(
+            impl->n, impl->d, impl->has_factor, impl->kernel_spec, impl->likelihood, *impl->x_transform,
+            *impl->y_transform, *st, impl->x_raw, impl->y_raw, impl->has_mmap_factor
+        );
+        if (!s.has_value())
         {
-            auto s = build_typed_state(cfg_view, *st, impl->x_raw, impl->y_raw, impl->has_mmap_factor);
-            if (!s.has_value())
-            {
-                return std::unexpected(std::move(s).error());
-            }
-            impl->mixed_reeval_state = std::move(*s);
+            return std::unexpected(std::move(s).error());
         }
+        impl->mixed_reeval_state = std::move(*s);
 
         return LoadedGpr(std::move(impl));
     }
@@ -1266,7 +1232,6 @@ namespace cxxgpr::persist
         /// 失敗時のクリーンアップ付きで最終チェックポイントパスへアトミックにリネームする。
         /// @param[in] input シリアライズ対象の設定および生／因子スパンへの借用参照。
         /// @param[in] dir 必要に応じて作成される出力先ディレクトリパス。
-        /// @param[in] registry API の対称性のため保持されている未使用の拡張レジストリパラメータ。
         /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
         /// @retval GprErrorCode::EmptyInput n_train または n_features が 0 の場合。
         /// @retval GprErrorCode::NonFiniteInput 永続化対象のテンソル要素に非有限値が含まれる場合。
@@ -1281,12 +1246,9 @@ namespace cxxgpr::persist
             // ディレクトリを作成する前に、すべての生スパンおよび省略可能な因子／alpha スパンの有限性を検証する。
             auto check_finite_span = [](auto sp) -> std::expected<void, GprError>
             {
-                for (const auto v : sp)
+                if (!cxxgpr::detail::all_finite_simd(sp.data(), sp.size()))
                 {
-                    if (!std::isfinite(v))
-                    {
-                        return std::unexpected(GprError::non_finite_input());
-                    }
+                    return std::unexpected(GprError::non_finite_input());
                 }
                 return {};
             };

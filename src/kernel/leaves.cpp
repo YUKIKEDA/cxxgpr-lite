@@ -7,7 +7,9 @@
 
 #include "cxxgpr/core/checked.hpp"
 
+#include <array>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace cxxgpr
@@ -113,7 +115,8 @@ namespace cxxgpr
         /// @param[in] log_value 自然対数空間での候補パラメータ。
         /// @return 値 `exp(log_value)` を持つ新しい BoundedParam、または失敗時は GprError。
         /// @retval GprErrorCode::NonFiniteInput `log_value` がNaNまたは無限大の場合。
-        /// @retval GprErrorCode::InvalidInterval `exp(log_value)` がオーバーフローするか `current.interval()` の範囲外にある場合。
+        /// @retval GprErrorCode::InvalidInterval `exp(log_value)` がオーバーフローするか `current.interval()`
+        /// の範囲外にある場合。
         [[nodiscard]] std::expected<BoundedParam, GprError> update_param_from_log(
             const BoundedParam& current, double log_value
         )
@@ -131,6 +134,88 @@ namespace cxxgpr
                 );
             }
             return current.with_value(val);
+        }
+
+        /// @brief ヒープ確保ゼロかつ単一パスの `std::exp` で ARD
+        /// 長さスケール（および任意の追加パラメータ）をアトミックに更新します。
+        /// @details `d <= 256` ではスタック配列上に検証済み `BoundedParam` を 1 パス構築してから一括反映し、
+        /// `d > 256` の超高次元入力でもヒープ確保を発生させずに事前検証＋反映のロールバック安全性を維持します。
+        /// @param[in,out] lengthscales 更新対象の次元別有界長さスケールベクタ。
+        /// @param[in] log_ls 長さ `lengthscales.size()` の対数空間長さスケールスパン。
+        /// @param[in,out] extra 更新対象の任意追加パラメータ（RQ-ARD の `alpha_` など、不要時は `nullptr`）。
+        /// @param[in] extra_log `extra != nullptr` のときに適用する対数空間値。
+        /// @return 成功時は空の `expected`、非有限値または範囲外エラー時は元の状態を一切変更せず `GprError`。
+        [[nodiscard]] std::expected<void, GprError> set_ard_params_from_log(
+            std::vector<BoundedParam>& lengthscales,
+            std::span<const double> log_ls,
+            BoundedParam* extra = nullptr,
+            double extra_log = 0.0
+        )
+        {
+            constexpr std::size_t k_stack_cap = 256U;
+            const std::size_t d = lengthscales.size();
+            if (d <= k_stack_cap)
+            {
+                std::array<std::optional<BoundedParam>, k_stack_cap> staged{};
+                for (std::size_t i = 0U; i < d; ++i)
+                {
+                    auto next = update_param_from_log(lengthscales[i], log_ls[i]);
+                    if (!next.has_value())
+                    {
+                        return std::unexpected(std::move(next).error());
+                    }
+                    staged[i] = *next;
+                }
+                std::optional<BoundedParam> next_extra;
+                if (extra != nullptr)
+                {
+                    auto res = update_param_from_log(*extra, extra_log);
+                    if (!res.has_value())
+                    {
+                        return std::unexpected(std::move(res).error());
+                    }
+                    next_extra = *res;
+                }
+                for (std::size_t i = 0U; i < d; ++i)
+                {
+                    const auto& slot = staged[i];
+                    if (slot.has_value())
+                    {
+                        lengthscales[i] = *slot;
+                    }
+                }
+                if (extra != nullptr && next_extra.has_value())
+                {
+                    *extra = *next_extra;
+                }
+                return {};
+            }
+            for (std::size_t i = 0U; i < d; ++i)
+            {
+                if (auto next = update_param_from_log(lengthscales[i], log_ls[i]); !next.has_value())
+                {
+                    return std::unexpected(std::move(next).error());
+                }
+            }
+            std::optional<BoundedParam> next_extra;
+            if (extra != nullptr)
+            {
+                auto res = update_param_from_log(*extra, extra_log);
+                if (!res.has_value())
+                {
+                    return std::unexpected(std::move(res).error());
+                }
+                next_extra = *res;
+            }
+            for (std::size_t i = 0U; i < d; ++i)
+            {
+                lengthscales[i] = *update_param_from_log(lengthscales[i], log_ls[i]);
+            }
+            if (extra != nullptr && next_extra.has_value())
+            {
+                *extra = *next_extra;
+            }
+            return {};
         }
 
         /// @brief 単一の BoundedParam の自然対数を長さ1のスパンへ書き込みます。
@@ -156,7 +241,8 @@ namespace cxxgpr
         /// @return 成功時は空の `expected`、要素数不正・非有限入力・境界エラー時は GprError。
         /// @retval GprErrorCode::LengthMismatch `params.size() != 1` の場合。
         /// @retval GprErrorCode::NonFiniteInput `params[0]` がNaNまたは無限大の場合。
-        /// @retval GprErrorCode::InvalidInterval `exp(params[0])` がオーバーフローするか `param.interval()` の範囲外に出た場合。
+        /// @retval GprErrorCode::InvalidInterval `exp(params[0])` がオーバーフローするか `param.interval()`
+        /// の範囲外に出た場合。
         [[nodiscard]] std::expected<void, GprError> set_single_param(
             BoundedParam& param, std::span<const double> params
         )
@@ -369,20 +455,7 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(cnt).error());
         }
-        // ステージングベクタを確保せずにエラー時に lengthscales_ を変更せずに済むよう、
-        // いずれの要素も変更する前に全次元を検証します。
-        for (std::size_t i = 0; i < lengthscales_.size(); ++i)
-        {
-            if (auto next = update_param_from_log(lengthscales_[i], params[i]); !next.has_value())
-            {
-                return std::unexpected(std::move(next).error());
-            }
-        }
-        for (std::size_t i = 0; i < lengthscales_.size(); ++i)
-        {
-            lengthscales_[i] = *update_param_from_log(lengthscales_[i], params[i]);
-        }
-        return {};
+        return set_ard_params_from_log(lengthscales_, params);
     }
 
     /// @brief 次元ごとの開区間を `out` に書き込みます。
@@ -552,20 +625,7 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(cnt).error());
         }
-        // ステージングベクタを確保せずにエラー時に従来の全長さスケールを保持できるよう、
-        // いずれの要素も変更する前に全次元を検証します。
-        for (std::size_t i = 0; i < lengthscales_.size(); ++i)
-        {
-            if (auto next = update_param_from_log(lengthscales_[i], params[i]); !next.has_value())
-            {
-                return std::unexpected(std::move(next).error());
-            }
-        }
-        for (std::size_t i = 0; i < lengthscales_.size(); ++i)
-        {
-            lengthscales_[i] = *update_param_from_log(lengthscales_[i], params[i]);
-        }
-        return {};
+        return set_ard_params_from_log(lengthscales_, params);
     }
 
     /// @brief 次元ごとの開区間を `out` に書き込みます。
@@ -889,25 +949,9 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(cnt).error());
         }
-        // ステージングベクタを確保せずに、いずれのメンバも変更する前に全長さスケールと alpha を検証します。
-        for (std::size_t i = 0; i < lengthscales_.size(); ++i)
-        {
-            if (auto next = update_param_from_log(lengthscales_[i], params[i]); !next.has_value())
-            {
-                return std::unexpected(std::move(next).error());
-            }
-        }
-        auto next_a = update_param_from_log(alpha_, params[lengthscales_.size()]);
-        if (!next_a.has_value())
-        {
-            return std::unexpected(std::move(next_a).error());
-        }
-        for (std::size_t i = 0; i < lengthscales_.size(); ++i)
-        {
-            lengthscales_[i] = *update_param_from_log(lengthscales_[i], params[i]);
-        }
-        alpha_ = *next_a;
-        return {};
+        return set_ard_params_from_log(
+            lengthscales_, params.first(lengthscales_.size()), &alpha_, params[lengthscales_.size()]
+        );
     }
 
     /// @brief `[lengthscale_intervals..., alpha_interval]` を `out` に書き込みます。

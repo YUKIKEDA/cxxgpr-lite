@@ -15,7 +15,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <numbers>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -578,9 +577,8 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief RefineSystem および Krylov 操作を実装する混合精度反復改良アダプタ。
-        /// @details 高速前処理用の float コレスキー因子 L_f32 と、昇格 float 行列残差 (PromoteStorage)
-        /// または列ブロック化倍精度カーネル再評価 (ReevaluateKernel) とを橋渡しする。
+        /// @brief 列ブロック化倍精度カーネル再評価による混合精度定常反復改良アダプタ。
+        /// @details 高速前処理用の float RFP コレスキー因子 L_f32 と列ブロック化倍精度カーネル再評価とを橋渡しする。
         struct GprRefineAdapter
         {
             /// @brief `kernel_f64` を保持するメンバまたは定数。
@@ -637,7 +635,7 @@ namespace cxxgpr::detail
             {
                 return block_reeval_matvec(
                     kernel_f64, x_f64, diag_offset, v, av_out, compute_b_inf, diag_k, diag_scratch, k_block,
-                    scratch_block, nested, row_abs_buf, lower_sum, upper_sum, diag_term, upper_abs, diag_abs
+                    scratch_block, nested, lower_sum, upper_sum, diag_term, row_abs_buf, upper_abs, diag_abs
                 );
             }
 
@@ -1248,26 +1246,6 @@ namespace cxxgpr::detail
         };
     }
 
-    namespace
-    {
-
-        /// @brief `apply_target_inverse_prediction` を実行する。
-        /// @param[in] target_tf `target_tf` パラメータ。
-        /// @param[in,out] pred `pred` パラメータ。
-        /// @return 成功時は空の `expected`、失敗時は `GprError`。
-        [[nodiscard]] std::expected<void, GprError> apply_target_inverse_prediction(
-            const transform::FittedTargetTransform& target_tf, Prediction<double>& pred
-        )
-        {
-            if (auto m_res = target_tf.inverse_transform_mean(pred.mean); !m_res.has_value())
-            {
-                return m_res;
-            }
-            return target_tf.inverse_transform_variance(pred.variance);
-        }
-
-    }  // namespace
-
     /// @brief float 因子コピーなしで、保持されたフォールバック RFP 因子 L_f64 を用いて厳密な倍精度予測を計算する。
     /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
     /// @param[in] likelihood 学習済みガウス尤度。
@@ -1278,6 +1256,7 @@ namespace cxxgpr::detail
     /// @param[in] options 予測分散オプション。
     /// @param[in,out] ws 再利用可能なクエリワークスペースバッファ。
     /// @param[out] out 変換後目的変数スケールで格納される出力予測。
+    /// @param[in] train_prevalidated x_train_f64 の有限性が事前検証済みである場合は true。
     /// @return 成功時は空の expected、検証または数値失敗時は `GprError`。
     std::expected<void, GprError> predict_f64_fallback_into(
         const CompiledKernel<double>& kernel_f64,
@@ -1288,7 +1267,8 @@ namespace cxxgpr::detail
         MatrixRef<double> x_query_f64,
         const PredictOptions& options,
         QueryWorkspace& ws,
-        Prediction<double>& out
+        Prediction<double>& out,
+        bool train_prevalidated
     )
     {
         const std::size_t n = x_train_f64.rows();
@@ -1343,11 +1323,14 @@ namespace cxxgpr::detail
         {
             return diag;
         }
-        for (std::size_t feat = 0U; feat < d; ++feat)
+        if (!train_prevalidated)
         {
-            if (!all_finite_simd(&x_train_f64(0U, feat), n))
+            for (std::size_t feat = 0U; feat < d; ++feat)
             {
-                return std::unexpected(GprError::non_finite_input());
+                if (!all_finite_simd(&x_train_f64(0U, feat), n))
+                {
+                    return std::unexpected(GprError::non_finite_input());
+                }
             }
         }
 
@@ -1464,7 +1447,7 @@ namespace cxxgpr::detail
             const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
             if (auto res = predict_f64_fallback_into(
                     *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_f64_ref, payload.alpha,
-                    *xq_f64_ref, options, workspace, out
+                    *xq_f64_ref, options, workspace, out, true
                 );
                 !res.has_value())
             {
@@ -1475,7 +1458,7 @@ namespace cxxgpr::detail
         const RfpRef<Storage> l_ref(payload.l_factor.data(), payload.n_train);
         if (auto res = predict_mixed_streamed_into(
                 *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_ref, payload.alpha, *xq_f64_ref,
-                options, workspace, out
+                options, workspace, out, true
             );
             !res.has_value())
         {

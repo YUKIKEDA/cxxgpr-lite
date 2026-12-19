@@ -252,7 +252,10 @@ namespace cxxgpr::optimizer
                 }
             }
 
-            sort_simplex();
+            if (!converged)
+            {
+                sort_simplex();
+            }
             const std::size_t best_idx = order[0];
             bounds.to_constrained(verts[best_idx], theta_buf);
             return OptimizerResult{

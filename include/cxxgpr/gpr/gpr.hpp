@@ -150,7 +150,6 @@ namespace cxxgpr
             bool optimize;
             /// @brief 最適化器が changed_indices 経由の増分 LeafCache 更新を利用する場合は true。
             bool use_change_indices;
-            /// @brief 目的関数値のみを要求する組み込み最適化器の場合は true。
         };
 
         /// @brief Objective MLL 目的関数上で具体的な最適化器を呼び出す型消去コールバック。
@@ -166,7 +165,8 @@ namespace cxxgpr
 
         /// @brief 学習入力を検証し、変換を学習、任意でハイパーパラメータを最適化して
         /// FittedPayload を構築する。
-        /// @details サポートされる全 4 種の精度ポリシーに対して gpr_engine.cpp で明示的に実体化される。
+        /// @details 単精度 RFP
+        /// 分解と倍精度再評価反復改良（および自動倍精度フォールバック）を組み合わせて学習を実行する。
         /// @param[in] cfg 借用されたトレーナー構成および変換プロトタイプ。
         /// @param[in] x 倍精度または単精度の列優先学習特徴量行列（n x d）。
         /// @param[in] y 倍精度または単精度の長さ n の学習目的変数ベクトル。
@@ -225,6 +225,7 @@ namespace cxxgpr
         /// @param[in] options 潜在分散または観測分散を選択する予測構成。
         /// @param[in,out] ws 呼び出し間で再利用される変更可能クエリワークスペース。
         /// @param[out] out 変換後スケールで書き込まれる出力 Prediction<double>。
+        /// @param[in] train_prevalidated x_train_f64 の有限性が事前検証済みである場合は true。
         /// @return 成功時は空の expected、カーネル評価・解法・分散計算失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> predict_f64_fallback_into(
             const CompiledKernel<double>& kernel_f64,
@@ -235,7 +236,8 @@ namespace cxxgpr
             MatrixRef<double> x_query_f64,
             const PredictOptions& options,
             QueryWorkspace& ws,
-            Prediction<double>& out
+            Prediction<double>& out,
+            bool train_prevalidated = false
         );
 
         /// @brief 事前変換済み学習データから再構築された因子および反復改良状態。
@@ -297,7 +299,6 @@ namespace cxxgpr
             bool optimize;
             /// @brief 最適化器が増分 LeafCache 更新を使用する場合は true。
             bool use_change_indices;
-            /// @brief 最適化が目的関数値のみを使用する場合（勾配や W 行列なし）は true。
         };
 
         /// @brief Gpr::fit() または factor()
