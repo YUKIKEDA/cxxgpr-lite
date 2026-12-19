@@ -222,26 +222,24 @@ namespace cxxgpr::detail
             const KernelLeaf& leaf, const T* s2_ptr, T* out_ptr, std::size_t len, std::size_t diag_pos
         ) noexcept
         {
-            if (out_ptr != s2_ptr)
-            {
-                std::copy_n(s2_ptr, len, out_ptr);
-            }
-            out_ptr[diag_pos] = T{0};
             if (std::holds_alternative<RbfArdKernel>(leaf))
             {
-                detail::exp_scaled_nonpos_in_place(out_ptr, len, T{-0.5});
+                detail::exp_scaled_nonpos(s2_ptr, out_ptr, len, T{-0.5});
+                out_ptr[diag_pos] = T{1};
                 return;
             }
             if (const auto* mat = std::get_if<MaternArdKernel>(&leaf))
             {
-                detail::matern_s2_in_place(out_ptr, len, matern_scale_sq<T>(mat->nu()), mat->nu());
+                detail::matern_s2(s2_ptr, out_ptr, len, matern_scale_sq<T>(mat->nu()), mat->nu());
+                out_ptr[diag_pos] = T{1};
                 return;
             }
             if (const auto* rq = std::get_if<RationalQuadraticArdKernel>(&leaf))
             {
                 const T alpha = static_cast<T>(rq->alpha());
                 const T rq_scale = T{1} / (T{2} * alpha);
-                transform_rq_slice_in_place(out_ptr, len, rq_scale, alpha);
+                transform_rq_slice(s2_ptr, out_ptr, len, rq_scale, alpha);
+                out_ptr[diag_pos] = T{1};
             }
         }
 
@@ -496,16 +494,9 @@ namespace cxxgpr::detail
                 const T ell = static_cast<T>(per->lengthscale());
                 const T period = static_cast<T>(per->period());
                 const T neg_coeff = -T{2} / (ell * ell);
-                const T pi_p = std::numbers::pi_v<T> / period;
                 eval_sq_dist_rfp_slices(
-                    src, out, [neg_coeff, pi_p](const T* s_ptr, T* d_ptr, std::size_t len) noexcept
-                {
-                    if (s_ptr != d_ptr)
-                    {
-                        std::copy_n(s_ptr, len, d_ptr);
-                    }
-                    transform_periodic_d2_slice_in_place(d_ptr, len, neg_coeff, pi_p);
-                }
+                    src, out, [neg_coeff, period](const T* s_ptr, T* d_ptr, std::size_t len) noexcept
+                { transform_periodic_d2_slice(s_ptr, d_ptr, len, neg_coeff, period); }
                 );
                 return {};
             }
@@ -514,16 +505,9 @@ namespace cxxgpr::detail
                 const T ell = static_cast<T>(rq->lengthscale());
                 const T alpha = static_cast<T>(rq->alpha());
                 const T w_scale = T{1} / (T{2} * alpha * ell * ell);
-                eval_sq_dist_rfp_slices(
-                    src, out, [w_scale, alpha](const T* s_ptr, T* d_ptr, std::size_t len) noexcept
-                {
-                    if (s_ptr != d_ptr)
-                    {
-                        std::copy_n(s_ptr, len, d_ptr);
-                    }
-                    transform_rq_slice_in_place(d_ptr, len, w_scale, alpha);
-                }
-                );
+                eval_sq_dist_rfp_slices(src, out, [w_scale, alpha](const T* s_ptr, T* d_ptr, std::size_t len) noexcept {
+                    transform_rq_slice(s_ptr, d_ptr, len, w_scale, alpha);
+                });
                 return {};
             }
             if (const auto* ck = std::get_if<ConstantKernel>(&leaf))
@@ -976,10 +960,9 @@ namespace cxxgpr::detail
                 const T ell = static_cast<T>(k.lengthscale());
                 const T period = static_cast<T>(k.period());
                 const T neg_coeff = -T{2} / (ell * ell);
-                const T pi_p = std::numbers::pi_v<T> / period;
                 eval_points_sq_dist_rfp_slices(
-                    x, out, ArdWeightView<T>{}, [neg_coeff, pi_p](T* ptr, std::size_t len) noexcept
-                { transform_periodic_d2_slice_in_place(ptr, len, neg_coeff, pi_p); }
+                    x, out, ArdWeightView<T>{}, [neg_coeff, period](T* ptr, std::size_t len) noexcept
+                { transform_periodic_d2_slice_in_place(ptr, len, neg_coeff, period); }
                 );
                 return {};
             }
@@ -1243,6 +1226,7 @@ namespace cxxgpr::detail
                             s2_sl.ptr, static_cast<std::size_t>(s2_sl.ptr - s2_rfp.data()), s2_sl, mode.use_supplied, x,
                             ard, ls, prev_ls, plan
                         );
+                        s2_sl.ptr[s2_sl.diag_pos] = T{0};
                         transform_ard_rfp_slice_from_s2(leaf, s2_sl.ptr, out_sl.ptr, out_sl.len, out_sl.diag_pos);
                     }
                     else

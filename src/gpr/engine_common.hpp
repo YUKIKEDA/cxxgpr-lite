@@ -10,11 +10,13 @@
 #include "cxxgpr/core/likelihood.hpp"
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
+#include "cxxgpr/linalg/parallel.hpp"
 #include "cxxgpr/precision/refine.hpp"
 #include "cxxgpr/transform/target.hpp"
 #include "cxxgpr/workspace/inference.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -26,7 +28,16 @@
 #include <utility>
 #include <vector>
 
+#if defined(_M_X64) || defined(__x86_64__)
+#    include <immintrin.h>
+#endif
+
+#ifdef _OPENMP
+#    include <omp.h>
+#endif
+
 #include "gpr/mixed_refine.hpp"
+#include "kernel/rfp_ops.hpp"
 #include "linalg/blas_backend.hpp"
 #include "linalg/rfp.hpp"
 
@@ -191,15 +202,15 @@ namespace cxxgpr::detail
 
         /// @brief `k_mut` を実行する。
         /// @return `k_mut` の計算結果。
-        [[nodiscard]] RfpMut<double> k_mut() noexcept { return RfpMut<double>(k_matrix.data(), n); }
+        [[nodiscard]] RfpMut<double> k_mut() noexcept { return {k_matrix.data(), n}; }
 
         /// @brief `k_ref` を実行する。
         /// @return `k_ref` の計算結果。
-        [[nodiscard]] RfpRef<double> k_ref() const noexcept { return RfpRef<double>(k_matrix.data(), n); }
+        [[nodiscard]] RfpRef<double> k_ref() const noexcept { return {k_matrix.data(), n}; }
 
         /// @brief `exp_mut` を実行する。
         /// @return `exp_mut` の計算結果。
-        [[nodiscard]] RfpMut<double> exp_mut() noexcept { return RfpMut<double>(exp_buf.data(), n); }
+        [[nodiscard]] RfpMut<double> exp_mut() noexcept { return {exp_buf.data(), n}; }
     };
 
     /// @brief 最適化ループで float RFP コレスキー分解が連続失敗した際に float 試行をスキップし、
@@ -330,7 +341,7 @@ namespace cxxgpr::detail
         const std::size_t cols_cur = k_block.cols();
         const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U && omp_in_parallel() == 0)
 #endif
         for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
         {
@@ -348,7 +359,7 @@ namespace cxxgpr::detail
         }
 
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U && omp_in_parallel() == 0)
 #endif
         for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
         {
@@ -538,16 +549,27 @@ namespace cxxgpr::detail
             {
                 return std::unexpected(std::move(rfp_len).error());
             }
-            std::vector<double> a_f64(*rfp_len);
-            std::vector<double> scratch_f64(*rfp_len);
-            RfpMut<double> a_mut(a_f64.data(), n);
-            RfpMut<double> sc_mut(scratch_f64.data(), n);
-
-            if (auto ap = adapter_.eval_full_rfp(a_mut, sc_mut); !ap.has_value())
+            std::vector<double> a_f64;
+            if constexpr (requires { adapter_.take_preassembled_rfp(); })
             {
-                return ap;
+                a_f64 = adapter_.take_preassembled_rfp();
+                if (a_f64.size() < *rfp_len)
+                {
+                    return std::unexpected(GprError::length_mismatch("preassembled RFP buffer size mismatch"));
+                }
             }
-            std::vector<double>{}.swap(scratch_f64);
+            else
+            {
+                a_f64.resize(*rfp_len);
+                std::vector<double> scratch_f64(*rfp_len);
+                RfpMut<double> a_init_mut(a_f64.data(), n);
+                RfpMut<double> sc_mut(scratch_f64.data(), n);
+                if (auto ap = adapter_.eval_full_rfp(a_init_mut, sc_mut); !ap.has_value())
+                {
+                    return ap;
+                }
+            }
+            RfpMut<double> a_mut(a_f64.data(), n);
             if (auto dg = linalg::rfp::rfp_add_to_diag(a_mut, diag_offset_); !dg.has_value())
             {
                 return dg;
@@ -608,6 +630,163 @@ namespace cxxgpr::detail
         /// @brief `fallback_logdet_` を保持するメンバまたは定数。
         std::optional<double> fallback_logdet_;
     };
+
+    /// @brief 事前組み立て済み倍精度 RFP グラム行列上で MKL `dsymv`/`dgemv` を用いる共通高速反復改良アダプタ。
+    /// @details 座標ベース `Gpr`（中規模次数 `n <= 2048`）および提供距離ベース `DistanceGpr` 間で共有し、
+    /// 反復ごとのカーネル再評価を単一の RFP 事前組み立て + L2/L3 常駐 BLAS-2 演算へ置換する。またフォールバック時は
+    /// `take_preassembled_rfp()` により追加確保・再評価ゼロで直接 `LAPACKE_dpftrf_work` に移行する。
+    struct PreassembledRfpRefineAdapter
+    {
+        /// @brief 対角シフト加算前の倍精度通常下三角 RFP グラム行列。
+        std::vector<double> k64_rfp;
+        /// @brief 学習標本数（正方行列次数 `n`）。
+        std::size_t n_train{0U};
+        /// @brief `||B||_inf` 算出用の行絶対値和スクラッチバッファ。
+        std::vector<double> row_abs;
+
+        /// @brief 事前組み立て済み倍精度 RFP バッファを受け取ってアダプタを構築する。
+        /// @param[in] gram_rfp 長さ `rfp_size(n)` の倍精度 RFP グラム行列。
+        /// @param[in] n 行列次数。
+        PreassembledRfpRefineAdapter(std::vector<double>&& gram_rfp, std::size_t n) :
+            k64_rfp(std::move(gram_rfp)),
+            n_train(n),
+            row_abs(n, 0.0)
+        {
+        }
+
+        /// @brief 連続する非対角スライス `off_ptr[0..off_len)` の絶対値を行和とアンカー和へ分岐なし SIMD 累積する。
+        /// @param[in] off_ptr 非対角連続スライス先頭ポインタ。
+        /// @param[in,out] dst_partner 対応するパートナー行の `row_abs` スライス先頭ポインタ。
+        /// @param[in] off_len 非対角要素数。
+        /// @return スライス全体の絶対値総和。
+        [[nodiscard]] static double accumulate_offdiag_abs_simd(
+            const double* off_ptr, double* dst_partner, std::size_t off_len
+        ) noexcept
+        {
+            std::size_t idx = 0U;
+            double abs_anchor = 0.0;
+#ifdef __AVX2__
+            const __m256d abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7FFFFFFFFFFFFFFFLL));
+            __m256d vacc = _mm256_setzero_pd();
+            for (; idx + 4U <= off_len; idx += 4U)
+            {
+                const __m256d vx = _mm256_and_pd(_mm256_loadu_pd(off_ptr + idx), abs_mask);
+                vacc = _mm256_add_pd(vacc, vx);
+                const __m256d vp = _mm256_loadu_pd(dst_partner + idx);
+                _mm256_storeu_pd(dst_partner + idx, _mm256_add_pd(vp, vx));
+            }
+            const __m128d vlo = _mm256_castpd256_pd128(vacc);
+            const __m128d vhi = _mm256_extractf128_pd(vacc, 1);
+            const __m128d vsum2 = _mm_add_pd(vlo, vhi);
+            const __m128d vshuf = _mm_unpackhi_pd(vsum2, vsum2);
+            abs_anchor = _mm_cvtsd_f64(_mm_add_sd(vsum2, vshuf));
+#endif
+            for (; idx < off_len; ++idx)
+            {
+                const double av = std::abs(off_ptr[idx]);
+                abs_anchor += av;
+                dst_partner[idx] += av;
+            }
+            return abs_anchor;
+        }
+
+        /// @brief RFP 3 ブロック上で `(K + diag_offset I) * v` および必要に応じて `||K + diag_offset I||_inf`
+        /// を計算する。
+        /// @param[in] v 長さ `n_train` の入力ベクトル。
+        /// @param[out] out_bv 長さ `n_train` の出力行列ベクトル積。
+        /// @param[in] compute_b_inf 無限大ノルムを同時算出する場合に true。
+        /// @param[in] diag_offset 対角シフト（観測ノイズ分散）。
+        /// @return `compute_b_inf` が true の場合は無限大ノルム、それ以外は `0.0`。
+        [[nodiscard]] std::expected<double, GprError> matvec_and_inf_norm(
+            std::span<const double> v, std::span<double> out_bv, bool compute_b_inf, double diag_offset
+        )
+        {
+            const std::size_t n = n_train;
+            if (n == 0U || k64_rfp.size() < rfp_size(n))
+            {
+                return std::unexpected(GprError::empty_input());
+            }
+            const std::size_t n1 = (n + 1U) / 2U;
+            const std::size_t k_half = n / 2U;
+            const bool is_odd = (n & 1U) != 0U;
+            const std::size_t lda = is_odd ? n : (n + 1U);
+            const double* const base = k64_rfp.data();
+            const double* const a11 = is_odd ? base : (base + 1U);
+            const double* const a21 = is_odd ? (base + n1) : (base + k_half + 1U);
+            const double* const t22 = is_odd ? (base + n) : base;
+
+            for (std::size_t i = 0U; i < n; ++i)
+            {
+                out_bv[i] = diag_offset * v[i];
+            }
+            blas_symv_lower(n1, 1.0, a11, lda, v.data(), 1.0, out_bv.data());
+            if (k_half > 0U)
+            {
+                blas_symv_upper(k_half, 1.0, t22, lda, v.data() + n1, 1.0, out_bv.data() + n1);
+                blas_gemv(false, k_half, n1, 1.0, a21, lda, v.data(), 1.0, out_bv.data() + n1);
+                blas_gemv(true, k_half, n1, 1.0, a21, lda, v.data() + n1, 1.0, out_bv.data());
+            }
+
+            if (!compute_b_inf)
+            {
+                return 0.0;
+            }
+            if (row_abs.size() < n)
+            {
+                row_abs.resize(n);
+            }
+            std::ranges::fill(row_abs, 0.0);
+            const RfpRef<double> k_ref(k64_rfp.data(), n);
+            for (std::size_t s = 0U; s < n1; ++s)
+            {
+                const auto sl = rfp_slice(k_ref, s);
+                double abs_a = std::abs(sl.ptr[0] + diag_offset);
+                if (sl.len > 1U)
+                {
+                    abs_a += accumulate_offdiag_abs_simd(sl.ptr + 1U, row_abs.data() + s + 1U, sl.len - 1U);
+                }
+                row_abs[s] += abs_a;
+            }
+            for (std::size_t s = n1; s < n; ++s)
+            {
+                const auto sl = rfp_slice(k_ref, s);
+                const std::size_t off_len = sl.len - 1U;
+                double abs_a = std::abs(sl.ptr[off_len] + diag_offset);
+                if (off_len > 0U)
+                {
+                    abs_a += accumulate_offdiag_abs_simd(sl.ptr, row_abs.data() + n1, off_len);
+                }
+                row_abs[s] += abs_a;
+            }
+            return inf_norm(std::span<const double>(row_abs.data(), n));
+        }
+
+        /// @brief 行ノルム用スクラッチバッファのみを解放する（`k64_rfp` はフォールバック移譲用に保持）。
+        void release_scratch() noexcept { std::vector<double>{}.swap(row_abs); }
+
+        /// @brief 保持している事前組み立て済み倍精度 RFP バッファをゼロコピーでムーブ抽出する。
+        /// @return ムーブされた倍精度 RFP グラム行列ベクタ。
+        [[nodiscard]] std::vector<double> take_preassembled_rfp() noexcept { return std::move(k64_rfp); }
+
+        /// @brief 事前組み立て済み倍精度 RFP バッファを出力先ビューへコピーする。
+        /// @param[out] gram_mut コピー先の倍精度 RFP ビュー。
+        /// @return 成功時は空の `expected`、サイズ不一致時は `GprError`。
+        [[nodiscard]] std::expected<void, GprError> eval_full_rfp(
+            RfpMut<double> gram_mut, RfpMut<double> /*scratch_mut*/
+        ) const
+        {
+            const std::size_t rlen = rfp_size(n_train);
+            if (gram_mut.order() != n_train || k64_rfp.size() < rlen)
+            {
+                return std::unexpected(GprError::length_mismatch("RFP buffer size mismatch"));
+            }
+            std::copy_n(k64_rfp.data(), rlen, gram_mut.data());
+            return {};
+        }
+    };
+
+    /// @brief 事前組み立て済み倍精度 RFP アダプタを用いる `MixedRefineSystem` 型エイリアス。
+    using PreassembledRfpRefineSystem = MixedRefineSystem<PreassembledRfpRefineAdapter>;
 
     /// @brief rfp_try_cholesky_in_place() の後に float 解 + 定常反復改良、または直接倍精度フォールバックを実行する。
     /// @tparam SysT 混合精度反復改良システム型。
@@ -839,6 +1018,8 @@ namespace cxxgpr::detail
         std::size_t ir_vec_f64_count{0U};
         /// @brief `fitted_extra_bytes` を保持するメンバまたは定数。
         std::size_t fitted_extra_bytes{0U};
+        /// @brief 反復改良フェーズで倍精度 RFP グラム行列を事前組み立てする場合に true。
+        bool preassemble_refine_rfp{false};
     };
 
     /// @brief 両 GPR エンジンで共有されるコア・改良・フォールバック・学習済みメモリ見積もりを計算する。
@@ -920,19 +1101,23 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(ir_scratch).error());
         }
 
-        const std::size_t refinement_bytes = std::max(*asm_scratch, *ir_scratch);
+        auto fb_rfp_bytes = checked_mul_all(2U + in.nested_depth64, in.rfp_len, f64_bytes);
+        if (!fb_rfp_bytes.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        std::size_t preasm_refine_bytes = 0U;
+        if (in.preassemble_refine_rfp)
+        {
+            preasm_refine_bytes = *fb_rfp_bytes;
+        }
+        const std::size_t refinement_bytes = std::max({*asm_scratch, *ir_scratch, preasm_refine_bytes});
         auto refine_phase_bytes = checked_add(*live_base, refinement_bytes);
         if (!refine_phase_bytes.has_value())
         {
             return std::unexpected(std::move(refine_phase_bytes).error());
         }
         const std::size_t peak_bytes = std::max(train_phase_bytes, *refine_phase_bytes);
-
-        auto fb_rfp_bytes = checked_mul_all(2U + in.nested_depth64, in.rfp_len, f64_bytes);
-        if (!fb_rfp_bytes.has_value())
-        {
-            return std::unexpected(GprError::size_overflow());
-        }
         auto fallback_phase_bytes = checked_add_all(in.refine_live_base_bytes, *col_partials_bytes, *fb_rfp_bytes);
         if (!fallback_phase_bytes.has_value())
         {
@@ -966,6 +1151,36 @@ namespace cxxgpr::detail
         };
     }
 
+    /// @brief 外側タイル並列予測で使用するワーカースロット数を決定する。
+    /// @param[in] n 学習標本数。
+    /// @param[in] m クエリ点数。
+    /// @param[in] num_tiles 分割された列タイル総数。
+    /// @return 有効化するワーカースロット数（逐次実行時は `1`）。
+    [[nodiscard]] inline std::size_t select_predict_tile_slots(
+        std::size_t n, std::size_t m, std::size_t num_tiles
+    ) noexcept
+    {
+#ifdef _OPENMP
+        if (omp_in_parallel() == 0 && num_tiles >= 2U)
+        {
+            const std::size_t max_nt = linalg::openmp_max_threads();
+            if (max_nt >= 2U)
+            {
+                const auto total_work = checked_mul(n, m);
+                if (!total_work.has_value() || *total_work >= 16384U)
+                {
+                    return std::min(max_nt, num_tiles);
+                }
+            }
+        }
+#else
+        (void)n;
+        (void)m;
+        (void)num_tiles;
+#endif
+        return 1U;
+    }
+
     /// @brief クエリ列に対するブロック化倍精度フォールバック予測を実行し、分散を確定する。
     /// @tparam NestedT ネストスクラッチバッファ型。
     /// @tparam EvalCrossBlockFn クロス共分散列ブロック評価コールバック型。
@@ -982,7 +1197,8 @@ namespace cxxgpr::detail
     /// @param[in,out] scratch_block64 `scratch_block64` パラメータ。
     /// @param[in,out] nested64 倍精度評価用のネストバッファプール。
     /// @param[out] out 計算結果の書き込み先出力バッファ。
-    /// @param[in] eval_cross_block `eval_cross_block` パラメータ。
+    /// @param[in] n_slots 並列実行用に確保済みのワーカースロット数。
+    /// @param[in] eval_cross_block `(col_begin, cols_cur, slot_idx, kb64, sb64)` を受け取るコールバック。
     /// @return 成功時は空の `expected`、失敗時は `GprError`。
     template <typename NestedT, typename EvalCrossBlockFn>
     [[nodiscard]] inline std::expected<void, GprError> run_f64_fallback_predict_blocks(
@@ -999,26 +1215,31 @@ namespace cxxgpr::detail
         std::vector<double>& scratch_block64,
         NestedT& nested64,
         Prediction<double>& out,
+        std::size_t n_slots,
         EvalCrossBlockFn&& eval_cross_block
     )
     {
-        auto bnm = checked_mul(n, block_cols);
-        if (!bnm.has_value())
+        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
+        const std::size_t active_slots = std::max<std::size_t>(1U, std::min(n_slots, num_tiles));
+        auto per_slot_bnm = checked_mul(n, block_cols);
+        auto total_bnm = checked_mul_all(active_slots, n, block_cols);
+        auto total_depth = checked_mul(active_slots, need_depth64);
+        if (!per_slot_bnm.has_value() || !total_bnm.has_value() || !total_depth.has_value())
         {
-            return std::unexpected(std::move(bnm).error());
+            return std::unexpected(GprError::size_overflow());
         }
-        if (k_block64.size() < *bnm)
+        if (k_block64.size() < *total_bnm)
         {
-            k_block64.resize(*bnm);
+            k_block64.resize(*total_bnm);
         }
-        if (scratch_block64.size() < *bnm)
+        if (scratch_block64.size() < *total_bnm)
         {
-            scratch_block64.resize(*bnm);
+            scratch_block64.resize(*total_bnm);
         }
-        if (nested64.depth() < need_depth64 || nested64.rows() < n || nested64.cols() < block_cols)
+        if (nested64.depth() < *total_depth || nested64.rows() < n || nested64.cols() < block_cols)
         {
             nested64.resize(
-                std::max(nested64.depth(), need_depth64), std::max(nested64.rows(), n),
+                std::max(nested64.depth(), *total_depth), std::max(nested64.rows(), n),
                 std::max(nested64.cols(), block_cols)
             );
         }
@@ -1027,19 +1248,69 @@ namespace cxxgpr::detail
         out.variance.resize(m);
         out.variance_kind = options.variance_kind;
 
-        for (std::size_t col_begin = 0U; col_begin < m; col_begin += block_cols)
+        auto run_tile = [&](std::size_t tile_idx, std::size_t slot_idx) -> std::optional<GprError>
         {
+            const std::size_t col_begin = tile_idx * block_cols;
             const std::size_t cols_cur = std::min(block_cols, m - col_begin);
-            MatrixMut<double> kb64(k_block64.data(), n, cols_cur, n);
-            MatrixMut<double> sb64(scratch_block64.data(), n, cols_cur, n);
-            if (auto ap64 = eval_cross_block(col_begin, cols_cur, kb64, sb64); !ap64.has_value())
+            const std::size_t slot_off = slot_idx * (*per_slot_bnm);
+            MatrixMut<double> kb64(k_block64.data() + slot_off, n, cols_cur, n);
+            MatrixMut<double> sb64(scratch_block64.data() + slot_off, n, cols_cur, n);
+            if (auto ap64 = eval_cross_block(col_begin, cols_cur, slot_idx, kb64, sb64); !ap64.has_value())
             {
-                return ap64;
+                return std::move(ap64).error();
             }
             if (auto acc = accumulate_f64_predict_block(l_f64, alpha, k_ss64, kb64, col_begin, out.mean, out.variance);
                 !acc.has_value())
             {
-                return acc;
+                return std::move(acc).error();
+            }
+            return std::nullopt;
+        };
+
+#ifdef _OPENMP
+        if (active_slots >= 2U)
+        {
+            std::optional<GprError> first_err;
+            std::size_t first_err_tile = num_tiles;
+            std::atomic<bool> failed{false};
+            const auto num_tiles_s = static_cast<std::ptrdiff_t>(num_tiles);
+#    pragma omp parallel num_threads(static_cast<int>(active_slots))
+            {
+                const auto slot_idx = static_cast<std::size_t>(omp_get_thread_num());
+#    pragma omp for schedule(static)
+                for (std::ptrdiff_t t_s = 0; t_s < num_tiles_s; ++t_s)
+                {
+                    if (failed.load(std::memory_order_relaxed))
+                    {
+                        continue;
+                    }
+                    const auto t = static_cast<std::size_t>(t_s);
+                    if (auto tile_err = run_tile(t, slot_idx); tile_err.has_value())
+                    {
+                        failed.store(true, std::memory_order_relaxed);
+#    pragma omp critical(cxxgpr_f64_fallback_tile_err)
+                        {
+                            if (t < first_err_tile)
+                            {
+                                first_err_tile = t;
+                                first_err = std::move(*tile_err);
+                            }
+                        }
+                    }
+                }
+            }
+            if (first_err.has_value())
+            {
+                return std::unexpected(std::move(*first_err));
+            }
+            return finalize_predict_variances(likelihood, options.variance_kind, out.variance);
+        }
+#endif
+        for (std::size_t t = 0U; t < num_tiles; ++t)
+        {
+            if (auto tile_err = run_tile(t, 0U); tile_err.has_value())
+            {
+                return std::unexpected(std::move(*tile_err));
             }
         }
         return finalize_predict_variances(likelihood, options.variance_kind, out.variance);

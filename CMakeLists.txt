@@ -41,6 +41,48 @@ add_custom_target(cxxgpr_git_revision
     VERBATIM
 )
 
+# Dedicated x86-64 AVX-512 translation unit for runtime CPUID+XGETBV dispatch.
+# Built in a separate OBJECT library without /arch:AVX2 (avoiding MSVC D9025)
+# and kept free of shared C++ templates to eliminate COMDAT folding hazards.
+set(CXXGPR_AVX512_OBJECTS "")
+if(CXXGPR_ARCH_KEY STREQUAL "x64")
+    add_library(cxxgpr_avx512 OBJECT
+        src/kernel/simd_avx512.cpp
+    )
+    target_compile_features(cxxgpr_avx512 PRIVATE cxx_std_23)
+    target_include_directories(cxxgpr_avx512 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    if(MSVC)
+        target_compile_options(cxxgpr_avx512 PRIVATE
+            /W4
+            /WX
+            /permissive-
+            /utf-8
+            /EHsc
+            /fp:precise
+            /arch:AVX512
+        )
+    else()
+        target_compile_options(cxxgpr_avx512 PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror
+            -Wconversion
+            -Wsign-conversion
+            -fno-fast-math
+            -ffp-contract=off
+            -mavx512f
+            -mavx512dq
+            -mavx512vl
+            -mfma
+            $<$<CXX_COMPILER_ID:Clang>:-Wno-defaulted-function-deleted>
+        )
+    endif()
+    set(CXXGPR_AVX512_OBJECTS $<TARGET_OBJECTS:cxxgpr_avx512>)
+endif()
+
 # Public headers under include/cxxgpr/ stay free of nlohmann/json and OpenMP.
 add_library(cxxgpr STATIC
     src/core/build_info.cpp
@@ -87,6 +129,7 @@ add_library(cxxgpr STATIC
     src/workspace/inference.cpp
     src/workspace/leaf_cache.cpp
     src/workspace/mll.cpp
+    ${CXXGPR_AVX512_OBJECTS}
 )
 add_library(cxxgpr::cxxgpr ALIAS cxxgpr)
 add_dependencies(cxxgpr cxxgpr_git_revision)

@@ -22,8 +22,10 @@
 #include <variant>
 #include <vector>
 
+#include "core/finite_simd.hpp"
 #include "gpr/engine_common.hpp"
 #include "gpr/mixed_refine.hpp"
+#include "kernel/cross_level.hpp"
 #include "linalg/factor_validation.hpp"
 #include "linalg/rfp.hpp"
 #include "workspace/leaf_cache_ops.hpp"
@@ -669,8 +671,35 @@ namespace cxxgpr::detail
         /// @brief `GprRefineSystem` の型エイリアスまたはスコープ導入宣言。
         using GprRefineSystem = MixedRefineSystem<GprRefineAdapter>;
 
+        /// @brief 座標ベース `Gpr` で事前組み立て済み倍精度 RFP + MKL BLAS-2 反復改良を使用する上限次数。
+        inline constexpr std::size_t k_gpr_preassembled_rfp_max_n = 2048U;
+
+        /// @brief 座標データから倍精度通常下三角 RFP グラム行列を 1 パスで組み立てる。
+        /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
+        /// @param[in] x_f64 倍精度学習特徴量行列 `(n x d)`。
+        /// @param[in] rfp_len `rfp_size(n)` 要素数。
+        /// @return 成功時は長さ `rfp_len` の倍精度 RFP ベクタ、失敗時は `GprError`。
+        [[nodiscard]] std::expected<std::vector<double>, GprError> assemble_coord_rfp_f64(
+            const CompiledKernel<double>& kernel_f64, MatrixRef<double> x_f64, std::size_t rfp_len
+        )
+        {
+            const std::size_t n = x_f64.rows();
+            std::vector<double> k64_rfp(rfp_len, 0.0);
+            std::vector<double> scratch_rfp(rfp_len, 0.0);
+            auto nst = kernel_f64.make_rfp_nested_buffers(n);
+            if (auto ap = kernel_f64.apply_points(
+                    x_f64, RfpMut<double>(k64_rfp.data(), n), RfpMut<double>(scratch_rfp.data(), n), nst
+                );
+                !ap.has_value())
+            {
+                return std::unexpected(std::move(ap).error());
+            }
+            return k64_rfp;
+        }
+
         /// @brief `solve_mixed_reevaluate_payload` を実行する。
         /// @param[in] spec `spec` パラメータ。
+        /// @param[in] kernel_f64 事前構築済みの倍精度コンパイル済みカーネル。
         /// @param[in] kernel_f32 `kernel_f32` パラメータ。
         /// @param[in] likelihood ガウス観測ノイズ尤度モデル。
         /// @param[in] x_f64 倍精度に昇格された入力特徴量データ。
@@ -685,6 +714,7 @@ namespace cxxgpr::detail
         /// @return 成功時は空の `expected`、失敗時は `GprError`。
         [[nodiscard]] std::expected<void, GprError> solve_mixed_reevaluate_payload(
             const KernelSpec& spec,
+            const CompiledKernel<double>& kernel_f64,
             const CompiledKernel<float>& kernel_f32,
             const GaussianLikelihood& likelihood,
             MatrixRef<double> x_f64,
@@ -710,6 +740,7 @@ namespace cxxgpr::detail
             buffers.dist.reset();
 
             const double diag_offset = likelihood.noise_variance();
+            const bool use_preassembled = (n <= k_gpr_preassembled_rfp_max_n);
 
             if (existing_unshifted_factor_ready)
             {
@@ -721,29 +752,102 @@ namespace cxxgpr::detail
                 std::vector<float>{}.swap(buffers.core.exp_buf);
                 buffers.core.nested = NestedBuffers<float>{};
 
-                GprRefineSystem sys(GprRefineAdapter(spec, x_f64), y_f64, buffers.core.k_matrix, diag_offset);
-                auto summary = refine_reevaluate_stationary(sys, out_alpha);
-                if (!summary.has_value())
+                auto finalize_existing = [&](auto& sys) -> std::expected<void, GprError>
                 {
-                    return std::unexpected(std::move(summary).error());
-                }
-                if (sys.used_f64_fallback())
-                {
-                    auto mll = sys.fallback_logdet().has_value()
-                        ? compute_mll_from_logdet_and_alpha(*sys.fallback_logdet(), y_f64, out_alpha)
-                        : compute_mll_from_factor_and_alpha(buffers.core.k_ref(), y_f64, out_alpha);
-                    if (!mll.has_value())
+                    auto summary = refine_reevaluate_stationary(sys, out_alpha);
+                    if (!summary.has_value())
                     {
-                        return std::unexpected(std::move(mll).error());
+                        return std::unexpected(std::move(summary).error());
                     }
-                    in_out_mll = *mll;
-                    out_l_factor_f64 = sys.take_fallback_l_f64();
+                    if (sys.used_f64_fallback())
+                    {
+                        auto mll = sys.fallback_logdet().has_value()
+                            ? compute_mll_from_logdet_and_alpha(*sys.fallback_logdet(), y_f64, out_alpha)
+                            : compute_mll_from_factor_and_alpha(buffers.core.k_ref(), y_f64, out_alpha);
+                        if (!mll.has_value())
+                        {
+                            return std::unexpected(std::move(mll).error());
+                        }
+                        in_out_mll = *mll;
+                        out_l_factor_f64 = sys.take_fallback_l_f64();
+                    }
+                    out_summary = *summary;
+                    return {};
+                };
+
+                if (use_preassembled)
+                {
+                    auto k64_rfp = assemble_coord_rfp_f64(kernel_f64, x_f64, *rfp_len);
+                    if (!k64_rfp.has_value())
+                    {
+                        return std::unexpected(std::move(k64_rfp).error());
+                    }
+                    PreassembledRfpRefineSystem sys(
+                        PreassembledRfpRefineAdapter(std::move(*k64_rfp), n), y_f64, buffers.core.k_matrix, diag_offset
+                    );
+                    return finalize_existing(sys);
                 }
-                out_summary = *summary;
-                return {};
+                GprRefineSystem sys(GprRefineAdapter(spec, x_f64), y_f64, buffers.core.k_matrix, diag_offset);
+                return finalize_existing(sys);
             }
 
             std::vector<float>{}.swap(buffers.core.rhs);
+            std::vector<float>{}.swap(buffers.core.exp_buf);
+            buffers.core.nested = NestedBuffers<float>{};
+
+            if (use_preassembled)
+            {
+                // 単精度カーネル評価を省略し、倍精度 RFP グラム行列を 1 回だけ組み立てて float 因子へ SIMD 降格する。
+                auto k64_rfp = assemble_coord_rfp_f64(kernel_f64, x_f64, *rfp_len);
+                if (!k64_rfp.has_value())
+                {
+                    return std::unexpected(std::move(k64_rfp).error());
+                }
+                if (buffers.core.k_matrix.size() < *rfp_len)
+                {
+                    buffers.core.k_matrix.resize(*rfp_len);
+                }
+                const double* const src64 = k64_rfp->data();
+                float* const dst32 = buffers.core.k_matrix.data();
+                const std::size_t len = *rfp_len;
+                std::size_t k = 0U;
+#ifdef __AVX2__
+                for (; k + 8U <= len; k += 8U)
+                {
+                    const __m128 lo = _mm256_cvtpd_ps(_mm256_loadu_pd(src64 + k));
+                    const __m128 hi = _mm256_cvtpd_ps(_mm256_loadu_pd(src64 + k + 4U));
+                    _mm256_storeu_ps(dst32 + k, _mm256_insertf128_ps(_mm256_castps128_ps256(lo), hi, 1));
+                }
+#endif
+                for (; k < len; ++k)
+                {
+                    dst32[k] = static_cast<float>(src64[k]);
+                }
+
+                bool chol_ok = false;
+                const auto noise32 = static_cast<float>(diag_offset);
+                if (std::isfinite(noise32) && all_finite_simd(dst32, len))
+                {
+                    if (auto dg = linalg::rfp::rfp_add_to_diag(buffers.core.k_mut(), noise32); dg.has_value())
+                    {
+                        auto chol_try = linalg::rfp::rfp_try_cholesky_in_place(
+                            buffers.core.k_mut(), linalg::detail::FactorValidation::AlreadyValidated
+                        );
+                        if (!chol_try.has_value())
+                        {
+                            return std::unexpected(std::move(chol_try).error());
+                        }
+                        chol_ok = *chol_try;
+                    }
+                }
+                PreassembledRfpRefineSystem sys(
+                    PreassembledRfpRefineAdapter(std::move(*k64_rfp), n), y_f64, buffers.core.k_matrix, diag_offset
+                );
+                return finish_mixed_refine_after_try_chol(
+                    chol_ok, buffers.core.k_ref(), y_f64, sys, out_alpha, out_l_factor_f64, out_summary, in_out_mll
+                );
+            }
+
             if (buffers.core.k_matrix.size() < *rfp_len)
             {
                 buffers.core.k_matrix.assign(*rfp_len, 0.0F);
@@ -809,16 +913,24 @@ namespace cxxgpr::detail
                 dst.resize(*nm);
                 const std::size_t rows = src.rows();
                 const std::size_t cols = src.cols();
-                for (std::size_t col = 0; col < cols; ++col)
+                for (std::size_t col = 0U; col < cols; ++col)
                 {
-                    for (std::size_t row = 0; row < rows; ++row)
+                    const auto* const src_col = &src(0U, col);
+                    if (!all_finite_simd(src_col, rows))
                     {
-                        const auto val = static_cast<double>(src(row, col));
-                        if (!std::isfinite(val))
+                        return std::unexpected(GprError::non_finite_input());
+                    }
+                    double* const dst_col = dst.data() + (col * rows);
+                    if constexpr (std::same_as<decltype(src), MatrixRef<double>>)
+                    {
+                        std::copy_n(src_col, rows, dst_col);
+                    }
+                    else
+                    {
+                        for (std::size_t row = 0U; row < rows; ++row)
                         {
-                            return std::unexpected(GprError::non_finite_input());
+                            dst_col[row] = static_cast<double>(src_col[row]);
                         }
-                        dst[(col * rows) + row] = val;
                     }
                 }
                 return {};
@@ -835,15 +947,14 @@ namespace cxxgpr::detail
             return std::visit(
                 [&dst](auto y) -> std::expected<void, GprError>
             {
-                dst.resize(y.size());
-                for (std::size_t i = 0; i < y.size(); ++i)
+                if (!y.empty() && !all_finite_simd(y.data(), y.size()))
                 {
-                    const auto val = static_cast<double>(y[i]);
-                    if (!std::isfinite(val))
-                    {
-                        return std::unexpected(GprError::non_finite_input());
-                    }
-                    dst[i] = val;
+                    return std::unexpected(GprError::non_finite_input());
+                }
+                dst.resize(y.size());
+                for (std::size_t i = 0U; i < y.size(); ++i)
+                {
+                    dst[i] = static_cast<double>(y[i]);
                 }
                 return {};
             }, y_var
@@ -1036,6 +1147,9 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(sp).error());
         }
 
+        std::shared_ptr<const CompiledKernel<double>> compiled64 =
+            std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(updated_spec));
+
         // 重み alpha を倍精度で反復改良する（最適化最終評価の倍精度因子が一致していればそのまま再利用する）。
         if (has_f64_opt_factor)
         {
@@ -1053,7 +1167,7 @@ namespace cxxgpr::detail
         else
         {
             if (auto ref_res = solve_mixed_reevaluate_payload(
-                    updated_spec, *compiled, likelihood, x_f64_ref, x_train_ref, y_f64, *buffers,
+                    updated_spec, *compiled64, *compiled, likelihood, x_f64_ref, x_train_ref, y_f64, *buffers,
                     cfg.optimize && has_unshifted_opt_factor, alpha_out, l_factor_f64_out, ref_summary, final_mll
                 );
                 !ref_res.has_value())
@@ -1065,8 +1179,6 @@ namespace cxxgpr::detail
                 opt_res.value = final_mll;
             }
         }
-        std::shared_ptr<const CompiledKernel<double>> compiled64 =
-            std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(updated_spec));
         std::vector<double> x_train_f64_out = std::move(x_f64);
 
         return FittedPayload{
@@ -1116,17 +1228,17 @@ namespace cxxgpr::detail
         }
         std::vector<double> alpha_out(n, 0.0);
         std::vector<double> l_factor_f64_out;
+        auto ck64 = std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(spec));
         std::optional<RefinementSummary> ref_summary;
         double mll_out = 0.0;
         if (auto res = solve_mixed_reevaluate_payload(
-                spec, kernel_f32, likelihood, x_f64, x_f32, y_f64, *buffers, false, alpha_out, l_factor_f64_out,
+                spec, *ck64, kernel_f32, likelihood, x_f64, x_f32, y_f64, *buffers, false, alpha_out, l_factor_f64_out,
                 ref_summary, mll_out
             );
             !res.has_value())
         {
             return std::unexpected(std::move(res).error());
         }
-        auto ck64 = std::make_shared<CompiledKernel<double>>(CompiledKernel<double>::from_spec(spec));
         return MixedReevaluateFactorResult{
             .compiled_kernel_f64 = std::move(ck64),
             .l_factor = std::move(buffers->core.k_matrix),
@@ -1201,15 +1313,20 @@ namespace cxxgpr::detail
         {
             return std::unexpected(std::move(diag_scratch_len).error());
         }
-        const std::size_t block_cols = std::min(m, refinement_column_block);
-        auto bxd = checked_mul(block_cols, d);
-        if (!bxd.has_value())
+        constexpr std::size_t k_stream_block = 64U;
+        const std::size_t block_cols = std::min(m, k_stream_block);
+        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
+        const std::size_t n_slots = select_predict_tile_slots(n, m, num_tiles);
+        auto per_slot_bxd = checked_mul(block_cols, d);
+        auto total_bxd = checked_mul_all(n_slots, block_cols, d);
+        if (!per_slot_bxd.has_value() || !total_bxd.has_value())
         {
-            return std::unexpected(std::move(bxd).error());
+            return std::unexpected(GprError::size_overflow());
         }
-        if (ws.query_x_block_f64.size() < *bxd)
+
+        if (ws.query_x_block_f64.size() < *total_bxd)
         {
-            ws.query_x_block_f64.resize(*bxd);
+            ws.query_x_block_f64.resize(*total_bxd);
         }
         if (ws.query_kss_f64.size() < m)
         {
@@ -1226,20 +1343,27 @@ namespace cxxgpr::detail
         {
             return diag;
         }
+        for (std::size_t feat = 0U; feat < d; ++feat)
+        {
+            if (!all_finite_simd(&x_train_f64(0U, feat), n))
+            {
+                return std::unexpected(GprError::non_finite_input());
+            }
+        }
 
         return run_f64_fallback_predict_blocks(
             n, m, block_cols, depth, l_f64, alpha, std::span<const double>(ws.query_kss_f64.data(), m), likelihood,
-            options, ws.query_k_block_f64, ws.query_scratch_block_f64, ws.query_nested_f64, out,
-            [&](std::size_t col_begin, std::size_t cols_cur, MatrixMut<double> kb_mut, MatrixMut<double> sb_mut)
+            options, ws.query_k_block_f64, ws.query_scratch_block_f64, ws.query_nested_f64, out, n_slots,
+            [&](std::size_t query_begin, std::size_t cols_cur, std::size_t slot_idx, MatrixMut<double> kb_mut,
+                MatrixMut<double> sb_mut)
         {
+            double* const x_blk_ptr = ws.query_x_block_f64.data() + (slot_idx * (*per_slot_bxd));
             for (std::size_t feat = 0U; feat < d; ++feat)
             {
-                for (std::size_t c = 0U; c < cols_cur; ++c)
-                {
-                    ws.query_x_block_f64[(feat * cols_cur) + c] = x_query_f64(col_begin + c, feat);
-                }
+                std::copy_n(&x_query_f64(query_begin, feat), cols_cur, x_blk_ptr + (feat * cols_cur));
             }
-            const MatrixRef<double> xqb_ref(ws.query_x_block_f64.data(), cols_cur, d, cols_cur);
+            const MatrixRef<double> xqb_ref(x_blk_ptr, cols_cur, d, cols_cur);
+            const ScopedCrossEvalHint cross_hint(slot_idx * depth, true);
             return kernel_f64.apply_cross_points(x_train_f64, xqb_ref, kb_mut, sb_mut, ws.query_nested_f64);
         }
         );
@@ -1281,14 +1405,22 @@ namespace cxxgpr::detail
                 }
                 for (std::size_t col = 0U; col < d; ++col)
                 {
-                    for (std::size_t row = 0U; row < m; ++row)
+                    const auto* const src_col = &xs(0U, col);
+                    if (!all_finite_simd(src_col, m))
                     {
-                        const auto val = static_cast<double>(xs(row, col));
-                        if (!std::isfinite(val))
+                        return std::unexpected(GprError::non_finite_input());
+                    }
+                    double* const dst_col = workspace.query_xs.data() + (col * m);
+                    if constexpr (std::same_as<decltype(xs), MatrixRef<double>>)
+                    {
+                        std::copy_n(src_col, m, dst_col);
+                    }
+                    else
+                    {
+                        for (std::size_t row = 0U; row < m; ++row)
                         {
-                            return std::unexpected(GprError::non_finite_input());
+                            dst_col[row] = static_cast<double>(src_col[row]);
                         }
-                        workspace.query_xs[(col * m) + row] = val;
                     }
                 }
                 const std::span<double> query_span(workspace.query_xs.data(), *md);
@@ -1481,6 +1613,7 @@ namespace cxxgpr::detail
                 .panel_count = 2U + nested_depth64,
                 .ir_vec_f64_count = nested_depth64 + 13U,
                 .fitted_extra_bytes = 0U,
+                .preassemble_refine_rfp = (n_samples <= k_gpr_preassembled_rfp_max_n),
             }
         );
     }

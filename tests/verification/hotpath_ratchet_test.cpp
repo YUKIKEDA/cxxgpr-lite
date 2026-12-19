@@ -6,16 +6,24 @@
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/distance_gpr.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
+#include "cxxgpr/linalg/parallel.hpp"
 #include "cxxgpr/workspace/workspace.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <vector>
+
+#ifdef _OPENMP
+#    include <omp.h>
+#endif
 
 #include "allocation_audit.hpp"
 
@@ -306,6 +314,305 @@ namespace
                     )
                     .has_value());
             EXPECT_EQ(audit.delta_allocations(), 0U);
+        }
+    }
+
+    /// @brief テスト終了時に OpenMP 最大スレッド数を元の値へ復元する RAII ガード。
+    class ScopedMaxThreadsGuard final
+    {
+    public:
+        /// @brief 指定した最大スレッド数へ一時変更する。
+        /// @param[in] threads 設定するスレッド数。
+        explicit ScopedMaxThreadsGuard(std::size_t threads) noexcept
+#ifdef _OPENMP
+            :
+            prev_(omp_get_max_threads())
+#endif
+        {
+#ifdef _OPENMP
+            omp_set_num_threads(static_cast<int>(threads));
+#else
+            (void)threads;
+#endif
+        }
+
+        /// @brief コピー構築を禁止する。
+        ScopedMaxThreadsGuard(const ScopedMaxThreadsGuard&) = delete;
+
+        /// @brief コピー代入を禁止する。
+        /// @return 自身の参照。
+        ScopedMaxThreadsGuard& operator=(const ScopedMaxThreadsGuard&) = delete;
+
+        /// @brief 退避していた最大スレッド数を復元する。
+        ~ScopedMaxThreadsGuard() noexcept
+        {
+#ifdef _OPENMP
+            omp_set_num_threads(prev_);
+#endif
+        }
+
+    private:
+#ifdef _OPENMP
+        /// @brief 変更前の OpenMP 最大スレッド数。
+        int prev_{1};
+#endif
+    };
+
+    /// @brief 外側タイル並列 `predict_into` のスレッド数不変ビット決定性・ゼロ確保・事前組み立て改良・LOO `T22`
+    /// タイル境界を検証する。
+    TEST(HotpathRatchetTest, OuterTileParallelPredictDeterminismZeroAllocAndLooT22Tiles)
+    {
+        constexpr std::size_t m = 195U;  // 64列×3 + 端数3列（4列ブロック端数と外側4タイル並列を同時に通過）
+        constexpr std::size_t d = 5U;
+        const std::array<double, d> ls = {0.8, 1.1, 0.9, 1.3, 1.0};
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.2).value())
+                * cxxgpr::KernelSpec(cxxgpr::RationalQuadraticArdKernel::create(ls, 1.5).value())
+            + cxxgpr::KernelSpec(cxxgpr::PeriodicKernel::create(0.9, 1.6).value())
+                * cxxgpr::KernelSpec(cxxgpr::LinearKernel::create(0.2).value())
+            + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(0.02).value());
+
+        for (const std::size_t n : {std::size_t{131U}, std::size_t{132U}})
+        {
+            std::vector<double> x_tr(n * d);
+            std::vector<double> y_tr(n);
+            for (std::size_t col = 0U; col < d; ++col)
+            {
+                for (std::size_t r = 0U; r < n; ++r)
+                {
+                    x_tr[(col * n) + r] =
+                        -1.5 + ((3.0 * static_cast<double>(((r * 7U) + (col * 11U)) % n)) / static_cast<double>(n));
+                }
+            }
+            for (std::size_t r = 0U; r < n; ++r)
+            {
+                y_tr[r] = std::sin(x_tr[r]) + (0.25 * std::cos(x_tr[n + r]));
+            }
+
+            std::vector<double> x_q(m * d);
+            for (std::size_t col = 0U; col < d; ++col)
+            {
+                for (std::size_t r = 0U; r < m; ++r)
+                {
+                    x_q[(col * m) + r] =
+                        -1.4 + ((2.8 * static_cast<double>(((r * 5U) + (col * 13U)) % m)) / static_cast<double>(m));
+                }
+            }
+            const cxxgpr::MatrixRef<double> xr(x_tr.data(), n, d, n);
+            const cxxgpr::MatrixRef<double> qr(x_q.data(), m, d, m);
+
+            // 1. 通常混合精度モデル（事前組み立て RFP 反復改良 + 外側タイル並列予測 + LOO T22 64行タイル境界）
+            auto fitted =
+                cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(0.08).value().factor(xr, y_tr);
+            ASSERT_TRUE(fitted.has_value()) << fitted.error().message();
+
+            cxxgpr::Prediction<double> pred_1t;
+            {
+                const ScopedMaxThreadsGuard g1(1U);
+                ASSERT_TRUE(fitted->predict_into(qr, pred_1t).has_value());
+            }
+
+            for (const std::size_t nt : {std::size_t{2U}, std::size_t{4U}})
+            {
+                const ScopedMaxThreadsGuard g_nt(nt);
+                cxxgpr::Prediction<double> pred_nt;
+                ASSERT_TRUE(fitted->predict_into(qr, pred_nt).has_value());
+                {
+                    const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                    ASSERT_TRUE(fitted->predict_into(qr, pred_nt).has_value());
+                    EXPECT_EQ(audit.delta_allocations(), 0U) << "n=" << n << " nt=" << nt;
+                }
+                for (std::size_t j = 0U; j < m; ++j)
+                {
+                    EXPECT_EQ(
+                        std::bit_cast<std::uint64_t>(pred_1t.mean[j]), std::bit_cast<std::uint64_t>(pred_nt.mean[j])
+                    ) << "mean j="
+                      << j << " nt=" << nt;
+                    EXPECT_EQ(
+                        std::bit_cast<std::uint64_t>(pred_1t.variance[j]),
+                        std::bit_cast<std::uint64_t>(pred_nt.variance[j])
+                    ) << "var j="
+                      << j << " nt=" << nt;
+                }
+            }
+
+            // LOO の T22 タイル境界 (k = 65 / 66 > 64) 精度を末尾サンプルの厳密再学習と照合する。
+            const auto loo = fitted->loo_predict();
+            ASSERT_TRUE(loo.has_value());
+            for (const std::size_t holdout : {std::size_t{0U}, n / 2U, n - 1U})
+            {
+                std::vector<double> x_sub((n - 1U) * d);
+                std::vector<double> y_sub(n - 1U);
+                std::vector<double> x_one(d);
+                for (std::size_t col = 0U; col < d; ++col)
+                {
+                    x_one[col] = x_tr[(col * n) + holdout];
+                    std::size_t dst_r = 0U;
+                    for (std::size_t r = 0U; r < n; ++r)
+                    {
+                        if (r != holdout)
+                        {
+                            x_sub[(col * (n - 1U)) + dst_r] = x_tr[(col * n) + r];
+                            ++dst_r;
+                        }
+                    }
+                }
+                std::size_t dst_y = 0U;
+                for (std::size_t r = 0U; r < n; ++r)
+                {
+                    if (r != holdout)
+                    {
+                        y_sub[dst_y++] = y_tr[r];
+                    }
+                }
+                const auto sub_fit =
+                    cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(0.08).value().factor(
+                        cxxgpr::MatrixRef<double>(x_sub.data(), n - 1U, d, n - 1U), y_sub
+                    );
+                ASSERT_TRUE(sub_fit.has_value());
+                const auto sub_pred = sub_fit->predict(cxxgpr::MatrixRef<double>(x_one.data(), 1U, d, 1U));
+                ASSERT_TRUE(sub_pred.has_value());
+                EXPECT_NEAR(loo->mean[holdout], sub_pred->mean[0], 5.0e-4) << "n=" << n << " holdout=" << holdout;
+                EXPECT_NEAR(loo->variance[holdout], sub_pred->variance[0], 5.0e-4)
+                    << "n=" << n << " holdout=" << holdout;
+            }
+        }
+
+        // 2. 悪条件グラム行列でのゼロコピー f64 フォールバック + 外側タイル並列 f64 フォールバック予測
+        {
+            constexpr std::size_t n_ill = 96U;
+            std::vector<double> x_ill(n_ill * 1U);
+            std::vector<double> y_ill(n_ill);
+            for (std::size_t i = 0U; i < n_ill; ++i)
+            {
+                x_ill[i] = 1.0e-4 * static_cast<double>(i);
+                y_ill[i] = std::sin(10.0 * x_ill[i]);
+            }
+            std::vector<double> q_ill(m * 1U);
+            for (std::size_t j = 0U; j < m; ++j)
+            {
+                q_ill[j] = 5.0e-5 * static_cast<double>(j);
+            }
+            const auto rbf_wide = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(5.0).value());
+            auto fb_fitted = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(rbf_wide).with_noise_variance(2.0e-5).value().factor(
+                cxxgpr::MatrixRef<double>(x_ill.data(), n_ill, 1U, n_ill), y_ill
+            );
+            ASSERT_TRUE(fb_fitted.has_value());
+            const cxxgpr::MatrixRef<double> q_ill_ref(q_ill.data(), m, 1U, m);
+
+            cxxgpr::Prediction<double> fb_1t;
+            {
+                const ScopedMaxThreadsGuard g1(1U);
+                ASSERT_TRUE(fb_fitted->predict_into(q_ill_ref, fb_1t).has_value());
+            }
+            {
+                const ScopedMaxThreadsGuard g4(4U);
+                cxxgpr::Prediction<double> fb_4t;
+                ASSERT_TRUE(fb_fitted->predict_into(q_ill_ref, fb_4t).has_value());
+                {
+                    const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                    ASSERT_TRUE(fb_fitted->predict_into(q_ill_ref, fb_4t).has_value());
+                    EXPECT_EQ(audit.delta_allocations(), 0U);
+                }
+                for (std::size_t j = 0U; j < m; ++j)
+                {
+                    EXPECT_EQ(std::bit_cast<std::uint64_t>(fb_1t.mean[j]), std::bit_cast<std::uint64_t>(fb_4t.mean[j]));
+                    EXPECT_EQ(
+                        std::bit_cast<std::uint64_t>(fb_1t.variance[j]), std::bit_cast<std::uint64_t>(fb_4t.variance[j])
+                    );
+                }
+            }
+        }
+
+        // 3. DistanceGpr (float ARD DistanceSource -> SIMD f64 昇格 + 外側タイル並列予測) の決定性とゼロ確保
+        {
+            constexpr std::size_t n = 131U;
+            std::vector<float> x_tr(n * d);
+            std::vector<float> x_q(m * d);
+            std::vector<double> y_tr(n);
+            for (std::size_t col = 0U; col < d; ++col)
+            {
+                for (std::size_t r = 0U; r < n; ++r)
+                {
+                    x_tr[(col * n) + r] = -1.0F + (0.015F * static_cast<float>(((r * 3U) + (col * 5U)) % n));
+                }
+                for (std::size_t r = 0U; r < m; ++r)
+                {
+                    x_q[(col * m) + r] = -0.9F + (0.01F * static_cast<float>(((r * 7U) + (col * 3U)) % m));
+                }
+            }
+            for (std::size_t r = 0U; r < n; ++r)
+            {
+                y_tr[r] = std::cos(static_cast<double>(x_tr[r])) + (0.2 * static_cast<double>(x_tr[n + r]));
+            }
+
+            std::vector<std::vector<float>> d2_tr(d, std::vector<float>(n * n, 0.0F));
+            std::vector<std::vector<float>> d2_cr(d, std::vector<float>(n * m, 0.0F));
+            std::vector<cxxgpr::MatrixRef<float>> tr_refs;
+            std::vector<cxxgpr::MatrixRef<float>> cr_refs;
+            for (std::size_t col = 0U; col < d; ++col)
+            {
+                for (std::size_t j = 0U; j < n; ++j)
+                {
+                    for (std::size_t i = 0U; i < n; ++i)
+                    {
+                        const float diff = x_tr[(col * n) + i] - x_tr[(col * n) + j];
+                        d2_tr[col][(j * n) + i] = diff * diff;
+                    }
+                }
+                for (std::size_t j = 0U; j < m; ++j)
+                {
+                    for (std::size_t i = 0U; i < n; ++i)
+                    {
+                        const float diff = x_tr[(col * n) + i] - x_q[(col * m) + j];
+                        d2_cr[col][(j * n) + i] = diff * diff;
+                    }
+                }
+                tr_refs.emplace_back(d2_tr[col].data(), n, n, n);
+                cr_refs.emplace_back(d2_cr[col].data(), n, m, n);
+            }
+
+            const auto aslot = cxxgpr::ArdDistance::create(d).value();
+            const auto adk =
+                aslot.rational_quadratic_ard(cxxgpr::RationalQuadraticArdKernel::create(ls, 1.3).value()).value();
+            cxxgpr::DistanceSource ts;
+            ts.bind_ard(aslot.slot(), tr_refs);
+            cxxgpr::DistanceSource cs;
+            cs.bind_ard(aslot.slot(), cr_refs);
+
+            auto dfitted = cxxgpr::DistanceGpr(adk)
+                               .with_optimizer(cxxgpr::optimizer::Fixed{})
+                               .with_noise_variance(0.08)
+                               .value()
+                               .factor(ts, y_tr);
+            ASSERT_TRUE(dfitted.has_value());
+
+            cxxgpr::Prediction<double> dpred_1t;
+            {
+                const ScopedMaxThreadsGuard g1(1U);
+                ASSERT_TRUE(dfitted->predict_into(cs, dpred_1t).has_value());
+            }
+            {
+                const ScopedMaxThreadsGuard g4(4U);
+                cxxgpr::Prediction<double> dpred_4t;
+                ASSERT_TRUE(dfitted->predict_into(cs, dpred_4t).has_value());
+                {
+                    const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditMode::CppOnly);
+                    ASSERT_TRUE(dfitted->predict_into(cs, dpred_4t).has_value());
+                    EXPECT_EQ(audit.delta_allocations(), 0U);
+                }
+                for (std::size_t j = 0U; j < m; ++j)
+                {
+                    EXPECT_EQ(
+                        std::bit_cast<std::uint64_t>(dpred_1t.mean[j]), std::bit_cast<std::uint64_t>(dpred_4t.mean[j])
+                    ) << "dist mean j="
+                      << j;
+                    EXPECT_EQ(
+                        std::bit_cast<std::uint64_t>(dpred_1t.variance[j]),
+                        std::bit_cast<std::uint64_t>(dpred_4t.variance[j])
+                    ) << "dist var j="
+                      << j;
+                }
+            }
         }
     }
 

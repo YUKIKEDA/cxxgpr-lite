@@ -32,9 +32,9 @@ namespace cxxgpr::detail
         /// @brief Intel oneMKL の CBLAS シグネチャに一致するベンダー BLAS 整数型。
         using BlasInt = MKL_INT;
 
-        /// @brief 小規模行列向けのスレッドローカル MKL スレッド数リミッタ (スコープガード)。
-        /// @details 外側の OpenMP リージョンや兄弟スレッドには影響を与えず、小規模な BLAS/LAPACK 呼び出しでの
-        /// libiomp5md ワーカ同期オーバーヘッドを防ぐ。
+        /// @brief 小規模行列または外側 OpenMP 並列領域向けのスレッドローカル MKL スレッド数リミッタ。
+        /// @details 外側の OpenMP リージョンや兄弟スレッドには影響を与えず、小規模な BLAS/LAPACK 呼び出しや
+        /// 外側タイル並列ループ内での MKL ネストスレッド起動オーバーヘッドを防ぐ。
         class MklLocalThreadsGuard
         {
         public:
@@ -76,6 +76,36 @@ namespace cxxgpr::detail
             return value <= static_cast<std::size_t>(std::numeric_limits<lapack_int>::max());
         }
 
+        /// @brief 外側 OpenMP 並列領域内または最大スレッド数が 1 以下の場合に true を返す。
+        /// @return MKL 呼び出しを必ず 1 スレッドに制限すべき実行コンテキストの場合に true。
+        [[nodiscard]] bool in_omp_parallel_or_single_thread() noexcept
+        {
+#ifdef _OPENMP
+            if (omp_in_parallel() != 0)
+            {
+                return true;
+            }
+#endif
+            return linalg::openmp_max_threads() <= 1U;
+        }
+
+        /// @brief オーバーフロー時に `size_t::max()` へ飽和する安全なサイズ乗算ヘルパー。
+        /// @param[in] a 第 1 オペランド。
+        /// @param[in] b 第 2 オペランド。
+        /// @return `a * b`、またはオーバーフロー時は `std::numeric_limits<std::size_t>::max()`。
+        [[nodiscard]] constexpr std::size_t sat_mul_size(std::size_t a, std::size_t b) noexcept
+        {
+            if (a == 0U || b == 0U)
+            {
+                return 0U;
+            }
+            if (a > (std::numeric_limits<std::size_t>::max() / b))
+            {
+                return std::numeric_limits<std::size_t>::max();
+            }
+            return a * b;
+        }
+
     }  // namespace
 
     /// @brief 列優先 double 行列 A に対して y = alpha * op(A) * x + beta * y を計算する。
@@ -104,9 +134,7 @@ namespace cxxgpr::detail
         {
             return;
         }
-        const MklLocalThreadsGuard mkl_guard(
-            (m <= 512U && n <= 512U) || (m <= (262144U / std::max<std::size_t>(1U, n)))
-        );
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (sat_mul_size(m, n) <= 1048576U));
         cblas_dgemv(
             CblasColMajor, trans_a ? CblasTrans : CblasNoTrans, static_cast<BlasInt>(m), static_cast<BlasInt>(n), alpha,
             a, static_cast<BlasInt>(lda), x, 1, beta, y, 1
@@ -128,7 +156,7 @@ namespace cxxgpr::detail
             return false;
         }
         // ネイティブ LAPACKE_dtftri_work で単一スレッドガード下に L^{-1} を一括計算する。
-        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (n < 384U));
         return LAPACKE_dtftri_work(LAPACK_COL_MAJOR, 'N', 'L', 'N', static_cast<lapack_int>(n), arf) == 0;
     }
 
@@ -146,7 +174,7 @@ namespace cxxgpr::detail
         {
             return false;
         }
-        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (n < 384U));
         return LAPACKE_stftri_work(LAPACK_COL_MAJOR, 'N', 'L', 'N', static_cast<lapack_int>(n), arf) == 0;
     }
 
@@ -165,7 +193,7 @@ namespace cxxgpr::detail
             return std::numeric_limits<std::size_t>::max();
         }
         // NaN 再走査なしの LAPACKE_dpftrf_work により MKL 内部 RFP ブロッキングを直接呼び出す。
-        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (n < 384U));
         const lapack_int info = LAPACKE_dpftrf_work(LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), arf);
         if (info == 0)
         {
@@ -188,7 +216,7 @@ namespace cxxgpr::detail
         {
             return std::numeric_limits<std::size_t>::max();
         }
-        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (n < 384U));
         const lapack_int info = LAPACKE_spftrf_work(LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), arf);
         if (info == 0)
         {
@@ -216,7 +244,10 @@ namespace cxxgpr::detail
         {
             return false;
         }
-        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        const MklLocalThreadsGuard mkl_guard(
+            in_omp_parallel_or_single_thread() || (nrhs == 1U && n <= 8192U)
+            || (sat_mul_size(sat_mul_size(n, n), nrhs) < 33554432U)
+        );
         return LAPACKE_dpftrs_work(
                    LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), arf, b,
                    static_cast<lapack_int>(ldb)
@@ -243,7 +274,10 @@ namespace cxxgpr::detail
         {
             return false;
         }
-        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        const MklLocalThreadsGuard mkl_guard(
+            in_omp_parallel_or_single_thread() || (nrhs == 1U && n <= 8192U)
+            || (sat_mul_size(sat_mul_size(n, n), nrhs) < 33554432U)
+        );
         return LAPACKE_spftrs_work(
                    LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), arf, b,
                    static_cast<lapack_int>(ldb)
@@ -265,7 +299,10 @@ namespace cxxgpr::detail
         {
             return;
         }
-        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        const MklLocalThreadsGuard mkl_guard(
+            in_omp_parallel_or_single_thread() || (nrhs == 1U && n <= 8192U)
+            || (sat_mul_size(sat_mul_size(n, n), nrhs) < 33554432U)
+        );
         (void)LAPACKE_dtfsm_work(
             LAPACK_COL_MAJOR, 'N', 'L', 'L', 'N', 'N', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), 1.0,
             arf, b, static_cast<lapack_int>(ldb)
@@ -286,7 +323,10 @@ namespace cxxgpr::detail
         {
             return;
         }
-        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        const MklLocalThreadsGuard mkl_guard(
+            in_omp_parallel_or_single_thread() || (nrhs == 1U && n <= 8192U)
+            || (sat_mul_size(sat_mul_size(n, n), nrhs) < 33554432U)
+        );
         (void)LAPACKE_stfsm_work(
             LAPACK_COL_MAJOR, 'N', 'L', 'L', 'N', 'N', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), 1.0F,
             arf, b, static_cast<lapack_int>(ldb)
@@ -315,7 +355,7 @@ namespace cxxgpr::detail
         {
             return;
         }
-        const MklLocalThreadsGuard mkl_guard(n <= 512U);
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (n <= 1448U));
         cblas_dsymv(
             CblasColMajor, CblasLower, static_cast<BlasInt>(n), alpha, a, static_cast<BlasInt>(lda), x, 1, beta, y, 1
         );
@@ -343,7 +383,7 @@ namespace cxxgpr::detail
         {
             return;
         }
-        const MklLocalThreadsGuard mkl_guard(n <= 512U);
+        const MklLocalThreadsGuard mkl_guard(in_omp_parallel_or_single_thread() || (n <= 1448U));
         cblas_dsymv(
             CblasColMajor, CblasUpper, static_cast<BlasInt>(n), alpha, a, static_cast<BlasInt>(lda), x, 1, beta, y, 1
         );
