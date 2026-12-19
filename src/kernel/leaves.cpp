@@ -9,7 +9,9 @@
 
 #include <array>
 #include <cmath>
+#include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 namespace cxxgpr
@@ -136,10 +138,27 @@ namespace cxxgpr
             return current.with_value(val);
         }
 
-        /// @brief ヒープ確保ゼロかつ単一パスの `std::exp` で ARD
+        /// @brief 未使用要素のゼロ埋めを伴わずに検証済み `BoundedParam` をスタック保持するスロット。
+        union StagedBoundedParamSlot
+        {
+            /// @brief 未初期化状態を表すダミーバイト。
+            char uninit;
+            /// @brief 検証済みの有界パラメータ値。
+            BoundedParam param;
+
+            /// @brief スタック配列全体のゼロ初期化を避ける空コンストラクタ。
+            // NOLINTNEXTLINE(modernize-use-equals-default)
+            StagedBoundedParamSlot() noexcept {}
+        };
+
+        static_assert(std::is_trivially_copyable_v<BoundedParam>);
+        static_assert(std::is_trivially_destructible_v<BoundedParam>);
+
+        /// @brief ヒープ確保ゼロかつ単一パスの `std::exp`・境界検証で ARD
         /// 長さスケール（および任意の追加パラメータ）をアトミックに更新します。
-        /// @details `d <= 256` ではスタック配列上に検証済み `BoundedParam` を 1 パス構築してから一括反映し、
-        /// `d > 256` の超高次元入力でもヒープ確保を発生させずに事前検証＋反映のロールバック安全性を維持します。
+        /// @details `d <= 256` では未初期化スタックスロットの先頭 `d` 要素のみへ検証済み `BoundedParam`
+        /// を 1 パス構築してから `with_value()` 再検証なしで一括コピーし、`d > 256`
+        /// でもヒープ確保ゼロでロールバック安全性を維持します。
         /// @param[in,out] lengthscales 更新対象の次元別有界長さスケールベクタ。
         /// @param[in] log_ls 長さ `lengthscales.size()` の対数空間長さスケールスパン。
         /// @param[in,out] extra 更新対象の任意追加パラメータ（RQ-ARD の `alpha_` など、不要時は `nullptr`）。
@@ -156,7 +175,7 @@ namespace cxxgpr
             const std::size_t d = lengthscales.size();
             if (d <= k_stack_cap)
             {
-                std::array<double, k_stack_cap> staged_vals;
+                std::array<StagedBoundedParamSlot, k_stack_cap> staged;
                 for (std::size_t i = 0U; i < d; ++i)
                 {
                     auto next = update_param_from_log(lengthscales[i], log_ls[i]);
@@ -164,7 +183,7 @@ namespace cxxgpr
                     {
                         return std::unexpected(std::move(next).error());
                     }
-                    staged_vals[i] = next->value();
+                    std::construct_at(&staged[i].param, *next);
                 }
                 std::optional<BoundedParam> next_extra;
                 if (extra != nullptr)
@@ -178,10 +197,7 @@ namespace cxxgpr
                 }
                 for (std::size_t i = 0U; i < d; ++i)
                 {
-                    if (auto committed = lengthscales[i].with_value(staged_vals[i]); committed.has_value())
-                    {
-                        lengthscales[i] = *committed;
-                    }
+                    lengthscales[i] = staged[i].param;
                 }
                 if (extra != nullptr && next_extra.has_value())
                 {
