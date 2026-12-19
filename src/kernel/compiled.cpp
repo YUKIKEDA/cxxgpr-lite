@@ -42,8 +42,8 @@ namespace cxxgpr
         [[nodiscard]] bool leaf_reads_distances(const KernelLeaf& leaf) noexcept
         {
             return std::holds_alternative<RbfKernel>(leaf) || std::holds_alternative<MaternKernel>(leaf)
-                || std::holds_alternative<PeriodicKernel>(leaf) || std::holds_alternative<RationalQuadraticKernel>(leaf)
-;
+                || std::holds_alternative<PeriodicKernel>(leaf)
+                || std::holds_alternative<RationalQuadraticKernel>(leaf);
         }
 
         /// @brief `leaf` の評価がパックド次元別 ARD 二乗差を利用できる場合 true を返す。
@@ -128,9 +128,13 @@ namespace cxxgpr
             return {};
         }
 
+        /// @brief `add_into` の型エイリアスまたはスコープ導入宣言。
         using detail::add_into;
+        /// @brief `fill_region` の型エイリアスまたはスコープ導入宣言。
         using detail::fill_region;
+        /// @brief `mul_into` の型エイリアスまたはスコープ導入宣言。
         using detail::mul_into;
+        /// @brief `scale_region` の型エイリアスまたはスコープ導入宣言。
         using detail::scale_region;
 
     }  // namespace
@@ -212,8 +216,8 @@ namespace cxxgpr
 
     /// @brief `CompiledKernel<T>` の内部平坦化木表現および評価エンジン。
     /// @details ネストされた `KernelSpec` の和・積木を結合則により平坦化した `SumTerm` と `ProductTerm` ノードへ
-    /// コンパイルし、深さ優先・左から右の順序でハイパーパラメータを束縛し、ゼロアロケーション評価のため ARD 長さスケールを
-    /// キャッシュし、値・勾配・ヘシアン・`keep_plan`・`weighted_grads` の各パスを実装する。
+    /// コンパイルし、深さ優先・左から右の順序でハイパーパラメータを束縛し、ゼロアロケーション評価のため ARD
+    /// 長さスケールを キャッシュし、値・勾配・ヘシアン・`keep_plan`・`weighted_grads` の各パスを実装する。
     /// @tparam T 格納浮動小数点スカラー型。
     template <KernelScalarConcept T> struct CompiledKernel<T>::Impl
     {
@@ -797,7 +801,8 @@ namespace cxxgpr
 
         // --- 評価ヘルパー ---
 
-        /// @brief 再帰フレームで `GprError` を構築しないよう、アウトオブラインで `err` に WorkspaceTooSmall を書き込む。
+        /// @brief 再帰フレームで `GprError` を構築しないよう、アウトオブラインで `err` に WorkspaceTooSmall
+        /// を書き込む。
         /// @param[out] err 出力先エラースロット。
         /// @return 常に false。
         [[nodiscard]] static CXXGPR_NOINLINE bool fail_workspace_too_small(std::optional<GprError>& err) noexcept
@@ -888,6 +893,7 @@ namespace cxxgpr
         {
             const std::size_t rows = root_out.rows();
             const std::size_t cols = root_out.cols();
+
             struct Ops
             {
                 const Impl* self;
@@ -896,41 +902,48 @@ namespace cxxgpr
                 std::size_t cols;
 
                 [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+
                 [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
-                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
                 {
                     return std::holds_alternative<SumTerm>(t) ? std::get<SumTerm>(t).terms
                                                               : std::get<ProductTerm>(t).terms;
                 }
+
                 [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+
                 [[nodiscard]] T constant_scale(const std::vector<Term>& ts) const noexcept
                 {
                     return self->constant_scale(ts);
                 }
+
                 [[nodiscard]] bool eval_leaf(const Term& t, MatrixMut<T> dst, std::size_t lvl) const
                 {
                     return ctx.eval_leaf(std::get<LeafRef>(t).leaf_idx, dst, lvl, ctx.err);
                 }
+
                 [[nodiscard]] bool ensure_nested(std::size_t lvl) const
                 {
                     return self->ensure_nested_ok(ctx.nested, lvl, rows, cols, ctx.err);
                 }
+
                 [[nodiscard]] MatrixMut<T> nested_level(std::size_t lvl) const
                 {
                     return ctx.nested.level(lvl, rows, cols);
                 }
-                void add_buf(MatrixMut<T> dst, MatrixMut<T> src) const noexcept
-                {
-                    add_into(dst, src.as_ref());
-                }
-                void mul_buf(MatrixMut<T> dst, MatrixMut<T> src) const noexcept
-                {
-                    mul_into(dst, src.as_ref());
-                }
+
+                void add_buf(MatrixMut<T> dst, MatrixMut<T> src) const noexcept { add_into(dst, src.as_ref()); }
+
+                void mul_buf(MatrixMut<T> dst, MatrixMut<T> src) const noexcept { mul_into(dst, src.as_ref()); }
+
                 void fill(MatrixMut<T> dst, T val) const noexcept { fill_region(dst, val); }
+
                 void scale(MatrixMut<T> dst, T val) const noexcept { scale_region(dst, val); }
+
                 [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx.err); }
             };
+
             return detail::eval_kernel_tree<Term, MatrixMut<T>, T>(
                 root_term, root_out, root_scratch, root_level_idx, Ops{this, ctx, rows, cols}
             );
@@ -1031,9 +1044,7 @@ namespace cxxgpr
         ) const
         {
             const KernelLeaf& kl = leaves[leaf_idx];
-            return capture_expected(
-                detail::leaf_apply_cross_points(kl, x1, x2, out, cached_ls[leaf_idx], true), err
-            );
+            return capture_expected(detail::leaf_apply_cross_points(kl, x1, x2, out, cached_ls[leaf_idx], true), err);
         }
 
         /// @brief `bool` とアウトオブラインエラースロットを用いる `eval_term_cross_points` の再帰本体。
@@ -1151,15 +1162,19 @@ namespace cxxgpr
                 const FillDiagCtx* ctx;
 
                 [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+
                 [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
-                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
                 {
                     return is_sum(t) ? std::get<SumTerm>(t).terms : std::get<ProductTerm>(t).terms;
                 }
+
                 [[nodiscard]] bool eval_leaf(const Term& t, std::span<T> out) const
                 {
                     return self->fill_diag_leaf_step(std::get<LeafRef>(t).leaf_idx, ctx->x, out, ctx->err);
                 }
+
                 [[nodiscard]] T* scratch_slice(std::size_t level_idx, std::size_t n) const
                 {
                     const std::size_t slice_offset = level_idx * n;
@@ -1170,8 +1185,10 @@ namespace cxxgpr
                     }
                     return ctx->scratch_vec.data() + slice_offset;
                 }
-                [[nodiscard]] bool fail_empty() const noexcept { return fail_empty_composite(ctx->err); }
+
+                [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx->err); }
             };
+
             return detail::eval_kernel_diag_tree(root_term, root_out, root_level_idx, Ops{this, &ctx});
         }
 
@@ -1207,12 +1224,16 @@ namespace cxxgpr
         /// @param[in] dist 対称な n x n 下三角二乗距離行列。
         /// @param[in] out 次数 n の出力先通常下三角 RFP ビュー。
         /// @return 成功時は空の expected、モード・形状・有限性違反時は GprError。
+        /// @param[in] term `term` パラメータ。
         [[nodiscard]] bool is_constant_term(const Term& term) const noexcept
         {
             const auto* ref = std::get_if<LeafRef>(&term);
             return ref != nullptr && std::holds_alternative<ConstantKernel>(leaves[ref->leaf_idx]);
         }
 
+        /// @brief `constant_scale` を実行する。
+        /// @param[in] terms `terms` パラメータ。
+        /// @return `constant_scale` の計算結果。
         [[nodiscard]] T constant_scale(std::span<const Term> terms) const noexcept
         {
             T scale = T{1};
@@ -1229,6 +1250,10 @@ namespace cxxgpr
             return scale;
         }
 
+        /// @brief `validate_rfp_dist_call` を実行する。
+        /// @param[in] dist `dist` パラメータ。
+        /// @param[in,out] out 計算結果の書き込み先出力バッファ。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         [[nodiscard]] std::expected<void, GprError> validate_rfp_dist_call(MatrixRef<T> dist, RfpRef<T> out) const
         {
             if (coord_mode == CoordMode::Points || coord_mode == CoordMode::Mixed)
@@ -1344,6 +1369,7 @@ namespace cxxgpr
         ) const
         {
             const std::size_t n = root_out.order();
+
             struct Ops
             {
                 const Impl* self;
@@ -1351,32 +1377,45 @@ namespace cxxgpr
                 std::size_t n;
 
                 [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+
                 [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
-                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
                 {
                     return std::holds_alternative<SumTerm>(t) ? std::get<SumTerm>(t).terms
                                                               : std::get<ProductTerm>(t).terms;
                 }
+
                 [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+
                 [[nodiscard]] T constant_scale(const std::vector<Term>& ts) const noexcept
                 {
                     return self->constant_scale(ts);
                 }
+
                 [[nodiscard]] bool eval_leaf(const Term& t, RfpMut<T> dst, std::size_t lvl) const
                 {
                     return ctx.eval_leaf(std::get<LeafRef>(t).leaf_idx, dst, lvl, ctx.err);
                 }
+
                 [[nodiscard]] bool ensure_nested(std::size_t lvl) const
                 {
                     return self->ensure_rfp_nested_ok(ctx.nested, lvl, n, ctx.err);
                 }
+
                 [[nodiscard]] RfpMut<T> nested_level(std::size_t lvl) const { return ctx.nested.rfp_level(lvl, n); }
+
                 void add_buf(RfpMut<T> dst, RfpMut<T> src) const noexcept { detail::add_rfp(dst, src.as_ref()); }
+
                 void mul_buf(RfpMut<T> dst, RfpMut<T> src) const noexcept { detail::mul_rfp(dst, src.as_ref()); }
+
                 void fill(RfpMut<T> dst, T val) const noexcept { detail::fill_rfp(dst, val); }
+
                 void scale(RfpMut<T> dst, T val) const noexcept { detail::scale_rfp(dst, val); }
+
                 [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx.err); }
             };
+
             return detail::eval_kernel_tree<Term, RfpMut<T>, T>(
                 root_term, root_out, root_scratch, root_level_idx, Ops{this, ctx, n}
             );
@@ -1420,7 +1459,7 @@ namespace cxxgpr
             if (cache != nullptr && cache->has_dist() && leaf_reads_distances(kl))
             {
                 const MatrixRef<T> dv = cache->dist_view();
-                return detail::leaf_apply_dist_rfp(kl, dv, out);
+                return detail::leaf_apply_dist_rfp(kl, dv, out, false, true);
             }
             return detail::leaf_apply_points_rfp(kl, x, out, cached_ls[leaf_idx]);
         }
@@ -1531,9 +1570,7 @@ namespace cxxgpr
         ) const
         {
             std::optional<GprError> err;
-            if (!eval_term_points_rfp_rec(
-                    term, x, out, scratch, nested, level_idx, cache, err
-                ))
+            if (!eval_term_points_rfp_rec(term, x, out, scratch, nested, level_idx, cache, err))
             {
                 return std::unexpected(
                     err.has_value() ? std::move(*err)
@@ -1600,141 +1637,51 @@ namespace cxxgpr
             const Term& root_term, const RfpMut<T>& root_out, std::size_t root_level_idx, const CombineRfpCtx& ctx
         ) const
         {
-            struct CombineFrame
-            {
-                const Term* term{nullptr};
-                T* out_data{nullptr};
-                T* pending_rhs{nullptr};
-                std::size_t level_idx{0U};
-                std::size_t child_idx{0U};
-                bool is_sum{false};
-            };
-
             const std::size_t n = root_out.order();
-            constexpr std::size_t k_inline_depth = 16U;
-            std::array<CombineFrame, k_inline_depth> inline_frames{};
-            std::optional<std::vector<CombineFrame>> overflow_frames;
-            std::size_t depth = 0U;
 
-            auto push_frame = [&](const CombineFrame& frame)
+            struct Ops
             {
-                if (depth < k_inline_depth)
+                const Impl* self;
+                const CombineRfpCtx* ctx;
+                std::size_t n;
+
+                [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return std::holds_alternative<LeafRef>(t); }
+
+                [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
                 {
-                    inline_frames[depth] = frame;
+                    return is_sum(t) ? std::get<SumTerm>(t).terms : std::get<ProductTerm>(t).terms;
                 }
-                else
+
+                [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+
+                [[nodiscard]] bool is_white(const Term& t) const noexcept
                 {
-                    if (!overflow_frames.has_value())
-                    {
-                        overflow_frames.emplace();
-                    }
-                    overflow_frames->push_back(frame);
+                    const auto* ref = std::get_if<LeafRef>(&t);
+                    return ref != nullptr && std::holds_alternative<WhiteKernel>(self->leaves[ref->leaf_idx]);
                 }
-                ++depth;
+
+                [[nodiscard]] RfpRef<T> leaf_gram(const Term& t) const
+                {
+                    return ctx->leaf_grams[std::get<LeafRef>(t).leaf_idx];
+                }
+
+                [[nodiscard]] bool ensure_nested(std::size_t lvl) const
+                {
+                    return self->ensure_rfp_nested_ok(ctx->nested, lvl, n, ctx->err);
+                }
+
+                [[nodiscard]] RfpMut<T> nested_level(std::size_t lvl) const noexcept
+                {
+                    return ctx->nested.rfp_level(lvl, n);
+                }
+
+                [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx->err); }
             };
-            auto top_frame = [&]() noexcept -> CombineFrame&
-            {
-                return (depth <= k_inline_depth) ? inline_frames[depth - 1U] : overflow_frames->back();
-            };
-            auto pop_frame = [&]() noexcept
-            {
-                if (depth > k_inline_depth)
-                {
-                    overflow_frames->pop_back();
-                }
-                --depth;
-            };
 
-            const Term* cur_term = &root_term;
-            T* cur_out = root_out.data();
-            std::size_t cur_level = root_level_idx;
-
-            for (;;)
-            {
-                bool has_completed = false;
-                if (const auto* leaf = std::get_if<LeafRef>(cur_term))
-                {
-                    detail::copy_rfp(RfpMut<T>(cur_out, n), ctx.leaf_grams[leaf->leaf_idx]);
-                    has_completed = true;
-                }
-                else
-                {
-                    const bool is_sum = std::holds_alternative<SumTerm>(*cur_term);
-                    const auto& terms =
-                        is_sum ? std::get<SumTerm>(*cur_term).terms : std::get<ProductTerm>(*cur_term).terms;
-                    if (terms.empty())
-                    {
-                        return fail_empty_composite(ctx.err);
-                    }
-                    CombineFrame frame{};
-                    frame.term = cur_term;
-                    frame.out_data = cur_out;
-                    frame.level_idx = cur_level;
-                    frame.child_idx = 1U;
-                    frame.is_sum = is_sum;
-                    push_frame(frame);
-                    cur_term = &terms[0];
-                    continue;
-                }
-
-                while (has_completed)
-                {
-                    if (depth == 0U)
-                    {
-                        return true;
-                    }
-                    CombineFrame& top = top_frame();
-                    const RfpMut<T> out_rfp(top.out_data, n);
-                    if (top.pending_rhs != nullptr)
-                    {
-                        if (top.is_sum)
-                        {
-                            detail::add_rfp(out_rfp, RfpRef<T>(top.pending_rhs, n));
-                        }
-                        else
-                        {
-                            detail::mul_rfp(out_rfp, RfpRef<T>(top.pending_rhs, n));
-                        }
-                        top.pending_rhs = nullptr;
-                    }
-                    const auto& terms =
-                        top.is_sum ? std::get<SumTerm>(*top.term).terms : std::get<ProductTerm>(*top.term).terms;
-                    while (top.child_idx < terms.size())
-                    {
-                        const Term& child = terms[top.child_idx++];
-                        if (const auto* leaf = std::get_if<LeafRef>(&child))
-                        {
-                            if (top.is_sum)
-                            {
-                                detail::add_rfp(out_rfp, ctx.leaf_grams[leaf->leaf_idx]);
-                            }
-                            else
-                            {
-                                detail::mul_rfp(out_rfp, ctx.leaf_grams[leaf->leaf_idx]);
-                            }
-                            continue;
-                        }
-                        if (!ensure_rfp_nested_ok(ctx.nested, top.level_idx, n, ctx.err))
-                        {
-                            return false;
-                        }
-                        const auto buf = ctx.nested.rfp_level(top.level_idx, n);
-                        top.pending_rhs = buf.data();
-                        cur_term = &child;
-                        cur_out = buf.data();
-                        cur_level = top.level_idx + 1U;
-                        has_completed = false;
-                        break;
-                    }
-                    if (has_completed)
-                    {
-                        pop_frame();
-                    }
-                }
-            }
+            return detail::eval_combine_rfp_tree<Term, T>(root_term, root_out, root_level_idx, Ops{this, &ctx, n});
         }
-
-
     };
 
     // --- CompiledKernel<T> 公開メソッド ---
@@ -1832,8 +1779,6 @@ namespace cxxgpr
         return CompiledKernel<T>(std::move(impl));
     }
 
-
-
     /// @brief コンパイル済みカーネル内の対数空間ハイパーパラメータ総数を返す。
     /// @details `parameter_bindings().size()` と等しい。
     /// @tparam T 格納浮動小数点スカラー型。
@@ -1895,7 +1840,8 @@ namespace cxxgpr
         return impl_->leaf_dims;
     }
 
-    /// @brief このコンパイル済みカーネルと行列形状 `(rows, cols)` に合わせた `NestedBuffers<T>` ワークスペースを確保する。
+    /// @brief このコンパイル済みカーネルと行列形状 `(rows, cols)` に合わせた `NestedBuffers<T>`
+    /// ワークスペースを確保する。
     /// @details `nested_depth()` 個の連続行列を事前確保する。
     /// @tparam T 格納浮動小数点スカラー型。
     /// @param[in] rows 行列の行容量。
@@ -1906,7 +1852,6 @@ namespace cxxgpr
     {
         return NestedBuffers<T>(impl_->nested_depth, rows, cols);
     }
-
 
     /// @brief 対称評価用のパックド RFP ネストバッファを確保する。
     /// @tparam T 格納浮動小数点スカラー型。
@@ -2141,7 +2086,8 @@ namespace cxxgpr
     }
 
     /// @brief 平坦化されたグローバルパラメータ `param_idx` を所有するコンパイル済みリーフインデックスを返す。
-    /// @details インクリメンタルリーフキャッシュ評価器で、変更されたパラメータインデックスからダーティリーフを特定するために用いる。
+    /// @details
+    /// インクリメンタルリーフキャッシュ評価器で、変更されたパラメータインデックスからダーティリーフを特定するために用いる。
     /// @tparam T 格納浮動小数点スカラー型。
     /// @param[in] param_idx グローバルハイパーパラメータインデックス。
     /// @return `[0, num_leaves())` 内の 0 始まりリーフインデックス、または `GprErrorCode::IndexOutOfRange`。
@@ -2363,7 +2309,8 @@ namespace cxxgpr
             return {};
         }
         return detail::leaf_commit_ard_s2_rfp(
-            kl, impl_->cached_ls[leaf_idx], x, std::span<const T>{}, x.rows(), ard_s2_cache, prev_ls, s2_valid, inc_steps
+            kl, impl_->cached_ls[leaf_idx], x, std::span<const T>{}, x.rows(), ard_s2_cache, prev_ls, s2_valid,
+            inc_steps
         );
     }
 

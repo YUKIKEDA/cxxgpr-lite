@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file exact_bench.cpp
-/// @brief Google Benchmark suite for cxxgpr-lite (MKL RFP MixedPrecision<ReevaluateKernel> & derivative-free optimizers).
+/// @brief Google Benchmark suite for cxxgpr-lite (MKL RFP MixedPrecision<ReevaluateKernel> & derivative-free
+/// optimizers).
 
 #include "cxxgpr/core/build_info.hpp"
 #include "cxxgpr/core/rng.hpp"
@@ -19,13 +20,21 @@
 namespace
 {
 
+    /// @brief `ForresterData` の状態と補助操作を保持する内部型。
     struct ForresterData
     {
+        /// @brief `x` を保持するメンバまたは定数。
         std::vector<double> x;
+        /// @brief `y` を保持するメンバまたは定数。
         std::vector<double> y;
+        /// @brief `xq` を保持するメンバまたは定数。
         std::vector<double> xq;
     };
 
+    /// @brief `make_forrester` を実行する。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] m クエリ点数または列数。
+    /// @return `make_forrester` の計算結果。
     ForresterData make_forrester(std::size_t n, std::size_t m = 64)
     {
         ForresterData d;
@@ -46,6 +55,10 @@ namespace
         return d;
     }
 
+    /// @brief `make_sqdist_1d` を実行する。
+    /// @param[in] a `a` パラメータ。
+    /// @param[in] b `b` パラメータ。
+    /// @return `make_sqdist_1d` の計算結果。
     std::vector<double> make_sqdist_1d(const std::vector<double>& a, const std::vector<double>& b)
     {
         std::vector<double> out(a.size() * b.size());
@@ -60,15 +73,20 @@ namespace
         return out;
     }
 
+    /// @brief `bm_build_info` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_build_info(benchmark::State& state)
     {
         for (auto _ : state)
         {
-            const auto info = cxxgpr::build_info();
+            // ビルド構成メタデータの取得コストを計測する。
+            auto info = cxxgpr::build_info();
             benchmark::DoNotOptimize(info);
         }
     }
 
+    /// @brief `bm_forrester_factor` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_forrester_factor(benchmark::State& state)
     {
         const auto n = static_cast<std::size_t>(state.range(0));
@@ -85,6 +103,8 @@ namespace
         }
     }
 
+    /// @brief `bm_forrester_fit_nelder_mead` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_forrester_fit_nelder_mead(benchmark::State& state)
     {
         const auto n = static_cast<std::size_t>(state.range(0));
@@ -102,6 +122,8 @@ namespace
         }
     }
 
+    /// @brief `bm_forrester_predict_into` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_forrester_predict_into(benchmark::State& state)
     {
         const auto n = static_cast<std::size_t>(state.range(0));
@@ -123,6 +145,8 @@ namespace
         }
     }
 
+    /// @brief `bm_ard_sphere_fit_fsa_cached` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_ard_sphere_fit_fsa_cached(benchmark::State& state)
     {
         constexpr std::size_t n = 128U;
@@ -143,9 +167,8 @@ namespace
         const auto spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
             * cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(ls).value());
         const auto opt = cxxgpr::optimizer::FastSimulatedAnnealing{}.with_max_iterations(60U).with_seed(7U);
-        const auto trainer = cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec, opt)
-                                 .with_noise_variance(1e-3)
-                                 .value();
+        const auto trainer =
+            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec, opt).with_noise_variance(1e-3).value();
         const cxxgpr::MatrixRef<double> x_ref(x.data(), n, d, n);
 
         for (auto _ : state)
@@ -155,6 +178,8 @@ namespace
         }
     }
 
+    /// @brief `bm_distance_forrester_factor` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_distance_forrester_factor(benchmark::State& state)
     {
         const auto n = static_cast<std::size_t>(state.range(0));
@@ -174,6 +199,8 @@ namespace
         }
     }
 
+    /// @brief `bm_distance_forrester_predict_into` のホットパス実行時間を計測するベンチマーク。
+    /// @param[in,out] state `state` パラメータ。
     void bm_distance_forrester_predict_into(benchmark::State& state)
     {
         const auto n = static_cast<std::size_t>(state.range(0));

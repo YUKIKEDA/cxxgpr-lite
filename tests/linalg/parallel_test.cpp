@@ -37,6 +37,8 @@ namespace
         constexpr std::size_t n = 129;
         for (const std::size_t threads : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{8}})
         {
+            // OpenMP ランタイム初回スレッドプール初期化をウォームアップした後にホットパスのゼロ確保を監査する。
+            cxxgpr::linalg::parallel_for_lower_blocks(n, threads, [](std::size_t, std::size_t) {});
             std::vector<int> visits(n, 0);
             // ワーカーディスパッチ全体で並列ループ本体が動的メモリ確保を行わないことを監査する。
             {
@@ -58,7 +60,5 @@ namespace
             }
         }
     }
-
-
 
 }  // namespace

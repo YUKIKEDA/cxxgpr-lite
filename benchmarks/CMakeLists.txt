@@ -7,6 +7,6 @@ add_executable(cxxgpr_bench
 cxxgpr_configure_target(cxxgpr_bench)
 target_link_libraries(cxxgpr_bench PRIVATE
     cxxgpr::cxxgpr
-    cxxgpr::eigen
     benchmark::benchmark
+    benchmark::benchmark_main
 )

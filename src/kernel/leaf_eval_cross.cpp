@@ -52,12 +52,9 @@ namespace cxxgpr::detail
                     const T wc = has_weights ? weights[dim + 2U] : T{1};
                     const T wd = has_weights ? weights[dim + 3U] : T{1};
                     detail::add_scaled_sq_diff_slice_4(
-                        col_ptr,
-                        x1.col(dim).data() + begin, x2.col(dim)[col], wa,
-                        x1.col(dim + 1U).data() + begin, x2.col(dim + 1U)[col], wb,
-                        x1.col(dim + 2U).data() + begin, x2.col(dim + 2U)[col], wc,
-                        x1.col(dim + 3U).data() + begin, x2.col(dim + 3U)[col], wd,
-                        len
+                        col_ptr, x1.col(dim).data() + begin, x2.col(dim)[col], wa, x1.col(dim + 1U).data() + begin,
+                        x2.col(dim + 1U)[col], wb, x1.col(dim + 2U).data() + begin, x2.col(dim + 2U)[col], wc,
+                        x1.col(dim + 3U).data() + begin, x2.col(dim + 3U)[col], wd, len
                     );
                 }
                 for (; dim < d; ++dim)
@@ -68,10 +65,6 @@ namespace cxxgpr::detail
                 slice_fn(col_ptr, len);
             }
         }
-
-
-
-
 
         /// @brief 矩形相互二乗距離行列および出力ビューの次元と任意の有限性を
         /// 検証します。
@@ -85,7 +78,8 @@ namespace cxxgpr::detail
         /// @return 成功時は空の `expected`、入力または形状の検証失敗時はエラー。
         /// @retval GprErrorCode::EmptyInput `dist` の行数または列数が0の場合。
         /// @retval GprErrorCode::LengthMismatch `out` の形状が `dist` と異なる場合。
-        /// @retval GprErrorCode::NonFiniteInput `validate_entries` が `true` かつ `dist` のいずれかの要素が非有限の場合。
+        /// @retval GprErrorCode::NonFiniteInput `validate_entries` が `true` かつ `dist`
+        /// のいずれかの要素が非有限の場合。
         template <typename DistT, KernelScalarConcept OutT>
         [[nodiscard]] std::expected<void, GprError> validate_cross_dist(
             MatrixRef<DistT> dist, MatrixMut<OutT> out, bool validate_entries = true
@@ -121,7 +115,6 @@ namespace cxxgpr::detail
             }
             return {};
         }
-
 
         /// @brief 2つの点行列と相互共分散出力行列を検証します。
         /// @details 非空検証、`(x1.rows(), x2.rows())` の出力形状検証、特徴次元の一致、および
@@ -186,7 +179,6 @@ namespace cxxgpr::detail
             return acc;
         }
 
-
         /// @brief `elem_fn` を用いて距離行列から矩形相互出力行列を埋めます。
         /// @details 列数または総要素数が閾値を超えた場合にOpenMPで列方向に並列化します。
         /// @tparam T 格納用浮動小数点スカラー型。
@@ -213,7 +205,6 @@ namespace cxxgpr::detail
                 }
             }
         }
-
 
         /// @brief `elem_fn` を用いて2つの点行列から矩形相互出力行列を埋めます。
         /// @details 行列面積が閾値を超えた場合にOpenMPで列方向に並列化します。
@@ -243,7 +234,6 @@ namespace cxxgpr::detail
             }
         }
 
-
         /// @brief 矩形相互二乗距離行列に対して単一のカーネルリーフを評価します。
         /// @details `WhiteKernel` の相互共分散では全要素に0を書き込み、座標専用リーフは拒否します。
         /// @tparam T 格納用浮動小数点スカラー型。
@@ -255,10 +245,7 @@ namespace cxxgpr::detail
         /// @retval GprErrorCode::UnsupportedKernelOperation `leaf` が点座標を必要とする場合。
         template <KernelScalarConcept T>
         [[nodiscard]] std::expected<void, GprError> eval_leaf_cross_dist(
-            const KernelLeaf& leaf,
-            MatrixRef<T> dist,
-            MatrixMut<T> out,
-            bool validate_entries
+            const KernelLeaf& leaf, MatrixRef<T> dist, MatrixMut<T> out, bool validate_entries
         )
         {
             // 矩形相互距離行列および出力形状を検証します。
@@ -287,8 +274,7 @@ namespace cxxgpr::detail
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        copy_cross_col(col);
-                        detail::exp_scaled_nonpos_in_place(&out(0U, col), n_rows, neg_inv_2l2);
+                        detail::exp_scaled_nonpos(&dist(0U, col), &out(0U, col), n_rows, neg_inv_2l2);
                     }
                     return {};
                 }
@@ -303,8 +289,7 @@ namespace cxxgpr::detail
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        copy_cross_col(col);
-                        detail::matern_s2_in_place(&out(0U, col), n_rows, scale_sq, nu);
+                        detail::matern_s2(&dist(0U, col), &out(0U, col), n_rows, scale_sq, nu);
                     }
                     return {};
                 }
@@ -424,10 +409,9 @@ namespace cxxgpr::detail
                         return with_ard_inv_ell2<T>(
                             ls, T{1}, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
                         {
-                            eval_cross_points_sq_dist_cols(
-                                x1, x2, out, weights, [](T* col_ptr, std::size_t len)
-                            { detail::exp_scaled_nonpos_in_place(col_ptr, len, T{-0.5}); }
-                            );
+                            eval_cross_points_sq_dist_cols(x1, x2, out, weights, [](T* col_ptr, std::size_t len) {
+                                detail::exp_scaled_nonpos_in_place(col_ptr, len, T{-0.5});
+                            });
                             return {};
                         }
                         );
@@ -458,10 +442,9 @@ namespace cxxgpr::detail
                         return with_ard_inv_ell2<T>(
                             ls, T{1}, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
                         {
-                            eval_cross_points_sq_dist_cols(
-                                x1, x2, out, weights, [c, nu](T* col_ptr, std::size_t len)
-                            { detail::matern_s2_in_place(col_ptr, len, c, nu); }
-                            );
+                            eval_cross_points_sq_dist_cols(x1, x2, out, weights, [c, nu](T* col_ptr, std::size_t len) {
+                                detail::matern_s2_in_place(col_ptr, len, c, nu);
+                            });
                             return {};
                         }
                         );
@@ -505,10 +488,9 @@ namespace cxxgpr::detail
                         return with_ard_inv_ell2<T>(
                             ls, inv_2alpha, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
                         {
-                            eval_cross_points_sq_dist_cols(
-                                x1, x2, out, weights, [alpha](T* col_ptr, std::size_t len)
-                            { transform_rq_slice_in_place(col_ptr, len, T{1}, alpha); }
-                            );
+                            eval_cross_points_sq_dist_cols(x1, x2, out, weights, [alpha](T* col_ptr, std::size_t len) {
+                                transform_rq_slice_in_place(col_ptr, len, T{1}, alpha);
+                            });
                             return {};
                         }
                         );
@@ -545,12 +527,9 @@ namespace cxxgpr::detail
                             for (; dim + 4U <= d; dim += 4U)
                             {
                                 detail::axpy_slice_4(
-                                    tile_ptr,
-                                    x1.col(dim).data() + t0, x2.col(dim)[col],
-                                    x1.col(dim + 1U).data() + t0, x2.col(dim + 1U)[col],
-                                    x1.col(dim + 2U).data() + t0, x2.col(dim + 2U)[col],
-                                    x1.col(dim + 3U).data() + t0, x2.col(dim + 3U)[col],
-                                    tlen
+                                    tile_ptr, x1.col(dim).data() + t0, x2.col(dim)[col], x1.col(dim + 1U).data() + t0,
+                                    x2.col(dim + 1U)[col], x1.col(dim + 2U).data() + t0, x2.col(dim + 2U)[col],
+                                    x1.col(dim + 3U).data() + t0, x2.col(dim + 3U)[col], tlen
                                 );
                             }
                             for (; dim < d; ++dim)
@@ -573,13 +552,16 @@ namespace cxxgpr::detail
         }
     }  // namespace
 
+    /// @brief `leaf_apply_cross_dist` を実行する。
     /// @return 成功時は空の `expected`、検証または演算失敗時はエラー。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] leaf 評価対象の単一カーネルリーフ。
+    /// @param[in] dist `dist` パラメータ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in] validate_entries `validate_entries` パラメータ。
     template <KernelScalarConcept T>
     std::expected<void, GprError> leaf_apply_cross_dist(
-        const KernelLeaf& leaf,
-        MatrixRef<T> dist,
-        MatrixMut<T> out,
-        bool validate_entries
+        const KernelLeaf& leaf, MatrixRef<T> dist, MatrixMut<T> out, bool validate_entries
     )
     {
         return eval_leaf_cross_dist(leaf, dist, out, validate_entries);
@@ -629,20 +611,10 @@ namespace cxxgpr::detail
         const KernelLeaf&, MatrixRef<float>, MatrixMut<float>, bool
     );
     template std::expected<void, GprError> leaf_apply_cross_points<double>(
-        const KernelLeaf&,
-        MatrixRef<double>,
-        MatrixRef<double>,
-        MatrixMut<double>,
-        std::span<const double>,
-        bool
+        const KernelLeaf&, MatrixRef<double>, MatrixRef<double>, MatrixMut<double>, std::span<const double>, bool
     );
     template std::expected<void, GprError> leaf_apply_cross_points<float>(
-        const KernelLeaf&,
-        MatrixRef<float>,
-        MatrixRef<float>,
-        MatrixMut<float>,
-        std::span<const double>,
-        bool
+        const KernelLeaf&, MatrixRef<float>, MatrixRef<float>, MatrixMut<float>, std::span<const double>, bool
     );
 
 }  // namespace cxxgpr::detail

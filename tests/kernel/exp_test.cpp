@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-11, DES-12
 /// @file exp_test.cpp
 /// @brief FastApprox 指数評価、Matern オーバーフロー、SIMD 有限性の単体・性質テスト。
 
 #include "cxxgpr/kernel/exp.hpp"
+
 #include "cxxgpr/core/checked.hpp"
+#include "cxxgpr/kernel/compiled.hpp"
+#include "cxxgpr/kernel/distance.hpp"
+#include "cxxgpr/kernel/leaves.hpp"
+#include "cxxgpr/kernel/spec.hpp"
 
 #include <gtest/gtest.h>
 
@@ -14,14 +20,10 @@
 #include <optional>
 #include <vector>
 
-#include "cxxgpr/kernel/compiled.hpp"
-#include "cxxgpr/kernel/distance.hpp"
-#include "cxxgpr/kernel/leaves.hpp"
-#include "cxxgpr/kernel/spec.hpp"
-
 namespace
 {
 
+    /// @brief `KernelExpTest.FastApproxDoubleAccuracyAndExtremes` の動作・境界条件・契約を検証するテストケース。
     TEST(KernelExpTest, FastApproxDoubleAccuracyAndExtremes)
     {
         for (int i = 0; i <= 500; ++i)
@@ -49,6 +51,7 @@ namespace
         EXPECT_TRUE(std::isnan(cxxgpr::detail::fast_exp_f64(std::numeric_limits<double>::quiet_NaN())));
     }
 
+    /// @brief `KernelExpTest.FastApproxFloatAccuracyAndExtremes` の動作・境界条件・契約を検証するテストケース。
     TEST(KernelExpTest, FastApproxFloatAccuracyAndExtremes)
     {
         for (int i = 0; i <= 500; ++i)
@@ -69,6 +72,7 @@ namespace
         EXPECT_TRUE(std::isnan(cxxgpr::detail::fast_exp_f32(std::numeric_limits<float>::quiet_NaN())));
     }
 
+    /// @brief `KernelExpTest.MaternOverflowReturnsZeroNotNaN` の動作・境界条件・契約を検証するテストケース。
     TEST(KernelExpTest, MaternOverflowReturnsZeroNotNaN)
     {
         constexpr std::size_t n = 19U;
@@ -160,8 +164,8 @@ namespace
                 std::vector<float> scratch(rfp_len, 0.0F);
                 ASSERT_TRUE(compiled
                         .apply_points(
-                            cxxgpr::MatrixRef<float>(x_data.data(), n, 1U, n),
-                            cxxgpr::RfpMut<float>(out.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n)
+                            cxxgpr::MatrixRef<float>(x_data.data(), n, 1U, n), cxxgpr::RfpMut<float>(out.data(), n),
+                            cxxgpr::RfpMut<float>(scratch.data(), n)
                         )
                         .has_value());
                 const cxxgpr::RfpRef<float> view(out.data(), n);
@@ -176,6 +180,7 @@ namespace
         }
     }
 
+    /// @brief `KernelExpTest.SimdFinitenessBoundariesAndPositions` の動作・境界条件・契約を検証するテストケース。
     TEST(KernelExpTest, SimdFinitenessBoundariesAndPositions)
     {
         const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
@@ -193,14 +198,14 @@ namespace
             std::vector<double> scratch64(rfp_len, 0.0);
             ASSERT_TRUE(ck64
                     .apply_points(
-                        cxxgpr::MatrixRef<double>(x64.data(), n, 1U, n),
-                        cxxgpr::RfpMut<double>(out64.data(), n), cxxgpr::RfpMut<double>(scratch64.data(), n)
+                        cxxgpr::MatrixRef<double>(x64.data(), n, 1U, n), cxxgpr::RfpMut<double>(out64.data(), n),
+                        cxxgpr::RfpMut<double>(scratch64.data(), n)
                     )
                     .has_value());
             x64[n - 1U] = std::numeric_limits<double>::quiet_NaN();
             const auto err64 = ck64.apply_points(
-                cxxgpr::MatrixRef<double>(x64.data(), n, 1U, n),
-                cxxgpr::RfpMut<double>(out64.data(), n), cxxgpr::RfpMut<double>(scratch64.data(), n)
+                cxxgpr::MatrixRef<double>(x64.data(), n, 1U, n), cxxgpr::RfpMut<double>(out64.data(), n),
+                cxxgpr::RfpMut<double>(scratch64.data(), n)
             );
             ASSERT_FALSE(err64.has_value());
             EXPECT_EQ(err64.error().code(), cxxgpr::GprErrorCode::NonFiniteInput);
@@ -215,14 +220,14 @@ namespace
             std::vector<float> scratch32(rfp_len, 0.0F);
             ASSERT_TRUE(ck32
                     .apply_points(
-                        cxxgpr::MatrixRef<float>(x32.data(), n, 1U, n),
-                        cxxgpr::RfpMut<float>(out32.data(), n), cxxgpr::RfpMut<float>(scratch32.data(), n)
+                        cxxgpr::MatrixRef<float>(x32.data(), n, 1U, n), cxxgpr::RfpMut<float>(out32.data(), n),
+                        cxxgpr::RfpMut<float>(scratch32.data(), n)
                     )
                     .has_value());
             x32[n - 1U] = std::numeric_limits<float>::infinity();
             const auto err32 = ck32.apply_points(
-                cxxgpr::MatrixRef<float>(x32.data(), n, 1U, n),
-                cxxgpr::RfpMut<float>(out32.data(), n), cxxgpr::RfpMut<float>(scratch32.data(), n)
+                cxxgpr::MatrixRef<float>(x32.data(), n, 1U, n), cxxgpr::RfpMut<float>(out32.data(), n),
+                cxxgpr::RfpMut<float>(scratch32.data(), n)
             );
             ASSERT_FALSE(err32.has_value());
             EXPECT_EQ(err32.error().code(), cxxgpr::GprErrorCode::NonFiniteInput);

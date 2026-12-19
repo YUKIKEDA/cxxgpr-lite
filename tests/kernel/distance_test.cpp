@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-05, DES-10
 /// @file distance_test.cpp
 /// @brief RFP 専用 CompiledDistanceKernel<T> の単体・一致・ゼロアロケーション・負の対照テスト。
 
 #include "cxxgpr/kernel/distance.hpp"
+
+#include "cxxgpr/core/checked.hpp"
+#include "cxxgpr/kernel/compiled.hpp"
 #include "cxxgpr/kernel/distance_cache.hpp"
+#include "cxxgpr/kernel/leaves.hpp"
+#include "cxxgpr/kernel/spec.hpp"
 
 #include <gtest/gtest.h>
 
@@ -14,15 +20,14 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-#include "cxxgpr/core/checked.hpp"
-#include "cxxgpr/kernel/compiled.hpp"
-#include "cxxgpr/kernel/leaves.hpp"
-#include "cxxgpr/kernel/spec.hpp"
 #include "small_stack.hpp"
 
 namespace
 {
 
+    /// @brief `make_sq_dist` を実行する。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @return `make_sq_dist` の計算結果。
     [[nodiscard]] std::vector<double> make_sq_dist(cxxgpr::MatrixRef<double> x)
     {
         const std::size_t n = x.rows();
@@ -44,6 +49,10 @@ namespace
         return out;
     }
 
+    /// @brief `make_dim_sq_diff` を実行する。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[in] dim `dim` パラメータ。
+    /// @return `make_dim_sq_diff` の計算結果。
     [[nodiscard]] std::vector<double> make_dim_sq_diff(cxxgpr::MatrixRef<double> x, std::size_t dim)
     {
         const std::size_t n = x.rows();
@@ -59,13 +68,25 @@ namespace
         return out;
     }
 
+    /// @brief `DistanceKernelTest.ScalarAndArdDistanceKernelMatchesCoordinateKernelRfp`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceKernelTest, ScalarAndArdDistanceKernelMatchesCoordinateKernelRfp)
     {
         constexpr std::size_t n = 6U;
         constexpr std::size_t d = 2U;
         const std::array<double, n * d> x_raw{
-            0.0, 0.4, 0.8, 1.2, 1.6, 2.0,
-            0.1, 0.9, 0.3, 0.7, 1.1, 0.5,
+            0.0,
+            0.4,
+            0.8,
+            1.2,
+            1.6,
+            2.0,
+            0.1,
+            0.9,
+            0.3,
+            0.7,
+            1.1,
+            0.5,
         };
         const cxxgpr::MatrixRef<double> x(x_raw.data(), n, d, n);
         const auto d2 = make_sq_dist(x);
@@ -75,10 +96,20 @@ namespace
         cxxgpr::ScalarDistance sdist;
         auto adist = cxxgpr::ArdDistance::create(d).value();
         const auto dk = sdist.rbf(cxxgpr::RbfKernel::create(0.9).value())
-                * adist.matern_ard(cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.7, 1.2}, cxxgpr::MaternNu::ThreeHalves).value()).value()
+                * adist
+                      .matern_ard(
+                          cxxgpr::MaternArdKernel::create(
+                              std::array<double, 2>{0.7, 1.2}, cxxgpr::MaternNu::ThreeHalves
+                          )
+                              .value()
+                      )
+                      .value()
             + cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(0.4).value());
         const auto coord_spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.9).value())
-                * cxxgpr::KernelSpec(cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.7, 1.2}, cxxgpr::MaternNu::ThreeHalves).value())
+                * cxxgpr::KernelSpec(
+                    cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.7, 1.2}, cxxgpr::MaternNu::ThreeHalves)
+                        .value()
+                )
             + cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(0.4).value());
 
         const auto dist_comp = dk.compile<double>();
@@ -102,14 +133,17 @@ namespace
         auto nested_d = dist_comp.make_rfp_nested_buffers(n);
         auto nested_c = coord_comp.make_rfp_nested_buffers(n);
 
-        ASSERT_TRUE(
-            dist_comp.apply(*store, std::nullopt, cxxgpr::RfpMut<double>(out_d.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested_d)
-                .has_value()
-        );
-        ASSERT_TRUE(
-            coord_comp.apply_points(x, cxxgpr::RfpMut<double>(out_c.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested_c)
-                .has_value()
-        );
+        ASSERT_TRUE(dist_comp
+                .apply(
+                    *store, std::nullopt, cxxgpr::RfpMut<double>(out_d.data(), n),
+                    cxxgpr::RfpMut<double>(scratch.data(), n), nested_d
+                )
+                .has_value());
+        ASSERT_TRUE(coord_comp
+                .apply_points(
+                    x, cxxgpr::RfpMut<double>(out_c.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested_c
+                )
+                .has_value());
 
         const cxxgpr::RfpRef<double> vd(out_d.data(), n);
         const cxxgpr::RfpRef<double> vc(out_c.data(), n);
@@ -124,18 +158,22 @@ namespace
         // prepare_square 後のゼロアロケーション評価
         {
             const cxxgpr::test_support::NoAllocationScope scope;
-            ASSERT_TRUE(
-                dist_comp.apply(*store, std::nullopt, cxxgpr::RfpMut<double>(out_d.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested_d)
-                    .has_value()
-            );
+            ASSERT_TRUE(dist_comp
+                    .apply(
+                        *store, std::nullopt, cxxgpr::RfpMut<double>(out_d.data(), n),
+                        cxxgpr::RfpMut<double>(scratch.data(), n), nested_d
+                    )
+                    .has_value());
             EXPECT_EQ(scope.delta_allocations(), 0U);
         }
     }
 
+    /// @brief `DistanceKernelTest.WithPointsAndDeepTreeStackSafety` の動作・境界条件・契約を検証するテストケース。
     TEST(DistanceKernelTest, WithPointsAndDeepTreeStackSafety)
     {
-        EXPECT_TRUE(cxxgpr::test_support::run_with_stack_size(
-            cxxgpr::test_support::deep_model_stack_bytes(), []()
+        EXPECT_TRUE(
+            cxxgpr::test_support::run_with_stack_size(
+                cxxgpr::test_support::deep_model_stack_bytes(), []()
         {
             const cxxgpr::ScalarDistance slot;
             auto tree = slot.rbf(cxxgpr::RbfKernel::create(1.1).value()).with_points();
@@ -158,22 +196,26 @@ namespace
             std::vector<double> out(rfp_len, 0.0);
             std::vector<double> scratch(rfp_len, 0.0);
             auto nested = compiled.make_rfp_nested_buffers(n);
-            ASSERT_TRUE(
-                compiled.apply(*store, x, cxxgpr::RfpMut<double>(out.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested)
-                    .has_value()
-            );
-        }));
+            ASSERT_TRUE(compiled
+                    .apply(
+                        *store, x, cxxgpr::RfpMut<double>(out.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n),
+                        nested
+                    )
+                    .has_value());
+        }
+            )
+        );
     }
 
-
-    /// @brief 高次元・大サイズ（奇数/偶数 n > 256, d = 37）で L1 タイル化・4 次元融合 SIMD・RFP 距離ストアの一致を検証する。
+    /// @brief 高次元・大サイズ（奇数/偶数 n > 256, d = 37）で L1 タイル化・4 次元融合 SIMD・RFP
+    /// 距離ストアの一致を検証する。
     TEST(DistanceKernelTest, HighDimOddEvenRfpAndCrossMatchReference)
     {
         constexpr std::size_t d = 37U;  // 4 次元アンロール (9 回) + 端数 1 次元
         std::vector<double> ls(d);
         for (std::size_t dim = 0U; dim < d; ++dim)
         {
-            ls[dim] = 0.7 + 0.05 * static_cast<double>(dim % 11U);
+            ls[dim] = 0.7 + (0.05 * static_cast<double>(dim % 11U));
         }
 
         for (const std::size_t n : {std::size_t{265U}, std::size_t{266U}})
@@ -183,8 +225,7 @@ namespace
             {
                 for (std::size_t i = 0U; i < n; ++i)
                 {
-                    x_raw[(dim * n) + i] =
-                        0.03 * static_cast<double>((i * 7U + dim * 13U) % 53U) - 0.8;
+                    x_raw[(dim * n) + i] = (0.03 * static_cast<double>(((i * 7U) + (dim * 13U)) % 53U)) - 0.8;
                 }
             }
             const cxxgpr::MatrixRef<double> x(x_raw.data(), n, d, n);
@@ -207,8 +248,10 @@ namespace
                 + cxxgpr::KernelSpec(cxxgpr::LinearKernel::create(0.25).value());
 
             const auto dist_comp = dk.compile<double>();
-            const auto coord_no_lin = (cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.3).value())
-                + cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(ls).value())).compile<double>();
+            const auto coord_no_lin =
+                (cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.3).value())
+                    + cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(ls).value()))
+                    .compile<double>();
             const auto coord_full = coord_spec.compile<double>();
 
             cxxgpr::DistanceSource src_dist;
@@ -230,14 +273,30 @@ namespace
             auto nested_c = coord_no_lin.make_rfp_nested_buffers(n);
             auto nested_f = coord_full.make_rfp_nested_buffers(n);
 
-            ASSERT_TRUE(dist_comp.apply(*store, std::nullopt, cxxgpr::RfpMut<double>(out_dist.data(), n),
-                cxxgpr::RfpMut<double>(scratch.data(), n), nested_d).has_value());
-            ASSERT_TRUE(coord_no_lin.apply_points(x, cxxgpr::RfpMut<double>(out_pts.data(), n),
-                cxxgpr::RfpMut<double>(scratch.data(), n), nested_c).has_value());
-            ASSERT_TRUE(coord_no_lin.apply_cached(x, *dcache, cxxgpr::RfpMut<double>(out_cached.data(), n),
-                cxxgpr::RfpMut<double>(scratch.data(), n), nested_c).has_value());
-            ASSERT_TRUE(coord_full.apply_points(x, cxxgpr::RfpMut<double>(out_lin.data(), n),
-                cxxgpr::RfpMut<double>(scratch.data(), n), nested_f).has_value());
+            ASSERT_TRUE(dist_comp
+                    .apply(
+                        *store, std::nullopt, cxxgpr::RfpMut<double>(out_dist.data(), n),
+                        cxxgpr::RfpMut<double>(scratch.data(), n), nested_d
+                    )
+                    .has_value());
+            ASSERT_TRUE(coord_no_lin
+                    .apply_points(
+                        x, cxxgpr::RfpMut<double>(out_pts.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n),
+                        nested_c
+                    )
+                    .has_value());
+            ASSERT_TRUE(coord_no_lin
+                    .apply_cached(
+                        x, *dcache, cxxgpr::RfpMut<double>(out_cached.data(), n),
+                        cxxgpr::RfpMut<double>(scratch.data(), n), nested_c
+                    )
+                    .has_value());
+            ASSERT_TRUE(coord_full
+                    .apply_points(
+                        x, cxxgpr::RfpMut<double>(out_lin.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n),
+                        nested_f
+                    )
+                    .has_value());
 
             // RFP 全要素が 距離ストア / 座標直接 / DistanceCache で一致することを確認
             for (std::size_t i = 0U; i < rfp_len; ++i)
@@ -248,7 +307,8 @@ namespace
 
             // 代表サンプル点（タイル境界・転置境界含む）で LinearKernel 含む厳密参照値と一致確認
             const cxxgpr::RfpRef<double> vf(out_lin.data(), n);
-            for (const std::size_t c : {std::size_t{0U}, std::size_t{131U}, std::size_t{132U}, std::size_t{255U}, std::size_t{256U}, n - 1U})
+            for (const std::size_t c :
+                {std::size_t{0U}, std::size_t{131U}, std::size_t{132U}, std::size_t{255U}, std::size_t{256U}, n - 1U})
             {
                 for (const std::size_t r : {c, std::min(c + 1U, n - 1U), std::max(c, std::size_t{256U}), n - 1U})
                 {
@@ -264,7 +324,7 @@ namespace
                         s2 += (diff * diff) / (ls[dim] * ls[dim]);
                         dot += xr * xc;
                     }
-                    const double ref = std::exp(-0.5 * sq / (1.3 * 1.3)) + std::exp(-0.5 * s2) + 0.25 * dot;
+                    const double ref = std::exp(-0.5 * sq / (1.3 * 1.3)) + std::exp(-0.5 * s2) + (0.25 * dot);
                     EXPECT_NEAR(vf(r, c), ref, 1e-11);
                 }
             }
@@ -276,17 +336,19 @@ namespace
             {
                 for (std::size_t j = 0U; j < m; ++j)
                 {
-                    q_raw[(dim * m) + j] = 0.04 * static_cast<double>((j * 11U + dim * 5U) % 41U) - 0.7;
+                    q_raw[(dim * m) + j] = (0.04 * static_cast<double>(((j * 11U) + (dim * 5U)) % 41U)) - 0.7;
                 }
             }
             const cxxgpr::MatrixRef<double> q(q_raw.data(), m, d, m);
             std::vector<double> cross_out(n * m, 0.0);
             std::vector<double> cross_scratch(n * m, 0.0);
             auto nested_cross = coord_full.make_nested_buffers(n, m);
-            ASSERT_TRUE(coord_full.apply_cross_points(
-                x, q, cxxgpr::MatrixMut<double>(cross_out.data(), n, m, n),
-                cxxgpr::MatrixMut<double>(cross_scratch.data(), n, m, n), nested_cross
-            ).has_value());
+            ASSERT_TRUE(coord_full
+                    .apply_cross_points(
+                        x, q, cxxgpr::MatrixMut<double>(cross_out.data(), n, m, n),
+                        cxxgpr::MatrixMut<double>(cross_scratch.data(), n, m, n), nested_cross
+                    )
+                    .has_value());
 
             // 距離行列渡し ARD クロス予測も検証
             std::vector<double> cross_d2(n * m, 0.0);
@@ -314,11 +376,13 @@ namespace
             ASSERT_TRUE(cross_store.has_value());
             std::vector<double> cross_dist_out(n * m, 0.0);
             auto nested_dcross = dist_comp.make_nested_buffers(n, m);
-            ASSERT_TRUE(dist_comp.apply_cross(
-                *cross_store, std::nullopt, std::nullopt,
-                cxxgpr::MatrixMut<double>(cross_dist_out.data(), n, m, n),
-                cxxgpr::MatrixMut<double>(cross_scratch.data(), n, m, n), nested_dcross
-            ).has_value());
+            ASSERT_TRUE(dist_comp
+                    .apply_cross(
+                        *cross_store, std::nullopt, std::nullopt,
+                        cxxgpr::MatrixMut<double>(cross_dist_out.data(), n, m, n),
+                        cxxgpr::MatrixMut<double>(cross_scratch.data(), n, m, n), nested_dcross
+                    )
+                    .has_value());
 
             const cxxgpr::MatrixRef<double> vc(cross_out.data(), n, m, n);
             const cxxgpr::MatrixRef<double> vdc(cross_dist_out.data(), n, m, n);
@@ -340,7 +404,7 @@ namespace
                     }
                     const double ref_dist = std::exp(-0.5 * sq / (1.3 * 1.3)) + std::exp(-0.5 * s2);
                     EXPECT_NEAR(vdc(i, j), ref_dist, 1e-11);
-                    EXPECT_NEAR(vc(i, j), ref_dist + 0.25 * dot, 1e-11);
+                    EXPECT_NEAR(vc(i, j), ref_dist + (0.25 * dot), 1e-11);
                 }
             }
         }

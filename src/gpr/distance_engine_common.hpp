@@ -16,6 +16,7 @@
 
 #include "core/finite_simd.hpp"
 
+/// @brief 内部実装名前空間 `cxxgpr::detail`。
 namespace cxxgpr::detail
 {
     /// @brief double または float の行列ビューを double ベクトルへコピーし、非有限要素を拒否する。
@@ -27,7 +28,9 @@ namespace cxxgpr::detail
     /// @retval GprErrorCode::EmptyInput x が空の場合。
     /// @retval GprErrorCode::SizeOverflow rows * cols が std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonFiniteInput x に NaN または Inf が含まれる場合。
-    [[nodiscard]] inline std::expected<void, GprError> copy_distance_points(detail::PointMatrixRef x_var, std::vector<double>& out)
+    [[nodiscard]] inline std::expected<void, GprError> copy_distance_points(
+        detail::PointMatrixRef x_var, std::vector<double>& out
+    )
     {
         return std::visit(
             [&](auto x) -> std::expected<void, GprError>

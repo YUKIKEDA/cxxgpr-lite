@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-06, REQ-07, REQ-08, REQ-11, DES-02, DES-03, DES-04, DES-13, DES-16, DES-20
 /// @file rfp_test.cpp
 /// @brief MKL ベースの RFP 線形代数に対する単体・一致・ゼロアロケーション・負の対照テスト。
 
 #include "linalg/rfp.hpp"
+
+#include "cxxgpr/core/checked.hpp"
+#include "cxxgpr/core/error.hpp"
+#include "cxxgpr/core/views.hpp"
+#include "cxxgpr/linalg/parallel.hpp"
 
 #include <gtest/gtest.h>
 
@@ -13,30 +19,46 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-#include "cxxgpr/core/checked.hpp"
-#include "cxxgpr/core/error.hpp"
-#include "cxxgpr/core/views.hpp"
-#include "cxxgpr/linalg/parallel.hpp"
 
 namespace
 {
 
+    /// @brief `GprErrorCode` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::GprErrorCode;
+    /// @brief `MatrixMut` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::MatrixMut;
+    /// @brief `MatrixRef` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::MatrixRef;
+    /// @brief `checked_rfp_size` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::checked_rfp_size;
+    /// @brief `rfp_add_to_diag` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_add_to_diag;
+    /// @brief `rfp_cholesky_in_place` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_cholesky_in_place;
+    /// @brief `rfp_copy` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_copy;
+    /// @brief `rfp_inv_diag_from_l` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_inv_diag_from_l;
+    /// @brief `rfp_log_det_from_l` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_log_det_from_l;
+    /// @brief `rfp_require_finite` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_require_finite;
+    /// @brief `rfp_solve_llt_in_place` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_solve_llt_in_place;
+    /// @brief `rfp_solve_lower_in_place` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_solve_lower_in_place;
+    /// @brief `rfp_try_cholesky_in_place` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::rfp_try_cholesky_in_place;
+    /// @brief `RfpMut` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::RfpMut;
+    /// @brief `RfpView` の型エイリアスまたはスコープ導入宣言。
     using cxxgpr::linalg::rfp::RfpView;
 
+    /// @brief `make_rbf_gram_dense` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] diag_shift `diag_shift` パラメータ。
+    /// @return `make_rbf_gram_dense` の計算結果。
     template <typename Scalar> [[nodiscard]] std::vector<Scalar> make_rbf_gram_dense(std::size_t n, Scalar diag_shift)
     {
         std::vector<Scalar> a(n * n, Scalar{0});
@@ -58,6 +80,11 @@ namespace
         return a;
     }
 
+    /// @brief `pack_dense_lower_to_rfp` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
+    /// @param[in] dense `dense` パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in,out] arf `arf` パラメータ。
     template <typename Scalar>
     void pack_dense_lower_to_rfp(const std::vector<Scalar>& dense, std::size_t n, std::vector<Scalar>& arf)
     {
@@ -72,6 +99,11 @@ namespace
         }
     }
 
+    /// @brief `make_rbf_gram_rfp` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] diag_shift `diag_shift` パラメータ。
+    /// @return `make_rbf_gram_rfp` の計算結果。
     template <typename Scalar> [[nodiscard]] std::vector<Scalar> make_rbf_gram_rfp(std::size_t n, Scalar diag_shift)
     {
         const auto dense = make_rbf_gram_dense<Scalar>(n, diag_shift);
@@ -80,6 +112,7 @@ namespace
         return arf;
     }
 
+    /// @brief `RfpLinalgTest.IndexBijectionAndSymmetricLookup` の動作・境界条件・契約を検証するテストケース。
     TEST(RfpLinalgTest, IndexBijectionAndSymmetricLookup)
     {
         for (const std::size_t n : {1U, 2U, 3U, 4U, 5U, 7U, 8U, 15U, 16U, 33U})
@@ -105,6 +138,11 @@ namespace
         }
     }
 
+    /// @brief `ref_cholesky_lower_colmajor` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
+    /// @param[in] dense_a `dense_a` パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @return `ref_cholesky_lower_colmajor` の計算結果。
     template <typename Scalar>
     std::vector<Scalar> ref_cholesky_lower_colmajor(const std::vector<Scalar>& dense_a, std::size_t n)
     {
@@ -113,7 +151,7 @@ namespace
         {
             for (std::size_t i = j; i < n; ++i)
             {
-                double sum = static_cast<double>(dense_a[(j * n) + i]);
+                auto sum = static_cast<double>(dense_a[(j * n) + i]);
                 for (std::size_t k = 0; k < j; ++k)
                 {
                     sum -= static_cast<double>(l[(k * n) + i]) * static_cast<double>(l[(k * n) + j]);
@@ -132,13 +170,19 @@ namespace
         return l;
     }
 
+    /// @brief `ref_solve_lower` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
+    /// @param[in] l `l` パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] rhs `rhs` パラメータ。
+    /// @return `ref_solve_lower` の計算結果。
     template <typename Scalar>
     std::vector<Scalar> ref_solve_lower(const std::vector<Scalar>& l, std::size_t n, const std::vector<Scalar>& rhs)
     {
         std::vector<Scalar> x = rhs;
         for (std::size_t i = 0; i < n; ++i)
         {
-            double sum = static_cast<double>(x[i]);
+            auto sum = static_cast<double>(x[i]);
             for (std::size_t k = 0; k < i; ++k)
             {
                 sum -= static_cast<double>(l[(k * n) + i]) * static_cast<double>(x[k]);
@@ -148,13 +192,19 @@ namespace
         return x;
     }
 
+    /// @brief `ref_solve_llt` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
+    /// @param[in] l `l` パラメータ。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] rhs `rhs` パラメータ。
+    /// @return `ref_solve_llt` の計算結果。
     template <typename Scalar>
     std::vector<Scalar> ref_solve_llt(const std::vector<Scalar>& l, std::size_t n, const std::vector<Scalar>& rhs)
     {
         std::vector<Scalar> x = ref_solve_lower(l, n, rhs);
         for (std::size_t i = n; i-- > 0;)
         {
-            double sum = static_cast<double>(x[i]);
+            auto sum = static_cast<double>(x[i]);
             for (std::size_t k = i + 1U; k < n; ++k)
             {
                 sum -= static_cast<double>(l[(i * n) + k]) * static_cast<double>(x[k]);
@@ -164,6 +214,8 @@ namespace
         return x;
     }
 
+    /// @brief `verify_cholesky_solve_loo_symv_parity` を実行する。
+    /// @tparam Scalar `Scalar` テンプレート型パラメータ。
     template <typename Scalar> void verify_cholesky_solve_loo_symv_parity()
     {
         const double l_tol = std::is_same_v<Scalar, double> ? 1e-11 : 1e-4;
@@ -235,8 +287,10 @@ namespace
             ASSERT_TRUE(rfp_solve_llt_in_place(lv, MatrixMut<Scalar>(m_sol.data(), n, nrhs)).has_value());
             for (std::size_t c = 0; c < nrhs; ++c)
             {
-                std::vector<Scalar> col_rhs(b_mat.begin() + static_cast<std::ptrdiff_t>(c * n),
-                                            b_mat.begin() + static_cast<std::ptrdiff_t>((c + 1U) * n));
+                std::vector<Scalar> col_rhs(
+                    b_mat.begin() + static_cast<std::ptrdiff_t>(c * n),
+                    b_mat.begin() + static_cast<std::ptrdiff_t>((c + 1U) * n)
+                );
                 const auto ref_col = ref_solve_llt<Scalar>(l_ref, n, col_rhs);
                 for (std::size_t r = 0; r < n; ++r)
                 {
@@ -247,7 +301,9 @@ namespace
             // LOO 逆行列対角成分の一致検証: diag(K^{-1})
             std::vector<double> rfp_q(n, 0.0);
             std::vector<Scalar> rfp_scratch(checked_rfp_size(n).value(), Scalar{0});
-            ASSERT_TRUE(rfp_inv_diag_from_l(lv, RfpMut<Scalar>(rfp_scratch.data(), n), std::span<double>(rfp_q)).has_value());
+            ASSERT_TRUE(
+                rfp_inv_diag_from_l(lv, RfpMut<Scalar>(rfp_scratch.data(), n), std::span<double>(rfp_q)).has_value()
+            );
             for (std::size_t i = 0; i < n; ++i)
             {
                 std::vector<Scalar> e_i(n, Scalar{0});
@@ -258,17 +314,21 @@ namespace
         }
     }
 
+    /// @brief `RfpLinalgTest.ParityWithReferenceDoubleAcrossOddAndEvenSizes`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(RfpLinalgTest, ParityWithReferenceDoubleAcrossOddAndEvenSizes)
     {
         verify_cholesky_solve_loo_symv_parity<double>();
     }
 
+    /// @brief `RfpLinalgTest.ParityWithReferenceFloatAcrossOddAndEvenSizes`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(RfpLinalgTest, ParityWithReferenceFloatAcrossOddAndEvenSizes)
     {
         verify_cholesky_solve_loo_symv_parity<float>();
     }
 
-
+    /// @brief `RfpLinalgTest.NegativeValidationAndNonSpdFailures` の動作・境界条件・契約を検証するテストケース。
     TEST(RfpLinalgTest, NegativeValidationAndNonSpdFailures)
     {
         constexpr std::size_t n = 4U;

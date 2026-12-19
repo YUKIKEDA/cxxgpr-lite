@@ -4,8 +4,6 @@
 
 #pragma once
 
-#include "config_json.hpp"
-
 #include "cxxgpr/core/interval.hpp"
 
 #include <nlohmann/json.hpp>
@@ -19,9 +17,11 @@
 #include <utility>
 #include <vector>
 
+#include "config_json.hpp"
 #include "core/noinline.hpp"
 #include "json_depth.hpp"
 
+/// @brief 内部実装名前空間 `cxxgpr::persist::detail`。
 namespace cxxgpr::persist::detail
 {
     /// @brief カーネルツリーおよび変換ツリーのエンコード／デコード時に許可される再帰 AST 深度の上限。
@@ -57,8 +57,7 @@ namespace cxxgpr::persist::detail
     /// @param[out] out 成功時にステップの値を格納する出力先（失敗時は変更されない）。
     /// @param[out] err 失敗時にステップのエラーを受け取るエラースロット。
     /// @param[in] step 実行する非再帰ステップ。
-    template <typename Out, typename Step>
-    CXXGPR_NOINLINE void produce_into(Out& out, ErrorSlot& err, const Step& step)
+    template <typename Out, typename Step> CXXGPR_NOINLINE void produce_into(Out& out, ErrorSlot& err, const Step& step)
     {
         auto result = step();
         if (!result.has_value())
@@ -186,9 +185,18 @@ namespace cxxgpr::persist::detail
     }
 
     /// @brief 座標 KernelSpec ツリーを JSON へエンコードする（実装は config_json_kernel.cpp）。
+    /// @param[in] spec `spec` パラメータ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void encode_kernel_node(const KernelSpec& spec, std::size_t depth, nlohmann::json& out, ErrorSlot& err);
 
     /// @brief JSON から座標 KernelSpec ツリーをデコードする（実装は config_json_kernel.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @param[in] registry カスタム拡張の永続化レジストリ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_kernel_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -198,11 +206,20 @@ namespace cxxgpr::persist::detail
     );
 
     /// @brief 記述済みの DistanceKernel ツリーを JSON へエンコードする（実装は config_json_kernel.cpp）。
+    /// @param[in] node `node` パラメータ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void encode_distance_node(
         const cxxgpr::detail::DistanceNodeDesc& node, std::size_t depth, nlohmann::json& out, ErrorSlot& err
     );
 
     /// @brief JSON から記述済みの DistanceKernel ツリーをデコードする（実装は config_json_kernel.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @param[in] registry カスタム拡張の永続化レジストリ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[in,out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_distance_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -212,26 +229,47 @@ namespace cxxgpr::persist::detail
     );
 
     /// @brief UnfittedInputTransform 階層を JSON へエンコードする（実装は config_json_transform.cpp）。
+    /// @param[in] t `t` パラメータ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void encode_unfitted_input_node(
         const transform::UnfittedInputTransform& t, std::size_t depth, nlohmann::json& out, ErrorSlot& err
     );
 
     /// @brief FittedInputTransform 階層を JSON へエンコードする（実装は config_json_transform.cpp）。
+    /// @param[in] t `t` パラメータ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void encode_fitted_input_node(
         const transform::FittedInputTransform& t, std::size_t depth, nlohmann::json& out, ErrorSlot& err
     );
 
     /// @brief UnfittedTargetTransform 階層を JSON へエンコードする（実装は config_json_transform.cpp）。
+    /// @param[in] t `t` パラメータ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void encode_unfitted_target_node(
         const transform::UnfittedTargetTransform& t, std::size_t depth, nlohmann::json& out, ErrorSlot& err
     );
 
     /// @brief FittedTargetTransform 階層を JSON へエンコードする（実装は config_json_transform.cpp）。
+    /// @param[in] t `t` パラメータ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void encode_fitted_target_node(
         const transform::FittedTargetTransform& t, std::size_t depth, nlohmann::json& out, ErrorSlot& err
     );
 
     /// @brief JSON から UnfittedInputTransform 階層をデコードする（実装は config_json_transform.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @param[in] registry カスタム拡張の永続化レジストリ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_unfitted_input_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -241,6 +279,11 @@ namespace cxxgpr::persist::detail
     );
 
     /// @brief JSON から FittedInputTransform 階層をデコードする（実装は config_json_transform.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @param[in] registry カスタム拡張の永続化レジストリ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_fitted_input_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -250,6 +293,11 @@ namespace cxxgpr::persist::detail
     );
 
     /// @brief JSON から UnfittedTargetTransform 階層をデコードする（実装は config_json_transform.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @param[in] registry カスタム拡張の永続化レジストリ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_unfitted_target_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -259,6 +307,11 @@ namespace cxxgpr::persist::detail
     );
 
     /// @brief JSON から FittedTargetTransform 階層をデコードする（実装は config_json_transform.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @param[in] registry カスタム拡張の永続化レジストリ。
+    /// @param[in] depth 現在の AST 再帰またはネスト深さ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_fitted_target_node(
         const nlohmann::json& j,
         const PersistRegistry& registry,
@@ -268,9 +321,13 @@ namespace cxxgpr::persist::detail
     );
 
     /// @brief OptimizerVariant を単一キーの JSON オブジェクトへエンコードする（実装は config_json_optimizer.cpp）。
+    /// @param[in] opt ハイパーパラメータ最適化器の設定バリアント。
+    /// @return 成功時は計算結果、失敗時は `GprError`。
     [[nodiscard]] std::expected<nlohmann::json, GprError> encode_optimizer(const OptimizerVariant& opt);
 
     /// @brief 単一キーの JSON オブジェクトから OptimizerVariant をデコードする（実装は config_json_optimizer.cpp）。
+    /// @param[in] j デコード対象の JSON 値。
+    /// @return 成功時は計算結果、失敗時は `GprError`。
     [[nodiscard]] std::expected<std::pair<OptimizerVariant, std::string>, GprError> decode_optimizer(
         const nlohmann::json& j
     );

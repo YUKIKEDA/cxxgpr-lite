@@ -16,16 +16,15 @@
 #include <variant>
 
 #include "core/finite_simd.hpp"
+#include "gpr/distance_engine_common.hpp"
 #include "gpr/engine_common.hpp"
 #include "gpr/mixed_refine.hpp"
 #include "kernel/distance_store.hpp"
+#include "kernel/rfp_ops.hpp"
 #include "linalg/blas_backend.hpp"
 #include "linalg/factor_validation.hpp"
-#include "kernel/rfp_ops.hpp"
 #include "linalg/rfp.hpp"
 #include "workspace/leaf_cache_ops.hpp"
-
-#include "gpr/distance_engine_common.hpp"
 
 namespace cxxgpr
 {
@@ -62,8 +61,8 @@ namespace cxxgpr
         /// @brief 提供距離テーブルに対する負の対数周辺尤度目的関数。
         /// @details コンパイル済みカーネル・検証済みストア・学習目的変数・密バッファを保持し、
         /// 座標ベースの目的関数とまったく同様に、対数パラメータ空間で値・勾配・ヘッセ行列を実装する。
-        template <DistanceModeConcept C>
-        class DistanceObjective final : public optimizer::Objective
+        /// @tparam C 距離カーネルの座標有無タグ型。
+        template <DistanceModeConcept C> class DistanceObjective final : public optimizer::Objective
         {
         public:
             /// @brief 格納スカラー型。
@@ -148,21 +147,26 @@ namespace cxxgpr
             [[nodiscard]] double last_mll() const noexcept { return last_factor_.last_mll(); }
 
             /// @brief fallback_f64_ が params とビット一致する有効な倍精度 L・alpha・MLL を保持していれば true。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @return 条件を満たす場合または成功時は `true`、それ以外は `false`。
             [[nodiscard]] bool matches_last_f64_factor(std::span<const double> params) const noexcept
             {
                 return last_f64_factor_.matches(params) && fallback_f64_.has_value();
             }
 
             /// @brief 直前の倍精度フォールバック分解と併せてキャッシュされた負の MLL を返す。
+            /// @return `last_f64_mll` の計算結果。
             [[nodiscard]] double last_f64_mll() const noexcept { return last_f64_factor_.last_mll(); }
 
             /// @brief 直前の倍精度フォールバック分解の RFP コレスキー因子 L_f64 をムーブして取り出す。
+            /// @return `take_fallback_l_f64` の計算結果。
             [[nodiscard]] std::vector<double> take_fallback_l_f64() noexcept
             {
                 return fallback_f64_.has_value() ? std::move(fallback_f64_->k_matrix) : std::vector<double>{};
             }
 
             /// @brief 直前の倍精度フォールバック分解の重みベクトル alpha をムーブして取り出す。
+            /// @return `take_fallback_alpha` の計算結果。
             [[nodiscard]] std::vector<double> take_fallback_alpha() noexcept
             {
                 return fallback_f64_.has_value() ? std::move(fallback_f64_->rhs) : std::vector<double>{};
@@ -176,7 +180,8 @@ namespace cxxgpr
                 last_factor_.invalidate();
                 last_f64_factor_.invalidate();
                 last_eval_used_f64_leaf_cache_ = false;
-                if (auto set = detail::apply_kernel_and_likelihood_params(kernel_, likelihood_, params); !set.has_value())
+                if (auto set = detail::apply_kernel_and_likelihood_params(kernel_, likelihood_, params);
+                    !set.has_value())
                 {
                     return std::unexpected(std::move(set).error());
                 }
@@ -214,7 +219,8 @@ namespace cxxgpr
                 last_factor_.invalidate();
                 last_f64_factor_.invalidate();
                 last_eval_used_f64_leaf_cache_ = false;
-                if (auto set = detail::apply_kernel_and_likelihood_params(kernel_, likelihood_, params); !set.has_value())
+                if (auto set = detail::apply_kernel_and_likelihood_params(kernel_, likelihood_, params);
+                    !set.has_value())
                 {
                     return std::unexpected(std::move(set).error());
                 }
@@ -245,51 +251,68 @@ namespace cxxgpr
                 {
                     return;
                 }
-                if (last_eval_used_f64_leaf_cache_)
+                try
                 {
-                    const auto* src_ptr = std::get_if<const DistanceSource*>(&train_ref_);
-                    const bool use_direct_src =
-                        (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value() && !store64_.has_value());
-                    if (leaf_cache_f64_.has_value() && compiled64_ && (use_direct_src || store64_.has_value()))
+                    if (last_eval_used_f64_leaf_cache_)
                     {
-                        auto res = detail::LeafCacheOps::commit_candidate(
-                            *leaf_cache_f64_, accepted,
-                            [&](std::size_t leaf_idx, std::span<double> s2_buf, std::span<double> prev_ls,
-                                bool& s2_valid, std::size_t& inc_steps) {
-                                if (use_direct_src)
+                        const auto* src_ptr = std::get_if<const DistanceSource*>(&train_ref_);
+                        const bool use_direct_src =
+                            (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value() && !store64_.has_value());
+                        if (leaf_cache_f64_.has_value() && compiled64_ && (use_direct_src || store64_.has_value()))
+                        {
+                            auto res = detail::LeafCacheOps::commit_candidate(
+                                *leaf_cache_f64_, accepted,
+                                [&](std::size_t leaf_idx, std::span<double> s2_buf, std::span<double> prev_ls,
+                                    bool& s2_valid, std::size_t& inc_steps) -> std::expected<void, GprError>
+                            {
+                                if (use_direct_src && src_ptr != nullptr)
                                 {
                                     return detail::distance_commit_source_leaf_ard_s2_rfp(
                                         *compiled64_, leaf_idx, **src_ptr, y_f64_.size(), x_f64_, s2_buf, prev_ls,
                                         s2_valid, inc_steps
                                     );
                                 }
+                                if (!store64_.has_value())
+                                {
+                                    return std::unexpected(GprError::empty_input());
+                                }
                                 return detail::distance_commit_leaf_ard_s2_rfp(
                                     *compiled64_, leaf_idx, *store64_, x_f64_, s2_buf, prev_ls, s2_valid, inc_steps
                                 );
                             }
-                        );
-                        if (!res.has_value())
-                        {
-                            leaf_cache_f64_->invalidate();
+                            );
+                            if (!res.has_value())
+                            {
+                                leaf_cache_f64_->invalidate();
+                            }
                         }
+                        return;
                     }
-                    return;
-                }
-                if (!leaf_cache_f32_active_)
-                {
-                    return;
-                }
-                auto res = detail::LeafCacheOps::commit_candidate(
-                    leaf_cache_, accepted,
-                    [&](std::size_t leaf_idx, std::span<Storage> s2_buf, std::span<double> prev_ls, bool& s2_valid,
-                        std::size_t& inc_steps) {
+                    if (!leaf_cache_f32_active_)
+                    {
+                        return;
+                    }
+                    auto res = detail::LeafCacheOps::commit_candidate(
+                        leaf_cache_, accepted,
+                        [&](std::size_t leaf_idx, std::span<Storage> s2_buf, std::span<double> prev_ls, bool& s2_valid,
+                            std::size_t& inc_steps)
+                    {
                         return detail::distance_commit_leaf_ard_s2_rfp(
                             kernel_, leaf_idx, store_, x_, s2_buf, prev_ls, s2_valid, inc_steps
                         );
                     }
-                );
-                if (!res.has_value())
+                    );
+                    if (!res.has_value())
+                    {
+                        leaf_cache_.invalidate();
+                    }
+                }
+                catch (...)
                 {
+                    if (leaf_cache_f64_.has_value())
+                    {
+                        leaf_cache_f64_->invalidate();
+                    }
                     leaf_cache_.invalidate();
                 }
             }
@@ -303,7 +326,6 @@ namespace cxxgpr
             }
 
         private:
-
             /// @brief カーネルグラム行列の評価に必要なスクラッチのみを拡張する (勾配/ARD バッファは含まない)。
             /// @return 成功、またはネストワークスペースの準備失敗時は GprError。
             [[nodiscard]] std::expected<void, GprError> ensure_value_scratch()
@@ -318,6 +340,8 @@ namespace cxxgpr
                 return {};
             }
 
+            /// @brief `init_leaf_cache` を実行する。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> init_leaf_cache()
             {
                 return leaf_cache_.resize_rfp(
@@ -326,6 +350,9 @@ namespace cxxgpr
                 );
             }
 
+            /// @brief `prime_leaf_cache` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> prime_leaf_cache(std::span<const double> params)
             {
                 auto& core = buffers_.core;
@@ -333,20 +360,26 @@ namespace cxxgpr
                     leaf_cache_, detail::distance_num_leaves(kernel_), core.order(),
                     detail::distance_ard_dims_per_leaf(kernel_), params,
                     [&](std::size_t leaf_idx, RfpMut<Storage> slot, std::span<Storage> s2_buf,
-                        std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2) {
-                        return detail::distance_apply_leaf_incremental(
-                            kernel_, leaf_idx, store_, x_, slot, core.nested, s2_buf, prev_ls, s2_valid, inc_steps,
-                            commit_s2
-                        );
-                    },
-                    [&](std::span<const RfpRef<Storage>> views) {
-                        return detail::distance_combine_from_leaf_grams(
-                            kernel_, views, core.k_mut(), core.exp_mut(), core.nested
-                        );
-                    }
+                        std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2)
+                {
+                    return detail::distance_apply_leaf_incremental(
+                        kernel_, leaf_idx, store_, x_, slot, core.nested, s2_buf, prev_ls, s2_valid, inc_steps,
+                        commit_s2
+                    );
+                },
+                    [&](std::span<const RfpRef<Storage>> views)
+                {
+                    return detail::distance_combine_from_leaf_grams(
+                        kernel_, views, core.k_mut(), core.exp_mut(), core.nested
+                    );
+                }
                 );
             }
 
+            /// @brief `evaluate_leaves_incremental` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @param[in] changed_indices `changed_indices` パラメータ。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> evaluate_leaves_incremental(
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             )
@@ -358,93 +391,130 @@ namespace cxxgpr
                     [&](std::size_t param_idx) { return detail::distance_leaf_index_for_param(kernel_, param_idx); },
                     dim(), false,
                     [&](std::size_t leaf_idx, RfpMut<Storage> slot, std::span<Storage> s2_buf,
-                        std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2) {
-                        return detail::distance_apply_leaf_incremental(
-                            kernel_, leaf_idx, store_, x_, slot, core.nested, s2_buf, prev_ls, s2_valid, inc_steps,
-                            commit_s2
-                        );
-                    },
-                    [&](std::span<const RfpRef<Storage>> views) {
-                        return detail::distance_combine_from_leaf_grams(
-                            kernel_, views, core.k_mut(), core.exp_mut(), core.nested
-                        );
-                    }
+                        std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2)
+                {
+                    return detail::distance_apply_leaf_incremental(
+                        kernel_, leaf_idx, store_, x_, slot, core.nested, s2_buf, prev_ls, s2_valid, inc_steps,
+                        commit_s2
+                    );
+                },
+                    [&](std::span<const RfpRef<Storage>> views)
+                {
+                    return detail::distance_combine_from_leaf_grams(
+                        kernel_, views, core.k_mut(), core.exp_mut(), core.nested
+                    );
+                }
                 );
             }
 
+            /// @brief `can_use_direct_source_f64` を実行する。
+            /// @return 条件を満たす場合または成功時は `true`、それ以外は `false`。
             [[nodiscard]] bool can_use_direct_source_f64() const noexcept
             {
                 const auto* src_ptr = std::get_if<const DistanceSource*>(&train_ref_);
                 return (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value() && !store64_.has_value());
             }
 
+            /// @brief `prime_leaf_cache_f64` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> prime_leaf_cache_f64(std::span<const double> params)
             {
+                if (!fallback_f64_.has_value() || !leaf_cache_f64_.has_value() || !compiled64_)
+                {
+                    return std::unexpected(GprError::empty_input());
+                }
                 auto& fb = *fallback_f64_;
+                auto& lc = *leaf_cache_f64_;
                 const bool use_direct = can_use_direct_source_f64();
-                const DistanceSource* src_raw = use_direct ? *std::get_if<const DistanceSource*>(&train_ref_) : nullptr;
+                const auto* src_holder = use_direct ? std::get_if<const DistanceSource*>(&train_ref_) : nullptr;
+                const DistanceSource* src_raw = (src_holder != nullptr) ? *src_holder : nullptr;
                 return detail::LeafCacheOps::prime(
-                    *leaf_cache_f64_, detail::distance_num_leaves(*compiled64_), fb.n,
+                    lc, detail::distance_num_leaves(*compiled64_), fb.n,
                     detail::distance_ard_dims_per_leaf(*compiled64_), params,
-                    [&](std::size_t leaf_idx, RfpMut<double> slot, std::span<double> s2_buf,
-                        std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2) {
-                        if (use_direct)
-                        {
-                            return detail::distance_apply_source_leaf_incremental(
-                                *compiled64_, leaf_idx, *src_raw, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
-                                inc_steps, commit_s2
-                            );
-                        }
-                        return detail::distance_apply_leaf_incremental(
-                            *compiled64_, leaf_idx, *store64_, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
+                    [&](std::size_t leaf_idx, RfpMut<double> slot, std::span<double> s2_buf, std::span<double> prev_ls,
+                        bool& s2_valid, std::size_t& inc_steps, bool commit_s2) -> std::expected<void, GprError>
+                {
+                    if (use_direct && src_raw != nullptr)
+                    {
+                        return detail::distance_apply_source_leaf_incremental(
+                            *compiled64_, leaf_idx, *src_raw, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
                             inc_steps, commit_s2
                         );
-                    },
-                    [&](std::span<const RfpRef<double>> views) {
-                        return detail::distance_combine_from_leaf_grams(
-                            *compiled64_, views, fb.k_mut(), fb.exp_mut(), fb.nested
-                        );
                     }
+                    if (!store64_.has_value())
+                    {
+                        return std::unexpected(GprError::empty_input());
+                    }
+                    return detail::distance_apply_leaf_incremental(
+                        *compiled64_, leaf_idx, *store64_, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
+                        inc_steps, commit_s2
+                    );
+                },
+                    [&](std::span<const RfpRef<double>> views)
+                {
+                    return detail::distance_combine_from_leaf_grams(
+                        *compiled64_, views, fb.k_mut(), fb.exp_mut(), fb.nested
+                    );
+                }
                 );
             }
 
+            /// @brief `evaluate_leaves_incremental_f64` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @param[in] changed_indices `changed_indices` パラメータ。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> evaluate_leaves_incremental_f64(
                 std::span<const double> params, std::span<const std::size_t> changed_indices
             )
             {
+                if (!fallback_f64_.has_value() || !leaf_cache_f64_.has_value() || !compiled64_)
+                {
+                    return std::unexpected(GprError::empty_input());
+                }
                 auto& fb = *fallback_f64_;
+                auto& lc = *leaf_cache_f64_;
                 const bool use_direct = can_use_direct_source_f64();
-                const DistanceSource* src_raw = use_direct ? *std::get_if<const DistanceSource*>(&train_ref_) : nullptr;
+                const auto* src_holder = use_direct ? std::get_if<const DistanceSource*>(&train_ref_) : nullptr;
+                const DistanceSource* src_raw = (src_holder != nullptr) ? *src_holder : nullptr;
                 return detail::LeafCacheOps::evaluate_incremental(
-                    *leaf_cache_f64_, detail::distance_num_leaves(*compiled64_), fb.n,
+                    lc, detail::distance_num_leaves(*compiled64_), fb.n,
                     detail::distance_ard_dims_per_leaf(*compiled64_), params, changed_indices,
-                    compiled64_->num_params(),
-                    [&](std::size_t param_idx) {
-                        return detail::distance_leaf_index_for_param(*compiled64_, param_idx);
-                    },
-                    dim(), false,
-                    [&](std::size_t leaf_idx, RfpMut<double> slot, std::span<double> s2_buf,
-                        std::span<double> prev_ls, bool& s2_valid, std::size_t& inc_steps, bool commit_s2) {
-                        if (use_direct)
-                        {
-                            return detail::distance_apply_source_leaf_incremental(
-                                *compiled64_, leaf_idx, *src_raw, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
-                                inc_steps, commit_s2
-                            );
-                        }
-                        return detail::distance_apply_leaf_incremental(
-                            *compiled64_, leaf_idx, *store64_, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
+                    compiled64_->num_params(), [&](std::size_t param_idx)
+                { return detail::distance_leaf_index_for_param(*compiled64_, param_idx); }, dim(), false,
+                    [&](std::size_t leaf_idx, RfpMut<double> slot, std::span<double> s2_buf, std::span<double> prev_ls,
+                        bool& s2_valid, std::size_t& inc_steps, bool commit_s2) -> std::expected<void, GprError>
+                {
+                    if (use_direct && src_raw != nullptr)
+                    {
+                        return detail::distance_apply_source_leaf_incremental(
+                            *compiled64_, leaf_idx, *src_raw, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
                             inc_steps, commit_s2
                         );
-                    },
-                    [&](std::span<const RfpRef<double>> views) {
-                        return detail::distance_combine_from_leaf_grams(
-                            *compiled64_, views, fb.k_mut(), fb.exp_mut(), fb.nested
-                        );
                     }
+                    if (!store64_.has_value())
+                    {
+                        return std::unexpected(GprError::empty_input());
+                    }
+                    return detail::distance_apply_leaf_incremental(
+                        *compiled64_, leaf_idx, *store64_, x_f64_, slot, fb.nested, s2_buf, prev_ls, s2_valid,
+                        inc_steps, commit_s2
+                    );
+                },
+                    [&](std::span<const RfpRef<double>> views)
+                {
+                    return detail::distance_combine_from_leaf_grams(
+                        *compiled64_, views, fb.k_mut(), fb.exp_mut(), fb.nested
+                    );
+                }
                 );
             }
 
+            /// @brief `evaluate_f32_direct_with_fallback` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @param[in] use_incremental `use_incremental` パラメータ。
+            /// @param[in] changed_indices `changed_indices` パラメータ。
+            /// @return 成功時は計算結果、失敗時は `GprError`。
             [[nodiscard]] std::expected<double, GprError> evaluate_f32_direct_with_fallback(
                 std::span<const double> params, bool use_incremental, std::span<const std::size_t> changed_indices
             )
@@ -472,15 +542,19 @@ namespace cxxgpr
                 return mll;
             }
 
+            /// @brief `evaluate_f64_fallback` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @param[in] use_incremental `use_incremental` パラメータ。
+            /// @param[in] changed_indices `changed_indices` パラメータ。
+            /// @return 成功時は計算結果、失敗時は `GprError`。
             [[nodiscard]] std::expected<double, GprError> evaluate_f64_fallback(
                 std::span<const double> params, bool use_incremental, std::span<const std::size_t> changed_indices
             )
             {
                 if (!compiled64_)
                 {
-                    compiled64_ = std::make_shared<CompiledDistanceKernel<double>>(
-                        kernel_spec_.template compile<double>()
-                    );
+                    compiled64_ =
+                        std::make_shared<CompiledDistanceKernel<double>>(kernel_spec_.template compile<double>());
                 }
                 const bool use_direct = can_use_direct_source_f64();
                 if (!use_direct && !store64_.has_value())
@@ -536,18 +610,25 @@ namespace cxxgpr
                     }
                     if (leaf_cache_f64_.has_value())
                     {
-                        auto eval_res = use_incremental
-                            ? evaluate_leaves_incremental_f64(params, changed_indices)
-                            : prime_leaf_cache_f64(params);
+                        auto eval_res = use_incremental ? evaluate_leaves_incremental_f64(params, changed_indices)
+                                                        : prime_leaf_cache_f64(params);
                         if (!eval_res.has_value())
                         {
                             return std::unexpected(std::move(eval_res).error());
                         }
+                        if (!fallback_f64_.has_value() || !leaf_cache_f64_.has_value())
+                        {
+                            return std::unexpected(GprError::empty_input());
+                        }
                         last_eval_used_f64_leaf_cache_ = true;
                         auto mll = detail::factor_assembled_k_rfp_and_mll<double>(likelihood_, y_f64_, *fallback_f64_);
-                        if (mll.has_value())
+                        if (mll.has_value() && !detail::LeafCacheOps::has_ard_incremental_drift(*leaf_cache_f64_))
                         {
                             last_f64_factor_.record(params, *mll);
+                        }
+                        else
+                        {
+                            last_f64_factor_.invalidate();
                         }
                         return mll;
                     }
@@ -555,12 +636,12 @@ namespace cxxgpr
 
                 auto k = use_direct
                     ? detail::distance_apply_source_rfp(
-                        *compiled64_, **std::get_if<const DistanceSource*>(&train_ref_), x_f64_,
-                        fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
-                    )
+                          *compiled64_, **std::get_if<const DistanceSource*>(&train_ref_), x_f64_,
+                          fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
+                      )
                     : compiled64_->apply(
-                        *store64_, x_f64_, fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
-                    );
+                          *store64_, x_f64_, fallback_f64_->k_mut(), fallback_f64_->exp_mut(), fallback_f64_->nested
+                      );
                 if (!k.has_value())
                 {
                     return std::unexpected(std::move(k).error());
@@ -574,6 +655,11 @@ namespace cxxgpr
                 return mll;
             }
 
+            /// @brief `factor_assembled_or_f64_fallback` を実行する。
+            /// @param[in] params 平坦化された無制約ハイパーパラメータスパン。
+            /// @param[in] use_incremental `use_incremental` パラメータ。
+            /// @param[in] changed_indices `changed_indices` パラメータ。
+            /// @return 成功時は計算結果、失敗時は `GprError`。
             [[nodiscard]] std::expected<double, GprError> factor_assembled_or_f64_fallback(
                 std::span<const double> params, bool use_incremental, std::span<const std::size_t> changed_indices
             )
@@ -593,6 +679,8 @@ namespace cxxgpr
                 return mll;
             }
 
+            /// @brief `factor_and_mll` を実行する。
+            /// @return 成功時は計算結果、失敗時は `GprError`。
             [[nodiscard]] std::expected<double, GprError> factor_and_mll()
             {
                 auto& core = buffers_.core;
@@ -600,16 +688,14 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(ok).error());
                 }
-                if (auto k = kernel_.apply(
-                        store_, x_, core.k_mut(), core.exp_mut(), core.nested
-                    );
-                    !k.has_value())
+                if (auto k = kernel_.apply(store_, x_, core.k_mut(), core.exp_mut(), core.nested); !k.has_value())
                 {
                     return std::unexpected(std::move(k).error());
                 }
                 return detail::factor_assembled_k_rfp_and_mll<float>(likelihood_, y_, core);
             }
 
+            /// @brief `kernel_` を保持するメンバまたは定数。
             CompiledDistanceKernel<Storage>& kernel_;
             /// @brief 最適化対象のノイズ分散を保持する尤度。
             GaussianLikelihood& likelihood_;
@@ -661,21 +747,40 @@ namespace cxxgpr
         /// 採択判定とフォールバックは常に厳密な倍精度システムを使用する。
         struct DistanceRefineAdapter
         {
+            /// @brief `kernel64` を保持するメンバまたは定数。
             const CompiledDistanceKernel<double>& kernel64;
+            /// @brief `store64` を保持するメンバまたは定数。
             const CheckedDistanceStore<double>& store64;
+            /// @brief `x64` を保持するメンバまたは定数。
             std::optional<MatrixRef<double>> x64;
+            /// @brief `n_train` を保持するメンバまたは定数。
             std::size_t n_train;
+            /// @brief `row_abs` を保持するメンバまたは定数。
             std::vector<double> row_abs;
+            /// @brief `sum` を保持するメンバまたは定数。
             std::vector<double> sum;
+            /// @brief `upper_sum` を保持するメンバまたは定数。
             std::vector<double> upper_sum;
+            /// @brief `diag_term` を保持するメンバまたは定数。
             std::vector<double> diag_term;
+            /// @brief `upper_abs` を保持するメンバまたは定数。
             std::vector<double> upper_abs;
+            /// @brief `diag_abs` を保持するメンバまたは定数。
             std::vector<double> diag_abs;
+            /// @brief `k_block` を保持するメンバまたは定数。
             std::vector<double> k_block;
+            /// @brief `scratch_block` を保持するメンバまたは定数。
             std::vector<double> scratch_block;
+            /// @brief `dist_block` を保持するメンバまたは定数。
             std::vector<double> dist_block;
+            /// @brief `nested64` を保持するメンバまたは定数。
             NestedBuffers<double> nested64;
 
+            /// @brief `DistanceRefineAdapter` インスタンスを構築する。
+            /// @param[in] k64 `k64` パラメータ。
+            /// @param[in] s64 `s64` パラメータ。
+            /// @param[in] x 入力特徴量座標ビュー。
+            /// @param[in] n 標本数または正方行列の次数。
             DistanceRefineAdapter(
                 const CompiledDistanceKernel<double>& k64,
                 const CheckedDistanceStore<double>& s64,
@@ -695,6 +800,12 @@ namespace cxxgpr
             {
             }
 
+            /// @brief `matvec_and_inf_norm` を実行する。
+            /// @param[in] v `v` パラメータ。
+            /// @param[in,out] out_bv `out_bv` パラメータ。
+            /// @param[in] compute_b_inf `compute_b_inf` パラメータ。
+            /// @param[in] diag_offset `diag_offset` パラメータ。
+            /// @return 成功時は計算結果、失敗時は `GprError`。
             [[nodiscard]] std::expected<double, GprError> matvec_and_inf_norm(
                 std::span<const double> v, std::span<double> out_bv, bool compute_b_inf, double diag_offset
             )
@@ -752,6 +863,7 @@ namespace cxxgpr
                 );
             }
 
+            /// @brief `release_scratch` を実行する。
             void release_scratch() noexcept
             {
                 std::vector<double>{}.swap(k_block);
@@ -766,6 +878,10 @@ namespace cxxgpr
                 std::vector<double>{}.swap(diag_abs);
             }
 
+            /// @brief `eval_full_rfp` を実行する。
+            /// @param[in,out] gram_mut `gram_mut` パラメータ。
+            /// @param[in,out] scratch_mut `scratch_mut` パラメータ。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> eval_full_rfp(
                 RfpMut<double> gram_mut, RfpMut<double> scratch_mut
             ) const
@@ -775,6 +891,7 @@ namespace cxxgpr
             }
         };
 
+        /// @brief `DistanceRefineSystem` の型エイリアスまたはスコープ導入宣言。
         using DistanceRefineSystem = detail::MixedRefineSystem<DistanceRefineAdapter>;
 
         /// @brief 事前組み立て済み倍精度 RFP グラム行列を用いる高速反復改良アダプタ。
@@ -782,10 +899,16 @@ namespace cxxgpr
         /// 1 パスで組み立てた単一の倍精度 RFP グラム行列上で対称行列ベクトル積を実行する。
         struct PreassembledRfpRefineAdapter
         {
+            /// @brief `k64_rfp` を保持するメンバまたは定数。
             std::vector<double> k64_rfp;
+            /// @brief `n_train` を保持するメンバまたは定数。
             std::size_t n_train;
+            /// @brief `row_abs` を保持するメンバまたは定数。
             std::vector<double> row_abs;
 
+            /// @brief `PreassembledRfpRefineAdapter` インスタンスを構築する。
+            /// @param[in] gram_rfp `gram_rfp` パラメータ。
+            /// @param[in] n 標本数または正方行列の次数。
             PreassembledRfpRefineAdapter(std::vector<double>&& gram_rfp, std::size_t n) :
                 k64_rfp(std::move(gram_rfp)),
                 n_train(n),
@@ -793,6 +916,12 @@ namespace cxxgpr
             {
             }
 
+            /// @brief `matvec_and_inf_norm` を実行する。
+            /// @param[in] v `v` パラメータ。
+            /// @param[in,out] out_bv `out_bv` パラメータ。
+            /// @param[in] compute_b_inf `compute_b_inf` パラメータ。
+            /// @param[in] diag_offset `diag_offset` パラメータ。
+            /// @return 成功時は計算結果、失敗時は `GprError`。
             [[nodiscard]] std::expected<double, GprError> matvec_and_inf_norm(
                 std::span<const double> v, std::span<double> out_bv, bool compute_b_inf, double diag_offset
             )
@@ -802,54 +931,59 @@ namespace cxxgpr
                 {
                     return std::unexpected(GprError::empty_input());
                 }
-                std::ranges::fill(out_bv, 0.0);
-                if (compute_b_inf)
+                // 通常下三角 RFP の 3 ブロック (T11 下三角対称・A21 矩形・T22 上三角対称) 上で MKL BLAS-2
+                // を直接適用する。
+                const std::size_t n1 = (n + 1U) / 2U;
+                const std::size_t k_half = n / 2U;
+                const bool is_odd = (n & 1U) != 0U;
+                const std::size_t lda = is_odd ? n : (n + 1U);
+                const double* const base = k64_rfp.data();
+                const double* const a11 = is_odd ? base : (base + 1U);
+                const double* const a21 = is_odd ? (base + n1) : (base + k_half + 1U);
+                const double* const t22 = is_odd ? (base + n) : base;
+
+                for (std::size_t i = 0U; i < n; ++i)
                 {
-                    std::ranges::fill(row_abs, 0.0);
+                    out_bv[i] = diag_offset * v[i];
                 }
-                const RfpRef<double> k_ref(k64_rfp.data(), n);
-                for (std::size_t s = 0U; s < n; ++s)
+                detail::blas_symv_lower(n1, 1.0, a11, lda, v.data(), 1.0, out_bv.data());
+                if (k_half > 0U)
                 {
-                    const auto sl = detail::rfp_slice(k_ref, s);
-                    const std::size_t a = sl.anchor;
-                    const std::size_t p0 = sl.partner_begin;
-                    const double va = v[a];
-                    double acc_a = 0.0;
-                    double abs_a = 0.0;
-                    for (std::size_t k = 0U; k < sl.len; ++k)
-                    {
-                        const std::size_t p = p0 + k;
-                        if (k == sl.diag_pos)
-                        {
-                            const double diag_v = sl.ptr[k] + diag_offset;
-                            acc_a += diag_v * va;
-                            if (compute_b_inf)
-                            {
-                                abs_a += std::abs(diag_v);
-                            }
-                        }
-                        else
-                        {
-                            const double val = sl.ptr[k];
-                            acc_a += val * v[p];
-                            out_bv[p] += val * va;
-                            if (compute_b_inf)
-                            {
-                                const double av = std::abs(val);
-                                abs_a += av;
-                                row_abs[p] += av;
-                            }
-                        }
-                    }
-                    out_bv[a] += acc_a;
-                    if (compute_b_inf)
-                    {
-                        row_abs[a] += abs_a;
-                    }
+                    detail::blas_symv_upper(k_half, 1.0, t22, lda, v.data() + n1, 1.0, out_bv.data() + n1);
+                    detail::blas_gemv(false, k_half, n1, 1.0, a21, lda, v.data(), 1.0, out_bv.data() + n1);
+                    detail::blas_gemv(true, k_half, n1, 1.0, a21, lda, v.data() + n1, 1.0, out_bv.data());
                 }
+
                 double b_inf = 0.0;
                 if (compute_b_inf)
                 {
+                    if (row_abs.size() < n)
+                    {
+                        row_abs.resize(n);
+                    }
+                    std::ranges::fill(row_abs, 0.0);
+                    const RfpRef<double> k_ref(k64_rfp.data(), n);
+                    for (std::size_t s = 0U; s < n; ++s)
+                    {
+                        const auto sl = detail::rfp_slice(k_ref, s);
+                        const std::size_t a = sl.anchor;
+                        const std::size_t p0 = sl.partner_begin;
+                        double abs_a = 0.0;
+                        for (std::size_t idx = 0U; idx < sl.len; ++idx)
+                        {
+                            if (idx == sl.diag_pos)
+                            {
+                                abs_a += std::abs(sl.ptr[idx] + diag_offset);
+                            }
+                            else
+                            {
+                                const double av = std::abs(sl.ptr[idx]);
+                                abs_a += av;
+                                row_abs[p0 + idx] += av;
+                            }
+                        }
+                        row_abs[a] += abs_a;
+                    }
                     for (std::size_t i = 0U; i < n; ++i)
                     {
                         b_inf = std::max(b_inf, row_abs[i]);
@@ -858,11 +992,12 @@ namespace cxxgpr
                 return b_inf;
             }
 
-            void release_scratch() noexcept
-            {
-                std::vector<double>{}.swap(row_abs);
-            }
+            /// @brief `release_scratch` を実行する。
+            void release_scratch() noexcept { std::vector<double>{}.swap(row_abs); }
 
+            /// @brief `eval_full_rfp` を実行する。
+            /// @param[in,out] gram_mut `gram_mut` パラメータ。
+            /// @return 成功時は空の `expected`、失敗時は `GprError`。
             [[nodiscard]] std::expected<void, GprError> eval_full_rfp(
                 RfpMut<double> gram_mut, RfpMut<double> /*scratch_mut*/
             ) const
@@ -877,22 +1012,35 @@ namespace cxxgpr
             }
         };
 
+        /// @brief `PreassembledDistanceRefineSystem` の型エイリアスまたはスコープ導入宣言。
         using PreassembledDistanceRefineSystem = detail::MixedRefineSystem<PreassembledRfpRefineAdapter>;
-
 
         /// @brief 距離ベース GPR 学習向けに準備された検証済み入力および有効な float 距離ストア。
         struct PreparedDistanceInputs
         {
+            /// @brief `n` を保持するメンバまたは定数。
             std::size_t n = 0U;
+            /// @brief `d` を保持するメンバまたは定数。
             std::size_t d = 0U;
+            /// @brief `compiled` を保持するメンバまたは定数。
             std::shared_ptr<CompiledDistanceKernel<float>> compiled;
+            /// @brief `shape` を保持するメンバまたは定数。
             detail::DistanceTableShape shape{};
+            /// @brief `y_raw_f64` を保持するメンバまたは定数。
             std::vector<double> y_raw_f64;
+            /// @brief `x_f64` を保持するメンバまたは定数。
             std::vector<double> x_f64;
+            /// @brief `local_store` を保持するメンバまたは定数。
             std::optional<CheckedDistanceStore<float>> local_store;
         };
 
         /// @brief 学習目的変数・オプション座標・距離テーブルを契約順序で検証する。
+        /// @tparam C 距離カーネルの座標有無タグ型。
+        /// @param[in] cfg トレーナー構成パラメータ。
+        /// @param[in] train 学習用の距離入力指定。
+        /// @param[in] x 入力特徴量座標ビュー。
+        /// @param[in] y 目的変数ベクトル。
+        /// @return 成功時は計算結果、失敗時は `GprError`。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<PreparedDistanceInputs, GprError> prepare_distance_train_inputs(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -961,9 +1109,7 @@ namespace cxxgpr
             {
                 if (x_rows != n)
                 {
-                    return std::unexpected(
-                        GprError::length_mismatch("training point rows must match the table order")
-                    );
+                    return std::unexpected(GprError::length_mismatch("training point rows must match the table order"));
                 }
             }
             if (const auto* src_ptr = std::get_if<const DistanceSource*>(&train))
@@ -1018,6 +1164,13 @@ namespace cxxgpr
         }
 
         /// @brief 入力変換 (WithPoints 時) および目的変数変換を学習し、変換済み学習バッファを構築する。
+        /// @tparam C 距離カーネルの座標有無タグ型。
+        /// @param[in] cfg トレーナー構成パラメータ。
+        /// @param[in,out] x_f64 倍精度に昇格された入力特徴量データ。
+        /// @param[in,out] payload 学習済みモデル状態を保持するペイロード。
+        /// @param[in,out] y_f64 倍精度の目的変数スパン。
+        /// @param[in,out] y_storage ストレージ精度に変換された目的変数バッファ。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> fit_distance_transforms(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -1043,8 +1196,7 @@ namespace cxxgpr
                 {
                     return std::unexpected(std::move(ap).error());
                 }
-                payload.input_transform =
-                    std::shared_ptr<const transform::FittedInputTransform>(std::move(*fitted_in));
+                payload.input_transform = std::shared_ptr<const transform::FittedInputTransform>(std::move(*fitted_in));
                 payload.x_train.resize(x_f64.size());
                 for (std::size_t i = 0; i < x_f64.size(); ++i)
                 {
@@ -1062,8 +1214,7 @@ namespace cxxgpr
             {
                 return std::unexpected(std::move(tf).error());
             }
-            payload.target_transform =
-                std::shared_ptr<const transform::FittedTargetTransform>(std::move(*fitted_tgt));
+            payload.target_transform = std::shared_ptr<const transform::FittedTargetTransform>(std::move(*fitted_tgt));
             y_storage.resize(payload.n_train);
             payload.y_transformed.resize(payload.n_train);
             for (std::size_t i = 0; i < payload.n_train; ++i)
@@ -1077,16 +1228,39 @@ namespace cxxgpr
         /// @brief ハイパーパラメータ最適化 (または固定パラメータ初期化) の結果。
         struct DistanceOptOutcome
         {
+            /// @brief `opt_res` を保持するメンバまたは定数。
             optimizer::OptimizerResult opt_res;
+            /// @brief `final_mll` を保持するメンバまたは定数。
             double final_mll = 0.0;
+            /// @brief `has_unshifted_opt_factor` を保持するメンバまたは定数。
             bool has_unshifted_opt_factor = false;
+            /// @brief `has_f64_opt_factor` を保持するメンバまたは定数。
             bool has_f64_opt_factor = false;
+            /// @brief `f64_l_factor` を保持するメンバまたは定数。
             std::vector<double> f64_l_factor;
+            /// @brief `f64_alpha` を保持するメンバまたは定数。
             std::vector<double> f64_alpha;
         };
 
-        /// @brief float RFP 目的関数 (分解失敗時は倍精度へ自動フォールバック) に対してハイパーパラメータ最適化を実行し、
-        /// カーネル/尤度パラメータを同期する。
+        /// @brief float RFP 目的関数 (分解失敗時は倍精度へ自動フォールバック)
+        /// に対してハイパーパラメータ最適化を実行し、 カーネル/尤度パラメータを同期する。
+        /// @tparam C 距離カーネルの座標有無タグ型。
+        /// @param[in] cfg トレーナー構成パラメータ。
+        /// @param[in] train 学習用の距離入力指定。
+        /// @param[in] shape 距離テーブルの行列形状メタデータ。
+        /// @param[in,out] compiled コンパイル済みカーネルインスタンス。
+        /// @param[in] active_store 評価に使用する有効な距離ストア。
+        /// @param[in] x_ref 入力特徴量座標の参照ビュー。
+        /// @param[in] y_storage ストレージ精度に変換された目的変数バッファ。
+        /// @param[in] x_f64_ref 倍精度入力特徴量座標の参照ビュー。
+        /// @param[in] y_f64 倍精度の目的変数スパン。
+        /// @param[in,out] compiled64 倍精度フォールバック用のコンパイル済みカーネル。
+        /// @param[in,out] store64 倍精度の検証済み距離ストア。
+        /// @param[in,out] buffers 学習および分解用のワークスペースバッファ。
+        /// @param[in,out] payload 学習済みモデル状態を保持するペイロード。
+        /// @param[in] optimize_cb `optimize_cb` パラメータ。
+        /// @param[in,out] optimize_ctx `optimize_ctx` パラメータ。
+        /// @return 成功時は計算結果、失敗時は `GprError`。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<DistanceOptOutcome, GprError> optimize_distance_hyperparameters(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -1186,7 +1360,8 @@ namespace cxxgpr
             {
                 return std::unexpected(std::move(sp).error());
             }
-            if (auto lp = payload.likelihood.set_params(std::span<const double>(outcome.opt_res.params.data() + nk, 1U));
+            if (auto lp =
+                    payload.likelihood.set_params(std::span<const double>(outcome.opt_res.params.data() + nk, 1U));
                 !lp.has_value())
             {
                 return std::unexpected(std::move(lp).error());
@@ -1195,6 +1370,23 @@ namespace cxxgpr
         }
 
         /// @brief 倍精度カーネル再評価による反復改良 (および必要に応じた自動 f64 RFP フォールバック) を実行する。
+        /// @tparam C 距離カーネルの座標有無タグ型。
+        /// @param[in] cfg トレーナー構成パラメータ。
+        /// @param[in] train 学習用の距離入力指定。
+        /// @param[in] shape 距離テーブルの行列形状メタデータ。
+        /// @param[in,out] compiled コンパイル済みカーネルインスタンス。
+        /// @param[in,out] local_store ローカルに構築された距離ストア。
+        /// @param[in] active_store 評価に使用する有効な距離ストア。
+        /// @param[in] x_ref 入力特徴量座標の参照ビュー。
+        /// @param[in,out] x_f64 倍精度に昇格された入力特徴量データ。
+        /// @param[in] y_f64 倍精度の目的変数スパン。
+        /// @param[in,out] y_storage ストレージ精度に変換された目的変数バッファ。
+        /// @param[in,out] compiled64 倍精度フォールバック用のコンパイル済みカーネル。
+        /// @param[in,out] store64 倍精度の検証済み距離ストア。
+        /// @param[in,out] buffers 学習および分解用のワークスペースバッファ。
+        /// @param[in,out] outcome `outcome` パラメータ。
+        /// @param[in,out] payload 学習済みモデル状態を保持するペイロード。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> refine_and_finalize_distance_factor(
             const detail::DistanceTrainConfig<C>& cfg,
@@ -1436,7 +1628,9 @@ namespace cxxgpr
                         return std::unexpected(std::move(dg).error());
                     }
 
-                    auto chol_try = linalg::rfp::rfp_try_cholesky_in_place(buffers.core.k_mut());
+                    auto chol_try = linalg::rfp::rfp_try_cholesky_in_place(
+                        buffers.core.k_mut(), linalg::detail::FactorValidation::AlreadyValidated
+                    );
                     if (!chol_try.has_value())
                     {
                         return std::unexpected(std::move(chol_try).error());
@@ -1507,8 +1701,7 @@ namespace cxxgpr
                             return std::unexpected(std::move(s64).error());
                         }
                         DistanceRefineSystem sys(
-                            DistanceRefineAdapter(*compiled64, **s64, x64, n), y_f64, buffers.core.k_matrix,
-                            diag_offset
+                            DistanceRefineAdapter(*compiled64, **s64, x64, n), y_f64, buffers.core.k_matrix, diag_offset
                         );
                         if (auto rr = run_nonfast_refine(sys); !rr.has_value())
                         {
@@ -1536,6 +1729,13 @@ namespace cxxgpr
 
     /// @brief 提供距離ガウス過程モデルを学習し、その学習済みペイロードを構築する。
     /// @return 学習済みペイロード、または GprError。
+    /// @tparam C 距離カーネルの座標有無タグ型。
+    /// @param[in] cfg トレーナー構成パラメータ。
+    /// @param[in] train 学習用の距離入力指定。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[in] y 目的変数ベクトル。
+    /// @param[in] optimize_cb `optimize_cb` パラメータ。
+    /// @param[in,out] optimize_ctx `optimize_ctx` パラメータ。
     template <DistanceModeConcept C>
     std::expected<detail::DistanceFittedPayload<C>, GprError> detail::train_distance_payload(
         const DistanceTrainConfig<C>& cfg,
@@ -1646,32 +1846,32 @@ namespace cxxgpr
         return payload;
     }
 
-    template std::expected<detail::DistanceFittedPayload<DistanceOnly>, GprError>
-        detail::train_distance_payload<DistanceOnly>(
-            const DistanceTrainConfig<DistanceOnly>&,
-            DistanceTableRef<float>,
-            std::optional<PointMatrixRef>,
-            TargetSpanRef,
-            std::expected<optimizer::OptimizerResult, GprError> (*)(
-                void*, optimizer::Objective&, std::span<const double>
-            ),
-            void*
-        );
+    template std::expected<detail::DistanceFittedPayload<DistanceOnly>, GprError> detail::train_distance_payload<
+        DistanceOnly>(
+        const DistanceTrainConfig<DistanceOnly>&,
+        DistanceTableRef<float>,
+        std::optional<PointMatrixRef>,
+        TargetSpanRef,
+        std::expected<optimizer::OptimizerResult, GprError> (*)(void*, optimizer::Objective&, std::span<const double>),
+        void*
+    );
 
+    template std::expected<detail::DistanceFittedPayload<WithPoints>, GprError> detail::train_distance_payload<
+        WithPoints>(
+        const DistanceTrainConfig<WithPoints>&,
+        DistanceTableRef<float>,
+        std::optional<PointMatrixRef>,
+        TargetSpanRef,
+        std::expected<optimizer::OptimizerResult, GprError> (*)(void*, optimizer::Objective&, std::span<const double>),
+        void*
+    );
 
-    template std::expected<detail::DistanceFittedPayload<WithPoints>, GprError>
-        detail::train_distance_payload<WithPoints>(
-            const DistanceTrainConfig<WithPoints>&,
-            DistanceTableRef<float>,
-            std::optional<PointMatrixRef>,
-            TargetSpanRef,
-            std::expected<optimizer::OptimizerResult, GprError> (*)(
-                void*, optimizer::Objective&, std::span<const double>
-            ),
-            void*
-        );
-
-
+    /// @brief `estimate_distance_memory` を実行する。
+    /// @tparam C 距離カーネルの座標有無タグ型。
+    /// @param[in] cfg トレーナー構成パラメータ。
+    /// @param[in] n_samples `n_samples` パラメータ。
+    /// @param[in] n_features `n_features` パラメータ。
+    /// @return 成功時は計算結果、失敗時は `GprError`。
     template <DistanceModeConcept C>
     std::expected<FitMemoryEstimate, GprError> detail::estimate_distance_memory(
         const DistanceEstimateConfig<C>& cfg, std::size_t n_samples, std::size_t n_features
@@ -1780,32 +1980,32 @@ namespace cxxgpr
         }
         const auto compiled64 = cfg.kernel.template compile<double>();
         const std::size_t nested_depth64 = compiled64.nested_depth();
-        return detail::finalize_fit_memory_estimate(detail::FitMemoryCommonInputs{
-            .n_samples = n_samples,
-            .nd = nd,
-            .rfp_len = rfp_len,
-            .np = np,
-            .nested_depth = nested_depth,
-            .nested_depth64 = nested_depth64,
-            .rfp_buf_count = 2U + nested_depth + (need_scratch_b ? 1U : 0U),
-            .leaf_cache_bufs = leaf_cache_bufs,
-            .training_data_bytes = training_data_bytes,
-            .train_phase_distance_bytes = local_store_bytes,
-            .reported_distance_cache_bytes = distance_cache_bytes,
-            .refine_live_base_bytes = *refine_live_base,
-            .panel_count = 3U + nested_depth64,
-            .ir_vec_f64_count = 11U,
-            .fitted_extra_bytes = local_store_bytes,
-        });
+        return detail::finalize_fit_memory_estimate(
+            detail::FitMemoryCommonInputs{
+                .n_samples = n_samples,
+                .nd = nd,
+                .rfp_len = rfp_len,
+                .np = np,
+                .nested_depth = nested_depth,
+                .nested_depth64 = nested_depth64,
+                .rfp_buf_count = 2U + nested_depth + (need_scratch_b ? 1U : 0U),
+                .leaf_cache_bufs = leaf_cache_bufs,
+                .training_data_bytes = training_data_bytes,
+                .train_phase_distance_bytes = local_store_bytes,
+                .reported_distance_cache_bytes = distance_cache_bytes,
+                .refine_live_base_bytes = *refine_live_base,
+                .panel_count = 3U + nested_depth64,
+                .ir_vec_f64_count = 11U,
+                .fitted_extra_bytes = local_store_bytes,
+            }
+        );
     }
 
-    template std::expected<FitMemoryEstimate, GprError> detail::
-        estimate_distance_memory<DistanceOnly>(
-            const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t
-        );
-    template std::expected<FitMemoryEstimate, GprError> detail::
-        estimate_distance_memory<WithPoints>(
-            const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t
-        );
+    template std::expected<FitMemoryEstimate, GprError> detail::estimate_distance_memory<DistanceOnly>(
+        const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t
+    );
+    template std::expected<FitMemoryEstimate, GprError> detail::estimate_distance_memory<WithPoints>(
+        const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t
+    );
 
 }  // namespace cxxgpr

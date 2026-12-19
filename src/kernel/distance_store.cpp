@@ -2,14 +2,11 @@
 /// @file distance_store.cpp
 /// @brief CheckedDistanceStore、シングルパス距離検証・tidy 修復、パッキング、および倍精度昇格の実装。
 
-#include "kernel/distance_internal.hpp"
-
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/linalg/parallel.hpp"
 
-#include <atomic>
-
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -19,6 +16,7 @@
 
 #include "core/finite_simd.hpp"
 #include "kernel/distance_desc.hpp"
+#include "kernel/distance_internal.hpp"
 #include "kernel/rfp_ops.hpp"
 
 namespace cxxgpr
@@ -104,7 +102,6 @@ namespace cxxgpr
     /// @details ゼロアロケーションの評価・勾配・ヘシアン計算を支援するため、平坦化された加算・乗算 AST ノード、
     /// パラメータ束縛、距離スロット記述子、およびキャッシュ済み ARD 長さスケールを保持する。
     /// @tparam T スカラー型（@c double または @c float）。
-
 
     namespace
     {
@@ -305,6 +302,10 @@ namespace cxxgpr
         }
 
         /// @brief 下三角の非対角ペアをタイル順に走査し、エラーがあれば最初のエラーを返す。
+        /// @tparam Fn 呼び出し可能オブジェクト型。
+        /// @param[in] n 標本数または正方行列の次数。
+        /// @param[in] check_pair `check_pair` パラメータ。
+        /// @return `find_tiled_pair_error` の計算結果。
         template <typename Fn>
         [[nodiscard]] std::optional<GprError> find_tiled_pair_error(std::size_t n, Fn&& check_pair)
         {
@@ -330,6 +331,14 @@ namespace cxxgpr
         }
 
         /// @brief 失敗した距離ブロック（正方または矩形）に対して、正規の最初の `GprError` を逐次的に特定する。
+        /// @tparam SrcT 入力ソース要素のスカラー型。
+        /// @tparam DstT 出力先要素のスカラー型。
+        /// @param[in] src 入力データまたは距離ソース。
+        /// @param[in] tidy_tol `tidy_tol` パラメータ。
+        /// @param[in] slot_idx `slot_idx` パラメータ。
+        /// @param[in] dim_idx `dim_idx` パラメータ。
+        /// @param[in] is_square `is_square` パラメータ。
+        /// @return `diagnose_block_error` の計算結果。
         template <typename SrcT, KernelScalarConcept DstT>
         [[nodiscard]] GprError diagnose_block_error(
             MatrixRef<SrcT> src,
@@ -400,29 +409,25 @@ namespace cxxgpr
                 if (auto err = find_tiled_pair_error(
                         n,
                         [&](std::size_t i, std::size_t j) -> std::optional<GprError>
-                        {
-                            const auto a = static_cast<double>(src(i, j));
-                            const auto b = static_cast<double>(src(j, i));
-                            if (a < 0.0)
-                            {
-                                return GprError::invalid_distance(
-                                    slot_idx, dim_idx, std::pair{i, j}, "distance is negative"
-                                );
-                            }
-                            if (b < 0.0)
-                            {
-                                return GprError::invalid_distance(
-                                    slot_idx, dim_idx, std::pair{j, i}, "distance is negative"
-                                );
-                            }
-                            if (a != b)
-                            {
-                                return GprError::invalid_distance(
-                                    slot_idx, dim_idx, std::pair{i, j}, "square distance matrix is not symmetric"
-                                );
-                            }
-                            return std::nullopt;
-                        }
+                {
+                    const auto a = static_cast<double>(src(i, j));
+                    const auto b = static_cast<double>(src(j, i));
+                    if (a < 0.0)
+                    {
+                        return GprError::invalid_distance(slot_idx, dim_idx, std::pair{i, j}, "distance is negative");
+                    }
+                    if (b < 0.0)
+                    {
+                        return GprError::invalid_distance(slot_idx, dim_idx, std::pair{j, i}, "distance is negative");
+                    }
+                    if (a != b)
+                    {
+                        return GprError::invalid_distance(
+                            slot_idx, dim_idx, std::pair{i, j}, "square distance matrix is not symmetric"
+                        );
+                    }
+                    return std::nullopt;
+                }
                     );
                     err.has_value())
                 {
@@ -452,17 +457,17 @@ namespace cxxgpr
                 if (auto err = find_tiled_pair_error(
                         n,
                         [&](std::size_t i, std::size_t j) -> std::optional<GprError>
-                        {
-                            const auto a = static_cast<double>(src(i, j));
-                            const auto b = static_cast<double>(src(j, i));
-                            if (std::abs(a - b) > tol)
-                            {
-                                return GprError::invalid_distance(
-                                    slot_idx, dim_idx, std::pair{i, j}, "asymmetry exceeds tidy tolerance"
-                                );
-                            }
-                            return std::nullopt;
-                        }
+                {
+                    const auto a = static_cast<double>(src(i, j));
+                    const auto b = static_cast<double>(src(j, i));
+                    if (std::abs(a - b) > tol)
+                    {
+                        return GprError::invalid_distance(
+                            slot_idx, dim_idx, std::pair{i, j}, "asymmetry exceeds tidy tolerance"
+                        );
+                    }
+                    return std::nullopt;
+                }
                     );
                     err.has_value())
                 {
@@ -485,6 +490,14 @@ namespace cxxgpr
         }
 
         /// @brief @p tidy_tol が有効な場合に @p src から tidy 許容誤差を計算し、無効時は 0.0 を返す。
+        /// @tparam SrcT 入力ソース要素のスカラー型。
+        /// @tparam DstT 出力先要素のスカラー型。
+        /// @param[in] src 入力データまたは距離ソース。
+        /// @param[in] tidy_tol `tidy_tol` パラメータ。
+        /// @param[in] slot_idx `slot_idx` パラメータ。
+        /// @param[in] dim_idx `dim_idx` パラメータ。
+        /// @param[in] is_square `is_square` パラメータ。
+        /// @return 成功時は計算結果、失敗時は `GprError`。
         template <typename SrcT, KernelScalarConcept DstT>
         [[nodiscard]] std::expected<double, GprError> prepare_tidy_tol(
             MatrixRef<SrcT> src,
@@ -519,6 +532,8 @@ namespace cxxgpr
         /// @param[in] skip_value_checks @c true なら要素検証走査を省略する（`assume_valid`）。
         /// @param[in,out] dst 出力先の下三角パック格納ベクタ。
         /// @return 成功時は空の expected、不正要素またはオーバーフロー時はそれを記述する @c GprError。
+        /// @param[out] out_ptr `out_ptr` パラメータ。
+        /// @param[in] allow_inner_omp `allow_inner_omp` パラメータ。
         template <typename SrcT, KernelScalarConcept DstT>
         [[nodiscard]] std::expected<void, GprError> validate_and_pack_square_into(
             MatrixRef<SrcT> src,
@@ -552,10 +567,11 @@ namespace cxxgpr
                 };
                 if (allow_inner_omp && n >= 128U)
                 {
+                    const auto n_s = static_cast<std::ptrdiff_t>(n);
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(guided)
 #endif
-                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                    for (std::ptrdiff_t si = 0; si < n_s; ++si)
                     {
                         copy_slice(static_cast<std::size_t>(si));
                     }
@@ -651,7 +667,9 @@ namespace cxxgpr
                             for (std::size_t i = ibeg; i < i1; ++i)
                             {
                                 DstT val{0};
-                                if (!check_and_convert(static_cast<double>(col_j[i]), static_cast<double>(src(j, i)), val))
+                                if (!check_and_convert(
+                                        static_cast<double>(col_j[i]), static_cast<double>(src(j, i)), val
+                                    ))
                                 {
                                     failed.store(true, std::memory_order_relaxed);
                                     return;
@@ -684,7 +702,9 @@ namespace cxxgpr
                             for (std::size_t j = j0; j < jend; ++j)
                             {
                                 DstT val{0};
-                                if (!check_and_convert(static_cast<double>(src(i, j)), static_cast<double>(col_i[j]), val))
+                                if (!check_and_convert(
+                                        static_cast<double>(src(i, j)), static_cast<double>(col_i[j]), val
+                                    ))
                                 {
                                     failed.store(true, std::memory_order_relaxed);
                                     return;
@@ -729,6 +749,16 @@ namespace cxxgpr
             return {};
         }
 
+        /// @brief `validate_and_pack_square_block` を実行する。
+        /// @tparam SrcT 入力ソース要素のスカラー型。
+        /// @tparam DstT 出力先要素のスカラー型。
+        /// @param[in] src 入力データまたは距離ソース。
+        /// @param[in] tidy_tol `tidy_tol` パラメータ。
+        /// @param[in] slot_idx `slot_idx` パラメータ。
+        /// @param[in] dim_idx `dim_idx` パラメータ。
+        /// @param[in] skip_value_checks `skip_value_checks` パラメータ。
+        /// @param[out] dst 書き込み先の出力ビューまたは領域。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <typename SrcT, KernelScalarConcept DstT>
         [[nodiscard]] std::expected<void, GprError> validate_and_pack_square_block(
             MatrixRef<SrcT> src,
@@ -863,6 +893,90 @@ namespace cxxgpr
             return {};
         }
 
+        /// @brief 出力バッファへの確保やコピーを行わずに矩形クロス二乗距離ブロックの要素値を検証する。
+        /// @details `validate_and_copy_rect_block` と同一の SIMD 有限性検証・負値検査・型変換オーバーフロー検査・
+        /// `diagnose_block_error` 優先順位をゼロアロケーションで実行する。
+        /// @tparam SrcT 入力スカラー型（@c double または @c float）。
+        /// @tparam DstT 検証対象の格納スカラー型（@c double または @c float）。
+        /// @param[in] src 入力の矩形二乗距離行列ビュー。
+        /// @param[in] tidy_tol 微小な負値のクランプを許可する任意の相対許容誤差。
+        /// @param[in] slot_idx エラー診断用のパックスロットインデックス。
+        /// @param[in] dim_idx エラー診断用の任意 ARD 次元インデックス。
+        /// @return 成功時は空の expected、不正要素またはオーバーフロー時はそれを記述する @c GprError。
+        template <typename SrcT, KernelScalarConcept DstT>
+        [[nodiscard]] std::expected<void, GprError> validate_rect_block_values_only(
+            MatrixRef<SrcT> src,
+            std::optional<double> tidy_tol,
+            std::optional<std::size_t> slot_idx,
+            std::optional<std::size_t> dim_idx
+        )
+        {
+            const std::size_t n_rows = src.rows();
+            const std::size_t n_cols = src.cols();
+            const auto len_exp = column_major_len(n_rows, n_cols);
+            if (!len_exp.has_value())
+            {
+                return std::unexpected(std::move(len_exp).error());
+            }
+
+            const auto tol_exp = prepare_tidy_tol<SrcT, DstT>(src, tidy_tol, slot_idx, dim_idx, false);
+            if (!tol_exp.has_value())
+            {
+                return std::unexpected(tol_exp.error());
+            }
+            const double tol = *tol_exp;
+
+            std::atomic<bool> failed{false};
+            const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if (*len_exp >= 65536U)
+#endif
+            for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
+            {
+                if (failed.load(std::memory_order_relaxed))
+                {
+                    continue;
+                }
+                const auto col = static_cast<std::size_t>(col_s);
+                const SrcT* const src_col = &src(0U, col);
+                if (!tidy_tol.has_value() && !detail::all_finite_simd(src_col, n_rows))
+                {
+                    failed.store(true, std::memory_order_relaxed);
+                    continue;
+                }
+                const double min_val = tidy_tol.has_value() ? -tol : 0.0;
+                bool col_bad = false;
+                for (std::size_t row = 0U; row < n_rows; ++row)
+                {
+                    const auto v = static_cast<double>(src_col[row]);
+                    if (!(v >= min_val))
+                    {
+                        col_bad = true;
+                        break;
+                    }
+                    if constexpr (!std::same_as<DstT, double>)
+                    {
+                        const double repaired = std::max(0.0, v);
+                        const DstT val = (repaired == 0.0) ? DstT{0} : static_cast<DstT>(repaired);
+                        if (!std::isfinite(val))
+                        {
+                            col_bad = true;
+                            break;
+                        }
+                    }
+                }
+                if (col_bad)
+                {
+                    failed.store(true, std::memory_order_relaxed);
+                }
+            }
+            if (failed.load(std::memory_order_relaxed))
+            {
+                return std::unexpected(diagnose_block_error<SrcT, DstT>(src, tidy_tol, slot_idx, dim_idx, false));
+            }
+            return {};
+        }
+
         /// @brief @p id を持つ @p kernel のスロット記述子を返す。他カーネルのスロットの場合は nullptr。
         /// @param[in] kslots コンパイル済みカーネルのスロット記述子一覧。
         /// @param[in] id 呼び出し側から提供されたスロット識別子。
@@ -913,8 +1027,12 @@ namespace cxxgpr
     /// @param[in] is_square 訓練用（正方）供給データなら true、クロス供給データなら false。
     /// @return 共通のテーブル形状、または最初に違反した GprError。
 
-
-
+    /// @brief `check_structure` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] is_square `is_square` パラメータ。
+    /// @return 成功時は計算結果、失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<detail::DistanceTableShape, GprError> DistanceStoreBuilder::check_structure(
         const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, bool is_square
@@ -1017,9 +1135,8 @@ namespace cxxgpr
             }
         }
 
-        const detail::DistanceTableShape shape = !source.scalars_.empty()
-            ? mat_shape(source.scalars_[0].d2).second
-            : std::visit([](const auto& vec) noexcept {
+        const detail::DistanceTableShape shape = !source.scalars_.empty() ? mat_shape(source.scalars_[0].d2).second
+                                                                          : std::visit([](const auto& vec) noexcept {
             return detail::DistanceTableShape{vec[0].rows(), vec[0].cols()};
         }, source.ards_[0].d2_per_dim);
 
@@ -1046,9 +1163,7 @@ namespace cxxgpr
 
         if (is_square && shape.rows != shape.cols)
         {
-            return std::unexpected(
-                GprError::length_mismatch("square distance matrix must have equal rows and cols")
-            );
+            return std::unexpected(GprError::length_mismatch("square distance matrix must have equal rows and cols"));
         }
         for (const auto& entry : source.scalars_)
         {
@@ -1100,6 +1215,80 @@ namespace cxxgpr
         return {};
     }
 
+    /// @brief 矩形クロス供給データのテーブル値をストア確保やコピーなしで検証する。
+    /// @details check_structure() と check_ard_counts() が @p source を受理していることが前提。
+    /// @c assume_valid 設定時は要素検証を省略し、それ以外では `pack_values()` と同一の順序・診断規則で検査する。
+    /// @tparam T 検証対象の格納スカラー型。
+    /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
+    /// @param[in] source 検証対象のクロス距離供給データ。
+    /// @return 成功時は空の expected、不正要素検出時は InvalidDistance。
+    template <KernelScalarConcept T>
+    [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::validate_cross_values(
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
+    )
+    {
+        if (source.assume_valid_)
+        {
+            return {};
+        }
+        const auto& kslots = kernel.slots();
+        for (const auto& entry : source.scalars_)
+        {
+            const auto* desc = find_desc(kslots, entry.slot);
+            if (desc == nullptr)
+            {
+                return std::unexpected(
+                    GprError::unsupported_kernel_operation("distance source supplies a slot from another kernel")
+                );
+            }
+            const std::size_t at = desc->at;
+            std::expected<void, GprError> res;
+            std::visit(
+                [&](auto mat)
+            {
+                using SrcT = std::remove_const_t<std::remove_pointer_t<decltype(mat.data())>>;
+                res = validate_rect_block_values_only<SrcT, T>(mat, source.tidy_rel_tol_, at, std::nullopt);
+            }, entry.d2
+            );
+            if (!res.has_value())
+            {
+                return res;
+            }
+        }
+        for (const auto& entry : source.ards_)
+        {
+            const auto* desc = find_desc(kslots, entry.slot);
+            if (desc == nullptr)
+            {
+                return std::unexpected(
+                    GprError::unsupported_kernel_operation("distance source supplies a slot from another kernel")
+                );
+            }
+            const std::size_t at = desc->at;
+            std::expected<void, GprError> res;
+            std::visit(
+                [&](const auto& vec)
+            {
+                using SrcT = std::remove_const_t<std::remove_pointer_t<decltype(vec[0].data())>>;
+                const std::size_t dims = vec.size();
+                for (std::size_t dim = 0U; dim < dims; ++dim)
+                {
+                    res = validate_rect_block_values_only<SrcT, T>(vec[dim], source.tidy_rel_tol_, at, dim);
+                    if (!res.has_value())
+                    {
+                        return;
+                    }
+                }
+            }, entry.d2_per_dim
+            );
+            if (!res.has_value())
+            {
+                return res;
+            }
+        }
+        return {};
+    }
+
     /// @brief @p source のテーブルを検証（@c assume_valid 設定時は省略）し、@p impl に格納または借用する。
     /// @details check_structure() と check_ard_counts() が @p source を受理していることが前提。所有出力先
     /// ベクタはクリアして再充填され、呼び出し間で容量を保持する。@p allow_borrow が true で束縛エントリの
@@ -1118,7 +1307,7 @@ namespace cxxgpr
         const DistanceSource& source,
         detail::DistanceTableShape shape,
         bool is_square,
-        typename CheckedDistanceStore<T>::Impl& impl
+        CheckedDistanceStore<T>::Impl& impl
     )
     {
         const auto& kslots = kernel.slots();
@@ -1206,7 +1395,8 @@ namespace cxxgpr
                         if (!r.has_value())
                         {
                             std::size_t cur = first_fail_dim.load(std::memory_order_relaxed);
-                            while (dim < cur && !first_fail_dim.compare_exchange_weak(cur, dim, std::memory_order_relaxed))
+                            while (
+                                dim < cur && !first_fail_dim.compare_exchange_weak(cur, dim, std::memory_order_relaxed))
                             {
                             }
                         }
@@ -1264,9 +1454,7 @@ namespace cxxgpr
     /// @return 成功時は不変の @c CheckedDistanceStore、失敗時は原因を説明する構造化 @c GprError。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> DistanceStoreBuilder::build(
-        const CompiledDistanceKernel<T>& kernel,
-        const DistanceSource& source,
-        bool is_square
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, bool is_square
     )
     {
         auto shape = check_structure(kernel, source, is_square);
@@ -1307,8 +1495,7 @@ namespace cxxgpr
             store = CheckedDistanceStore<T>(std::make_shared<typename CheckedDistanceStore<T>::Impl>());
         }
         auto& filled = *store;
-        if (auto packed = pack_values(kernel, source, shape, is_square, *filled.impl_);
-            !packed.has_value())
+        if (auto packed = pack_values(kernel, source, shape, is_square, *filled.impl_); !packed.has_value())
         {
             return std::unexpected(std::move(packed).error());
         }
@@ -1364,8 +1551,7 @@ namespace cxxgpr
         {
             return std::unexpected(
                 GprError::unsupported_kernel_operation(
-                    is_square ? "expected square training distance store"
-                              : "expected rectangular cross distance store"
+                    is_square ? "expected square training distance store" : "expected rectangular cross distance store"
                 )
             );
         }
@@ -1449,11 +1635,12 @@ namespace cxxgpr
     /// @param[in] store32 事前検証済みの単精度矩形クロスストア。
     /// @param[in,out] dst インプレースで充填される再利用可能 optional double ストア。
     /// @return 充填された倍精度ストアへのポインタ。不正・不一致・正方入力時は GprError。
-    [[nodiscard]] std::expected<const CheckedDistanceStore<double>*, GprError> DistanceStoreBuilder::promote_cross_into_double(
-        const CompiledDistanceKernel<double>& kernel64,
-        const CheckedDistanceStore<float>& store32,
-        std::optional<CheckedDistanceStore<double>>& dst
-    )
+    [[nodiscard]] std::expected<const CheckedDistanceStore<double>*, GprError> DistanceStoreBuilder::
+        promote_cross_into_double(
+            const CompiledDistanceKernel<double>& kernel64,
+            const CheckedDistanceStore<float>& store32,
+            std::optional<CheckedDistanceStore<double>>& dst
+        )
     {
         if (!store32.impl_ || store32.impl_->n_rows == 0U || store32.impl_->n_cols == 0U)
         {
@@ -1468,9 +1655,7 @@ namespace cxxgpr
         }
         if (src.square)
         {
-            return std::unexpected(
-                GprError::unsupported_kernel_operation("expected rectangular cross distance store")
-            );
+            return std::unexpected(GprError::unsupported_kernel_operation("expected rectangular cross distance store"));
         }
 
         if (!dst.has_value() || !dst->impl_)
@@ -1515,7 +1700,6 @@ namespace cxxgpr
         }
         return &*dst;
     }
-
 
     /// @brief 永続化のために CheckedDistanceStore の検証済みテーブルを読み出すフレンドヘルパー。
     struct DistanceStoreExport
@@ -1564,7 +1748,6 @@ namespace cxxgpr
         }
     };
 
-
     /// @brief ストアの検証済み訓練テーブルを、スロットごとに下三角パック配列としてエクスポートする。
     /// @tparam T ストアの格納スカラー型。
     /// @param[in] store CompiledDistanceKernel::prepare_square で構築された正方ストア。
@@ -1575,7 +1758,12 @@ namespace cxxgpr
         return DistanceStoreExport::packed<T>(store);
     }
 
-
+    /// @brief `check_distance_structure` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] is_square `is_square` パラメータ。
+    /// @return 成功時は計算結果、失敗時は `GprError`。
     template <KernelScalarConcept T>
     std::expected<detail::DistanceTableShape, GprError> detail::check_distance_structure(
         const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, bool is_square
@@ -1597,15 +1785,33 @@ namespace cxxgpr
         return DistanceStoreBuilder::check_ard_counts(kernel, source);
     }
 
+    /// @brief 矩形クロス供給データのテーブル値をストア確保なしで検証する（distance_store.hpp を参照）。
+    /// @tparam T 検証対象の格納スカラー型。
+    /// @param[in] kernel コンパイル済みカーネル。
+    /// @param[in] source 構造・次元数検査を通過したクロス供給データ。
+    /// @return 空の expected、または InvalidDistance。
+    template <KernelScalarConcept T>
+    std::expected<void, GprError> detail::validate_cross_distance_source_values(
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
+    )
+    {
+        return DistanceStoreBuilder::validate_cross_values(kernel, source);
+    }
+
     /// @brief 点行列の列数を座標リーフに対して検証する（distance_store.hpp を参照）。
     /// @tparam T 格納スカラー型。
     /// @param[in] kernel コンパイル済みカーネル。
     /// @param[in] cols 点行列の列数。
 
-
+    /// @brief `fill_distance_store` を実行する。
     /// @param[in,out] store 再利用可能ストア。
     /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
     /// @return 再充填されたストアへのポインタ、または InvalidDistance。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] shape 距離テーブルの行列形状メタデータ。
+    /// @param[in] is_square `is_square` パラメータ。
     template <KernelScalarConcept T>
     std::expected<const CheckedDistanceStore<T>*, GprError> detail::fill_distance_store(
         const CompiledDistanceKernel<T>& kernel,
@@ -1628,10 +1834,7 @@ namespace cxxgpr
     /// @return 新規ストア、または InvalidDistance。
     template <KernelScalarConcept T>
     std::expected<CheckedDistanceStore<T>, GprError> detail::make_distance_store(
-        const CompiledDistanceKernel<T>& kernel,
-        const DistanceSource& source,
-        DistanceTableShape shape,
-        bool is_square
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, DistanceTableShape shape, bool is_square
     )
     {
         return DistanceStoreBuilder::build_shaped(kernel, source, shape, is_square);
@@ -1694,7 +1897,6 @@ namespace cxxgpr
     /// @param[out] out 長さ n の出力先。
     /// @param[in,out] scratch 拡張専用スクラッチ。
 
-
     template class CheckedDistanceStore<double>;
     template class CheckedDistanceStore<float>;
     template std::expected<CheckedDistanceStore<double>, GprError> DistanceStoreBuilder::build<double>(
@@ -1725,6 +1927,12 @@ namespace cxxgpr
         const CompiledDistanceKernel<double>&, const DistanceSource&
     );
     template std::expected<void, GprError> detail::check_distance_ard_counts<float>(
+        const CompiledDistanceKernel<float>&, const DistanceSource&
+    );
+    template std::expected<void, GprError> detail::validate_cross_distance_source_values<double>(
+        const CompiledDistanceKernel<double>&, const DistanceSource&
+    );
+    template std::expected<void, GprError> detail::validate_cross_distance_source_values<float>(
         const CompiledDistanceKernel<float>&, const DistanceSource&
     );
     template std::expected<CheckedDistanceStore<double>, GprError> detail::make_distance_store<double>(

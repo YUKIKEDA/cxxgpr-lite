@@ -33,7 +33,8 @@ namespace cxxgpr::detail
     };
 
     /// @brief テーブル値を読み取らずに、供給データのスロット・空チェック・サイズ積・形状を検証する。
-    /// @details 検査順：InvalidConfig（tidy 許容誤差）、UnsupportedKernelOperation（他カーネルのスロット）、DistanceSlot
+    /// @details 検査順：InvalidConfig（tidy
+    /// 許容誤差）、UnsupportedKernelOperation（他カーネルのスロット）、DistanceSlot
     /// （種別不一致・重複・欠落）、UnsupportedKernelOperation（スロットなしカーネル）、EmptyInput（空テーブル）、
     /// SizeOverflow、LengthMismatch（非正方の訓練テーブル、または形状不一致のテーブル）。メモリ確保は一切行わない。
     /// @tparam T コンパイル済みカーネルの格納スカラー型。
@@ -64,6 +65,19 @@ namespace cxxgpr::detail
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> check_distance_point_cols(
         const CompiledDistanceKernel<T>& kernel, std::size_t cols
+    );
+
+    /// @brief 矩形クロス供給データのテーブル値をストア確保やコピーなしで検証する。
+    /// @details check_distance_structure() と check_distance_ard_counts() を通過したクロス供給データを前提とし、
+    /// @c assume_valid 設定時は要素走査を即座に省略する。それ以外ではスカラーエントリ順・ARD エントリ（次元順）で
+    /// 非有限値、負値、および @c T への変換オーバーフローを検査し、違反時は @c InvalidDistance を返す。
+    /// @tparam T 検証対象の格納スカラー型（`double` または `float`）。
+    /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
+    /// @param[in] source 検証対象のクロス距離供給データ。
+    /// @return 成功時は空の expected、不正要素検出時は @c InvalidDistance。
+    template <KernelScalarConcept T>
+    [[nodiscard]] std::expected<void, GprError> validate_cross_distance_source_values(
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
     );
 
     /// @brief 供給データのテーブル値を検証し、再利用可能ストアに格納する。
@@ -101,14 +115,12 @@ namespace cxxgpr::detail
     /// @return 新規ストア、または最初の不正要素に対する InvalidDistance。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> make_distance_store(
-        const CompiledDistanceKernel<T>& kernel,
-        const DistanceSource& source,
-        DistanceTableShape shape,
-        bool is_square
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, DistanceTableShape shape, bool is_square
     );
 
     /// @brief 呼び出し側提供の事前検証済み @c CheckedDistanceStore が @p kernel および形状モードと一致するか検証する。
-    /// @details 空またはムーブ済みストアには EmptyInput、スロットやモードの不一致には UnsupportedKernelOperation を返す。
+    /// @details 空またはムーブ済みストアには EmptyInput、スロットやモードの不一致には UnsupportedKernelOperation
+    /// を返す。
     /// @tparam T 格納スカラー型。
     /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
     /// @param[in] store 呼び出し側が提供した事前検証済みストア。
@@ -256,7 +268,6 @@ namespace cxxgpr::detail
         NestedBuffers<T>& nested
     );
 
-
     /// @brief `leaf_idx` の受理済み長さスケールをその RFP 順 `ard_s2_cache` ベースラインにコミットする。
     /// @tparam T 格納スカラー型。
     /// @param[in] kernel コンパイル済み距離カーネル。
@@ -280,8 +291,20 @@ namespace cxxgpr::detail
         std::size_t& inc_steps
     );
 
-
-
+    /// @brief `distance_apply_leaf_incremental` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] leaf_idx カーネル内の対象リーフインデックス。
+    /// @param[in] store 検証済みの距離ストア。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+    /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
+    /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
+    /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
+    /// @param[in,out] inc_steps 連続して適用された増分 ARD 更新ステップ数。
+    /// @param[in] commit_s2 評価結果の二乗距離キャッシュを即座に確定するかどうか。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> distance_apply_leaf_incremental(
         const CompiledDistanceKernel<T>& kernel,
@@ -297,7 +320,15 @@ namespace cxxgpr::detail
         bool commit_s2 = true
     );
 
-    /// @brief 検証済み DistanceSource（tidy 無効）から CheckedDistanceStore<double> を構築せず直接倍精度 RFP グラム行列を評価する。
+    /// @brief 検証済み DistanceSource（tidy 無効）から CheckedDistanceStore<double> を構築せず直接倍精度 RFP
+    /// グラム行列を評価する。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] scratch 一時計算用のスクラッチバッファ。
+    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> distance_apply_source_rfp(
         const CompiledDistanceKernel<double>& kernel,
         const DistanceSource& source,
@@ -308,6 +339,18 @@ namespace cxxgpr::detail
     );
 
     /// @brief 検証済み DistanceSource（tidy 無効）から直接 1 リーフを倍精度 RFP 評価し、ARD s^2 を増分更新する。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] leaf_idx カーネル内の対象リーフインデックス。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+    /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
+    /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
+    /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
+    /// @param[in,out] inc_steps 連続して適用された増分 ARD 更新ステップ数。
+    /// @param[in] commit_s2 評価結果の二乗距離キャッシュを即座に確定するかどうか。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> distance_apply_source_leaf_incremental(
         const CompiledDistanceKernel<double>& kernel,
         std::size_t leaf_idx,
@@ -323,6 +366,16 @@ namespace cxxgpr::detail
     );
 
     /// @brief 検証済み DistanceSource（tidy 無効）から直接 1 リーフの倍精度 ARD s^2 ベースラインをコミットする。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] leaf_idx カーネル内の対象リーフインデックス。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
+    /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
+    /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
+    /// @param[in,out] inc_steps 連続して適用された増分 ARD 更新ステップ数。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> distance_commit_source_leaf_ard_s2_rfp(
         const CompiledDistanceKernel<double>& kernel,
         std::size_t leaf_idx,
@@ -335,6 +388,38 @@ namespace cxxgpr::detail
         std::size_t& inc_steps
     );
 
+    /// @brief 値検証済みの矩形 DistanceSource（tidy 無効）からストアコピーなしで列ブロック `[col_begin, col_end)`
+    /// を倍精度評価する。
+    /// @param[in] kernel 倍精度コンパイル済み距離カーネル。
+    /// @param[in] source 外部提供の矩形交差距離ソース。
+    /// @param[in] x1 任意の訓練座標行列 `n x d`。
+    /// @param[in] x2_block 任意のクエリ座標ブロック `(col_end - col_begin) x d`。
+    /// @param[in] col_begin 開始クエリ列インデックス（含む）。
+    /// @param[in] col_end 終了クエリ列インデックス（含まない）。
+    /// @param[out] out 出力先の `n x (col_end - col_begin)` 倍精度ブロックビュー。
+    /// @param[in,out] scratch 非エイリアスな同形状スクラッチビュー。
+    /// @param[in,out] nested ネスト評価バッファプール。
+    /// @return 成功時は空の expected、評価失敗時は `GprError`。
+    [[nodiscard]] std::expected<void, GprError> distance_apply_source_cross_col_block(
+        const CompiledDistanceKernel<double>& kernel,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x1,
+        std::optional<MatrixRef<double>> x2_block,
+        std::size_t col_begin,
+        std::size_t col_end,
+        MatrixMut<double> out,
+        MatrixMut<double> scratch,
+        NestedBuffers<double>& nested
+    );
+
+    /// @brief `distance_combine_from_leaf_grams` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] leaf_grams `leaf_grams` パラメータ。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] scratch 一時計算用のスクラッチバッファ。
+    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<void, GprError> distance_combine_from_leaf_grams(
         const CompiledDistanceKernel<T>& kernel,

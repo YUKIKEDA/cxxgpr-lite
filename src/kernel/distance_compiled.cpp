@@ -2,8 +2,6 @@
 /// @file distance_compiled.cpp
 /// @brief CompiledDistanceKernel の実装：コンパイル、RFP/クロス/ブロック評価、および ARD インクリメンタルキャッシュ。
 
-#include "kernel/distance_internal.hpp"
-
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/linalg/parallel.hpp"
 
@@ -18,6 +16,7 @@
 
 #include "core/finite_simd.hpp"
 #include "core/noinline.hpp"
+#include "kernel/distance_internal.hpp"
 #include "kernel/exp_simd.hpp"
 #include "kernel/leaf_eval.hpp"
 #include "kernel/rfp_ops.hpp"
@@ -28,9 +27,13 @@ namespace cxxgpr
 {
     namespace
     {
+        /// @brief `add_into` の型エイリアスまたはスコープ導入宣言。
         using detail::add_into;
+        /// @brief `fill_region` の型エイリアスまたはスコープ導入宣言。
         using detail::fill_region;
+        /// @brief `mul_into` の型エイリアスまたはスコープ導入宣言。
         using detail::mul_into;
+        /// @brief `scale_region` の型エイリアスまたはスコープ導入宣言。
         using detail::scale_region;
 
         /// @brief 次元ごとの `extra_scale / (ls[k]^2)` ARD 重みのゼロアロケーションビュー。
@@ -98,20 +101,38 @@ namespace cxxgpr
             return fn(ArdWeightView<T>{.precomputed = {}, .ls = ls, .extra_scale = extra_scale});
         }
 
-        /// @brief スライスに沿って有理二次（Rational Quadratic）放射変換 $\exp(-\alpha \log(1 + w))$ をインプレース適用する。
-        /// @details `col_ptr[k]` に $w_k \ge 0$ が格納されていることを前提とし、負の丸め誤差を 0 にクランプして `log1p` を評価し、
-        /// 指数評価を `detail::exp_scaled_nonpos_in_place` にディスパッチする。
+        /// @brief スライスに沿って有理二次（Rational Quadratic）放射変換 $\exp(-\alpha \log(1 + w))$
+        /// をインプレース適用する。
+        /// @details `col_ptr[k]` に $w_k \ge 0$ が格納されていることを前提とし、負の丸め誤差を 0 にクランプして `log1p`
+        /// を評価し、 指数評価を `detail::exp_scaled_nonpos_in_place` にディスパッチする。
         /// @tparam T 格納浮動小数点スカラー型。
         /// @param[in,out] col_ptr スケール済み二乗距離 `w` を格納する連続列スライス。
         /// @param[in] len 列スライス内の要素数。
         /// @param[in] alpha 有理二次形状パラメータ $\alpha > 0$。
-        template <KernelScalarConcept T>
-        void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T alpha) noexcept
+        template <KernelScalarConcept T> void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T alpha) noexcept
         {
             for (std::size_t k = 0U; k < len; ++k)
             {
                 const T w = col_ptr[k] < T{0} ? T{0} : col_ptr[k];
                 col_ptr[k] = std::log1p(w);
+            }
+            detail::exp_scaled_nonpos_in_place(col_ptr, len, -alpha);
+        }
+
+        /// @brief スライスに沿ってスケール係数付きの有理二次（Rational Quadratic）放射変換
+        /// $\exp(-\alpha \log(1 + s^2 \cdot w_{\mathrm{scale}}))$ をインプレース適用する。
+        /// @tparam T 格納浮動小数点スカラー型。
+        /// @param[in,out] col_ptr 重み付き二乗距離 `s^2` を格納する連続列スライス。
+        /// @param[in] len 列スライス内の要素数。
+        /// @param[in] w_scale `log1p` 前に乗じる正のスケール係数 $1 / (2\alpha)$。
+        /// @param[in] alpha 有理二次形状パラメータ $\alpha > 0$。
+        template <KernelScalarConcept T>
+        void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
+        {
+            for (std::size_t k = 0U; k < len; ++k)
+            {
+                const T d2 = col_ptr[k] < T{0} ? T{0} : col_ptr[k];
+                col_ptr[k] = std::log1p(d2 * w_scale);
             }
             detail::exp_scaled_nonpos_in_place(col_ptr, len, -alpha);
         }
@@ -158,6 +179,8 @@ namespace cxxgpr
 
     }  // namespace
 
+    /// @brief `Impl` の状態と補助操作を保持する内部型。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
     template <KernelScalarConcept T> struct CompiledDistanceKernel<T>::Impl
     {
         /// @brief スカラー外部提供距離リーフへのコンパイル済み参照。
@@ -167,6 +190,8 @@ namespace cxxgpr
             std::size_t leaf_idx = 0;
             /// @brief @c CheckedDistanceStore スカラースラブ配列内のパックスロットインデックス。
             std::size_t slot_at = 0;
+            /// @brief 対応する外部提供スカラー距離スロットの識別子。
+            std::optional<SlotId> slot_id;
             /// @brief 平坦化ハイパーパラメータベクタ内の開始インデックス（含む）。
             std::size_t param_begin = 0;
             /// @brief このリーフが所有するハイパーパラメータ数。
@@ -180,6 +205,8 @@ namespace cxxgpr
             std::size_t leaf_idx = 0;
             /// @brief @c CheckedDistanceStore ARD スラブ配列内のパックスロットインデックス。
             std::size_t slot_at = 0;
+            /// @brief 対応する外部提供 ARD 距離スロットの識別子。
+            std::optional<SlotId> slot_id;
             /// @brief このスロットおよびリーフが要求する ARD 次元数。
             std::size_t dims = 0;
             /// @brief 平坦化ハイパーパラメータベクタ内の開始インデックス（含む）。
@@ -249,6 +276,8 @@ namespace cxxgpr
             LeafKind kind = LeafKind::Coord;
             /// @brief `CheckedDistanceStore` スカラーまたは ARD スラブベクタ内のスロットインデックス。
             std::size_t slot_at = 0U;
+            /// @brief 外部提供距離スロットの識別子（座標リーフ時は既定値）。
+            std::optional<SlotId> slot_id;
             /// @brief このリーフが所有する先頭グローバルパラメータインデックス。
             std::size_t param_begin = 0U;
             /// @brief このリーフが所有するハイパーパラメータ数。
@@ -637,7 +666,11 @@ namespace cxxgpr
                     const std::size_t slot_at = find_slot_at(out.slots, s->slot);
                     emit_term(
                         SuppliedScalarRef{
-                            .leaf_idx = leaf_idx, .slot_at = slot_at, .param_begin = p_begin, .param_count = p_count
+                            .leaf_idx = leaf_idx,
+                            .slot_at = slot_at,
+                            .slot_id = s->slot,
+                            .param_begin = p_begin,
+                            .param_count = p_count,
                         }
                     );
                     continue;
@@ -658,9 +691,10 @@ namespace cxxgpr
                         SuppliedArdRef{
                             .leaf_idx = leaf_idx,
                             .slot_at = find_slot_at(out.slots, a->slot),
+                            .slot_id = a->slot,
                             .dims = a->dims,
                             .param_begin = p_begin,
-                            .param_count = p_count
+                            .param_count = p_count,
                         }
                     );
                     continue;
@@ -1019,12 +1053,9 @@ namespace cxxgpr
                         for (; m + 4U <= d_w; m += 4U)
                         {
                             detail::axpy_slice_4(
-                                tile_ptr,
-                                base + (m * block_len), weights[m],
-                                base + ((m + 1U) * block_len), weights[m + 1U],
-                                base + ((m + 2U) * block_len), weights[m + 2U],
-                                base + ((m + 3U) * block_len), weights[m + 3U],
-                                tlen
+                                tile_ptr, base + (m * block_len), weights[m], base + ((m + 1U) * block_len),
+                                weights[m + 1U], base + ((m + 2U) * block_len), weights[m + 2U],
+                                base + ((m + 3U) * block_len), weights[m + 3U], tlen
                             );
                         }
                         for (; m < d_w; ++m)
@@ -1074,7 +1105,8 @@ namespace cxxgpr
             );
         }
 
-        /// @brief 再帰フレームで @c GprError を構築しないよう、アウトオブラインで @p err に WorkspaceTooSmall を書き込む。
+        /// @brief 再帰フレームで @c GprError を構築しないよう、アウトオブラインで @p err に WorkspaceTooSmall
+        /// を書き込む。
         /// @param[out] err 出力先エラースロット。
         /// @return 常に false。
         [[nodiscard]] static CXXGPR_NOINLINE bool fail_workspace_too_small(std::optional<GprError>& err) noexcept
@@ -1179,6 +1211,7 @@ namespace cxxgpr
                     leaf_meta[s->leaf_idx] = LeafMeta{
                         .kind = LeafKind::SuppliedScalar,
                         .slot_at = s->slot_at,
+                        .slot_id = s->slot_id,
                         .param_begin = s->param_begin,
                         .param_count = s->param_count,
                         .ard_slot = k_no_ard_slot,
@@ -1191,6 +1224,7 @@ namespace cxxgpr
                     leaf_meta[a->leaf_idx] = LeafMeta{
                         .kind = LeafKind::SuppliedArd,
                         .slot_at = a->slot_at,
+                        .slot_id = a->slot_id,
                         .param_begin = a->param_begin,
                         .param_count = a->param_count,
                         .ard_slot = slot,
@@ -1210,6 +1244,7 @@ namespace cxxgpr
                     leaf_meta[c->leaf_idx] = LeafMeta{
                         .kind = LeafKind::Coord,
                         .slot_at = 0U,
+                        .slot_id = std::nullopt,
                         .param_begin = c->param_begin,
                         .param_count = c->param_count,
                         .ard_slot = slot,
@@ -1380,6 +1415,13 @@ namespace cxxgpr
         /// @param[in] ctx 共有評価コンテキスト。
         /// @return 成功時は true、@c ctx.err にエラーが記録された場合は false。
         /// @brief 距離評価器全体で RFP と Matrix バッファ操作を統一する共有の木評価アダプタ。
+        /// @tparam BufT 評価バッファビュー型。
+        /// @tparam LeafFn リーフ評価コールバック型。
+        /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+        /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
+        /// @param[in] rows 対象行列の行数。
+        /// @param[in] cols 対象行列の列数。
+        /// @param[in] leaf_fn `leaf_fn` パラメータ。
         template <typename BufT, typename LeafFn>
         [[nodiscard]] bool eval_tree_buf(
             const Term& term,
@@ -1403,21 +1445,27 @@ namespace cxxgpr
                 LeafFn& leaf_fn;
 
                 [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return is_leaf_term(t); }
+
                 [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
-                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
                 {
                     return std::holds_alternative<SumTerm>(t) ? std::get<SumTerm>(t).terms
                                                               : std::get<ProductTerm>(t).terms;
                 }
+
                 [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+
                 [[nodiscard]] T constant_scale(const std::vector<Term>& ts) const noexcept
                 {
                     return self->constant_scale(ts);
                 }
+
                 [[nodiscard]] bool eval_leaf(const Term& t, BufT dst, std::size_t lvl) const
                 {
                     return leaf_fn(t, dst, lvl);
                 }
+
                 [[nodiscard]] bool ensure_nested(std::size_t lvl) const
                 {
                     if constexpr (std::same_as<BufT, RfpMut<T>>)
@@ -1429,6 +1477,7 @@ namespace cxxgpr
                         return self->ensure_nested_ok(nested, lvl, rows, cols, err);
                     }
                 }
+
                 [[nodiscard]] BufT nested_level(std::size_t lvl) const
                 {
                     if constexpr (std::same_as<BufT, RfpMut<T>>)
@@ -1440,6 +1489,7 @@ namespace cxxgpr
                         return nested.level(lvl, rows, cols);
                     }
                 }
+
                 void add_buf(BufT dst, BufT src) const noexcept
                 {
                     if constexpr (std::same_as<BufT, RfpMut<T>>)
@@ -1451,6 +1501,7 @@ namespace cxxgpr
                         add_into(dst, src.as_ref());
                     }
                 }
+
                 void mul_buf(BufT dst, BufT src) const noexcept
                 {
                     if constexpr (std::same_as<BufT, RfpMut<T>>)
@@ -1462,6 +1513,7 @@ namespace cxxgpr
                         mul_into(dst, src.as_ref());
                     }
                 }
+
                 void fill(BufT dst, T val) const noexcept
                 {
                     if constexpr (std::same_as<BufT, RfpMut<T>>)
@@ -1473,6 +1525,7 @@ namespace cxxgpr
                         fill_region(dst, val);
                     }
                 }
+
                 void scale(BufT dst, T val) const noexcept
                 {
                     if constexpr (std::same_as<BufT, RfpMut<T>>)
@@ -1484,13 +1537,22 @@ namespace cxxgpr
                         scale_region(dst, val);
                     }
                 }
+
                 [[nodiscard]] bool fail_empty() const { return fail_empty_composite(err); }
             };
+
             return detail::eval_kernel_tree<Term, BufT, T>(
                 term, out, scratch, level_idx, Ops{this, nested, err, rows, cols, leaf_fn}
             );
         }
 
+        /// @brief `eval_term_square_rfp_rec` を実行する。
+        /// @param[in] term `term` パラメータ。
+        /// @param[out] out 計算結果の書き込み先出力バッファ。
+        /// @param[in,out] scratch 一時計算用のスクラッチバッファ。
+        /// @param[in] level_idx `level_idx` パラメータ。
+        /// @param[in] ctx `ctx` パラメータ。
+        /// @return 条件を満たす場合または成功時は `true`、それ以外は `false`。
         [[nodiscard]] bool eval_term_square_rfp_rec(
             const Term& term,
             const RfpMut<T>& out,
@@ -1502,7 +1564,7 @@ namespace cxxgpr
             return eval_tree_buf<RfpMut<T>>(
                 term, out, scratch, level_idx, ctx.nested, ctx.err, out.order(), out.order(),
                 [this, &ctx](const Term& t, RfpMut<T> dst, std::size_t)
-                { return eval_square_leaf_rfp_step(t, ctx.store, ctx.x, dst, ctx.nested, ctx.err); }
+            { return eval_square_leaf_rfp_step(t, ctx.store, ctx.x, dst, ctx.nested, ctx.err); }
             );
         }
 
@@ -1571,8 +1633,8 @@ namespace cxxgpr
             {
                 const ArdSquareView ard = make_ard_square_view(store, meta.slot_at);
                 return detail::leaf_apply_ard_incremental_rfp(
-                    kl, cached_ls[leaf_idx], MatrixRef<T>{}, ard.packed, store.rows(), out, ard_s2_cache,
-                    prev_ls, s2_valid, inc_steps, commit_s2
+                    kl, cached_ls[leaf_idx], MatrixRef<T>{}, ard.packed, store.rows(), out, ard_s2_cache, prev_ls,
+                    s2_valid, inc_steps, commit_s2
                 );
             }
             if (meta.kind == LeafKind::Coord && meta.ard_dims > 0U)
@@ -1582,8 +1644,8 @@ namespace cxxgpr
                     return std::unexpected(GprError::unsupported_kernel_operation("coordinate matrix required"));
                 }
                 return detail::leaf_apply_ard_incremental_rfp(
-                    kl, cached_ls[leaf_idx], *x, {}, store.rows(), out, ard_s2_cache, prev_ls, s2_valid,
-                    inc_steps, commit_s2
+                    kl, cached_ls[leaf_idx], *x, {}, store.rows(), out, ard_s2_cache, prev_ls, s2_valid, inc_steps,
+                    commit_s2
                 );
             }
             if (meta.kind == LeafKind::SuppliedScalar)
@@ -1603,7 +1665,8 @@ namespace cxxgpr
             return {};
         }
 
-        /// @brief 受理されたステップの後に、1 つのリーフに対する RFP ストレージ内のキャッシュ済み ARD s^2 ベースラインをコミットまたは再構築する。
+        /// @brief 受理されたステップの後に、1 つのリーフに対する RFP ストレージ内のキャッシュ済み ARD s^2
+        /// ベースラインをコミットまたは再構築する。
         /// @param[in] leaf_idx コンパイル済みカーネル内のリーフインデックス。
         /// @param[in] store 事前検証済みの正方距離ストア。
         /// @param[in] x 座標ベースリーフ用の任意の座標行列。
@@ -1658,35 +1721,72 @@ namespace cxxgpr
             const Term& term,
             std::span<const RfpRef<T>> leaf_grams,
             RfpMut<T> out,
-            RfpMut<T> scratch,
+            RfpMut<T> /*scratch*/,
             NestedBuffers<T>& nested,
             std::size_t level_idx,
             std::optional<GprError>& err
         ) const
         {
-            return eval_tree_buf<RfpMut<T>>(
-                term, out, scratch, level_idx, nested, err, out.order(), out.order(),
-                [leaf_grams](const Term& t, RfpMut<T> dst, std::size_t) noexcept
+            const std::size_t n = out.order();
+
+            struct Ops
+            {
+                const Impl* self;
+                std::span<const RfpRef<T>> leaf_grams;
+                NestedBuffers<T>& nested;
+                std::optional<GprError>& err;
+                std::size_t n;
+
+                [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return is_leaf_term(t); }
+
+                [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
+                {
+                    return is_sum(t) ? std::get<SumTerm>(t).terms : std::get<ProductTerm>(t).terms;
+                }
+
+                [[nodiscard]] bool is_constant(const Term& t) const noexcept { return self->is_constant_term(t); }
+
+                [[nodiscard]] bool is_white(const Term& t) const noexcept
+                {
+                    const auto* c = std::get_if<CoordLeafRef>(&t);
+                    return c != nullptr && std::holds_alternative<WhiteKernel>(self->leaves[c->leaf_idx]);
+                }
+
+                [[nodiscard]] RfpRef<T> leaf_gram(const Term& t) const
                 {
                     const std::size_t idx = std::visit(
-                        [](const auto& node) -> std::size_t
+                        [](const auto& node) noexcept -> std::size_t
+                    {
+                        using NodeT = std::decay_t<decltype(node)>;
+                        if constexpr (std::is_same_v<NodeT, SumTerm> || std::is_same_v<NodeT, ProductTerm>)
                         {
-                            using NodeT = std::decay_t<decltype(node)>;
-                            if constexpr (std::is_same_v<NodeT, SumTerm> || std::is_same_v<NodeT, ProductTerm>)
-                            {
-                                return 0U;
-                            }
-                            else
-                            {
-                                return node.leaf_idx;
-                            }
-                        },
-                        t
+                            return 0U;
+                        }
+                        else
+                        {
+                            return node.leaf_idx;
+                        }
+                    }, t
                     );
-                    detail::copy_rfp(dst, leaf_grams[idx]);
-                    return true;
+                    return leaf_grams[idx];
                 }
-            );
+
+                [[nodiscard]] bool ensure_nested(std::size_t lvl) const
+                {
+                    return self->ensure_rfp_nested_ok(nested, lvl, n, err);
+                }
+
+                [[nodiscard]] RfpMut<T> nested_level(std::size_t lvl) const noexcept
+                {
+                    return nested.rfp_level(lvl, n);
+                }
+
+                [[nodiscard]] bool fail_empty() const { return fail_empty_composite(err); }
+            };
+
+            return detail::eval_combine_rfp_tree<Term, T>(term, out, level_idx, Ops{this, leaf_grams, nested, err, n});
         }
 
         /// @brief 再帰フレームに `std::expected` を置かないよう、クロスリーフ項 1 つをアウトオブラインで評価する。
@@ -1717,12 +1817,8 @@ namespace cxxgpr
             if (const auto* s = std::get_if<SuppliedScalarRef>(&term))
             {
                 const MatrixRef<T> view = scalar_cross_view(s->slot_at, store);
-                const MatrixRef<T> slice(
-                    &view(0U, col_begin), store.rows(), col_end - col_begin, view.col_stride()
-                );
-                return capture_expected(
-                    detail::leaf_apply_cross_dist(leaves[s->leaf_idx], slice, out, false), err
-                );
+                const MatrixRef<T> slice(&view(0U, col_begin), store.rows(), col_end - col_begin, view.col_stride());
+                return capture_expected(detail::leaf_apply_cross_dist(leaves[s->leaf_idx], slice, out, false), err);
             }
             if (const auto* a = std::get_if<SuppliedArdRef>(&term))
             {
@@ -1733,9 +1829,7 @@ namespace cxxgpr
             if (x1.has_value() && x2.has_value())
             {
                 const KernelLeaf& kl = leaves[c.leaf_idx];
-                    return capture_expected(
-                    detail::leaf_apply_cross_points(kl, *x1, *x2, out, cached_ls[c.leaf_idx]), err
-                );
+                return capture_expected(detail::leaf_apply_cross_points(kl, *x1, *x2, out, cached_ls[c.leaf_idx]), err);
             }
             const T val = std::holds_alternative<ConstantKernel>(leaves[c.leaf_idx])
                 ? static_cast<T>(std::get<ConstantKernel>(leaves[c.leaf_idx]).constant())
@@ -1787,11 +1881,11 @@ namespace cxxgpr
             return eval_tree_buf<MatrixMut<T>>(
                 term, out, scratch, level_idx, ctx.nested, ctx.err, out.rows(), out.cols(),
                 [this, &ctx](const Term& t, MatrixMut<T> dst, std::size_t lvl)
-                {
-                    return eval_cross_leaf_step(
-                        t, ctx.store, ctx.x1, ctx.x2, ctx.col_begin, ctx.col_end, dst, ctx.nested, lvl, ctx.err
-                    );
-                }
+            {
+                return eval_cross_leaf_step(
+                    t, ctx.store, ctx.x1, ctx.x2, ctx.col_begin, ctx.col_end, dst, ctx.nested, lvl, ctx.err
+                );
+            }
             );
         }
 
@@ -1989,11 +2083,7 @@ namespace cxxgpr
         /// @param[out] dst_col 高さ `n - col_begin` の列バッファポインタ。
         /// @return `dst_col + c` から始まる有効な下三角要素数。
         [[nodiscard]] static std::size_t copy_scalar_lower_panel_col(
-            std::span<const T> packed,
-            std::size_t n,
-            std::size_t col_begin,
-            std::size_t c,
-            T* dst_col
+            std::span<const T> packed, std::size_t n, std::size_t col_begin, std::size_t c, T* dst_col
         ) noexcept
         {
             const std::size_t j = col_begin + c;
@@ -2049,8 +2139,7 @@ namespace cxxgpr
                 {
                     const auto c = static_cast<std::size_t>(c_s);
                     T* const out_col = &out(0U, c);
-                    const std::size_t lower_len =
-                        copy_scalar_lower_panel_col(packed, n, col_begin, c, out_col);
+                    const std::size_t lower_len = copy_scalar_lower_panel_col(packed, n, col_begin, c, out_col);
                     detail::exp_scaled_nonpos_in_place(out_col + c, lower_len, neg_inv_2l2);
                 }
                 return true;
@@ -2067,8 +2156,7 @@ namespace cxxgpr
                 {
                     const auto c = static_cast<std::size_t>(c_s);
                     T* const out_col = &out(0U, c);
-                    const std::size_t lower_len =
-                        copy_scalar_lower_panel_col(packed, n, col_begin, c, out_col);
+                    const std::size_t lower_len = copy_scalar_lower_panel_col(packed, n, col_begin, c, out_col);
                     detail::matern_s2_in_place(out_col + c, lower_len, scale_sq, nu);
                 }
                 return true;
@@ -2165,10 +2253,8 @@ namespace cxxgpr
             }
             if (ctx.x_rows.has_value() && ctx.x_cols.has_value())
             {
-                    return capture_expected(
-                    detail::leaf_apply_cross_points(
-                        kl, *ctx.x_rows, *ctx.x_cols, out, cached_ls[c.leaf_idx], true
-                    ),
+                return capture_expected(
+                    detail::leaf_apply_cross_points(kl, *ctx.x_rows, *ctx.x_cols, out, cached_ls[c.leaf_idx], true),
                     ctx.err
                 );
             }
@@ -2194,7 +2280,7 @@ namespace cxxgpr
             return eval_tree_buf<MatrixMut<T>>(
                 term, out, scratch, level_idx, ctx.nested, ctx.err, out.rows(), out.cols(),
                 [this, &ctx](const Term& t, MatrixMut<T> dst, std::size_t lvl)
-                { return eval_square_block_leaf_step(t, dst, lvl, ctx); }
+            { return eval_square_block_leaf_step(t, dst, lvl, ctx); }
             );
         }
 
@@ -2313,15 +2399,19 @@ namespace cxxgpr
                 const FillDiagCtx* ctx;
 
                 [[nodiscard]] bool is_leaf(const Term& t) const noexcept { return is_leaf_term(t); }
+
                 [[nodiscard]] bool is_sum(const Term& t) const noexcept { return std::holds_alternative<SumTerm>(t); }
-                [[nodiscard]] const std::vector<Term>& children(const Term& t) const noexcept
+
+                [[nodiscard]] const std::vector<Term>& children(const Term& t) const
                 {
                     return is_sum(t) ? std::get<SumTerm>(t).terms : std::get<ProductTerm>(t).terms;
                 }
+
                 [[nodiscard]] bool eval_leaf(const Term& t, std::span<T> dst) const
                 {
                     return self->fill_diag_leaf_step(t, ctx->x, dst, ctx->err);
                 }
+
                 [[nodiscard]] T* scratch_slice(std::size_t lvl, std::size_t n) const
                 {
                     const std::size_t slice_offset = lvl * n;
@@ -2331,8 +2421,10 @@ namespace cxxgpr
                     }
                     return ctx->scratch_vec.data() + slice_offset;
                 }
-                [[nodiscard]] bool fail_empty() const noexcept { return fail_empty_composite(ctx->err); }
+
+                [[nodiscard]] bool fail_empty() const { return fail_empty_composite(ctx->err); }
             };
+
             return detail::eval_kernel_diag_tree(term, out, level_idx, Ops{this, &ctx});
         }
 
@@ -2369,19 +2461,25 @@ namespace cxxgpr
             return {};
         }
 
-    /// @brief @c CheckedDistanceStore の検証・tidy 修復・パック確保を集約する内部ヘルパー。
-    /// @details スロット対応・有限性・厳密または @c tidy_rel_tol_ 許容内の非負性と対称性、
-    /// オーバーフロー検査付きの @c T へのスカラー縮小変換、およびキャッシュ効率の良いパッキングを強制する。
+        /// @brief @c CheckedDistanceStore の検証・tidy 修復・パック確保を集約する内部ヘルパー。
+        /// @details スロット対応・有限性・厳密または @c tidy_rel_tol_ 許容内の非負性と対称性、
+        /// オーバーフロー検査付きの @c T へのスカラー縮小変換、およびキャッシュ効率の良いパッキングを強制する。
     };
 
-
-
+    /// @brief `kernel_num_scalar_slots` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @return `kernel_num_scalar_slots` の計算結果。
     template <KernelScalarConcept T>
     std::size_t DistanceStoreBuilder::kernel_num_scalar_slots(const CompiledDistanceKernel<T>& kernel) noexcept
     {
         return kernel.impl_->num_scalar_slots;
     }
 
+    /// @brief `kernel_num_ard_slots` を実行する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @return `kernel_num_ard_slots` の計算結果。
     template <KernelScalarConcept T>
     std::size_t DistanceStoreBuilder::kernel_num_ard_slots(const CompiledDistanceKernel<T>& kernel) noexcept
     {
@@ -2535,9 +2633,7 @@ namespace cxxgpr
         }
         if (!store.impl_->square)
         {
-            return std::unexpected(
-                GprError::unsupported_kernel_operation("expected square training distance store")
-            );
+            return std::unexpected(GprError::unsupported_kernel_operation("expected square training distance store"));
         }
         if (col_begin >= col_end || col_end > store.rows())
         {
@@ -2608,7 +2704,8 @@ namespace cxxgpr
         );
     }
 
-    /// @brief 受理されたパラメータステップの後に、1 つのリーフに対する ARD s^2 RFP ベースラインをコミットまたは再構築する。
+    /// @brief 受理されたパラメータステップの後に、1 つのリーフに対する ARD s^2 RFP
+    /// ベースラインをコミットまたは再構築する。
     /// @tparam T スカラー評価型（@c double または @c float）。
     /// @param[in] kernel リーフを所有するコンパイル済み距離カーネル。
     /// @param[in] leaf_idx @p kernel 内のリーフインデックス。
@@ -2688,13 +2785,11 @@ namespace cxxgpr
         if (!kernel.impl_->eval_combine_term_rfp_rec(kernel.impl_->root, leaf_grams, out, scratch, nested, 0U, err))
         {
             return std::unexpected(
-                err.has_value() ? std::move(*err)
-                                : GprError::unsupported_kernel_operation("leaf gram combine failed")
+                err.has_value() ? std::move(*err) : GprError::unsupported_kernel_operation("leaf gram combine failed")
             );
         }
         return {};
     }
-
 
     /// @brief 矩形クロスグラム行列の列 `[col_begin, col_end)` を @p out に評価する。
     /// @tparam T 格納スカラー型。
@@ -2733,9 +2828,7 @@ namespace cxxgpr
         }
         if (store.impl_->square)
         {
-            return std::unexpected(
-                GprError::unsupported_kernel_operation("expected rectangular cross distance store")
-            );
+            return std::unexpected(GprError::unsupported_kernel_operation("expected rectangular cross distance store"));
         }
         if (col_begin >= col_end || col_end > store.cols())
         {
@@ -2767,12 +2860,14 @@ namespace cxxgpr
         );
     }
 
-// --- CompiledDistanceKernel<T> ---
+    // --- CompiledDistanceKernel<T> ---
 
-/// @brief コンパイル済み PIMPL 状態から @c CompiledDistanceKernel を構築する。
-/// @tparam T スカラー評価型（@c double または @c float）。
+    /// @brief コンパイル済み PIMPL 状態から @c CompiledDistanceKernel を構築する。
+    /// @tparam T スカラー評価型（@c double または @c float）。
 
-
+    /// @brief `CompiledDistanceKernel` インスタンスを構築する。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] impl `impl` パラメータ。
     template <KernelScalarConcept T>
     CompiledDistanceKernel<T>::CompiledDistanceKernel(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl))
     {
@@ -2966,7 +3061,8 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief 各グローバルハイパーパラメータインデックスを所属リーフとローカルインデックスに結び付けるメタデータを返す。
+    /// @brief
+    /// 各グローバルハイパーパラメータインデックスを所属リーフとローカルインデックスに結び付けるメタデータを返す。
     /// @tparam T スカラー評価型（@c double または @c float）。
     /// @return 順序付きパラメータ束縛ベクタへの const 参照。
     template <KernelScalarConcept T>
@@ -3134,9 +3230,11 @@ namespace cxxgpr
         return DistanceStoreBuilder::fill_diag_into(*this, n, x, out, scratch_vec);
     }
 
-
-
+    /// @brief `check_distance_point_cols` を実行する。
     /// @return 空の expected、または DimensionMismatch。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] cols 対象行列の列数。
     template <KernelScalarConcept T>
     std::expected<void, GprError> detail::check_distance_point_cols(
         const CompiledDistanceKernel<T>& kernel, std::size_t cols
@@ -3152,8 +3250,14 @@ namespace cxxgpr
     /// @param[in] shape 構造検査から得た形状。
     /// @param[in] is_square 正方ストアなら true。
 
-
+    /// @brief `fill_distance_diag` を実行する。
     /// @return 空の expected、または GprError。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[in,out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] scratch 一時計算用のスクラッチバッファ。
     template <KernelScalarConcept T>
     std::expected<void, GprError> detail::fill_distance_diag(
         const CompiledDistanceKernel<T>& kernel,
@@ -3209,6 +3313,113 @@ namespace cxxgpr
         return DistanceStoreBuilder::leaf_index_for_param(kernel, param_idx);
     }
 
+    namespace
+    {
+        /// @brief Matérn 滑らかさパラメータに対応する二次スケール係数を返す。
+        /// @param[in] nu Matérn 次数列挙値。
+        /// @return 1/2 のとき 1.0、3/2 のとき 3.0、5/2 のとき 5.0。
+        [[nodiscard]] constexpr double matern_scale_c_f64(MaternNu nu) noexcept
+        {
+            if (nu == MaternNu::OneHalf)
+            {
+                return 1.0;
+            }
+            if (nu == MaternNu::ThreeHalves)
+            {
+                return 3.0;
+            }
+            return 5.0;
+        }
+
+        /// @brief 64 次元固定スタックタイルで重み付き二乗距離スライスを動的確保ゼロで累算する。
+        /// @tparam VecT 次元ごとの `MatrixRef<double>` または `MatrixRef<float>` 配列型。
+        /// @param[out] dst_ptr 出力先スライスポインタ（長さ `len`）。
+        /// @param[in] vec 次元ごとの距離行列配列。
+        /// @param[in] row_begin 参照開始行インデックス。
+        /// @param[in] col_idx 参照列インデックス。
+        /// @param[in] len スライス要素数。
+        /// @param[in] ls 長さスケール配列（長さ `dims`）。
+        /// @param[in] extra_scale 各次元の二乗逆数重みに畳み込む追加スカラー係数。
+        template <typename VecT>
+        void accum_ard_source_slice_tiled(
+            double* dst_ptr,
+            const VecT& vec,
+            std::size_t row_begin,
+            std::size_t col_idx,
+            std::size_t len,
+            std::span<const double> ls,
+            double extra_scale = 1.0
+        ) noexcept
+        {
+            constexpr std::size_t k_tile = 64U;
+            const std::size_t dims = ls.size();
+            using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
+            for (std::size_t m_base = 0U; m_base < dims; m_base += k_tile)
+            {
+                const std::size_t tile_n = std::min(k_tile, dims - m_base);
+                std::array<double, k_tile> w_tile{};
+                for (std::size_t t = 0U; t < tile_n; ++t)
+                {
+                    const double ell = ls[m_base + t];
+                    w_tile[t] = extra_scale / (ell * ell);
+                }
+                if constexpr (std::is_same_v<ElemT, double>)
+                {
+                    std::size_t t = 0U;
+                    if (m_base == 0U)
+                    {
+                        detail::scale_set_slice(dst_ptr, &vec[0U](row_begin, col_idx), w_tile[0U], len);
+                        t = 1U;
+                    }
+                    for (; t + 4U <= tile_n; t += 4U)
+                    {
+                        const std::size_t m = m_base + t;
+                        detail::axpy_slice_4(
+                            dst_ptr, &vec[m](row_begin, col_idx), w_tile[t], &vec[m + 1U](row_begin, col_idx),
+                            w_tile[t + 1U], &vec[m + 2U](row_begin, col_idx), w_tile[t + 2U],
+                            &vec[m + 3U](row_begin, col_idx), w_tile[t + 3U], len
+                        );
+                    }
+                    for (; t < tile_n; ++t)
+                    {
+                        detail::axpy_slice(dst_ptr, &vec[m_base + t](row_begin, col_idx), w_tile[t], len);
+                    }
+                }
+                else
+                {
+                    std::size_t t = 0U;
+                    if (m_base == 0U)
+                    {
+                        const float* const src0 = &vec[0U](row_begin, col_idx);
+                        const double w0 = w_tile[0U];
+                        for (std::size_t k = 0U; k < len; ++k)
+                        {
+                            dst_ptr[k] = static_cast<double>(src0[k]) * w0;
+                        }
+                        t = 1U;
+                    }
+                    for (; t < tile_n; ++t)
+                    {
+                        const float* const srcm = &vec[m_base + t](row_begin, col_idx);
+                        const double wm = w_tile[t];
+                        for (std::size_t k = 0U; k < len; ++k)
+                        {
+                            dst_ptr[k] += static_cast<double>(srcm[k]) * wm;
+                        }
+                    }
+                }
+            }
+        }
+    }  // namespace
+
+    /// @brief 検証済み正方 `DistanceSource`（tidy 無効）から直接 RFP グラム行列をゼロコピー評価する。
+    /// @param[in] kernel コンパイル済み倍精度距離カーネル。
+    /// @param[in] source 呼び出し元提供の正方距離ソース。
+    /// @param[in] x 任意の学習点座標ビュー。
+    /// @param[out] out 出力 RFP グラム行列。
+    /// @param[in,out] scratch スクラッチ RFP 行列。
+    /// @param[in,out] nested ネストバッファプール。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::apply_source_rfp(
         const CompiledDistanceKernel<double>& kernel,
         const DistanceSource& source,
@@ -3223,76 +3434,85 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::empty_input());
         }
-        if (scratch.order() != n || scratch.data() == nullptr || scratch.data() == out.data())
+        if (auto sc = detail::require_rfp_scratch(out.as_ref(), scratch); !sc.has_value())
         {
-            return std::unexpected(GprError::length_mismatch("RFP scratch buffer mismatch"));
+            return sc;
         }
-        if (auto vp = kernel.impl_->validate_optional_points(x, n); !vp.has_value())
+        const auto& impl = *kernel.impl_;
+        if (auto vp = impl.validate_optional_points(x, n); !vp.has_value())
         {
             return vp;
         }
-        const auto& impl = *kernel.impl_;
-        std::vector<double> scalar_d2_tmp;
+
+        const auto n_s = static_cast<std::ptrdiff_t>(n);
         std::optional<GprError> err;
         const bool ok = impl.eval_tree_buf(
             impl.root, out, scratch, 0U, nested, err, n, n,
-            [&](const typename CompiledDistanceKernel<double>::Impl::Term& term, RfpMut<double> dst,
+            [&](const CompiledDistanceKernel<double>::Impl::Term& term, RfpMut<double> dst,
                 std::size_t /*level*/) -> bool
         {
             using ImplT = CompiledDistanceKernel<double>::Impl;
-            if (const auto* s = std::get_if<typename ImplT::SuppliedScalarRef>(&term))
+            if (const auto* s = std::get_if<ImplT::SuppliedScalarRef>(&term))
             {
-                const SlotId target_id = impl.slots[s->slot_at].id;
-                const auto it = std::ranges::find_if(
-                    source.scalars_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
-                );
+                const std::optional<SlotId> target_id = s->slot_id;
+                const auto it = std::ranges::find_if(source.scalars_, [target_id](const auto& e) noexcept {
+                    return e.slot == target_id;
+                });
                 if (it == source.scalars_.end())
                 {
                     err = GprError::distance_slot(SlotErrorKind::Missing, s->slot_at);
                     return false;
                 }
-                const std::size_t rlen = rfp_size(n);
-                if (scalar_d2_tmp.size() < rlen)
+                return std::visit(
+                    [&](const auto& mat) -> bool
                 {
-                    scalar_d2_tmp.resize(rlen);
-                }
-                RfpMut<double> tmp_rfp(scalar_d2_tmp.data(), n);
-                std::visit(
-                    [&](const auto& mat)
-                {
-                    const std::size_t slices = n;
+                    using ElemT = std::remove_const_t<std::remove_reference_t<decltype(mat(0U, 0U))>>;
+                    if constexpr (std::is_same_v<ElemT, double>)
+                    {
+                        auto res = detail::leaf_apply_dist_rfp(impl.leaves[s->leaf_idx], mat, dst, false, true);
+                        if (!res.has_value())
+                        {
+                            err = std::move(res).error();
+                            return false;
+                        }
+                        return true;
+                    }
+                    else
+                    {
+                        const std::size_t rlen = rfp_size(n);
 #ifdef _OPENMP
-                    const bool use_omp = (rlen >= 16384U);
+                        const bool use_omp = (rlen >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(slices); ++si)
-                    {
-                        const auto sl = detail::rfp_slice(tmp_rfp, static_cast<std::size_t>(si));
-                        const auto* col_ptr = &mat(sl.partner_begin, sl.anchor);
-                        for (std::size_t k = 0U; k < sl.len; ++k)
+                        for (std::ptrdiff_t si = 0; si < n_s; ++si)
                         {
-                            sl.ptr[k] = static_cast<double>(col_ptr[k]);
+                            const auto sl = detail::rfp_slice(dst, static_cast<std::size_t>(si));
+                            const float* const col_ptr = &mat(sl.partner_begin, sl.anchor);
+                            for (std::size_t k = 0U; k < sl.len; ++k)
+                            {
+                                sl.ptr[k] = static_cast<double>(col_ptr[k]);
+                            }
+                            sl.ptr[sl.diag_pos] = 0.0;
                         }
+                        auto res = detail::leaf_apply_dist_packed_rfp(
+                            impl.leaves[s->leaf_idx], std::span<const double>(dst.data(), rlen), n, dst, false
+                        );
+                        if (!res.has_value())
+                        {
+                            err = std::move(res).error();
+                            return false;
+                        }
+                        return true;
                     }
-                },
-                    it->d2
+                }, it->d2
                 );
-                auto res = detail::leaf_apply_dist_packed_rfp(
-                    impl.leaves[s->leaf_idx], std::span<const double>(scalar_d2_tmp.data(), rlen), n, dst, false
-                );
-                if (!res.has_value())
-                {
-                    err = std::move(res).error();
-                    return false;
-                }
-                return true;
             }
-            if (const auto* a = std::get_if<typename ImplT::SuppliedArdRef>(&term))
+            if (const auto* a = std::get_if<ImplT::SuppliedArdRef>(&term))
             {
-                const SlotId target_id = impl.slots[a->slot_at].id;
-                const auto it = std::ranges::find_if(
-                    source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
-                );
+                const std::optional<SlotId> target_id = a->slot_id;
+                const auto it = std::ranges::find_if(source.ards_, [target_id](const auto& e) noexcept {
+                    return e.slot == target_id;
+                });
                 if (it == source.ards_.end())
                 {
                     err = GprError::distance_slot(SlotErrorKind::Missing, a->slot_at);
@@ -3300,12 +3520,9 @@ namespace cxxgpr
                 }
                 const auto& leaf = impl.leaves[a->leaf_idx];
                 const auto& ls = impl.cached_ls[a->leaf_idx];
+                const auto* const rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf);
+                const double extra_scale = (rq_k != nullptr) ? (1.0 / (2.0 * rq_k->alpha())) : 1.0;
                 const std::size_t dims = ls.size();
-                std::vector<double> inv_ell2(dims);
-                for (std::size_t m = 0U; m < dims; ++m)
-                {
-                    inv_ell2[m] = 1.0 / (ls[m] * ls[m]);
-                }
                 const std::size_t rlen = rfp_size(n);
                 std::visit(
                     [&](const auto& vec)
@@ -3315,46 +3532,7 @@ namespace cxxgpr
                         const auto sl = detail::rfp_slice(dst, si);
                         double* const out_ptr = sl.ptr;
                         const std::size_t len = sl.len;
-                        // 先頭次元で初期化し、残りの次元を 4 次元融合 SIMD 累算する（対称性より全スライスが列連続）。
-                        using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
-                        if constexpr (std::is_same_v<ElemT, double>)
-                        {
-                            detail::scale_set_slice(out_ptr, &vec[0](sl.partner_begin, sl.anchor), inv_ell2[0], len);
-                            std::size_t m = 1U;
-                            for (; m + 4U <= dims; m += 4U)
-                            {
-                                detail::axpy_slice_4(
-                                    out_ptr,
-                                    &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m],
-                                    &vec[m + 1U](sl.partner_begin, sl.anchor), inv_ell2[m + 1U],
-                                    &vec[m + 2U](sl.partner_begin, sl.anchor), inv_ell2[m + 2U],
-                                    &vec[m + 3U](sl.partner_begin, sl.anchor), inv_ell2[m + 3U],
-                                    len
-                                );
-                            }
-                            for (; m < dims; ++m)
-                            {
-                                detail::axpy_slice(out_ptr, &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m], len);
-                            }
-                        }
-                        else
-                        {
-                            const auto* const src0 = &vec[0](sl.partner_begin, sl.anchor);
-                            const double w0 = inv_ell2[0];
-                            for (std::size_t k = 0U; k < len; ++k)
-                            {
-                                out_ptr[k] = static_cast<double>(src0[k]) * w0;
-                            }
-                            for (std::size_t m = 1U; m < dims; ++m)
-                            {
-                                const auto* const srcm = &vec[m](sl.partner_begin, sl.anchor);
-                                const double wm = inv_ell2[m];
-                                for (std::size_t k = 0U; k < len; ++k)
-                                {
-                                    out_ptr[k] += static_cast<double>(srcm[k]) * wm;
-                                }
-                            }
-                        }
+                        accum_ard_source_slice_tiled(out_ptr, vec, sl.partner_begin, sl.anchor, len, ls, extra_scale);
                         out_ptr[sl.diag_pos] = 0.0;
                         if (std::holds_alternative<RbfArdKernel>(leaf))
                         {
@@ -3363,33 +3541,26 @@ namespace cxxgpr
                         else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
                         {
                             const MaternNu nu = mat_k->nu();
-                            const double c = (nu == MaternNu::OneHalf) ? 1.0 : ((nu == MaternNu::ThreeHalves) ? 3.0 : 5.0);
-                            detail::matern_s2_in_place(out_ptr, len, c, nu);
+                            detail::matern_s2_in_place(out_ptr, len, matern_scale_c_f64(nu), nu);
                         }
-                        else if (const auto* rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf))
+                        else if (rq_k != nullptr)
                         {
-                            const double alpha = rq_k->alpha();
-                            const double rq_scale = 1.0 / (2.0 * alpha);
-                            for (std::size_t k = 0U; k < len; ++k)
-                            {
-                                out_ptr[k] = std::pow(1.0 + (out_ptr[k] * rq_scale), -alpha);
-                            }
+                            transform_rq_slice_in_place(out_ptr, len, rq_k->alpha());
                         }
                     };
 #ifdef _OPENMP
                     const bool use_omp = ((rlen * dims) >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                    for (std::ptrdiff_t si = 0; si < n_s; ++si)
                     {
                         eval_slice(static_cast<std::size_t>(si));
                     }
-                },
-                    it->d2_per_dim
+                }, it->d2_per_dim
                 );
                 return true;
             }
-            const auto& c = std::get<typename ImplT::CoordLeafRef>(term);
+            const auto& c = std::get<ImplT::CoordLeafRef>(term);
             if (x.has_value())
             {
                 auto res = detail::leaf_apply_points_rfp(impl.leaves[c.leaf_idx], *x, dst, impl.cached_ls[c.leaf_idx]);
@@ -3418,11 +3589,24 @@ namespace cxxgpr
         );
         if (!ok)
         {
-            return std::unexpected(std::move(*err));
+            return std::unexpected(err.has_value() ? std::move(*err) : GprError::empty_input());
         }
         return {};
     }
 
+    /// @brief 検証済み正方 `DistanceSource` の単一リーフを差分更新または再計算して RFP バッファへ評価する。
+    /// @param[in] kernel コンパイル済み倍精度距離カーネル。
+    /// @param[in] leaf_idx 評価対象リーフのインデックス。
+    /// @param[in] source 呼び出し元提供の正方距離ソース。
+    /// @param[in] x 任意の学習点座標ビュー。
+    /// @param[out] out 出力 RFP リーフグラムスロット。
+    /// @param[in,out] nested ネストバッファプール。
+    /// @param[in,out] ard_s2_cache ARD 重み付き二乗距離キャッシュ。
+    /// @param[in,out] prev_ls 前回確定時の長さスケール配列。
+    /// @param[in,out] s2_valid `ard_s2_cache` の有効フラグ。
+    /// @param[in,out] inc_steps 連続増分更新カウンタ。
+    /// @param[in] commit_s2 評価と同時に `ard_s2_cache` と `prev_ls` を確定する場合 true。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::apply_source_leaf_incremental_rfp(
         const CompiledDistanceKernel<double>& kernel,
         std::size_t leaf_idx,
@@ -3455,49 +3639,55 @@ namespace cxxgpr
         const auto& meta = impl.leaf_meta[leaf_idx];
         const KernelLeaf& leaf = impl.leaves[leaf_idx];
         const std::size_t rlen = rfp_size(n);
+        const auto n_s = static_cast<std::ptrdiff_t>(n);
 
         if (meta.kind == LeafKind::SuppliedScalar)
         {
-            const SlotId target_id = impl.slots[meta.slot_at].id;
-            const auto it = std::ranges::find_if(
-                source.scalars_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
-            );
+            const std::optional<SlotId> target_id = meta.slot_id;
+            const auto it = std::ranges::find_if(source.scalars_, [target_id](const auto& e) noexcept {
+                return e.slot == target_id;
+            });
             if (it == source.scalars_.end())
             {
                 return std::unexpected(GprError::distance_slot(SlotErrorKind::Missing, meta.slot_at));
             }
-            detail::UninitVector<double> scalar_d2_tmp(rlen);
-            RfpMut<double> tmp_rfp(scalar_d2_tmp.data(), n);
-            std::visit(
-                [&](const auto& mat)
+            return std::visit(
+                [&](const auto& mat) -> std::expected<void, GprError>
             {
+                using ElemT = std::remove_const_t<std::remove_reference_t<decltype(mat(0U, 0U))>>;
+                if constexpr (std::is_same_v<ElemT, double>)
+                {
+                    return detail::leaf_apply_dist_rfp(leaf, mat, out, false, true);
+                }
+                else
+                {
 #ifdef _OPENMP
                     const bool use_omp = (rlen >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-                for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
-                {
-                    const auto sl = detail::rfp_slice(tmp_rfp, static_cast<std::size_t>(si));
-                    const auto* col_ptr = &mat(sl.partner_begin, sl.anchor);
-                    for (std::size_t k = 0U; k < sl.len; ++k)
+                    for (std::ptrdiff_t si = 0; si < n_s; ++si)
                     {
-                        sl.ptr[k] = static_cast<double>(col_ptr[k]);
+                        const auto sl = detail::rfp_slice(out, static_cast<std::size_t>(si));
+                        const float* const col_ptr = &mat(sl.partner_begin, sl.anchor);
+                        for (std::size_t k = 0U; k < sl.len; ++k)
+                        {
+                            sl.ptr[k] = static_cast<double>(col_ptr[k]);
+                        }
+                        sl.ptr[sl.diag_pos] = 0.0;
                     }
+                    return detail::leaf_apply_dist_packed_rfp(
+                        leaf, std::span<const double>(out.data(), rlen), n, out, false
+                    );
                 }
-            },
-                it->d2
-            );
-            return detail::leaf_apply_dist_packed_rfp(
-                leaf, std::span<const double>(scalar_d2_tmp.data(), rlen), n, out, false
+            }, it->d2
             );
         }
 
         if (meta.kind == LeafKind::SuppliedArd)
         {
-            const SlotId target_id = impl.slots[meta.slot_at].id;
-            const auto it = std::ranges::find_if(
-                source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
-            );
+            const std::optional<SlotId> target_id = meta.slot_id;
+            const auto it =
+                std::ranges::find_if(source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; });
             if (it == source.ards_.end())
             {
                 return std::unexpected(GprError::distance_slot(SlotErrorKind::Missing, meta.slot_at));
@@ -3510,26 +3700,26 @@ namespace cxxgpr
             }
 
             constexpr std::size_t k_max_inc_steps = 64U;
-            std::vector<std::size_t> dirty_dims;
-            std::vector<double> delta_w;
+            constexpr std::size_t k_inline_cap = 64U;
+            std::array<std::size_t, k_inline_cap> inline_dirty{};
+            std::array<double, k_inline_cap> inline_dw{};
+            std::size_t dirty_count = 0U;
             bool do_incremental = false;
             if (s2_valid && inc_steps < k_max_inc_steps)
             {
-                dirty_dims.reserve(dims);
-                delta_w.reserve(dims);
                 for (std::size_t m = 0U; m < dims; ++m)
                 {
                     if (ls[m] != prev_ls[m])
                     {
-                        dirty_dims.push_back(m);
-                        delta_w.push_back((1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m])));
+                        if (dirty_count < k_inline_cap)
+                        {
+                            inline_dirty[dirty_count] = m;
+                            inline_dw[dirty_count] = (1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m]));
+                        }
+                        ++dirty_count;
                     }
                 }
-                if (!dirty_dims.empty() && (dirty_dims.size() * 2U) <= dims)
-                {
-                    do_incremental = true;
-                }
-                else if (dirty_dims.empty())
+                if (dirty_count == 0U || (dirty_count <= k_inline_cap && (dirty_count * 2U) <= dims))
                 {
                     do_incremental = true;
                 }
@@ -3544,24 +3734,20 @@ namespace cxxgpr
                 else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
                 {
                     const MaternNu nu = mat_k->nu();
-                    const double c = (nu == MaternNu::OneHalf) ? 1.0 : ((nu == MaternNu::ThreeHalves) ? 3.0 : 5.0);
-                    detail::matern_s2_in_place(ptr, len, c, nu);
+                    detail::matern_s2_in_place(ptr, len, matern_scale_c_f64(nu), nu);
                 }
                 else if (const auto* rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf))
                 {
                     const double alpha = rq_k->alpha();
                     const double rq_scale = 1.0 / (2.0 * alpha);
-                    for (std::size_t k = 0U; k < len; ++k)
-                    {
-                        ptr[k] = std::pow(1.0 + (ptr[k] * rq_scale), -alpha);
-                    }
+                    transform_rq_slice_in_place(ptr, len, rq_scale, alpha);
                 }
             };
 
             RfpMut<double> s2_rfp(ard_s2_cache.data(), n);
             if (do_incremental)
             {
-                const std::size_t nd = dirty_dims.size();
+                const std::size_t nd = dirty_count;
                 std::visit(
                     [&](const auto& vec)
                 {
@@ -3579,27 +3765,24 @@ namespace cxxgpr
                                 out_ptr[k] = s2_ptr[k];
                             }
                         }
-                        else if (nd == 1U)
+                        else if (commit_s2)
                         {
-                            const auto* const src_col = &vec[dirty_dims[0]](sl_out.partner_begin, sl_out.anchor);
-                            const double dw = delta_w[0];
-                            if (commit_s2)
+                            for (std::size_t j = 0U; j < nd; ++j)
                             {
+                                const auto* const src_col = &vec[inline_dirty[j]](sl_out.partner_begin, sl_out.anchor);
+                                const double dw = inline_dw[j];
                                 for (std::size_t k = 0U; k < len; ++k)
                                 {
-                                    const double v = std::max(0.0, s2_ptr[k] + (dw * static_cast<double>(src_col[k])));
-                                    s2_ptr[k] = v;
-                                    out_ptr[k] = v;
+                                    s2_ptr[k] += dw * static_cast<double>(src_col[k]);
                                 }
-                                s2_ptr[sl_s2.diag_pos] = 0.0;
                             }
-                            else
+                            for (std::size_t k = 0U; k < len; ++k)
                             {
-                                for (std::size_t k = 0U; k < len; ++k)
-                                {
-                                    out_ptr[k] = std::max(0.0, s2_ptr[k] + (dw * static_cast<double>(src_col[k])));
-                                }
+                                const double clamped = std::max(0.0, s2_ptr[k]);
+                                s2_ptr[k] = clamped;
+                                out_ptr[k] = clamped;
                             }
+                            s2_ptr[sl_s2.diag_pos] = 0.0;
                         }
                         else
                         {
@@ -3609,8 +3792,8 @@ namespace cxxgpr
                             }
                             for (std::size_t j = 0U; j < nd; ++j)
                             {
-                                const auto* const src_col = &vec[dirty_dims[j]](sl_out.partner_begin, sl_out.anchor);
-                                const double dw = delta_w[j];
+                                const auto* const src_col = &vec[inline_dirty[j]](sl_out.partner_begin, sl_out.anchor);
+                                const double dw = inline_dw[j];
                                 for (std::size_t k = 0U; k < len; ++k)
                                 {
                                     out_ptr[k] += dw * static_cast<double>(src_col[k]);
@@ -3620,14 +3803,6 @@ namespace cxxgpr
                             {
                                 out_ptr[k] = std::max(0.0, out_ptr[k]);
                             }
-                            if (commit_s2)
-                            {
-                                for (std::size_t k = 0U; k < len; ++k)
-                                {
-                                    s2_ptr[k] = out_ptr[k];
-                                }
-                                s2_ptr[sl_s2.diag_pos] = 0.0;
-                            }
                         }
                         out_ptr[sl_out.diag_pos] = 0.0;
                         apply_radial(out_ptr, len);
@@ -3636,12 +3811,11 @@ namespace cxxgpr
                     const bool use_omp = (rlen >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-                    for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                    for (std::ptrdiff_t si = 0; si < n_s; ++si)
                     {
                         eval_slice(static_cast<std::size_t>(si));
                     }
-                },
-                    it->d2_per_dim
+                }, it->d2_per_dim
                 );
                 if (commit_s2 && nd > 0U)
                 {
@@ -3651,12 +3825,6 @@ namespace cxxgpr
                 return {};
             }
 
-            // フル再構築（prime または変化次元が多い場合）
-            std::vector<double> inv_ell2(dims);
-            for (std::size_t m = 0U; m < dims; ++m)
-            {
-                inv_ell2[m] = 1.0 / (ls[m] * ls[m]);
-            }
             std::visit(
                 [&](const auto& vec)
             {
@@ -3667,45 +3835,7 @@ namespace cxxgpr
                     double* const out_ptr = sl_out.ptr;
                     double* const s2_ptr = sl_s2.ptr;
                     const std::size_t len = sl_out.len;
-                    using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
-                    if constexpr (std::is_same_v<ElemT, double>)
-                    {
-                        detail::scale_set_slice(out_ptr, &vec[0](sl_out.partner_begin, sl_out.anchor), inv_ell2[0], len);
-                        std::size_t m = 1U;
-                        for (; m + 4U <= dims; m += 4U)
-                        {
-                            detail::axpy_slice_4(
-                                out_ptr,
-                                &vec[m](sl_out.partner_begin, sl_out.anchor), inv_ell2[m],
-                                &vec[m + 1U](sl_out.partner_begin, sl_out.anchor), inv_ell2[m + 1U],
-                                &vec[m + 2U](sl_out.partner_begin, sl_out.anchor), inv_ell2[m + 2U],
-                                &vec[m + 3U](sl_out.partner_begin, sl_out.anchor), inv_ell2[m + 3U],
-                                len
-                            );
-                        }
-                        for (; m < dims; ++m)
-                        {
-                            detail::axpy_slice(out_ptr, &vec[m](sl_out.partner_begin, sl_out.anchor), inv_ell2[m], len);
-                        }
-                    }
-                    else
-                    {
-                        const auto* const src0 = &vec[0](sl_out.partner_begin, sl_out.anchor);
-                        const double w0 = inv_ell2[0];
-                        for (std::size_t k = 0U; k < len; ++k)
-                        {
-                            out_ptr[k] = static_cast<double>(src0[k]) * w0;
-                        }
-                        for (std::size_t m = 1U; m < dims; ++m)
-                        {
-                            const auto* const srcm = &vec[m](sl_out.partner_begin, sl_out.anchor);
-                            const double wm = inv_ell2[m];
-                            for (std::size_t k = 0U; k < len; ++k)
-                            {
-                                out_ptr[k] += static_cast<double>(srcm[k]) * wm;
-                            }
-                        }
-                    }
+                    accum_ard_source_slice_tiled(out_ptr, vec, sl_out.partner_begin, sl_out.anchor, len, ls);
                     out_ptr[sl_out.diag_pos] = 0.0;
                     if (commit_s2)
                     {
@@ -3717,15 +3847,14 @@ namespace cxxgpr
                     apply_radial(out_ptr, len);
                 };
 #ifdef _OPENMP
-                    const bool use_omp = ((rlen * dims) >= 16384U);
+                const bool use_omp = ((rlen * dims) >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-                for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                for (std::ptrdiff_t si = 0; si < n_s; ++si)
                 {
                     eval_slice(static_cast<std::size_t>(si));
                 }
-            },
-                it->d2_per_dim
+            }, it->d2_per_dim
             );
             if (commit_s2)
             {
@@ -3767,6 +3896,17 @@ namespace cxxgpr
         return {};
     }
 
+    /// @brief 採択された試行ステップ後に `DistanceSource` 由来 ARD リーフの $s^2$ キャッシュを確定更新する。
+    /// @param[in] kernel コンパイル済み倍精度距離カーネル。
+    /// @param[in] leaf_idx 対象リーフのインデックス。
+    /// @param[in] source 呼び出し元提供の正方距離ソース。
+    /// @param[in] n 標本数。
+    /// @param[in] x 任意の学習点座標ビュー。
+    /// @param[in,out] ard_s2_cache ARD 重み付き二乗距離キャッシュ。
+    /// @param[in,out] prev_ls 前回確定時の長さスケール配列。
+    /// @param[in,out] s2_valid `ard_s2_cache` の有効フラグ。
+    /// @param[in,out] inc_steps 連続増分更新カウンタ。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::commit_source_leaf_ard_s2_rfp(
         const CompiledDistanceKernel<double>& kernel,
         std::size_t leaf_idx,
@@ -3809,10 +3949,9 @@ namespace cxxgpr
         {
             return {};
         }
-        const SlotId target_id = impl.slots[meta.slot_at].id;
-        const auto it = std::ranges::find_if(
-            source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; }
-        );
+        const std::optional<SlotId> target_id = meta.slot_id;
+        const auto it =
+            std::ranges::find_if(source.ards_, [target_id](const auto& e) noexcept { return e.slot == target_id; });
         if (it == source.ards_.end())
         {
             return std::unexpected(GprError::distance_slot(SlotErrorKind::Missing, meta.slot_at));
@@ -3820,32 +3959,37 @@ namespace cxxgpr
         const auto& ls = impl.cached_ls[leaf_idx];
         const std::size_t dims = ls.size();
         const std::size_t rlen = rfp_size(n);
+        const auto n_s = static_cast<std::ptrdiff_t>(n);
         if (ard_s2_cache.size() != rlen || prev_ls.size() != dims)
         {
             return std::unexpected(GprError::length_mismatch("ARD s2 cache size mismatch"));
         }
 
         constexpr std::size_t k_max_inc_steps = 64U;
-        std::vector<std::size_t> dirty_dims;
-        std::vector<double> delta_w;
+        constexpr std::size_t k_inline_cap = 64U;
+        std::array<std::size_t, k_inline_cap> inline_dirty{};
+        std::array<double, k_inline_cap> inline_dw{};
+        std::size_t dirty_count = 0U;
         bool do_incremental = false;
         if (s2_valid && inc_steps < k_max_inc_steps)
         {
-            dirty_dims.reserve(dims);
-            delta_w.reserve(dims);
             for (std::size_t m = 0U; m < dims; ++m)
             {
                 if (ls[m] != prev_ls[m])
                 {
-                    dirty_dims.push_back(m);
-                    delta_w.push_back((1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m])));
+                    if (dirty_count < k_inline_cap)
+                    {
+                        inline_dirty[dirty_count] = m;
+                        inline_dw[dirty_count] = (1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m]));
+                    }
+                    ++dirty_count;
                 }
             }
-            if (dirty_dims.empty())
+            if (dirty_count == 0U)
             {
                 return {};
             }
-            if ((dirty_dims.size() * 2U) <= dims)
+            if (dirty_count <= k_inline_cap && (dirty_count * 2U) <= dims)
             {
                 do_incremental = true;
             }
@@ -3854,23 +3998,23 @@ namespace cxxgpr
         RfpMut<double> s2_rfp(ard_s2_cache.data(), n);
         if (do_incremental)
         {
-            const std::size_t nd = dirty_dims.size();
+            const std::size_t nd = dirty_count;
             std::visit(
                 [&](const auto& vec)
             {
 #ifdef _OPENMP
-                    const bool use_omp = (rlen >= 16384U);
+                const bool use_omp = (rlen >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-                for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+                for (std::ptrdiff_t si = 0; si < n_s; ++si)
                 {
                     const auto sl = detail::rfp_slice(s2_rfp, static_cast<std::size_t>(si));
                     double* const s2_ptr = sl.ptr;
                     const std::size_t len = sl.len;
                     for (std::size_t j = 0U; j < nd; ++j)
                     {
-                        const auto* const src_col = &vec[dirty_dims[j]](sl.partner_begin, sl.anchor);
-                        const double dw = delta_w[j];
+                        const auto* const src_col = &vec[inline_dirty[j]](sl.partner_begin, sl.anchor);
+                        const double dw = inline_dw[j];
                         for (std::size_t k = 0U; k < len; ++k)
                         {
                             s2_ptr[k] += dw * static_cast<double>(src_col[k]);
@@ -3882,74 +4026,29 @@ namespace cxxgpr
                     }
                     s2_ptr[sl.diag_pos] = 0.0;
                 }
-            },
-                it->d2_per_dim
+            }, it->d2_per_dim
             );
             std::ranges::copy(ls, prev_ls.begin());
             ++inc_steps;
             return {};
         }
 
-        std::vector<double> inv_ell2(dims);
-        for (std::size_t m = 0U; m < dims; ++m)
-        {
-            inv_ell2[m] = 1.0 / (ls[m] * ls[m]);
-        }
         std::visit(
             [&](const auto& vec)
         {
 #ifdef _OPENMP
-                    const bool use_omp = ((rlen * dims) >= 16384U);
+            const bool use_omp = ((rlen * dims) >= 16384U);
 #    pragma omp parallel for schedule(guided) if (use_omp)
 #endif
-            for (std::ptrdiff_t si = 0; si < static_cast<std::ptrdiff_t>(n); ++si)
+            for (std::ptrdiff_t si = 0; si < n_s; ++si)
             {
                 const auto sl = detail::rfp_slice(s2_rfp, static_cast<std::size_t>(si));
                 double* const s2_ptr = sl.ptr;
                 const std::size_t len = sl.len;
-                using ElemT = std::remove_const_t<std::remove_reference_t<decltype(vec[0](0U, 0U))>>;
-                if constexpr (std::is_same_v<ElemT, double>)
-                {
-                    detail::scale_set_slice(s2_ptr, &vec[0](sl.partner_begin, sl.anchor), inv_ell2[0], len);
-                    std::size_t m = 1U;
-                    for (; m + 4U <= dims; m += 4U)
-                    {
-                        detail::axpy_slice_4(
-                            s2_ptr,
-                            &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m],
-                            &vec[m + 1U](sl.partner_begin, sl.anchor), inv_ell2[m + 1U],
-                            &vec[m + 2U](sl.partner_begin, sl.anchor), inv_ell2[m + 2U],
-                            &vec[m + 3U](sl.partner_begin, sl.anchor), inv_ell2[m + 3U],
-                            len
-                        );
-                    }
-                    for (; m < dims; ++m)
-                    {
-                        detail::axpy_slice(s2_ptr, &vec[m](sl.partner_begin, sl.anchor), inv_ell2[m], len);
-                    }
-                }
-                else
-                {
-                    const auto* const src0 = &vec[0](sl.partner_begin, sl.anchor);
-                    const double w0 = inv_ell2[0];
-                    for (std::size_t k = 0U; k < len; ++k)
-                    {
-                        s2_ptr[k] = static_cast<double>(src0[k]) * w0;
-                    }
-                    for (std::size_t m = 1U; m < dims; ++m)
-                    {
-                        const auto* const srcm = &vec[m](sl.partner_begin, sl.anchor);
-                        const double wm = inv_ell2[m];
-                        for (std::size_t k = 0U; k < len; ++k)
-                        {
-                            s2_ptr[k] += static_cast<double>(srcm[k]) * wm;
-                        }
-                    }
-                }
+                accum_ard_source_slice_tiled(s2_ptr, vec, sl.partner_begin, sl.anchor, len, ls);
                 s2_ptr[sl.diag_pos] = 0.0;
             }
-        },
-            it->d2_per_dim
+        }, it->d2_per_dim
         );
         std::ranges::copy(ls, prev_ls.begin());
         s2_valid = true;
@@ -3957,6 +4056,222 @@ namespace cxxgpr
         return {};
     }
 
+    /// @brief 値検証済みの矩形 DistanceSource（tidy 無効）から列ブロック `[col_begin, col_end)`
+    /// をゼロコピー評価する。
+    /// @param[in] kernel コンパイル済み倍精度距離カーネル。
+    /// @param[in] source 呼び出し元提供の矩形クロス距離ソース。
+    /// @param[in] x1 任意の学習点座標ビュー。
+    /// @param[in] x2_block クエリ列ブロック座標ビュー。
+    /// @param[in] col_begin 開始列インデックス。
+    /// @param[in] col_end 終了列インデックス（排他）。
+    /// @param[out] out 出力クロス共分散ブロック。
+    /// @param[in,out] scratch スクラッチ行列。
+    /// @param[in,out] nested ネストバッファプール。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
+    [[nodiscard]] std::expected<void, GprError> DistanceStoreBuilder::apply_source_cross_col_block(
+        const CompiledDistanceKernel<double>& kernel,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x1,
+        std::optional<MatrixRef<double>> x2_block,
+        std::size_t col_begin,
+        std::size_t col_end,
+        MatrixMut<double> out,
+        MatrixMut<double> scratch,
+        NestedBuffers<double>& nested
+    )
+    {
+        const std::size_t n = out.rows();
+        const std::size_t cols_cur = out.cols();
+        if (n == 0U || cols_cur == 0U || col_begin >= col_end || (col_end - col_begin) != cols_cur)
+        {
+            return std::unexpected(GprError::empty_input());
+        }
+        if (auto sc = require_scratch(out.as_ref(), scratch); !sc.has_value())
+        {
+            return sc;
+        }
+        const auto& impl = *kernel.impl_;
+        if (auto vp1 = impl.validate_optional_points(x1, n); !vp1.has_value())
+        {
+            return vp1;
+        }
+        if (auto vp2 = impl.validate_optional_points(x2_block, cols_cur); !vp2.has_value())
+        {
+            return vp2;
+        }
+        if (x1.has_value() && x2_block.has_value() && x1->cols() != x2_block->cols())
+        {
+            return std::unexpected(GprError::dimension_mismatch(x2_block->cols(), x1->cols()));
+        }
+
+        std::optional<GprError> err;
+        const bool ok = impl.eval_tree_buf(
+            impl.root, out, scratch, 0U, nested, err, n, cols_cur,
+            [&](const CompiledDistanceKernel<double>::Impl::Term& term, MatrixMut<double> dst,
+                std::size_t /*level*/) -> bool
+        {
+            using ImplT = CompiledDistanceKernel<double>::Impl;
+            if (const auto* s = std::get_if<ImplT::SuppliedScalarRef>(&term))
+            {
+                const std::optional<SlotId> target_id = s->slot_id;
+                const auto it = std::ranges::find_if(source.scalars_, [target_id](const auto& e) noexcept {
+                    return e.slot == target_id;
+                });
+                if (it == source.scalars_.end())
+                {
+                    err = GprError::distance_slot(SlotErrorKind::Missing, s->slot_at);
+                    return false;
+                }
+                return std::visit(
+                    [&](const auto& mat) -> bool
+                {
+                    using ElemT = std::remove_const_t<std::remove_reference_t<decltype(mat(0U, 0U))>>;
+                    if constexpr (std::is_same_v<ElemT, double>)
+                    {
+                        const MatrixRef<double> slice(&mat(0U, col_begin), n, cols_cur, mat.col_stride());
+                        auto res = detail::leaf_apply_cross_dist(impl.leaves[s->leaf_idx], slice, dst, false);
+                        if (!res.has_value())
+                        {
+                            err = std::move(res).error();
+                            return false;
+                        }
+                        return true;
+                    }
+                    else
+                    {
+                        for (std::size_t c = 0U; c < cols_cur; ++c)
+                        {
+                            const float* const src_col = &mat(0U, col_begin + c);
+                            double* const dst_col = &dst(0U, c);
+                            for (std::size_t r = 0U; r < n; ++r)
+                            {
+                                dst_col[r] = static_cast<double>(src_col[r]);
+                            }
+                        }
+                        const MatrixRef<double> dst_as_dist(dst.data(), n, cols_cur, dst.col_stride());
+                        auto res = detail::leaf_apply_cross_dist(impl.leaves[s->leaf_idx], dst_as_dist, dst, false);
+                        if (!res.has_value())
+                        {
+                            err = std::move(res).error();
+                            return false;
+                        }
+                        return true;
+                    }
+                }, it->d2
+                );
+            }
+            if (const auto* a = std::get_if<ImplT::SuppliedArdRef>(&term))
+            {
+                const std::optional<SlotId> target_id = a->slot_id;
+                const auto it = std::ranges::find_if(source.ards_, [target_id](const auto& e) noexcept {
+                    return e.slot == target_id;
+                });
+                if (it == source.ards_.end())
+                {
+                    err = GprError::distance_slot(SlotErrorKind::Missing, a->slot_at);
+                    return false;
+                }
+                const auto& leaf = impl.leaves[a->leaf_idx];
+                const auto& ls = impl.cached_ls[a->leaf_idx];
+                const auto* rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf);
+                const double extra_scale = (rq_k != nullptr) ? (1.0 / (2.0 * rq_k->alpha())) : 1.0;
+                return std::visit(
+                    [&](const auto& vec) -> bool
+                {
+                    const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
+#endif
+                    for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
+                    {
+                        const auto c = static_cast<std::size_t>(c_s);
+                        const std::size_t gcol = col_begin + c;
+                        double* const out_col = &dst(0U, c);
+                        accum_ard_source_slice_tiled(out_col, vec, 0U, gcol, n, ls, extra_scale);
+                        if (std::holds_alternative<RbfArdKernel>(leaf))
+                        {
+                            detail::exp_scaled_nonpos_in_place(out_col, n, -0.5);
+                        }
+                        else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
+                        {
+                            const MaternNu nu = mat_k->nu();
+                            detail::matern_s2_in_place(out_col, n, matern_scale_c_f64(nu), nu);
+                        }
+                        else if (rq_k != nullptr)
+                        {
+                            transform_rq_slice_in_place(out_col, n, rq_k->alpha());
+                        }
+                    }
+                    return true;
+                }, it->d2_per_dim
+                );
+            }
+            const auto& c = std::get<ImplT::CoordLeafRef>(term);
+            if (x1.has_value() && x2_block.has_value())
+            {
+                return ImplT::capture_expected(
+                    detail::leaf_apply_cross_points(
+                        impl.leaves[c.leaf_idx], *x1, *x2_block, dst, impl.cached_ls[c.leaf_idx]
+                    ),
+                    err
+                );
+            }
+            const double val = std::holds_alternative<ConstantKernel>(impl.leaves[c.leaf_idx])
+                ? std::get<ConstantKernel>(impl.leaves[c.leaf_idx]).constant()
+                : 0.0;
+            for (std::size_t col = 0U; col < cols_cur; ++col)
+            {
+                std::fill_n(&dst(0U, col), n, val);
+            }
+            return true;
+        }
+        );
+        if (!ok)
+        {
+            return std::unexpected(
+                err.has_value() ? std::move(*err)
+                                : GprError::unsupported_kernel_operation("distance cross block evaluation failed")
+            );
+        }
+        return {};
+    }
+
+    /// @brief 値検証済みの矩形 DistanceSource から列ブロック `[col_begin, col_end)` を直接評価する。
+    /// @param[in] kernel コンパイル済み倍精度距離カーネル。
+    /// @param[in] source 呼び出し元提供の矩形クロス距離ソース。
+    /// @param[in] x1 任意の学習点座標ビュー。
+    /// @param[in] x2_block クエリ列ブロック座標ビュー。
+    /// @param[in] col_begin 開始列インデックス。
+    /// @param[in] col_end 終了列インデックス（排他）。
+    /// @param[out] out 出力クロス共分散ブロック。
+    /// @param[in,out] scratch スクラッチ行列。
+    /// @param[in,out] nested ネストバッファプール。
+    /// @return 成功時は空の expected、失敗時は `GprError`。
+    std::expected<void, GprError> detail::distance_apply_source_cross_col_block(
+        const CompiledDistanceKernel<double>& kernel,
+        const DistanceSource& source,
+        std::optional<MatrixRef<double>> x1,
+        std::optional<MatrixRef<double>> x2_block,
+        std::size_t col_begin,
+        std::size_t col_end,
+        MatrixMut<double> out,
+        MatrixMut<double> scratch,
+        NestedBuffers<double>& nested
+    )
+    {
+        return DistanceStoreBuilder::apply_source_cross_col_block(
+            kernel, source, x1, x2_block, col_begin, col_end, out, scratch, nested
+        );
+    }
+
+    /// @brief `distance_apply_source_rfp` を実行する。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] scratch 一時計算用のスクラッチバッファ。
+    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     std::expected<void, GprError> detail::distance_apply_source_rfp(
         const CompiledDistanceKernel<double>& kernel,
         const DistanceSource& source,
@@ -3969,6 +4284,19 @@ namespace cxxgpr
         return DistanceStoreBuilder::apply_source_rfp(kernel, source, x, out, scratch, nested);
     }
 
+    /// @brief `distance_apply_source_leaf_incremental` を実行する。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] leaf_idx カーネル内の対象リーフインデックス。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[out] out 計算結果の書き込み先出力バッファ。
+    /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
+    /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
+    /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
+    /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
+    /// @param[in,out] inc_steps 連続して適用された増分 ARD 更新ステップ数。
+    /// @param[in] commit_s2 評価結果の二乗距離キャッシュを即座に確定するかどうか。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     std::expected<void, GprError> detail::distance_apply_source_leaf_incremental(
         const CompiledDistanceKernel<double>& kernel,
         std::size_t leaf_idx,
@@ -3988,6 +4316,17 @@ namespace cxxgpr
         );
     }
 
+    /// @brief `distance_commit_source_leaf_ard_s2_rfp` を実行する。
+    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+    /// @param[in] leaf_idx カーネル内の対象リーフインデックス。
+    /// @param[in] source 呼び出し元から供給された距離ソース。
+    /// @param[in] n 標本数または正方行列の次数。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
+    /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
+    /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
+    /// @param[in,out] inc_steps 連続して適用された増分 ARD 更新ステップ数。
+    /// @return 成功時は空の `expected`、失敗時は `GprError`。
     std::expected<void, GprError> detail::distance_commit_source_leaf_ard_s2_rfp(
         const CompiledDistanceKernel<double>& kernel,
         std::size_t leaf_idx,
@@ -4065,7 +4404,6 @@ namespace cxxgpr
             kernel, store, x1, x2_block, col_begin, col_end, out, scratch, nested
         );
     }
-
 
     template CompiledDistanceKernel<double> DistanceKernel<DistanceOnly>::compile<double>() const;
     template CompiledDistanceKernel<float> DistanceKernel<DistanceOnly>::compile<float>() const;
@@ -4309,4 +4647,3 @@ namespace cxxgpr
     );
 
 }  // namespace cxxgpr
-

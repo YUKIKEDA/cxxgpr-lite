@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-11, DES-06, DES-07
 /// @file compiled_test.cpp
 /// @brief RFP 専用 CompiledKernel<T> の単体・性質・ゼロアロケーション・負の対照テスト。
 
 #include "cxxgpr/kernel/compiled.hpp"
+
+#include "cxxgpr/core/checked.hpp"
+#include "cxxgpr/kernel/leaves.hpp"
+#include "cxxgpr/kernel/spec.hpp"
 
 #include <gtest/gtest.h>
 
@@ -13,14 +18,14 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-#include "cxxgpr/core/checked.hpp"
-#include "cxxgpr/kernel/leaves.hpp"
-#include "cxxgpr/kernel/spec.hpp"
 #include "small_stack.hpp"
 
 namespace
 {
 
+    /// @brief `sq_dist_matrix` を実行する。
+    /// @param[in] x 入力特徴量座標ビュー。
+    /// @return `sq_dist_matrix` の計算結果。
     [[nodiscard]] std::vector<double> sq_dist_matrix(cxxgpr::MatrixRef<double> x)
     {
         const std::size_t n = x.rows();
@@ -42,13 +47,25 @@ namespace
         return out;
     }
 
+    /// @brief `CompiledKernelTest.RfpPointsAndDistanceParityAcrossCompositeTree`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(CompiledKernelTest, RfpPointsAndDistanceParityAcrossCompositeTree)
     {
         constexpr std::size_t n = 6U;
         constexpr std::size_t d = 2U;
         const std::array<double, n * d> x_raw{
-            0.0, 0.3, 0.7, 1.1, 1.5, 2.0,
-            0.2, 0.8, 0.1, 0.9, 0.4, 1.3,
+            0.0,
+            0.3,
+            0.7,
+            1.1,
+            1.5,
+            2.0,
+            0.2,
+            0.8,
+            0.1,
+            0.9,
+            0.4,
+            1.3,
         };
         const cxxgpr::MatrixRef<double> x(x_raw.data(), n, d, n);
         const auto d2 = sq_dist_matrix(x);
@@ -65,14 +82,16 @@ namespace
         std::vector<double> scratch(rfp_len, 0.0);
         auto nested = compiled.make_rfp_nested_buffers(n);
 
-        ASSERT_TRUE(
-            compiled.apply(d_ref, cxxgpr::RfpMut<double>(out_dist.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested)
-                .has_value()
-        );
-        ASSERT_TRUE(
-            compiled.apply_points(x, cxxgpr::RfpMut<double>(out_pts.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested)
-                .has_value()
-        );
+        ASSERT_TRUE(compiled
+                .apply(
+                    d_ref, cxxgpr::RfpMut<double>(out_dist.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                )
+                .has_value());
+        ASSERT_TRUE(compiled
+                .apply_points(
+                    x, cxxgpr::RfpMut<double>(out_pts.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                )
+                .has_value());
 
         const cxxgpr::RfpRef<double> vd(out_dist.data(), n);
         const cxxgpr::RfpRef<double> vp(out_pts.data(), n);
@@ -88,12 +107,12 @@ namespace
         std::vector<double> cross(n * n, 0.0);
         std::vector<double> cross_scratch(n * n, 0.0);
         auto nested_cross = compiled.make_nested_buffers(n, n);
-        ASSERT_TRUE(
-            compiled.apply_cross_points(
-                x, x, cxxgpr::MatrixMut<double>(cross.data(), n, n, n),
-                cxxgpr::MatrixMut<double>(cross_scratch.data(), n, n, n), nested_cross
-            ).has_value()
-        );
+        ASSERT_TRUE(compiled
+                .apply_cross_points(
+                    x, x, cxxgpr::MatrixMut<double>(cross.data(), n, n, n),
+                    cxxgpr::MatrixMut<double>(cross_scratch.data(), n, n, n), nested_cross
+                )
+                .has_value());
         for (std::size_t c = 0; c < n; ++c)
         {
             for (std::size_t r = c; r < n; ++r)
@@ -110,6 +129,7 @@ namespace
         }
     }
 
+    /// @brief `CompiledKernelTest.FloatZeroAllocAndNegativeControls` の動作・境界条件・契約を検証するテストケース。
     TEST(CompiledKernelTest, FloatZeroAllocAndNegativeControls)
     {
         constexpr std::size_t n = 5U;
@@ -128,26 +148,33 @@ namespace
 
         {
             const cxxgpr::test_support::NoAllocationScope scope;
-            ASSERT_TRUE(
-                compiled.apply_points(x, cxxgpr::RfpMut<float>(out.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested)
-                    .has_value()
-            );
+            ASSERT_TRUE(compiled
+                    .apply_points(
+                        x, cxxgpr::RfpMut<float>(out.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested
+                    )
+                    .has_value());
             EXPECT_EQ(scope.delta_allocations(), 0U);
         }
 
         // ARD カーネルの次元不一致
         const cxxgpr::MatrixRef<float> wrong_dim(x_raw.data(), n, 1U, n);
         EXPECT_EQ(
-            compiled.apply_points(wrong_dim, cxxgpr::RfpMut<float>(out.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested)
-                .error().code(),
+            compiled
+                .apply_points(
+                    wrong_dim, cxxgpr::RfpMut<float>(out.data(), n), cxxgpr::RfpMut<float>(scratch.data(), n), nested
+                )
+                .error()
+                .code(),
             cxxgpr::GprErrorCode::DimensionMismatch
         );
     }
 
+    /// @brief `CompiledKernelTest.DeepTreeEvaluatesWithinSmallStack` の動作・境界条件・契約を検証するテストケース。
     TEST(CompiledKernelTest, DeepTreeEvaluatesWithinSmallStack)
     {
-        EXPECT_TRUE(cxxgpr::test_support::run_with_stack_size(
-            cxxgpr::test_support::deep_model_stack_bytes(), []()
+        EXPECT_TRUE(
+            cxxgpr::test_support::run_with_stack_size(
+                cxxgpr::test_support::deep_model_stack_bytes(), []()
         {
             auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
             for (int i = 1; i < 64; ++i)
@@ -162,13 +189,15 @@ namespace
             std::vector<double> out(rfp_len, 0.0);
             std::vector<double> scratch(rfp_len, 0.0);
             auto nested = compiled.make_rfp_nested_buffers(n);
-            ASSERT_TRUE(
-                compiled.apply_points(
-                    cxxgpr::MatrixRef<double>(x_raw.data(), n, 2U, n),
-                    cxxgpr::RfpMut<double>(out.data(), n), cxxgpr::RfpMut<double>(scratch.data(), n), nested
-                ).has_value()
-            );
-        }));
+            ASSERT_TRUE(compiled
+                    .apply_points(
+                        cxxgpr::MatrixRef<double>(x_raw.data(), n, 2U, n), cxxgpr::RfpMut<double>(out.data(), n),
+                        cxxgpr::RfpMut<double>(scratch.data(), n), nested
+                    )
+                    .has_value());
+        }
+            )
+        );
     }
 
 }  // namespace

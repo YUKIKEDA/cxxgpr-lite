@@ -27,7 +27,8 @@ namespace cxxgpr
 
         /// @brief 次数 `n` の距離キャッシュビルダー向けに段階的な OpenMP スレッド数を選択する。
         /// @param[in] n 行列次数。
-        /// @return OpenMP プール再サイズのスラッシングを避けるため RFP 線形代数・カーネルチーム上限に一致させたスレッド数。
+        /// @return OpenMP プール再サイズのスラッシングを避けるため RFP
+        /// 線形代数・カーネルチーム上限に一致させたスレッド数。
         [[nodiscard]] inline std::size_t distance_cache_openmp_threads(std::size_t n) noexcept
         {
             const std::size_t max_t = linalg::openmp_max_threads();
@@ -110,12 +111,9 @@ namespace cxxgpr
                         for (; k + 4U <= d; k += 4U)
                         {
                             detail::add_scaled_sq_diff_slice_4(
-                                col_ptr + t0,
-                                x.col(k).data() + row_off, x(col, k), T{1},
-                                x.col(k + 1U).data() + row_off, x(col, k + 1U), T{1},
-                                x.col(k + 2U).data() + row_off, x(col, k + 2U), T{1},
-                                x.col(k + 3U).data() + row_off, x(col, k + 3U), T{1},
-                                tlen
+                                col_ptr + t0, x.col(k).data() + row_off, x(col, k), T{1},
+                                x.col(k + 1U).data() + row_off, x(col, k + 1U), T{1}, x.col(k + 2U).data() + row_off,
+                                x(col, k + 2U), T{1}, x.col(k + 3U).data() + row_off, x(col, k + 3U), T{1}, tlen
                             );
                         }
                         for (; k < d; ++k)
@@ -139,10 +137,11 @@ namespace cxxgpr
             // 全行列読み出しで対称要素を参照できるよう、並列タイル化パスで下三角を上三角へミラーする。
             constexpr std::size_t k_mirror_tile = 64U;
             const std::size_t num_tiles = (n + k_mirror_tile - 1U) / k_mirror_tile;
+            const auto num_tiles_s = static_cast<std::ptrdiff_t>(num_tiles);
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(dynamic, 1) if (nt > 1U && num_tiles > 1U) num_threads(static_cast<int>(nt))
 #endif
-            for (std::ptrdiff_t tj_s = 0; tj_s < static_cast<std::ptrdiff_t>(num_tiles); ++tj_s)
+            for (std::ptrdiff_t tj_s = 0; tj_s < num_tiles_s; ++tj_s)
             {
                 const std::size_t j0 = static_cast<std::size_t>(tj_s) * k_mirror_tile;
                 const std::size_t j1 = std::min(j0 + k_mirror_tile, n);
@@ -154,7 +153,9 @@ namespace cxxgpr
                         const std::size_t row_start = std::max(i0, col + 1U);
                         for (std::size_t row = row_start; row < i1; ++row)
                         {
-                            dist(col, row) = dist(row, col);
+                            const std::size_t upper_row = col;
+                            const std::size_t upper_col = row;
+                            dist(upper_row, upper_col) = dist(row, col);
                         }
                     }
                 }
@@ -171,8 +172,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::EmptyInput x が空または null の場合。
     /// @retval GprErrorCode::NonFiniteInput x のいずれかの座標が NaN または無限大の場合。
     /// @retval GprErrorCode::SizeOverflow 要求バッファサイズが std::size_t を超える場合。
-    template <KernelScalarConcept T>
-    std::expected<DistanceCache<T>, GprError> DistanceCache<T>::build(MatrixRef<T> x)
+    template <KernelScalarConcept T> std::expected<DistanceCache<T>, GprError> DistanceCache<T>::build(MatrixRef<T> x)
     {
         DistanceCache<T> out;
         if (auto ok = out.ensure(x); !ok.has_value())
@@ -190,8 +190,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::EmptyInput x が空または null の場合。
     /// @retval GprErrorCode::NonFiniteInput x のいずれかの座標が NaN または無限大の場合。
     /// @retval GprErrorCode::SizeOverflow 要求バッファサイズが std::size_t を超える場合。
-    template <KernelScalarConcept T>
-    std::expected<void, GprError> DistanceCache<T>::ensure(MatrixRef<T> x)
+    template <KernelScalarConcept T> std::expected<void, GprError> DistanceCache<T>::ensure(MatrixRef<T> x)
     {
         if (auto valid = validate_cache_points(x); !valid.has_value())
         {

@@ -3,6 +3,7 @@
 /// @brief コレスキー因子が検証済みかどうかを示す因子来歴タグ。
 #pragma once
 
+/// @brief 内部実装名前空間 `cxxgpr::linalg::detail`。
 namespace cxxgpr::linalg::detail
 {
     /// @brief 因子に公開入力チェックが必要かどうかを決定する。

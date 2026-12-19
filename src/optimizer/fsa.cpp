@@ -10,10 +10,12 @@
 #include "cxxgpr/optimizer/bounds.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include "common.hpp"
@@ -96,12 +98,11 @@ namespace cxxgpr::optimizer
             std::vector<double> best_theta = current;
             double best_val = current_val;
 
-            // 棄却ステップでも差分が厳密に保たれるよう、obj に実際に渡した直前のパラメータベクトルを
-            // 追跡する。
+            // 全次元ベクタコピーを避け、candidate を current と同期維持しつつ高々 2 座標の差分を O(1) で追跡する。
             std::vector<double> last_eval = current;
-            std::vector<double> candidate(d);
-            std::vector<std::size_t> changed_indices;
-            changed_indices.reserve(2U);
+            std::vector<double> candidate = current;
+            std::optional<std::size_t> last_unaccepted_coord;
+            std::array<std::size_t, 2U> changed_buf{};
 
             const auto lo_log = bounds.lo_log();
             const auto hi_log = bounds.hi_log();
@@ -118,25 +119,42 @@ namespace cxxgpr::optimizer
                 const double u = rng.open_unit();
                 const double step = temp * std::tan(std::numbers::pi * (u - 0.5));
 
-                std::ranges::copy(current, candidate.begin());
                 candidate[coord] = apply_boundary(current[coord] + step, lo_log[coord], hi_log[coord], boundary_policy);
 
-                // LeafCache の変更インデックス契約を満たすため、last_eval に対するビット厳密な差分を収集する。
-                changed_indices.clear();
-                for (std::size_t i = 0; i < d; ++i)
+                std::size_t n_changed = 0U;
+                const auto push_if_diff = [&](std::size_t idx) noexcept
                 {
-                    if (std::bit_cast<std::uint64_t>(candidate[i]) != std::bit_cast<std::uint64_t>(last_eval[i]))
+                    if (std::bit_cast<std::uint64_t>(candidate[idx]) != std::bit_cast<std::uint64_t>(last_eval[idx]))
                     {
-                        changed_indices.push_back(i);
+                        changed_buf[n_changed++] = idx;
+                    }
+                };
+                if (last_unaccepted_coord.has_value() && *last_unaccepted_coord != coord)
+                {
+                    const std::size_t p = *last_unaccepted_coord;
+                    if (p < coord)
+                    {
+                        push_if_diff(p);
+                        push_if_diff(coord);
+                    }
+                    else
+                    {
+                        push_if_diff(coord);
+                        push_if_diff(p);
                     }
                 }
+                else
+                {
+                    push_if_diff(coord);
+                }
+                const std::span<const std::size_t> changed_indices(changed_buf.data(), n_changed);
 
                 // 境界クランプによって候補が last_eval と完全に一致した場合は目的関数呼び出しをスキップする。
                 auto cand_res = changed_indices.empty() ? std::expected<double, GprError>(current_val)
                                                         : obj.value_at_changes(candidate, changed_indices);
-                if (!changed_indices.empty())
+                for (const std::size_t idx : changed_indices)
                 {
-                    last_eval = candidate;
+                    last_eval[idx] = candidate[idx];
                 }
                 if (!cand_res.has_value() || !std::isfinite(*cand_res))
                 {
@@ -144,6 +162,11 @@ namespace cxxgpr::optimizer
                     {
                         obj.notify_candidate_accepted(false);
                     }
+                    candidate[coord] = current[coord];
+                    last_unaccepted_coord =
+                        (std::bit_cast<std::uint64_t>(last_eval[coord]) != std::bit_cast<std::uint64_t>(current[coord]))
+                        ? std::optional<std::size_t>(coord)
+                        : std::nullopt;
                     continue;
                 }
 
@@ -157,13 +180,22 @@ namespace cxxgpr::optimizer
                 }
                 if (accept)
                 {
-                    current = candidate;
+                    current[coord] = candidate[coord];
                     current_val = cand_val;
+                    last_unaccepted_coord.reset();
                     if (current_val < best_val)
                     {
                         best_val = current_val;
                         best_theta = current;
                     }
+                }
+                else
+                {
+                    candidate[coord] = current[coord];
+                    last_unaccepted_coord =
+                        (std::bit_cast<std::uint64_t>(last_eval[coord]) != std::bit_cast<std::uint64_t>(current[coord]))
+                        ? std::optional<std::size_t>(coord)
+                        : std::nullopt;
                 }
             }
 

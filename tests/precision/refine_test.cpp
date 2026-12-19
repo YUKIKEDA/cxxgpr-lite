@@ -184,7 +184,11 @@ namespace
         /// @param[in] diag_offset K に加算される対角ノイズおよびジッタのシフト量。
         /// @param[in] mode 残差評価および受理検証モード。
         RbfTestRefineSystem(
-            std::span<const double> pts, std::span<const double> y, double ell, double diag_offset, [[maybe_unused]] Mode mode
+            std::span<const double> pts,
+            std::span<const double> y,
+            double ell,
+            double diag_offset,
+            [[maybe_unused]] Mode mode
         ) :
             n_(pts.size()),
             inv_two_ell2_(1.0 / (2.0 * ell * ell)),
@@ -392,7 +396,9 @@ namespace
         /// @brief accept() 残差検査用の事前確保済み倍精度作業バッファ。
         /// @brief fallback() コレスキー求解用の事前確保済み倍精度作業バッファ。
         std::vector<double> fallback_rhs_;
+        /// @brief `row_abs_` を保持するメンバまたは定数。
         std::vector<double> row_abs_;
+        /// @brief `row_sum_` を保持するメンバまたは定数。
         std::vector<double> row_sum_;
         /// @brief double にキャストした未改良の初期 float コレスキー解。
         std::vector<double> initial_w_;

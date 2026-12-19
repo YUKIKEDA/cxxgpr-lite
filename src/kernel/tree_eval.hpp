@@ -10,6 +10,9 @@
 #include <span>
 #include <vector>
 
+#include "kernel/rfp_ops.hpp"
+
+/// @brief 内部実装名前空間 `cxxgpr::detail`。
 namespace cxxgpr::detail
 {
 
@@ -20,7 +23,14 @@ namespace cxxgpr::detail
     /// @tparam BufMut 変更可能な出力／スクラッチビュー型（例: `RfpMut<T>` または `MatrixMut<T>`）。
     /// @tparam T スカラー型（`double` または `float`）。
     /// @tparam Ops `is_leaf`, `is_sum`, `children`, `is_constant`, `constant_scale`,
-    /// `eval_leaf`, `ensure_nested`, `nested_level`, `add_buf`, `mul_buf`, `fill`, `scale`, `fail_empty` を提供するポリシー構造体。
+    /// `eval_leaf`, `ensure_nested`, `nested_level`, `add_buf`, `mul_buf`, `fill`, `scale`, `fail_empty`
+    /// を提供するポリシー構造体。
+    /// @param[in] root_term `root_term` パラメータ。
+    /// @param[in,out] root_out `root_out` パラメータ。
+    /// @param[in] root_scratch `root_scratch` パラメータ。
+    /// @param[in] root_level_idx `root_level_idx` パラメータ。
+    /// @param[in] ops `ops` パラメータ。
+    /// @return 条件を満たす場合または成功時は `true`、それ以外は `false`。
     template <typename Term, typename BufMut, typename T, typename Ops>
     [[nodiscard]] inline bool eval_kernel_tree(
         const Term& root_term, BufMut root_out, BufMut root_scratch, std::size_t root_level_idx, const Ops& ops
@@ -113,33 +123,37 @@ namespace cxxgpr::detail
                     }
                     else
                     {
-                        push_frame(Frame{
-                            .term = cur_term,
-                            .out = cur_out,
-                            .scratch = cur_scratch,
-                            .pending_rhs = {},
-                            .level_idx = cur_level,
-                            .child_idx = first_idx + 1U,
-                            .scale = scale,
-                            .is_sum = false,
-                            .has_pending_rhs = false,
-                        });
+                        push_frame(
+                            Frame{
+                                .term = cur_term,
+                                .out = cur_out,
+                                .scratch = cur_scratch,
+                                .pending_rhs = {},
+                                .level_idx = cur_level,
+                                .child_idx = first_idx + 1U,
+                                .scale = scale,
+                                .is_sum = false,
+                                .has_pending_rhs = false,
+                            }
+                        );
                         cur_term = &terms[first_idx];
                     }
                 }
                 else
                 {
-                    push_frame(Frame{
-                        .term = cur_term,
-                        .out = cur_out,
-                        .scratch = cur_scratch,
-                        .pending_rhs = {},
-                        .level_idx = cur_level,
-                        .child_idx = 1U,
-                        .scale = T{1},
-                        .is_sum = true,
-                        .has_pending_rhs = false,
-                    });
+                    push_frame(
+                        Frame{
+                            .term = cur_term,
+                            .out = cur_out,
+                            .scratch = cur_scratch,
+                            .pending_rhs = {},
+                            .level_idx = cur_level,
+                            .child_idx = 1U,
+                            .scale = T{1},
+                            .is_sum = true,
+                            .has_pending_rhs = false,
+                        }
+                    );
                     cur_term = &terms[0U];
                 }
             }
@@ -219,6 +233,11 @@ namespace cxxgpr::detail
     /// @tparam T スカラー型（`double` または `float`）。
     /// @tparam Ops `is_leaf`, `is_sum`, `children`, `eval_leaf`, `scratch_slice` および
     /// `fail_empty` を提供するポリシー構造体。
+    /// @param[in] root_term `root_term` パラメータ。
+    /// @param[in,out] root_out `root_out` パラメータ。
+    /// @param[in] root_level_idx `root_level_idx` パラメータ。
+    /// @param[in] ops `ops` パラメータ。
+    /// @return 条件を満たす場合または成功時は `true`、それ以外は `false`。
     template <typename Term, typename T, typename Ops>
     [[nodiscard]] inline bool eval_kernel_diag_tree(
         const Term& root_term, std::span<T> root_out, std::size_t root_level_idx, const Ops& ops
@@ -299,15 +318,17 @@ namespace cxxgpr::detail
                 {
                     return ops.fail_empty();
                 }
-                push_frame(DiagFrame{
-                    .term = cur_term,
-                    .out_slice_level = cur_out_slice_level,
-                    .level_idx = cur_level,
-                    .child_idx = 1U,
-                    .out_is_root = cur_out_is_root,
-                    .is_sum = is_sum,
-                    .has_pending_sub = false,
-                });
+                push_frame(
+                    DiagFrame{
+                        .term = cur_term,
+                        .out_slice_level = cur_out_slice_level,
+                        .level_idx = cur_level,
+                        .child_idx = 1U,
+                        .out_is_root = cur_out_is_root,
+                        .is_sum = is_sum,
+                        .has_pending_sub = false,
+                    }
+                );
                 cur_term = &terms[0U];
                 continue;
             }
@@ -356,6 +377,237 @@ namespace cxxgpr::detail
                 }
                 else
                 {
+                    pop_frame();
+                }
+            }
+        }
+    }
+
+    /// @brief スクラッチコピーなしで事前計算済みリーフRFPグラム行列を反復結合し、定数・白色雑音葉を畳み込みます。
+    /// @tparam Term ASTノード型。
+    /// @tparam T スカラー型（`double` または `float`）。
+    /// @tparam Ops `is_leaf`, `is_sum`, `children`, `is_constant`, `is_white`, `leaf_gram`, `ensure_nested`,
+    /// `nested_level`, `fail_empty` を提供するポリシー型。
+    /// @param[in] root_term 結合対象のルートASTノード。
+    /// @param[out] root_out 通常下三角RFP出力先ビュー。
+    /// @param[in] root_level_idx 初期ネスト再帰深さインデックス。
+    /// @param[in] ops リーフ種別・グラム参照・ネストバッファ操作ポリシー。
+    /// @return 成功時は true、エラー記録時は false。
+    template <typename Term, KernelScalarConcept T, typename Ops>
+    [[nodiscard]] inline bool eval_combine_rfp_tree(
+        const Term& root_term, RfpMut<T> root_out, std::size_t root_level_idx, const Ops& ops
+    )
+    {
+        const std::size_t n = root_out.order();
+        if (n == 0U)
+        {
+            return true;
+        }
+
+        struct CombineFrame
+        {
+            const Term* term{nullptr};
+            T* out_data{nullptr};
+            T* pending_rhs{nullptr};
+            std::size_t level_idx{0U};
+            std::size_t child_idx{0U};
+            T scale{T{1}};
+            bool is_sum{false};
+        };
+
+        constexpr std::size_t k_inline_depth = 16U;
+        std::array<CombineFrame, k_inline_depth> inline_frames{};
+        std::optional<std::vector<CombineFrame>> overflow_frames;
+        std::size_t depth = 0U;
+
+        auto push_frame = [&](const CombineFrame& frame)
+        {
+            if (depth < k_inline_depth)
+            {
+                inline_frames[depth] = frame;
+            }
+            else
+            {
+                if (!overflow_frames.has_value())
+                {
+                    overflow_frames.emplace();
+                }
+                overflow_frames->push_back(frame);
+            }
+            ++depth;
+        };
+        auto top_frame = [&]() noexcept -> CombineFrame&
+        {
+            return (depth <= k_inline_depth) ? inline_frames[depth - 1U] : overflow_frames->back();
+        };
+        auto pop_frame = [&]() noexcept
+        {
+            if (depth > k_inline_depth)
+            {
+                overflow_frames->pop_back();
+            }
+            --depth;
+        };
+
+        const Term* cur_term = &root_term;
+        T* cur_out = root_out.data();
+        std::size_t cur_level = root_level_idx;
+
+        for (;;)
+        {
+            bool has_completed = false;
+            const RfpMut<T> cur_rfp(cur_out, n);
+            if (ops.is_leaf(*cur_term))
+            {
+                copy_rfp(cur_rfp, ops.leaf_gram(*cur_term));
+                has_completed = true;
+            }
+            else if (!ops.is_sum(*cur_term))
+            {
+                const auto& terms = ops.children(*cur_term);
+                if (terms.empty())
+                {
+                    return ops.fail_empty();
+                }
+                T scale = T{1};
+                for (const auto& ch : terms)
+                {
+                    if (ops.is_constant(ch))
+                    {
+                        scale *= ops.leaf_gram(ch)(0U, 0U);
+                    }
+                }
+                std::size_t first_idx = 0U;
+                while (first_idx < terms.size() && ops.is_constant(terms[first_idx]))
+                {
+                    ++first_idx;
+                }
+                if (first_idx == terms.size())
+                {
+                    fill_rfp(cur_rfp, scale);
+                    has_completed = true;
+                }
+                else
+                {
+                    std::size_t next_idx = first_idx + 1U;
+                    while (next_idx < terms.size() && ops.is_constant(terms[next_idx]))
+                    {
+                        ++next_idx;
+                    }
+                    if (ops.is_leaf(terms[first_idx]) && next_idx == terms.size())
+                    {
+                        copy_scaled_rfp(cur_rfp, ops.leaf_gram(terms[first_idx]), scale);
+                        has_completed = true;
+                    }
+                    else
+                    {
+                        push_frame(
+                            CombineFrame{
+                                .term = cur_term,
+                                .out_data = cur_out,
+                                .pending_rhs = nullptr,
+                                .level_idx = cur_level,
+                                .child_idx = first_idx + 1U,
+                                .scale = scale,
+                                .is_sum = false,
+                            }
+                        );
+                        cur_term = &terms[first_idx];
+                        continue;
+                    }
+                }
+            }
+            else
+            {
+                const auto& terms = ops.children(*cur_term);
+                if (terms.empty())
+                {
+                    return ops.fail_empty();
+                }
+                push_frame(
+                    CombineFrame{
+                        .term = cur_term,
+                        .out_data = cur_out,
+                        .pending_rhs = nullptr,
+                        .level_idx = cur_level,
+                        .child_idx = 1U,
+                        .scale = T{1},
+                        .is_sum = true,
+                    }
+                );
+                cur_term = &terms[0U];
+                continue;
+            }
+
+            while (has_completed)
+            {
+                if (depth == 0U)
+                {
+                    return true;
+                }
+                CombineFrame& top = top_frame();
+                const RfpMut<T> out_rfp(top.out_data, n);
+                if (top.pending_rhs != nullptr)
+                {
+                    if (top.is_sum)
+                    {
+                        add_rfp(out_rfp, RfpRef<T>(top.pending_rhs, n));
+                    }
+                    else
+                    {
+                        mul_rfp(out_rfp, RfpRef<T>(top.pending_rhs, n));
+                    }
+                    top.pending_rhs = nullptr;
+                }
+                const auto& terms = ops.children(*top.term);
+                while (top.child_idx < terms.size())
+                {
+                    const Term& child = terms[top.child_idx++];
+                    if (!top.is_sum && ops.is_constant(child))
+                    {
+                        continue;
+                    }
+                    if (ops.is_leaf(child))
+                    {
+                        if (top.is_sum)
+                        {
+                            if (ops.is_white(child))
+                            {
+                                add_diag_rfp(out_rfp, ops.leaf_gram(child)(0U, 0U));
+                            }
+                            else if (ops.is_constant(child))
+                            {
+                                add_scalar_rfp(out_rfp, ops.leaf_gram(child)(0U, 0U));
+                            }
+                            else
+                            {
+                                add_rfp(out_rfp, ops.leaf_gram(child));
+                            }
+                        }
+                        else
+                        {
+                            mul_rfp(out_rfp, ops.leaf_gram(child));
+                        }
+                        continue;
+                    }
+                    if (!ops.ensure_nested(top.level_idx))
+                    {
+                        return false;
+                    }
+                    const RfpMut<T> buf = ops.nested_level(top.level_idx);
+                    top.pending_rhs = buf.data();
+                    cur_term = &child;
+                    cur_out = buf.data();
+                    cur_level = top.level_idx + 1U;
+                    has_completed = false;
+                    break;
+                }
+                if (has_completed)
+                {
+                    if (!top.is_sum && top.scale != T{1})
+                    {
+                        scale_rfp(out_rfp, top.scale);
+                    }
                     pop_frame();
                 }
             }

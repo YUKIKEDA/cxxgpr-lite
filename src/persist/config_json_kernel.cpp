@@ -2,14 +2,14 @@
 /// @file config_json_kernel.cpp
 /// @brief 座標カーネルツリーおよび距離カーネルツリーの JSON シリアライズおよびデシリアライズ。
 
-#include "config_json_common.hpp"
-
 #include "cxxgpr/kernel/leaves.hpp"
 
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "config_json_common.hpp"
 
 namespace cxxgpr
 {
@@ -237,6 +237,7 @@ namespace cxxgpr::persist::detail
         /// リーフのエンコード、オブジェクト構築、およびエラー構築は独立したスタックフレームで実行する。
     }  // namespace
 
+    /// @brief `encode_kernel_node` を実行する。
     /// @param[in] spec エンコード対象のカーネル仕様ツリーノード。
     /// @param[in] depth k_max_nesting_depth で上限管理される現在の AST 再帰深度。
     /// @param[out] out spec の JSON 表現の出力先。
@@ -543,6 +544,7 @@ namespace cxxgpr::persist::detail
         /// 実行する。
     }  // namespace
 
+    /// @brief `decode_kernel_node` を実行する。
     /// @param[in] j リーフ、和、または積のカーネルノードを表す単一キーの JSON オブジェクト。
     /// @param[in] registry "custom" リーフをインスタンス化するために使用する拡張レジストリ。
     /// @param[in] depth k_max_nesting_depth で上限管理される現在の AST 再帰深度。
@@ -789,7 +791,7 @@ namespace cxxgpr::persist::detail
         /// @details 各ネスト階層がスタック上に保持するのは 2 つのデコード済み子ノードのみであり、ノードのデコード、
     }  // namespace
 
-    /// 複合ノード構築、およびエラー構築は独立したフレームで実行する。
+    /// @brief 複合ノード構築、およびエラー構築は独立したフレームで実行する。
     /// @param[in] j JSON ノード（和、積、距離リーフ、または座標リーフ）。
     /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
     /// @param[in] depth k_max_nesting_depth で上限管理される現在の再帰深度。

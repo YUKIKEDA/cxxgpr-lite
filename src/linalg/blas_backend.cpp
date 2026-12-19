@@ -7,7 +7,6 @@
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/linalg/parallel.hpp"
 
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,16 +17,11 @@
 #ifdef _OPENMP
 #    include <omp.h>
 #endif
-#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
-#    include <pmmintrin.h>
-#    include <xmmintrin.h>
-#endif
 
-#    include <mkl.h>
-#    include <mkl_cblas.h>
-#    include <mkl_lapacke.h>
-#    include <mkl_service.h>
-
+#include <mkl.h>
+#include <mkl_cblas.h>
+#include <mkl_lapacke.h>
+#include <mkl_service.h>
 
 namespace cxxgpr::detail
 {
@@ -37,88 +31,6 @@ namespace cxxgpr::detail
 
         /// @brief Intel oneMKL の CBLAS シグネチャに一致するベンダー BLAS 整数型。
         using BlasInt = MKL_INT;
-
-        /// @brief 単精度 RFP コレスキー分解中の非正規化数 (subnormal) ペナルティを防ぐスコープガード。
-        /// @details x86_64 環境で MXCSR の FTZ/DAZ ビットを一時的に有効化し、スコープ終了時に全スレッドの
-        /// MXCSR を元の状態へ厳密に復元する。倍精度経路には適用しない。
-        class ScopedFloatFtzDaz
-        {
-        public:
-            explicit ScopedFloatFtzDaz(std::size_t n) noexcept
-            {
-#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
-                constexpr unsigned int k_ftz_daz = 0x8040U;
-#    ifdef _OPENMP
-                if (n >= 128U && !omp_in_parallel())
-                {
-                    const int max_t = omp_get_max_threads();
-                    if (max_t > 1 && static_cast<std::size_t>(max_t) <= saved_omp_.size())
-                    {
-                        multi_thread_ = true;
-                        num_threads_ = max_t;
-#        pragma omp parallel num_threads(max_t)
-                        {
-                            const int tid = omp_get_thread_num();
-                            const unsigned int csr = _mm_getcsr();
-                            saved_omp_[static_cast<std::size_t>(tid)] = csr;
-                            if ((csr & k_ftz_daz) != k_ftz_daz)
-                            {
-                                _mm_setcsr(csr | k_ftz_daz);
-                            }
-                        }
-                        return;
-                    }
-                }
-#    else
-                (void)n;
-#    endif
-                saved_single_ = _mm_getcsr();
-                if ((saved_single_ & k_ftz_daz) != k_ftz_daz)
-                {
-                    changed_single_ = true;
-                    _mm_setcsr(saved_single_ | k_ftz_daz);
-                }
-#else
-                (void)n;
-#endif
-            }
-
-            ~ScopedFloatFtzDaz() noexcept
-            {
-#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
-#    ifdef _OPENMP
-                if (multi_thread_)
-                {
-                    const int max_t = num_threads_;
-#        pragma omp parallel num_threads(max_t)
-                    {
-                        const int tid = omp_get_thread_num();
-                        _mm_setcsr(saved_omp_[static_cast<std::size_t>(tid)]);
-                    }
-                    return;
-                }
-#    endif
-                if (changed_single_)
-                {
-                    _mm_setcsr(saved_single_);
-                }
-#endif
-            }
-
-            ScopedFloatFtzDaz(const ScopedFloatFtzDaz&) = delete;
-            ScopedFloatFtzDaz& operator=(const ScopedFloatFtzDaz&) = delete;
-
-        private:
-#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
-#    ifdef _OPENMP
-            std::array<unsigned int, 128U> saved_omp_{};
-            int num_threads_{0};
-            bool multi_thread_{false};
-#    endif
-            unsigned int saved_single_{0U};
-            bool changed_single_{false};
-#endif
-        };
 
         /// @brief 小規模行列向けのスレッドローカル MKL スレッド数リミッタ (スコープガード)。
         /// @details 外側の OpenMP リージョンや兄弟スレッドには影響を与えず、小規模な BLAS/LAPACK 呼び出しでの
@@ -163,10 +75,6 @@ namespace cxxgpr::detail
         {
             return value <= static_cast<std::size_t>(std::numeric_limits<lapack_int>::max());
         }
-
-
-
-
 
     }  // namespace
 
@@ -297,12 +205,6 @@ namespace cxxgpr::detail
             static_cast<BlasInt>(lda), b, static_cast<BlasInt>(ldb), beta, c, static_cast<BlasInt>(ldc)
         );
     }
-
-
-
-
-
-
 
     /// @brief double 下三角行列 L に対し、インプレースで B <- op(L)^{-1} B または B <- B op(L)^{-T} を解く。
     /// @param[in] right_side true のとき X * op(L) = alpha * B、false のとき op(L) * X = alpha * B を解く。
@@ -502,8 +404,6 @@ namespace cxxgpr::detail
         );
     }
 
-
-
     /// @brief 上三角を保持したまま、密な double 下三角コレスキー分解 A = L L^T を計算する。
     /// @param[in] n 対称行列 A の次数。
     /// @param[in,out] a 下三角が L で上書きされる列優先対称行列。
@@ -555,11 +455,6 @@ namespace cxxgpr::detail
         }
         return 0U;
     }
-
-
-
-
-
 
     /// @brief 列優先 double 行列に対して上三角 C = alpha * op(A) * op(A)^T + beta * C を更新する。
     /// @param[in] trans_a true のとき A^T * A、false のとき A * A^T を使用する。
@@ -626,8 +521,6 @@ namespace cxxgpr::detail
             static_cast<BlasInt>(k), alpha, a, static_cast<BlasInt>(lda), beta, c, static_cast<BlasInt>(ldc)
         );
     }
-
-
 
     /// @brief double 上三角行列 U に対し、インプレースで B <- op(U)^{-1} B または B <- B op(U)^{-T} を解く。
     /// @param[in] right_side true のとき X * op(U) = alpha * B、false のとき op(U) * X = alpha * B を解く。
@@ -1049,87 +942,23 @@ namespace cxxgpr::detail
         return info == 0;
     }
 
-
-
-
-
-    namespace
-    {
-
-        /// @brief BuiltIn 融合チームまたは BLAS-3/LAPACKE 呼び出しへ振り分ける、バックエンド中立の RFP 逆行列計算 `L <- L^{-1}`。
-        /// @tparam T 浮動小数点スカラー要素型 (`double` または `float`)。
-        /// @param[in] n 行列の次数。
-        /// @param[in,out] arf `L^{-1}` で上書きされる normal 下三角 RFP コレスキー因子。
-        /// @return 成功時は true、三角逆行列計算に失敗した場合は false。
-        template <typename T> [[nodiscard]] bool blas_rfp_invert_impl(const std::size_t n, T* const arf) noexcept
-        {
-            if (n == 0U)
-            {
-                return true;
-            }
-            const std::size_t n1 = (n + 1U) / 2U;
-            const std::size_t k = n / 2U;
-            const std::size_t lda = ((n & 1U) != 0U) ? n : (n + 1U);
-            T* const a11 = ((n & 1U) != 0U) ? arf : (arf + 1U);
-            T* const a21 = ((n & 1U) != 0U) ? (arf + n1) : (arf + k + 1U);
-            T* const t22 = ((n & 1U) != 0U) ? (arf + n) : arf;
-            if (!blas_trtri_lower(false, n1, a11, lda))
-            {
-                return false;
-            }
-            if (k == 0U)
-            {
-                return true;
-            }
-            if (!blas_trtri_upper(false, k, t22, lda))
-            {
-                return false;
-            }
-            blas_trmm_lower(true, false, false, k, n1, T{-1}, a11, lda, a21, lda);
-            blas_trmm_upper(false, true, false, k, n1, T{1}, t22, lda, a21, lda);
-            return true;
-        }
-
-
-
-        /// @brief バックエンド中立のインプレース normal 下三角 RFP コレスキー分解 `A = L L^T`。
-        /// @tparam T 浮動小数点スカラー要素型 (`double` または `float`)。
-        /// @param[in] n 行列の次数。
-        /// @param[in,out] arf `L` で上書きされる長さ `n * (n + 1) / 2` の連続バッファ。
-        /// @return 成功時は 0、失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
-        template <typename T>
-        [[nodiscard]] std::size_t blas_rfp_cholesky_impl(const std::size_t n, T* const arf) noexcept
-        {
-            if (n == 0U)
-            {
-                return 0U;
-            }
-            const std::size_t n1 = (n + 1U) / 2U;
-            const std::size_t k = n / 2U;
-            const std::size_t lda = ((n & 1U) != 0U) ? n : (n + 1U);
-            T* const a11 = ((n & 1U) != 0U) ? arf : (arf + 1U);
-            T* const a21 = ((n & 1U) != 0U) ? (arf + n1) : (arf + k + 1U);
-            T* const t22 = ((n & 1U) != 0U) ? (arf + n) : arf;
-            const std::size_t f1 = blas_cholesky_lower(n1, a11, lda);
-            if (f1 != 0U || k == 0U)
-            {
-                return f1;
-            }
-            blas_trsm_lower(true, true, false, k, n1, T{1}, a11, lda, a21, lda);
-            blas_syrk_upper(false, k, n1, T{-1}, a21, lda, T{1}, t22, lda);
-            const std::size_t f2 = blas_cholesky_upper(k, t22, lda);
-            return (f2 == 0U || f2 == std::numeric_limits<std::size_t>::max()) ? f2 : (n1 + f2);
-        }
-
-    }  // namespace
-
     /// @brief 倍精度 normal 下三角 RFP コレスキー因子の逆行列 `L <- L^{-1}` をインプレースで計算する。
     /// @param[in] n 行列の次数。
     /// @param[in,out] arf `L^{-1}` で上書きされる長さ `n * (n + 1) / 2` の連続バッファ。
     /// @return 成功時は true、三角逆行列計算に失敗した場合は false。
     bool blas_rfp_invert_in_place(const std::size_t n, double* const arf) noexcept
     {
-        return blas_rfp_invert_impl(n, arf);
+        if (n == 0U)
+        {
+            return true;
+        }
+        if (!fits_lapack_int(n))
+        {
+            return false;
+        }
+        // ネイティブ LAPACKE_dtftri_work で単一スレッドガード下に L^{-1} を一括計算する。
+        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        return LAPACKE_dtftri_work(LAPACK_COL_MAJOR, 'N', 'L', 'N', static_cast<lapack_int>(n), arf) == 0;
     }
 
     /// @brief `blas_rfp_invert_in_place` の単精度オーバーロード。
@@ -1138,7 +967,16 @@ namespace cxxgpr::detail
     /// @return 成功時は true、三角逆行列計算に失敗した場合は false。
     bool blas_rfp_invert_in_place(const std::size_t n, float* const arf) noexcept
     {
-        return blas_rfp_invert_impl(n, arf);
+        if (n == 0U)
+        {
+            return true;
+        }
+        if (!fits_lapack_int(n))
+        {
+            return false;
+        }
+        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        return LAPACKE_stftri_work(LAPACK_COL_MAJOR, 'N', 'L', 'N', static_cast<lapack_int>(n), arf) == 0;
     }
 
     /// @brief normal 下三角 RFP コレスキー分解 `A = L L^T` をインプレースで計算する。
@@ -1147,7 +985,22 @@ namespace cxxgpr::detail
     /// @return 成功時は 0、失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
     std::size_t blas_rfp_cholesky_in_place(const std::size_t n, double* const arf) noexcept
     {
-        return blas_rfp_cholesky_impl(n, arf);
+        if (n == 0U)
+        {
+            return 0U;
+        }
+        if (!fits_lapack_int(n))
+        {
+            return std::numeric_limits<std::size_t>::max();
+        }
+        // NaN 再走査なしの LAPACKE_dpftrf_work により MKL 内部 RFP ブロッキングを直接呼び出す。
+        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        const lapack_int info = LAPACKE_dpftrf_work(LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), arf);
+        if (info == 0)
+        {
+            return 0U;
+        }
+        return info > 0 ? static_cast<std::size_t>(info) : std::numeric_limits<std::size_t>::max();
     }
 
     /// @brief `blas_rfp_cholesky_in_place` の単精度オーバーロード。
@@ -1156,12 +1009,173 @@ namespace cxxgpr::detail
     /// @return 成功時は 0、失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
     std::size_t blas_rfp_cholesky_in_place(const std::size_t n, float* const arf) noexcept
     {
-        const ScopedFloatFtzDaz ftz_guard(n);
-        return blas_rfp_cholesky_impl(n, arf);
+        if (n == 0U)
+        {
+            return 0U;
+        }
+        if (!fits_lapack_int(n))
+        {
+            return std::numeric_limits<std::size_t>::max();
+        }
+        const MklLocalThreadsGuard mkl_guard(n < 384U || (n <= 512U && linalg::openmp_max_threads() <= 1U));
+        const lapack_int info = LAPACKE_spftrf_work(LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), arf);
+        if (info == 0)
+        {
+            return 0U;
+        }
+        return info > 0 ? static_cast<std::size_t>(info) : std::numeric_limits<std::size_t>::max();
     }
 
+    /// @brief normal 下三角 RFP コレスキー因子を用いて `(L * L^T) * X = B` をインプレース求解する。
+    /// @param[in] n 行列の次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解で上書きされる右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    /// @return 成功時は true、引数エラー時は false。
+    bool blas_rfp_solve_llt_in_place(
+        const std::size_t n, const std::size_t nrhs, const double* const arf, double* const b, const std::size_t ldb
+    ) noexcept
+    {
+        if (n == 0U || nrhs == 0U)
+        {
+            return true;
+        }
+        if (!fits_lapack_int(n) || !fits_lapack_int(nrhs) || !fits_lapack_int(ldb))
+        {
+            return false;
+        }
+        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        return LAPACKE_dpftrs_work(
+                   LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), arf, b,
+                   static_cast<lapack_int>(ldb)
+               )
+            == 0;
+    }
 
+    /// @brief `blas_rfp_solve_llt_in_place` の単精度オーバーロード。
+    /// @param[in] n 行列の次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解で上書きされる右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    /// @return 成功時は true、引数エラー時は false。
+    bool blas_rfp_solve_llt_in_place(
+        const std::size_t n, const std::size_t nrhs, const float* const arf, float* const b, const std::size_t ldb
+    ) noexcept
+    {
+        if (n == 0U || nrhs == 0U)
+        {
+            return true;
+        }
+        if (!fits_lapack_int(n) || !fits_lapack_int(nrhs) || !fits_lapack_int(ldb))
+        {
+            return false;
+        }
+        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        return LAPACKE_spftrs_work(
+                   LAPACK_COL_MAJOR, 'N', 'L', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), arf, b,
+                   static_cast<lapack_int>(ldb)
+               )
+            == 0;
+    }
 
+    /// @brief normal 下三角 RFP コレスキー因子を用いて前進代入 `L * X = B` をインプレース求解する。
+    /// @param[in] n 行列の次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解で上書きされる右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    void blas_rfp_solve_lower_in_place(
+        const std::size_t n, const std::size_t nrhs, const double* const arf, double* const b, const std::size_t ldb
+    ) noexcept
+    {
+        if (n == 0U || nrhs == 0U || !fits_lapack_int(n) || !fits_lapack_int(nrhs) || !fits_lapack_int(ldb))
+        {
+            return;
+        }
+        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        (void)LAPACKE_dtfsm_work(
+            LAPACK_COL_MAJOR, 'N', 'L', 'L', 'N', 'N', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), 1.0,
+            arf, b, static_cast<lapack_int>(ldb)
+        );
+    }
 
+    /// @brief `blas_rfp_solve_lower_in_place` の単精度オーバーロード。
+    /// @param[in] n 行列の次数。
+    /// @param[in] nrhs 右辺列数。
+    /// @param[in] arf 長さ `n * (n + 1) / 2` の normal 下三角 RFP コレスキー因子。
+    /// @param[in,out] b 解で上書きされる右辺行列。
+    /// @param[in] ldb `b` のリーディング次元。
+    void blas_rfp_solve_lower_in_place(
+        const std::size_t n, const std::size_t nrhs, const float* const arf, float* const b, const std::size_t ldb
+    ) noexcept
+    {
+        if (n == 0U || nrhs == 0U || !fits_lapack_int(n) || !fits_lapack_int(nrhs) || !fits_lapack_int(ldb))
+        {
+            return;
+        }
+        const MklLocalThreadsGuard mkl_guard(n <= 384U && nrhs <= 64U);
+        (void)LAPACKE_stfsm_work(
+            LAPACK_COL_MAJOR, 'N', 'L', 'L', 'N', 'N', static_cast<lapack_int>(n), static_cast<lapack_int>(nrhs), 1.0F,
+            arf, b, static_cast<lapack_int>(ldb)
+        );
+    }
+
+    /// @brief 列優先下三角対称行列に対する `y = alpha * A * x + beta * y` を計算する。
+    /// @param[in] n 対称行列 `A` の次数。
+    /// @param[in] alpha スカラー乗数。
+    /// @param[in] a 下三角対称行列ポインタ。
+    /// @param[in] lda `a` のリーディング次元。
+    /// @param[in] x 入力ベクトル。
+    /// @param[in] beta `y` の既存値乗数。
+    /// @param[in,out] y 出力ベクトル。
+    void blas_symv_lower(
+        const std::size_t n,
+        const double alpha,
+        const double* const a,
+        const std::size_t lda,
+        const double* const x,
+        const double beta,
+        double* const y
+    ) noexcept
+    {
+        if (n == 0U)
+        {
+            return;
+        }
+        const MklLocalThreadsGuard mkl_guard(n <= 512U);
+        cblas_dsymv(
+            CblasColMajor, CblasLower, static_cast<BlasInt>(n), alpha, a, static_cast<BlasInt>(lda), x, 1, beta, y, 1
+        );
+    }
+
+    /// @brief 列優先上三角対称行列に対する `y = alpha * A * x + beta * y` を計算する。
+    /// @param[in] n 対称行列 `A` の次数。
+    /// @param[in] alpha スカラー乗数。
+    /// @param[in] a 上三角対称行列ポインタ。
+    /// @param[in] lda `a` のリーディング次元。
+    /// @param[in] x 入力ベクトル。
+    /// @param[in] beta `y` の既存値乗数。
+    /// @param[in,out] y 出力ベクトル。
+    void blas_symv_upper(
+        const std::size_t n,
+        const double alpha,
+        const double* const a,
+        const std::size_t lda,
+        const double* const x,
+        const double beta,
+        double* const y
+    ) noexcept
+    {
+        if (n == 0U)
+        {
+            return;
+        }
+        const MklLocalThreadsGuard mkl_guard(n <= 512U);
+        cblas_dsymv(
+            CblasColMajor, CblasUpper, static_cast<BlasInt>(n), alpha, a, static_cast<BlasInt>(lda), x, 1, beta, y, 1
+        );
+    }
 
 }  // namespace cxxgpr::detail

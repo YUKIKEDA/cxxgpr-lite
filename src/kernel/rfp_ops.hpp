@@ -2,8 +2,8 @@
 /// @file rfp_ops.hpp
 /// @brief 通常下三角RFPビュー向けの内部連続スライス記述子、決定論的リダクション、
 /// および1次元演算。
-/// @details 通常下三角 Rectangular Full Packed (RFP) 行列向けの統一された `(row, col)` / `(partner, anchor)` スライス記述子、
-/// 閉形式の負荷分散OpenMPスライス分割、`rfp_size(n)` 格納領域上の平坦な1次元要素ごと演算、
+/// @details 通常下三角 Rectangular Full Packed (RFP) 行列向けの統一された `(row, col)` / `(partner, anchor)`
+/// スライス記述子、 閉形式の負荷分散OpenMPスライス分割、`rfp_size(n)` 格納領域上の平坦な1次元要素ごと演算、
 /// および決定論的なスライス順フロベニウスノルム／総和リダクションを提供します。
 
 #pragma once
@@ -41,7 +41,8 @@ namespace cxxgpr::detail
         std::size_t partner_begin = 0;
         /// @brief 対角要素 `(anchor, anchor)` を保持する `ptr[0..len)` 内のオフセット。
         std::size_t diag_pos = 0;
-        /// @brief `s < n1`（`(row = partner_begin + k, col = anchor)`）の場合は `true`、`T22` 行スライスの場合は `false`。
+        /// @brief `s < n1`（`(row = partner_begin + k, col = anchor)`）の場合は `true`、`T22` 行スライスの場合は
+        /// `false`。
         bool is_col_slice = true;
     };
 
@@ -347,7 +348,77 @@ namespace cxxgpr::detail
         }
     }
 
+    /// @brief `src` の全 `rfp_size(n)` 要素をスカラー `scale` 倍しながら `dst` へ単一パスでコピーします。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[out] dst 出力先RFP行列ビュー。
+    /// @param[in] src 同一次数のコピー元RFP行列ビュー。
+    /// @param[in] scale 乗算する定数スカラー。
+    template <KernelScalarConcept T> inline void copy_scaled_rfp(RfpMut<T> dst, RfpRef<T> src, T scale) noexcept
+    {
+        if (scale == T{1})
+        {
+            copy_rfp(dst, src);
+            return;
+        }
+        const std::size_t m = rfp_size(dst.order());
+        T* const d = dst.data();
+        const T* const s = src.data();
+        const auto m_s = static_cast<std::ptrdiff_t>(m);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if (m >= 262144U)
+#endif
+        for (std::ptrdiff_t i = 0; i < m_s; ++i)
+        {
+            d[i] = s[i] * scale;
+        }
+    }
+
+    /// @brief `dst` の全 `rfp_size(n)` 要素に定数スカラー `val` をインプレース加算します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] dst 加算先RFP行列ビュー。
+    /// @param[in] val 加算する定数スカラー。
+    template <KernelScalarConcept T> inline void add_scalar_rfp(RfpMut<T> dst, T val) noexcept
+    {
+        if (val == T{0})
+        {
+            return;
+        }
+        const std::size_t m = rfp_size(dst.order());
+        T* const d = dst.data();
+        const auto m_s = static_cast<std::ptrdiff_t>(m);
+#ifdef _OPENMP
+#    pragma omp parallel for schedule(static) if (m >= 262144U)
+#endif
+        for (std::ptrdiff_t i = 0; i < m_s; ++i)
+        {
+            d[i] += val;
+        }
+    }
+
+    /// @brief `dst` の対角 `n` 要素のみに定数スカラー `diag_val` を $O(n)$ でインプレース加算します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in,out] dst 加算先RFP行列ビュー。
+    /// @param[in] diag_val 対角に加算する定数スカラー。
+    template <KernelScalarConcept T> inline void add_diag_rfp(RfpMut<T> dst, T diag_val) noexcept
+    {
+        if (diag_val == T{0})
+        {
+            return;
+        }
+        const std::size_t n = dst.order();
+        for (std::size_t s = 0U; s < n; ++s)
+        {
+            const RfpSlice<T> sl = rfp_slice(dst, s);
+            sl.ptr[sl.diag_pos] += diag_val;
+        }
+    }
+
     /// @brief 全要素に対してインプレースの要素ごと二項演算 `op(dst(r, c), src(r, c))` を適用します。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @tparam Op 要素単位の二項演算ファンクタ型。
+    /// @param[out] dst 書き込み先の出力ビューまたは領域。
+    /// @param[in] src 入力データまたは距離ソース。
+    /// @param[in] op `op` パラメータ。
     template <KernelScalarConcept T, typename Op>
     inline void apply_binary_op(MatrixMut<T> dst, MatrixRef<T> src, Op&& op) noexcept
     {
@@ -370,18 +441,27 @@ namespace cxxgpr::detail
     }
 
     /// @brief 全要素にわたって要素ごとに `dst += src` を累積加算します。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[out] dst 書き込み先の出力ビューまたは領域。
+    /// @param[in] src 入力データまたは距離ソース。
     template <KernelScalarConcept T> inline void add_into(MatrixMut<T> dst, MatrixRef<T> src) noexcept
     {
         apply_binary_op(dst, src, [](T& d, T s) { d += s; });
     }
 
     /// @brief 全要素にわたって要素ごとに `dst *= src` を乗算します。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[out] dst 書き込み先の出力ビューまたは領域。
+    /// @param[in] src 入力データまたは距離ソース。
     template <KernelScalarConcept T> inline void mul_into(MatrixMut<T> dst, MatrixRef<T> src) noexcept
     {
         apply_binary_op(dst, src, [](T& d, T s) { d *= s; });
     }
 
     /// @brief `dst` の全要素をスカラー `scale` でインプレースにスケーリングします。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[out] dst 書き込み先の出力ビューまたは領域。
+    /// @param[in] scale `scale` パラメータ。
     template <KernelScalarConcept T> inline void scale_region(MatrixMut<T> dst, T scale) noexcept
     {
         if (scale == T{1})
@@ -401,6 +481,9 @@ namespace cxxgpr::detail
     }
 
     /// @brief `dst` の全要素を定数スカラー `val` で埋めます。
+    /// @tparam T 評価スカラー型（`double` または `float`）。
+    /// @param[out] dst 書き込み先の出力ビューまたは領域。
+    /// @param[in] val `val` パラメータ。
     template <KernelScalarConcept T> inline void fill_region(MatrixMut<T> dst, T val) noexcept
     {
         const std::size_t n_rows = dst.rows();

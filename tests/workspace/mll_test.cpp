@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-08, REQ-11, DES-09, DES-13, DES-15, DES-17, DES-20
 /// @file mll_test.cpp
 /// @brief RFP 値専用 MLL 評価および FitBuffers ポリシーの単体・性質テスト。
 
@@ -25,6 +26,7 @@
 namespace
 {
 
+    /// @brief `WorkspaceMllTest.BufferSizingAndQueryWorkspaceReuse` の動作・境界条件・契約を検証するテストケース。
     TEST(WorkspaceMllTest, BufferSizingAndQueryWorkspaceReuse)
     {
         EXPECT_EQ(cxxgpr::WorkspaceCore::create(0U).error().code(), cxxgpr::GprErrorCode::EmptyInput);
@@ -49,20 +51,18 @@ namespace
         }
     }
 
+    /// @brief `WorkspaceMllTest.FactorAndMllCachedVsUncachedZeroAllocAndFormulaParity`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(WorkspaceMllTest, FactorAndMllCachedVsUncachedZeroAllocAndFormulaParity)
     {
         constexpr std::size_t n = 6U;
         constexpr std::size_t d = 2U;
-        const std::vector<float> x_data{
-            0.0F, 0.4F, 0.9F, 1.4F, -0.3F, 0.7F,
-            0.2F, 0.8F, 1.5F, -0.6F, 0.1F, -0.2F
-        };
+        const std::vector<float> x_data{0.0F, 0.4F, 0.9F, 1.4F, -0.3F, 0.7F, 0.2F, 0.8F, 1.5F, -0.6F, 0.1F, -0.2F};
         const std::vector<float> y{0.5F, 1.1F, 0.8F, -0.2F, 0.3F, 0.9F};
         const cxxgpr::MatrixRef<float> x(x_data.data(), n, d, n);
 
-        const auto spec =
-            (cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.4).value())
-                * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.1).value()))
+        const auto spec = (cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.4).value())
+                              * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.1).value()))
             + cxxgpr::KernelSpec(
                 cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.9, 1.3}, cxxgpr::MaternNu::ThreeHalves).value()
             )
@@ -102,10 +102,12 @@ namespace
             y_dot_alpha += static_cast<double>(y[i]) * static_cast<double>(bufs_cached->core.rhs[i]);
         }
         const double expected_mll =
-            0.5 * (y_dot_alpha + log_det + static_cast<double>(n) * std::log(2.0 * std::numbers::pi));
+            0.5 * (y_dot_alpha + log_det + (static_cast<double>(n) * std::log(2.0 * std::numbers::pi)));
         EXPECT_NEAR(*mll_cached, expected_mll, 1e-5);
     }
 
+    /// @brief `WorkspaceMllTest.FactorAndMllDeterministicAcrossThreadsAndRejectsInvalidInputs`
+    /// の動作・境界条件・契約を検証するテストケース。
     TEST(WorkspaceMllTest, FactorAndMllDeterministicAcrossThreadsAndRejectsInvalidInputs)
     {
         constexpr std::size_t n = 48U;
@@ -154,11 +156,15 @@ namespace
         // 負の対照。
         auto bufs = cxxgpr::FitBuffers::create(n, true).value();
         std::vector<float> bad_y(n - 1U, 0.0F);
-        EXPECT_EQ(cxxgpr::factor_and_mll(compiled, lik, x, bad_y, bufs).error().code(), cxxgpr::GprErrorCode::LengthMismatch);
+        EXPECT_EQ(
+            cxxgpr::factor_and_mll(compiled, lik, x, bad_y, bufs).error().code(), cxxgpr::GprErrorCode::LengthMismatch
+        );
 
         std::vector<float> nan_y = y;
         nan_y[0] = std::numeric_limits<float>::quiet_NaN();
-        EXPECT_EQ(cxxgpr::factor_and_mll(compiled, lik, x, nan_y, bufs).error().code(), cxxgpr::GprErrorCode::NonFiniteInput);
+        EXPECT_EQ(
+            cxxgpr::factor_and_mll(compiled, lik, x, nan_y, bufs).error().code(), cxxgpr::GprErrorCode::NonFiniteInput
+        );
     }
 
 }  // namespace
