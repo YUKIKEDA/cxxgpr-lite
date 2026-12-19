@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-12, FMT-01, FMT-02, FMT-03, FMT-04, FMT-05, FMT-06, FMT-08, FMT-09
 /// @file persist_test.cpp
 /// @brief FittedGpr / LoadedGpr の永続化往復、再学習、into_fitted_saved、および負の対照テスト。
 
@@ -167,6 +168,72 @@ namespace
         }
         auto bad_load = cxxgpr::persist::LoadedGpr::load(dir.path);
         ASSERT_FALSE(bad_load.has_value());
+    }
+
+    /// @brief validate_persist_id、PersistRegistry の重複・未登録拒否、および config.json と model.safetensors の
+    /// save_id ペアリング不一致検出を検証する。
+    TEST(PersistTest, ValidatePersistIdRegistryAndSaveIdPairingContract)
+    {
+        EXPECT_TRUE(cxxgpr::persist::validate_persist_id("acme.custom_scale").has_value());
+
+        const auto empty_id = cxxgpr::persist::validate_persist_id("");
+        ASSERT_FALSE(empty_id.has_value());
+        EXPECT_EQ(empty_id.error().code(), cxxgpr::GprErrorCode::PersistFailed);
+        EXPECT_EQ(empty_id.error().persist_error_kind(), cxxgpr::PersistErrorKind::InvalidPersistId);
+
+        const auto reserved_id = cxxgpr::persist::validate_persist_id("cxxgpr.internal");
+        ASSERT_FALSE(reserved_id.has_value());
+        EXPECT_EQ(reserved_id.error().persist_error_kind(), cxxgpr::PersistErrorKind::InvalidPersistId);
+
+        const std::string bad_utf8 = "acme.\xFF\xFE";
+        const auto invalid_utf8 = cxxgpr::persist::validate_persist_id(bad_utf8);
+        ASSERT_FALSE(invalid_utf8.has_value());
+        EXPECT_EQ(invalid_utf8.error().persist_error_kind(), cxxgpr::PersistErrorKind::InvalidPersistId);
+
+        cxxgpr::persist::PersistRegistry registry;
+        auto factory = [](
+                           std::string_view
+                       ) -> std::expected<std::unique_ptr<cxxgpr::transform::UnfittedInputTransform>, cxxgpr::GprError>
+        {
+            return std::make_unique<cxxgpr::transform::IdentityInput>();
+        };
+        ASSERT_TRUE(registry.register_unfitted_input("acme.identity_in", factory).has_value());
+        const auto dup = registry.register_unfitted_input("acme.identity_in", factory);
+        ASSERT_FALSE(dup.has_value());
+        EXPECT_EQ(dup.error().persist_error_kind(), cxxgpr::PersistErrorKind::InvalidPersistId);
+
+        const auto unreg = registry.create_unfitted_input("acme.unknown_in", "{}");
+        ASSERT_FALSE(unreg.has_value());
+        EXPECT_EQ(unreg.error().persist_error_kind(), cxxgpr::PersistErrorKind::UnregisteredId);
+
+        const auto created = registry.create_unfitted_input("acme.identity_in", "{}");
+        ASSERT_TRUE(created.has_value());
+        EXPECT_NE(*created, nullptr);
+
+        // 2 つの別チェックポイント間で config.json と model.safetensors を入れ替え、save_id 不一致を拒否する。
+        TempDir dir_a("persist_pair_a");
+        TempDir dir_b("persist_pair_b");
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0).value());
+        const std::vector<double> x{0.0, 1.0, 2.0};
+        const std::vector<double> y_a{0.1, 0.9, 0.4};
+        const std::vector<double> y_b{0.2, 0.9, 0.4};
+        auto fitted_a = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(0.05).value().factor(
+            cxxgpr::MatrixRef<double>(x.data(), 3U, 1U, 3U), y_a
+        );
+        auto fitted_b = cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(0.05).value().factor(
+            cxxgpr::MatrixRef<double>(x.data(), 3U, 1U, 3U), y_b
+        );
+        ASSERT_TRUE(fitted_a.has_value() && fitted_b.has_value());
+        ASSERT_TRUE(cxxgpr::persist::save(*fitted_a, dir_a.path).has_value());
+        ASSERT_TRUE(cxxgpr::persist::save(*fitted_b, dir_b.path).has_value());
+
+        std::filesystem::copy_file(
+            dir_b.path / "model.safetensors", dir_a.path / "model.safetensors",
+            std::filesystem::copy_options::overwrite_existing
+        );
+        const auto mismatched = cxxgpr::persist::LoadedGpr::load(dir_a.path);
+        ASSERT_FALSE(mismatched.has_value());
+        EXPECT_EQ(mismatched.error().code(), cxxgpr::GprErrorCode::PersistFailed);
     }
 
 }  // namespace

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-08, REQ-11, DES-09, DES-13, DES-15, DES-17, DES-20
 /// @file mll_test.cpp
 /// @brief RFP 値専用 MLL 評価および FitBuffers ポリシーの単体・性質テスト。
 

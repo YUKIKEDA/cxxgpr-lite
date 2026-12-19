@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-06, REQ-07, REQ-08, REQ-11, DES-02, DES-03, DES-04, DES-13, DES-16, DES-20
 /// @file rfp_test.cpp
 /// @brief MKL ベースの RFP 線形代数に対する単体・一致・ゼロアロケーション・負の対照テスト。
 

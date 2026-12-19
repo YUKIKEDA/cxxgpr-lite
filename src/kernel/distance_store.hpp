@@ -67,6 +67,19 @@ namespace cxxgpr::detail
         const CompiledDistanceKernel<T>& kernel, std::size_t cols
     );
 
+    /// @brief 矩形クロス供給データのテーブル値をストア確保やコピーなしで検証する。
+    /// @details check_distance_structure() と check_distance_ard_counts() を通過したクロス供給データを前提とし、
+    /// @c assume_valid 設定時は要素走査を即座に省略する。それ以外ではスカラーエントリ順・ARD エントリ（次元順）で
+    /// 非有限値、負値、および @c T への変換オーバーフローを検査し、違反時は @c InvalidDistance を返す。
+    /// @tparam T 検証対象の格納スカラー型（`double` または `float`）。
+    /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
+    /// @param[in] source 検証対象のクロス距離供給データ。
+    /// @return 成功時は空の expected、不正要素検出時は @c InvalidDistance。
+    template <KernelScalarConcept T>
+    [[nodiscard]] std::expected<void, GprError> validate_cross_distance_source_values(
+        const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
+    );
+
     /// @brief 供給データのテーブル値を検証し、再利用可能ストアに格納する。
     /// @details check_distance_structure() が @p shape を返し、check_distance_ard_counts() が @p source を
     /// 受理していることが前提。初回呼び出しでストアを作成し、以降はインプレースで再充填してテーブル拡大時のみ
@@ -375,7 +388,7 @@ namespace cxxgpr::detail
         std::size_t& inc_steps
     );
 
-    /// @brief 検証済み構造の矩形 DistanceSource（tidy 無効）からストアコピーなしで列ブロック `[col_begin, col_end)`
+    /// @brief 値検証済みの矩形 DistanceSource（tidy 無効）からストアコピーなしで列ブロック `[col_begin, col_end)`
     /// を倍精度評価する。
     /// @param[in] kernel 倍精度コンパイル済み距離カーネル。
     /// @param[in] source 外部提供の矩形交差距離ソース。
@@ -383,11 +396,10 @@ namespace cxxgpr::detail
     /// @param[in] x2_block 任意のクエリ座標ブロック `(col_end - col_begin) x d`。
     /// @param[in] col_begin 開始クエリ列インデックス（含む）。
     /// @param[in] col_end 終了クエリ列インデックス（含まない）。
-    /// @param[in] check_f32_range 単精度オーバーフロー境界を併せて検証する場合 true。
     /// @param[out] out 出力先の `n x (col_end - col_begin)` 倍精度ブロックビュー。
     /// @param[in,out] scratch 非エイリアスな同形状スクラッチビュー。
     /// @param[in,out] nested ネスト評価バッファプール。
-    /// @return 成功時は空の expected、非有限・負値・評価失敗時は `GprError`。
+    /// @return 成功時は空の expected、評価失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> distance_apply_source_cross_col_block(
         const CompiledDistanceKernel<double>& kernel,
         const DistanceSource& source,
@@ -395,7 +407,6 @@ namespace cxxgpr::detail
         std::optional<MatrixRef<double>> x2_block,
         std::size_t col_begin,
         std::size_t col_end,
-        bool check_f32_range,
         MatrixMut<double> out,
         MatrixMut<double> scratch,
         NestedBuffers<double>& nested

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-08, REQ-11, DES-02, DES-16, DES-17, DES-20
 /// @file inference_test.cpp
 /// @brief RK 専用事後平均／分散予測および LOO-CV の単体・性質テスト。
 

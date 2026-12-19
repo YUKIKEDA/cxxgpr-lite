@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-04, REQ-07, REQ-08, REQ-09, REQ-10, DES-05, DES-15, DES-16, DES-18, DES-19
 /// @file path_matrix_test.cpp
 /// @brief 最適化器、FitPolicy、変換、永続化を横断するエンドツーエンド結合マトリクステスト。
 

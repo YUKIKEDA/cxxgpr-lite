@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-05, REQ-11, DES-05, DES-10, DES-11, DES-13, DES-15, DES-16, DES-17
 /// @file hotpath_ratchet_test.cpp
 /// @brief RFP MLL、LeafCache、predict_into、loo_predict_into のゼロアロケーションホットパス・ラチェットテスト。
 

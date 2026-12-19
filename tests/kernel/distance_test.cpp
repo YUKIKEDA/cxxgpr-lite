@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-05, DES-10
 /// @file distance_test.cpp
 /// @brief RFP 専用 CompiledDistanceKernel<T> の単体・一致・ゼロアロケーション・負の対照テスト。
 

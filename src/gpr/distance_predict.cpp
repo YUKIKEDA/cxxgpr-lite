@@ -471,7 +471,15 @@ namespace cxxgpr
             const auto* src_ptr = std::get_if<const DistanceSource*>(&cross);
             const bool direct_source = (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value());
             const CheckedDistanceStore<double>* active_cross64 = nullptr;
-            if (!direct_source)
+            if (direct_source)
+            {
+                if (auto val = detail::validate_cross_distance_source_values<double>(*payload.compiled64, **src_ptr);
+                    !val.has_value())
+                {
+                    return val;
+                }
+            }
+            else
             {
                 auto active_cross64_res =
                     build_cross_store64<Storage>(*payload.compiled64, cross, cross_shape, scratch);
@@ -533,8 +541,8 @@ namespace cxxgpr
                 if (direct_source)
                 {
                     return detail::distance_apply_source_cross_col_block(
-                        *payload.compiled64, **src_ptr, x_train64, xq_block_f64, col_begin, col_begin + cols_cur, false,
-                        kb64, sb64, scratch.nested64
+                        *payload.compiled64, **src_ptr, x_train64, xq_block_f64, col_begin, col_begin + cols_cur, kb64,
+                        sb64, scratch.nested64
                     );
                 }
                 return detail::distance_apply_cross_col_block<double>(
@@ -582,7 +590,15 @@ namespace cxxgpr
             const auto* src_ptr = std::get_if<const DistanceSource*>(&cross);
             const bool direct_source = (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value());
             const CheckedDistanceStore<double>* active_cross64 = nullptr;
-            if (!direct_source)
+            if (direct_source)
+            {
+                if (auto val = detail::validate_cross_distance_source_values<Storage>(*payload.compiled, **src_ptr);
+                    !val.has_value())
+                {
+                    return val;
+                }
+            }
+            else
             {
                 // tidy 有効時は単精度オーバーフロー検証も満たすため cross_store を経由して倍精度へ昇格する。
                 if (src_ptr != nullptr)
@@ -696,7 +712,7 @@ namespace cxxgpr
                 MatrixMut<double> sb64(scratch.scratch_block64.data(), n, cols_cur, n);
                 auto ap64 = direct_source ? detail::distance_apply_source_cross_col_block(
                                                 *payload.compiled64, **src_ptr, x_train64, xq_block_f64, col_begin,
-                                                col_begin + cols_cur, true, kb64, sb64, scratch.nested64
+                                                col_begin + cols_cur, kb64, sb64, scratch.nested64
                                             )
                                           : detail::distance_apply_cross_col_block<double>(
                                                 *payload.compiled64, *active_cross64, x_train64, xq_block_f64,

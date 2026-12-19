@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-05, REQ-12, DES-21, FMT-01, FMT-02, FMT-03, FMT-04, FMT-05, FMT-07, FMT-08, FMT-09
 /// @file distance_persist_test.cpp
 /// @brief FittedDistanceGpr / LoadedDistanceGpr の永続化往復、再学習、モード検証テスト。
 

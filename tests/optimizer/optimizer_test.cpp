@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-02, REQ-09, DES-02, DES-11, DES-19, DES-20
 /// @file optimizer_test.cpp
 /// @brief LogBounds、Fixed、NelderMead、FastSimulatedAnnealing の単体・性質・負の対照テスト。
 

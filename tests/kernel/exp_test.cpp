@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-11, DES-12
 /// @file exp_test.cpp
 /// @brief FastApprox 指数評価、Matern オーバーフロー、SIMD 有限性の単体・性質テスト。
 

@@ -205,6 +205,16 @@ namespace cxxgpr
             const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
         );
 
+        /// @brief 矩形クロス供給データのテーブル値をストア確保なしで検証する。
+        /// @tparam T 評価スカラー型（`double` または `float`）。
+        /// @param[in] kernel 評価対象のコンパイル済みカーネル。
+        /// @param[in] source 呼び出し元から供給された矩形クロス距離ソース。
+        /// @return 成功時は空の `expected`、失敗時は `GprError`。
+        template <KernelScalarConcept T>
+        [[nodiscard]] static std::expected<void, GprError> validate_cross_values(
+            const CompiledDistanceKernel<T>& kernel, const DistanceSource& source
+        );
+
         /// @brief `pack_values` を実行する。
         /// @tparam T 評価スカラー型（`double` または `float`）。
         /// @param[in] kernel 評価対象のコンパイル済みカーネル。
@@ -526,14 +536,13 @@ namespace cxxgpr
             std::size_t& inc_steps
         );
 
-        /// @brief 検証済み構造の矩形 DistanceSource から列ブロック `[col_begin, col_end)` をゼロコピー評価する。
+        /// @brief 値検証済みの矩形 DistanceSource から列ブロック `[col_begin, col_end)` をゼロコピー評価する。
         /// @param[in] kernel コンパイル済み倍精度距離カーネル。
         /// @param[in] source 呼び出し元提供の矩形クロス距離ソース。
         /// @param[in] x1 任意の学習点座標ビュー。
         /// @param[in] x2_block クエリ列ブロック座標ビュー。
         /// @param[in] col_begin 開始列インデックス。
         /// @param[in] col_end 終了列インデックス（排他）。
-        /// @param[in] check_f32_range 単精度有限範囲検査を行う場合 true。
         /// @param[out] out 出力クロス共分散ブロック。
         /// @param[in,out] scratch スクラッチ行列。
         /// @param[in,out] nested ネストバッファプール。
@@ -545,7 +554,6 @@ namespace cxxgpr
             std::optional<MatrixRef<double>> x2_block,
             std::size_t col_begin,
             std::size_t col_end,
-            bool check_f32_range,
             MatrixMut<double> out,
             MatrixMut<double> scratch,
             NestedBuffers<double>& nested

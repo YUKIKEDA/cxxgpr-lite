@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-03, REQ-07, REQ-08, REQ-09, REQ-10, REQ-11
+// Spec: DES-01, DES-02, DES-04, DES-05, DES-11, DES-15, DES-16, DES-17, DES-19, DES-20
 /// @file gpr_test.cpp
 /// @brief MixedPrecision<ReevaluateKernel> および勾配不要最適化器を用いた Gpr / FittedGpr のエンドツーエンドテスト。
 

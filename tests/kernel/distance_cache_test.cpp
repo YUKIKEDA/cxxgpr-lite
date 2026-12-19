@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-11, DES-09
 /// @file distance_cache_test.cpp
 /// @brief RFP 評価を伴う DistanceCache<T> の単体・一致・ゼロアロケーションテスト。
 

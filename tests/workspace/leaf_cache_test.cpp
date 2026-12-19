@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-08, REQ-11, DES-11, DES-20
 /// @file leaf_cache_test.cpp
 /// @brief RFP LeafCache の増分評価および OpenMP 決定論性の単体・性質テスト。
 

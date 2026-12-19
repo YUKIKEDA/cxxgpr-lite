@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Spec: REQ-01, REQ-02, REQ-04, REQ-11, DES-06, DES-07
 /// @file compiled_test.cpp
 /// @brief RFP 専用 CompiledKernel<T> の単体・性質・ゼロアロケーション・負の対照テスト。
 
