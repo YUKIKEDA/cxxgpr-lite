@@ -12,14 +12,23 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <utility>
+
+#if defined(_M_X64) || defined(__x86_64__)
+#    include <immintrin.h>
+#endif
 
 #ifdef _OPENMP
 #    include <omp.h>
 #endif
 
+#include "core/finite_simd.hpp"
+#include "gpr/engine_common.hpp"
+#include "kernel/cross_level.hpp"
 #include "linalg/blas_backend.hpp"
 #include "linalg/rfp.hpp"
 #include "workspace/predict_diagonal.hpp"
@@ -208,21 +217,26 @@ namespace cxxgpr
 
         constexpr std::size_t k_stream_block_cols = 64U;
         const std::size_t block_cols = std::min(m, k_stream_block_cols);
+        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
+        const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
         const std::size_t depth = kernel_f64.nested_depth();
         auto diag_scratch_len = checked_mul(depth + 1U, m);
-        auto bxd = checked_mul(block_cols, d);
-        auto bnm = checked_mul(n, block_cols);
+        auto per_slot_bxd = checked_mul(block_cols, d);
+        auto per_slot_bnm = checked_mul(n, block_cols);
+        auto total_bxd = detail::checked_mul_all(n_slots, block_cols, d);
+        auto total_bnm = detail::checked_mul_all(n_slots, n, block_cols);
+        auto total_depth = checked_mul(n_slots, depth);
         if (!diag_scratch_len.has_value())
         {
             return std::unexpected(std::move(diag_scratch_len).error());
         }
-        if (!bxd.has_value())
+        if (!per_slot_bxd.has_value() || !total_bxd.has_value())
         {
-            return std::unexpected(std::move(bxd).error());
+            return std::unexpected(GprError::size_overflow());
         }
-        if (!bnm.has_value())
+        if (!per_slot_bnm.has_value() || !total_bnm.has_value() || !total_depth.has_value())
         {
-            return std::unexpected(std::move(bnm).error());
+            return std::unexpected(GprError::size_overflow());
         }
 
         if (ws.query_kss_f64.size() < m)
@@ -240,28 +254,35 @@ namespace cxxgpr
         {
             return diag;
         }
+        for (std::size_t feat = 0U; feat < d; ++feat)
+        {
+            if (!detail::all_finite_simd(&x_train_f64(0U, feat), n))
+            {
+                return std::unexpected(GprError::non_finite_input());
+            }
+        }
 
-        if (ws.query_x_block_f64.size() < *bxd)
+        if (ws.query_x_block_f64.size() < *total_bxd)
         {
-            ws.query_x_block_f64.resize(*bxd);
+            ws.query_x_block_f64.resize(*total_bxd);
         }
-        if (ws.query_k_block_f64.size() < *bnm)
+        if (ws.query_k_block_f64.size() < *total_bnm)
         {
-            ws.query_k_block_f64.resize(*bnm);
+            ws.query_k_block_f64.resize(*total_bnm);
         }
-        if (ws.query_scratch_block_f64.size() < *bnm)
+        if (ws.query_scratch_block_f64.size() < *total_bnm)
         {
-            ws.query_scratch_block_f64.resize(*bnm);
+            ws.query_scratch_block_f64.resize(*total_bnm);
         }
-        if (ws.query_k_star.size() < *bnm)
+        if (ws.query_k_star.size() < *total_bnm)
         {
-            ws.query_k_star.resize(*bnm);
+            ws.query_k_star.resize(*total_bnm);
         }
-        if (ws.query_nested_f64.depth() < depth || ws.query_nested_f64.rows() < n
+        if (ws.query_nested_f64.depth() < *total_depth || ws.query_nested_f64.rows() < n
             || ws.query_nested_f64.cols() < block_cols)
         {
             ws.query_nested_f64.resize(
-                std::max(ws.query_nested_f64.depth(), depth), std::max(ws.query_nested_f64.rows(), n),
+                std::max(ws.query_nested_f64.depth(), *total_depth), std::max(ws.query_nested_f64.rows(), n),
                 std::max(ws.query_nested_f64.cols(), block_cols)
             );
         }
@@ -270,28 +291,36 @@ namespace cxxgpr
         out.variance.resize(m);
         out.variance_kind = options.variance_kind;
 
-        for (std::size_t row_offset = 0U; row_offset < m; row_offset += block_cols)
+        auto eval_tile = [&](std::size_t tile_idx, std::size_t slot_idx) -> std::optional<GprError>
         {
+            const std::size_t row_offset = tile_idx * block_cols;
             const std::size_t cols_cur = std::min(block_cols, m - row_offset);
+            double* const x_blk_ptr = ws.query_x_block_f64.data() + (slot_idx * (*per_slot_bxd));
+            double* const kb64_ptr = ws.query_k_block_f64.data() + (slot_idx * (*per_slot_bnm));
+            double* const sb64_ptr = ws.query_scratch_block_f64.data() + (slot_idx * (*per_slot_bnm));
+            float* const kb32_ptr = ws.query_k_star.data() + (slot_idx * (*per_slot_bnm));
+
             for (std::size_t feat = 0U; feat < d; ++feat)
             {
-                std::copy_n(&x_query_f64(row_offset, feat), cols_cur, ws.query_x_block_f64.data() + (feat * cols_cur));
+                std::copy_n(&x_query_f64(row_offset, feat), cols_cur, x_blk_ptr + (feat * cols_cur));
             }
-            const MatrixRef<double> xqb_ref(ws.query_x_block_f64.data(), cols_cur, d, cols_cur);
-            const MatrixMut<double> kb64_mut(ws.query_k_block_f64.data(), n, cols_cur, n);
-            const MatrixMut<double> sb64_mut(ws.query_scratch_block_f64.data(), n, cols_cur, n);
-            if (auto ap = kernel_f64.apply_cross_points(x_train_f64, xqb_ref, kb64_mut, sb64_mut, ws.query_nested_f64);
-                !ap.has_value())
+            const MatrixRef<double> xqb_ref(x_blk_ptr, cols_cur, d, cols_cur);
+            const MatrixMut<double> kb64_mut(kb64_ptr, n, cols_cur, n);
+            const MatrixMut<double> sb64_mut(sb64_ptr, n, cols_cur, n);
             {
-                return ap;
+                const detail::ScopedCrossEvalHint cross_hint(slot_idx * depth, true);
+                if (auto ap =
+                        kernel_f64.apply_cross_points(x_train_f64, xqb_ref, kb64_mut, sb64_mut, ws.query_nested_f64);
+                    !ap.has_value())
+                {
+                    return std::move(ap).error();
+                }
             }
 
-            const std::size_t block_elems = n * cols_cur;
-            const double* const kb64_ptr = ws.query_k_block_f64.data();
-            float* const kb32_ptr = ws.query_k_star.data();
+            [[maybe_unused]] const std::size_t block_elems = n * cols_cur;
             const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (block_elems >= 65536U)
+#    pragma omp parallel for schedule(static) if (block_elems >= 65536U && omp_in_parallel() == 0)
 #endif
             for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
             {
@@ -299,7 +328,14 @@ namespace cxxgpr
                 const double* const col64 = kb64_ptr + (c * n);
                 float* const col32 = kb32_ptr + (c * n);
                 out.mean[row_offset + c] = detail::dot_accum<double>(col64, alpha.data(), n);
-                for (std::size_t r = 0U; r < n; ++r)
+                std::size_t r = 0U;
+#ifdef __AVX2__
+                for (; r + 4U <= n; r += 4U)
+                {
+                    _mm_storeu_ps(col32 + r, _mm256_cvtpd_ps(_mm256_loadu_pd(col64 + r)));
+                }
+#endif
+                for (; r < n; ++r)
                 {
                     col32[r] = static_cast<float>(col64[r]);
                 }
@@ -311,11 +347,11 @@ namespace cxxgpr
                 );
                 !sv.has_value())
             {
-                return sv;
+                return std::move(sv).error();
             }
 
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (block_elems >= 65536U)
+#    pragma omp parallel for schedule(static) if (block_elems >= 65536U && omp_in_parallel() == 0)
 #endif
             for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
             {
@@ -323,6 +359,56 @@ namespace cxxgpr
                 const float* const v_col = kb32_ptr + (c * n);
                 out.variance[row_offset + c] =
                     ws.query_kss_f64[row_offset + c] - detail::dot_accum<double>(v_col, v_col, n);
+            }
+            return std::nullopt;
+        };
+
+#ifdef _OPENMP
+        if (n_slots >= 2U)
+        {
+            std::optional<GprError> first_err;
+            std::size_t first_err_tile = num_tiles;
+            std::atomic<bool> failed{false};
+            const auto num_tiles_s = static_cast<std::ptrdiff_t>(num_tiles);
+#    pragma omp parallel num_threads(static_cast<int>(n_slots))
+            {
+                const auto slot_idx = static_cast<std::size_t>(omp_get_thread_num());
+#    pragma omp for schedule(static)
+                for (std::ptrdiff_t t_s = 0; t_s < num_tiles_s; ++t_s)
+                {
+                    if (failed.load(std::memory_order_relaxed))
+                    {
+                        continue;
+                    }
+                    const auto t = static_cast<std::size_t>(t_s);
+                    if (auto tile_err = eval_tile(t, slot_idx); tile_err.has_value())
+                    {
+                        failed.store(true, std::memory_order_relaxed);
+#    pragma omp critical(cxxgpr_predict_stream_tile_err)
+                        {
+                            if (t < first_err_tile)
+                            {
+                                first_err_tile = t;
+                                first_err = std::move(*tile_err);
+                            }
+                        }
+                    }
+                }
+            }
+            if (first_err.has_value())
+            {
+                return std::unexpected(std::move(*first_err));
+            }
+        }
+        else
+#endif
+        {
+            for (std::size_t t = 0U; t < num_tiles; ++t)
+            {
+                if (auto tile_err = eval_tile(t, 0U); tile_err.has_value())
+                {
+                    return std::unexpected(std::move(*tile_err));
+                }
             }
         }
 

@@ -187,46 +187,59 @@ namespace cxxgpr::detail::leaf_eval_internal
         return T{1};
     }
 
+    /// @brief 連続スライス `src[0..len)` に対して `periodic` 動径変換を単一パス融合SIMDで `dst` へ評価します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] src 非負の二乗距離を保持する入力スライス（`dst` とのエイリアス可）。
+    /// @param[out] dst Periodic カーネル値が書き込まれる出力スライス。
+    /// @param[in] len スライスの要素数。
+    /// @param[in] inv_two_ell2_coeff 事前計算済みの負の乗数 `-2 / ell^2`。
+    /// @param[in] period 正の周期 `period > 0`。
+    template <KernelScalarConcept T>
+    inline void transform_periodic_d2_slice(
+        const T* src, T* dst, std::size_t len, T inv_two_ell2_coeff, T period
+    ) noexcept
+    {
+        detail::periodic_d2(src, dst, len, inv_two_ell2_coeff, period);
+    }
+
     /// @brief 連続列スライス `col_ptr[0..len)` に対して `periodic` 動径変換をインプレースで適用します。
-    /// @details 二乗距離 `col_ptr[k] = d^2` を `-2 * sin^2(pi * sqrt(d^2) / period) / ell^2` に変換し、
-    /// `exp_scaled_nonpos_in_place` によりベクトル化された指数関数を評価します。
     /// @tparam T 格納用浮動小数点スカラー型。
     /// @param[in,out] col_ptr 非負の二乗距離を保持する連続列スライス。
     /// @param[in] len 列スライスの要素数。
     /// @param[in] inv_two_ell2_coeff 事前計算済みの負の乗数 `-2 / ell^2`。
-    /// @param[in] pi_over_period 事前計算済みの定数 `pi / period`。
+    /// @param[in] period 正の周期 `period > 0`。
     template <KernelScalarConcept T>
-    void transform_periodic_d2_slice_in_place(
-        T* col_ptr, std::size_t len, T inv_two_ell2_coeff, T pi_over_period
+    inline void transform_periodic_d2_slice_in_place(
+        T* col_ptr, std::size_t len, T inv_two_ell2_coeff, T period
     ) noexcept
     {
-        for (std::size_t k = 0U; k < len; ++k)
-        {
-            const T d2 = col_ptr[k];
-            const T r = d2 > T{0} ? std::sqrt(d2) : T{0};
-            const T s = std::sin(pi_over_period * r);
-            col_ptr[k] = s * s;
-        }
-        detail::exp_scaled_nonpos_in_place(col_ptr, len, inv_two_ell2_coeff);
+        detail::periodic_d2_in_place(col_ptr, len, inv_two_ell2_coeff, period);
+    }
+
+    /// @brief 連続スライス `src[0..len)` に対して `rational_quadratic` 動径変換を単一パス融合SIMDで `dst`
+    /// へ評価します。
+    /// @tparam T 格納用浮動小数点スカラー型。
+    /// @param[in] src 非負の二乗距離を保持する入力スライス（`dst` とのエイリアス可）。
+    /// @param[out] dst Rational Quadratic カーネル値が書き込まれる出力スライス。
+    /// @param[in] len スライスの要素数。
+    /// @param[in] w_scale 生の `d^2` を `w` に変換するスケール係数（既にスケーリング済みの場合は `T{1}`）。
+    /// @param[in] alpha 有理二次カーネルの形状パラメータ `alpha > 0`。
+    template <KernelScalarConcept T>
+    inline void transform_rq_slice(const T* src, T* dst, std::size_t len, T w_scale, T alpha) noexcept
+    {
+        detail::rq_s2(src, dst, len, w_scale, alpha);
     }
 
     /// @brief 連続スライス `col_ptr[0..len)` に対して `rational_quadratic` 動径変換をインプレースで適用します。
-    /// @details `col_ptr[k]` が初期値としてスケーリング済み変数 `w = s^2 / (2 * alpha)`（ARD用）または
-    /// `d^2 * w_scale`（等方性用）を保持していると仮定し、`(1 + w)^(-alpha) = exp(-alpha * log1p(w))` で上書きします。
     /// @tparam T 格納用浮動小数点スカラー型。
     /// @param[in,out] col_ptr `w >= 0`（または `w_scale` を乗じる前の `d^2`）を保持する連続列スライス。
     /// @param[in] len 列スライスの要素数。
-    /// @param[in] w_scale 生の `d^2` を `w` に変換するスケール係数（既にスケーリング済みの場合は `T{1}` を渡す）。
+    /// @param[in] w_scale 生の `d^2` を `w` に変換するスケール係数（既にスケーリング済みの場合は `T{1}`）。
     /// @param[in] alpha 有理二次カーネルの形状パラメータ `alpha > 0`。
     template <KernelScalarConcept T>
-    void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
+    inline void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
     {
-        for (std::size_t k = 0U; k < len; ++k)
-        {
-            const T d2 = col_ptr[k] < T{0} ? T{0} : col_ptr[k];
-            col_ptr[k] = std::log1p(d2 * w_scale);
-        }
-        detail::exp_scaled_nonpos_in_place(col_ptr, len, -alpha);
+        detail::rq_s2_in_place(col_ptr, len, w_scale, alpha);
     }
 
     /// @brief 点行列の特徴次元数がARDカーネルリーフと一致することを検証します。

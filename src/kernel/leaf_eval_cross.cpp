@@ -10,8 +10,7 @@ namespace cxxgpr::detail
 
     namespace
     {
-        /// @brief SSE2により矩形相互座標二乗差分を列ごとに計算し、`slice_fn` を
-        /// 適用します。
+        /// @brief 4クエリ列レジスタブロッキングにより矩形相互座標二乗差分を計算し、`slice_fn` を適用します。
         /// @tparam T 格納用浮動小数点スカラー型。
         /// @tparam SliceFn `(T* col_ptr, std::size_t len)` を受け取る呼び出し可能オブジェクト。
         /// @param[in] x1 第1点行列 `(n1, d)`。
@@ -28,41 +27,67 @@ namespace cxxgpr::detail
             const std::size_t n2 = x2.rows();
             const std::size_t d = x1.cols();
             const bool has_weights = !weights.empty();
-            // 高次元時はバッチクエリでも出力スライスを L1 キャッシュ内に収めるため 256 要素単位でブロック化します。
+            const bool can_reg_block_4 = !has_weights || !weights.precomputed.empty();
+            const T* const w_ptr = has_weights ? weights.precomputed.data() : nullptr;
+
+            // 高次元時は4クエリ列分の出力タイルを L1 キャッシュ内に収めるため 256 行単位でブロック化します。
             const std::size_t block = (d >= 4U) ? 256U : n1;
             const std::size_t blocks = 1U + ((n1 - 1U) / block);
-            const auto jobs = static_cast<std::ptrdiff_t>(n2 * blocks);
+            const std::size_t col_groups = (n2 + 3U) / 4U;
+            const auto jobs = static_cast<std::ptrdiff_t>(col_groups * blocks);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if (jobs > 1 \
+#    pragma omp parallel for schedule(static) if (jobs > 1 && omp_in_parallel() == 0 \
             && (n1 * n2 >= 65536U || (blocks > 1U && n1 * n2 * d >= 131072U)))
 #endif
             for (std::ptrdiff_t job = 0; job < jobs; ++job)
             {
-                const auto col = static_cast<std::size_t>(job) / blocks;
+                const auto grp = static_cast<std::size_t>(job) / blocks;
+                const std::size_t col0 = grp * 4U;
+                const std::size_t grp_cols = std::min<std::size_t>(4U, n2 - col0);
                 const auto begin = (static_cast<std::size_t>(job) % blocks) * block;
                 const auto len = std::min(block, n1 - begin);
-                T* col_ptr = &out(begin, col);
-                const T w0 = has_weights ? weights[0U] : T{1};
-                detail::set_scaled_sq_diff_slice(col_ptr, x1.col(0U).data() + begin, x2(col, 0U), w0, len);
-                std::size_t dim = 1U;
-                for (; dim + 4U <= d; dim += 4U)
+
+                if (grp_cols == 4U && can_reg_block_4)
                 {
-                    const T wa = has_weights ? weights[dim] : T{1};
-                    const T wb = has_weights ? weights[dim + 1U] : T{1};
-                    const T wc = has_weights ? weights[dim + 2U] : T{1};
-                    const T wd = has_weights ? weights[dim + 3U] : T{1};
-                    detail::add_scaled_sq_diff_slice_4(
-                        col_ptr, x1.col(dim).data() + begin, x2.col(dim)[col], wa, x1.col(dim + 1U).data() + begin,
-                        x2.col(dim + 1U)[col], wb, x1.col(dim + 2U).data() + begin, x2.col(dim + 2U)[col], wc,
-                        x1.col(dim + 3U).data() + begin, x2.col(dim + 3U)[col], wd, len
+                    detail::eval_cross_sq_dist_4cols(
+                        x1.data(), x1.col_stride(), x2.data(), x2.col_stride(), begin, len, col0, &out(begin, col0),
+                        out.col_stride(), d, w_ptr
                     );
+                    for (std::size_t c = 0U; c < 4U; ++c)
+                    {
+                        slice_fn(&out(begin, col0 + c), len);
+                    }
+                    continue;
                 }
-                for (; dim < d; ++dim)
+
+                for (std::size_t c = 0U; c < grp_cols; ++c)
                 {
-                    const T wd = has_weights ? weights[dim] : T{1};
-                    detail::add_scaled_sq_diff_slice(col_ptr, x1.col(dim).data() + begin, x2.col(dim)[col], wd, len);
+                    const std::size_t col = col0 + c;
+                    T* const col_ptr = &out(begin, col);
+                    const T w0 = has_weights ? weights[0U] : T{1};
+                    detail::set_scaled_sq_diff_slice(col_ptr, x1.col(0U).data() + begin, x2(col, 0U), w0, len);
+                    std::size_t dim = 1U;
+                    for (; dim + 4U <= d; dim += 4U)
+                    {
+                        const T wa = has_weights ? weights[dim] : T{1};
+                        const T wb = has_weights ? weights[dim + 1U] : T{1};
+                        const T wc = has_weights ? weights[dim + 2U] : T{1};
+                        const T wd = has_weights ? weights[dim + 3U] : T{1};
+                        detail::add_scaled_sq_diff_slice_4(
+                            col_ptr, x1.col(dim).data() + begin, x2.col(dim)[col], wa, x1.col(dim + 1U).data() + begin,
+                            x2.col(dim + 1U)[col], wb, x1.col(dim + 2U).data() + begin, x2.col(dim + 2U)[col], wc,
+                            x1.col(dim + 3U).data() + begin, x2.col(dim + 3U)[col], wd, len
+                        );
+                    }
+                    for (; dim < d; ++dim)
+                    {
+                        const T wd = has_weights ? weights[dim] : T{1};
+                        detail::add_scaled_sq_diff_slice(
+                            col_ptr, x1.col(dim).data() + begin, x2.col(dim)[col], wd, len
+                        );
+                    }
+                    slice_fn(col_ptr, len);
                 }
-                slice_fn(col_ptr, len);
             }
         }
 
@@ -173,7 +198,7 @@ namespace cxxgpr::detail
             const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
             // 行列サイズが大きいことでOpenMPのフォーク／ジョイン負荷を上回る場合のみ、互いに素な列を並列化します。
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && omp_in_parallel() == 0)
 #endif
             for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
             {
@@ -201,7 +226,7 @@ namespace cxxgpr::detail
             const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
             // 各スレッドが列優先の連続メモリ領域へ書き込めるよう列方向に並列化します。
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && omp_in_parallel() == 0)
 #endif
             for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
             {
@@ -234,10 +259,6 @@ namespace cxxgpr::detail
             }
             const std::size_t n_rows = dist.rows();
             const std::size_t n_cols = dist.cols();
-            auto copy_cross_col = [&](std::size_t col) noexcept
-            {
-                std::copy_n(&dist(0U, col), n_rows, &out(0U, col));
-            };
             return std::visit(
                 [&](const auto& k) -> std::expected<void, GprError>
             {
@@ -248,7 +269,7 @@ namespace cxxgpr::detail
                     const T neg_inv_2l2 = -T{1} / (T{2} * ell * ell);
                     const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && omp_in_parallel() == 0)
 #endif
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
@@ -263,7 +284,7 @@ namespace cxxgpr::detail
                     const MaternNu nu = k.nu();
                     const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && omp_in_parallel() == 0)
 #endif
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
@@ -277,16 +298,14 @@ namespace cxxgpr::detail
                     const T ell = static_cast<T>(k.lengthscale());
                     const T period = static_cast<T>(k.period());
                     const T neg_coeff = -T{2} / (ell * ell);
-                    const T pi_p = std::numbers::pi_v<T> / period;
                     const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && omp_in_parallel() == 0)
 #endif
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        copy_cross_col(col);
-                        transform_periodic_d2_slice_in_place(&out(0U, col), n_rows, neg_coeff, pi_p);
+                        transform_periodic_d2_slice(&dist(0U, col), &out(0U, col), n_rows, neg_coeff, period);
                     }
                     return {};
                 }
@@ -297,13 +316,12 @@ namespace cxxgpr::detail
                     const T w_scale = T{1} / (T{2} * alpha * ell * ell);
                     const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * n_cols) >= 65536U && omp_in_parallel() == 0)
 #endif
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        copy_cross_col(col);
-                        transform_rq_slice_in_place(&out(0U, col), n_rows, w_scale, alpha);
+                        transform_rq_slice(&dist(0U, col), &out(0U, col), n_rows, w_scale, alpha);
                     }
                     return {};
                 }
@@ -435,10 +453,9 @@ namespace cxxgpr::detail
                     const T ell = static_cast<T>(k.lengthscale());
                     const T period = static_cast<T>(k.period());
                     const T neg_coeff = -T{2} / (ell * ell);
-                    const T pi_p = std::numbers::pi_v<T> / period;
                     eval_cross_points_sq_dist_cols(
-                        x1, x2, out, ArdWeightView<T>{}, [neg_coeff, pi_p](T* col_ptr, std::size_t len)
-                    { transform_periodic_d2_slice_in_place(col_ptr, len, neg_coeff, pi_p); }
+                        x1, x2, out, ArdWeightView<T>{}, [neg_coeff, period](T* col_ptr, std::size_t len)
+                    { transform_periodic_d2_slice_in_place(col_ptr, len, neg_coeff, period); }
                     );
                     return {};
                 }
@@ -488,34 +505,53 @@ namespace cxxgpr::detail
                     const std::size_t n1 = x1.rows();
                     const std::size_t n2 = x2.rows();
                     const std::size_t d = x1.cols();
-                    const auto cols_s = static_cast<std::ptrdiff_t>(n2);
+                    const std::size_t col_groups = (n2 + 3U) / 4U;
+                    const auto groups_s = static_cast<std::ptrdiff_t>(col_groups);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n1 * n2) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n1 * n2) >= 65536U && col_groups > 1U && omp_in_parallel() == 0)
 #endif
-                    for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
+                    for (std::ptrdiff_t grp_s = 0; grp_s < groups_s; ++grp_s)
                     {
-                        const auto col = static_cast<std::size_t>(col_s);
-                        T* const col_ptr = &out(0U, col);
+                        const std::size_t col0 = static_cast<std::size_t>(grp_s) * 4U;
+                        const std::size_t grp_cols = std::min<std::size_t>(4U, n2 - col0);
                         constexpr std::size_t k_tile = 256U;
-                        for (std::size_t t0 = 0U; t0 < n1; t0 += k_tile)
+                        if (grp_cols == 4U)
                         {
-                            const std::size_t tlen = std::min(k_tile, n1 - t0);
-                            T* const tile_ptr = col_ptr + t0;
-                            detail::set_dot_slice(tile_ptr, x1.col(0U).data() + t0, x2(col, 0U), tlen);
-                            std::size_t dim = 1U;
-                            for (; dim + 4U <= d; dim += 4U)
+                            for (std::size_t t0 = 0U; t0 < n1; t0 += k_tile)
                             {
-                                detail::axpy_slice_4(
-                                    tile_ptr, x1.col(dim).data() + t0, x2.col(dim)[col], x1.col(dim + 1U).data() + t0,
-                                    x2.col(dim + 1U)[col], x1.col(dim + 2U).data() + t0, x2.col(dim + 2U)[col],
-                                    x1.col(dim + 3U).data() + t0, x2.col(dim + 3U)[col], tlen
+                                const std::size_t tlen = std::min(k_tile, n1 - t0);
+                                detail::eval_cross_dot_4cols(
+                                    x1.data(), x1.col_stride(), x2.data(), x2.col_stride(), t0, tlen, col0,
+                                    &out(t0, col0), out.col_stride(), d, var
                                 );
                             }
-                            for (; dim < d; ++dim)
+                            continue;
+                        }
+                        for (std::size_t c = 0U; c < grp_cols; ++c)
+                        {
+                            const std::size_t col = col0 + c;
+                            T* const col_ptr = &out(0U, col);
+                            for (std::size_t t0 = 0U; t0 < n1; t0 += k_tile)
                             {
-                                detail::add_dot_slice(tile_ptr, x1.col(dim).data() + t0, x2.col(dim)[col], tlen);
+                                const std::size_t tlen = std::min(k_tile, n1 - t0);
+                                T* const tile_ptr = col_ptr + t0;
+                                detail::set_dot_slice(tile_ptr, x1.col(0U).data() + t0, x2(col, 0U), tlen);
+                                std::size_t dim = 1U;
+                                for (; dim + 4U <= d; dim += 4U)
+                                {
+                                    detail::axpy_slice_4(
+                                        tile_ptr, x1.col(dim).data() + t0, x2.col(dim)[col],
+                                        x1.col(dim + 1U).data() + t0, x2.col(dim + 1U)[col],
+                                        x1.col(dim + 2U).data() + t0, x2.col(dim + 2U)[col],
+                                        x1.col(dim + 3U).data() + t0, x2.col(dim + 3U)[col], tlen
+                                    );
+                                }
+                                for (; dim < d; ++dim)
+                                {
+                                    detail::add_dot_slice(tile_ptr, x1.col(dim).data() + t0, x2.col(dim)[col], tlen);
+                                }
+                                detail::scale_set_slice(tile_ptr, tile_ptr, var, tlen);
                             }
-                            detail::scale_set_slice(tile_ptr, tile_ptr, var, tlen);
                         }
                     }
                     return {};

@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -250,6 +251,69 @@ namespace cxxgpr::linalg::rfp
             cxxgpr::detail::blas_rfp_solve_lower_in_place(
                 l.order(), rhs.cols(), l.data(), rhs.data(), rhs.col_stride()
             );
+        }
+
+        /// @brief `T22` 上三角転置ブロックの行タイル `[c_base, c_end)` について連続列優先 SIMD で二乗ノルムを累積する。
+        /// @tparam T 格納スカラー型 (`double` または `float`)。
+        /// @param[in] t22 `T22` ブロック先頭ポインタ。
+        /// @param[in] lda `T22` の列ストライド。
+        /// @param[in] k `T22` の次数 (`n / 2`)。
+        /// @param[in] c_base `[0, k)` 内の開始行オフセット。
+        /// @param[in] c_end `(c_base, k]` 内の終了行オフセット（幅最大 64）。
+        /// @param[out] out_diag_n1 `out_diag.data() + n1` を指す出力先ポインタ。
+        template <KernelScalarConcept T>
+        void accumulate_t22_inv_diag_tile(
+            const T* t22, std::size_t lda, std::size_t k, std::size_t c_base, std::size_t c_end, double* out_diag_n1
+        ) noexcept
+        {
+            constexpr std::size_t k_t22_tile = 64U;
+            std::array<double, k_t22_tile> acc{};
+            const std::size_t tile_len = c_end - c_base;
+            for (std::size_t r2 = c_base; r2 < k; ++r2)
+            {
+                const T* const col_ptr = t22 + (r2 * lda) + c_base;
+                const std::size_t len = std::min(tile_len, (r2 - c_base) + 1U);
+                std::size_t idx = 0U;
+#ifdef __AVX2__
+                if constexpr (std::same_as<T, double>)
+                {
+                    for (; idx + 4U <= len; idx += 4U)
+                    {
+                        const __m256d vd = _mm256_loadu_pd(col_ptr + idx);
+                        const __m256d va = _mm256_loadu_pd(acc.data() + idx);
+#    if defined(__FMA__) || defined(_MSC_VER)
+                        _mm256_storeu_pd(acc.data() + idx, _mm256_fmadd_pd(vd, vd, va));
+#    else
+                        _mm256_storeu_pd(acc.data() + idx, _mm256_add_pd(va, _mm256_mul_pd(vd, vd)));
+#    endif
+                    }
+                }
+                else
+                {
+                    for (; idx + 4U <= len; idx += 4U)
+                    {
+                        const __m128 vf = _mm_loadu_ps(col_ptr + idx);
+                        const __m256d vd = _mm256_cvtps_pd(vf);
+                        const __m256d va = _mm256_loadu_pd(acc.data() + idx);
+#    if defined(__FMA__) || defined(_MSC_VER)
+                        _mm256_storeu_pd(acc.data() + idx, _mm256_fmadd_pd(vd, vd, va));
+#    else
+                        _mm256_storeu_pd(acc.data() + idx, _mm256_add_pd(va, _mm256_mul_pd(vd, vd)));
+#    endif
+                    }
+                }
+#endif
+                for (; idx < len; ++idx)
+                {
+                    const auto vd = static_cast<double>(col_ptr[idx]);
+#if defined(__FMA__) || defined(_MSC_VER)
+                    acc[idx] = std::fma(vd, vd, acc[idx]);
+#else
+                    acc[idx] += vd * vd;
+#endif
+                }
+            }
+            std::copy_n(acc.data(), tile_len, out_diag_n1 + c_base);
         }
 
     }  // namespace
@@ -640,49 +704,43 @@ namespace cxxgpr::linalg::rfp
         }
 
         const auto blk = rfp_blocks(z_rfp_scratch);
+        constexpr std::size_t k_t22_tile = 64U;
+        const std::size_t num_t22_tiles = (blk.k + k_t22_tile - 1U) / k_t22_tile;
         const auto n1_s = static_cast<std::ptrdiff_t>(blk.n1);
-        const auto k_s = static_cast<std::ptrdiff_t>(blk.k);
+        const auto t22_tiles_s = static_cast<std::ptrdiff_t>(num_t22_tiles);
+        double* const out_diag_n1 = out_diag.data() + blk.n1;
 #ifdef _OPENMP
-        const std::size_t nt = (n >= 384U) ? cxxgpr::linalg::openmp_max_threads() : 1U;
+        const std::size_t nt = (n >= 384U && omp_in_parallel() == 0) ? cxxgpr::linalg::openmp_max_threads() : 1U;
 #    pragma omp parallel if (nt > 1U) num_threads(static_cast<int>(nt))
         {
-#    pragma omp for schedule(static)
+#    pragma omp for schedule(static, 16)
             for (std::ptrdiff_t c = 0; c < n1_s; ++c)
             {
                 const auto i = static_cast<std::size_t>(c);
                 const T* const z_col = blk.a11 + (i * blk.lda) + i;
                 out_diag[i] = cxxgpr::detail::dot_promoted_f64(z_col, z_col, n - i);
             }
-#    pragma omp for schedule(static)
-            for (std::ptrdiff_t c = 0; c < k_s; ++c)
+#    pragma omp for schedule(static, 1)
+            for (std::ptrdiff_t t_idx = 0; t_idx < t22_tiles_s; ++t_idx)
             {
-                const auto c2 = static_cast<std::size_t>(c);
-                double sum = 0.0;
-                for (std::size_t r2 = c2; r2 < blk.k; ++r2)
-                {
-                    const auto v = static_cast<double>(blk.t22[(r2 * blk.lda) + c2]);
-                    sum += v * v;
-                }
-                out_diag[blk.n1 + c2] = sum;
+                const std::size_t c_base = static_cast<std::size_t>(t_idx) * k_t22_tile;
+                const std::size_t c_end = std::min(c_base + k_t22_tile, blk.k);
+                accumulate_t22_inv_diag_tile(blk.t22, blk.lda, blk.k, c_base, c_end, out_diag_n1);
             }
         }
 #else
         (void)n1_s;
-        (void)k_s;
+        (void)t22_tiles_s;
         for (std::size_t i = 0U; i < blk.n1; ++i)
         {
             const T* const z_col = blk.a11 + (i * blk.lda) + i;
             out_diag[i] = cxxgpr::detail::dot_promoted_f64(z_col, z_col, n - i);
         }
-        for (std::size_t c2 = 0U; c2 < blk.k; ++c2)
+        for (std::size_t t = 0U; t < num_t22_tiles; ++t)
         {
-            double sum = 0.0;
-            for (std::size_t r2 = c2; r2 < blk.k; ++r2)
-            {
-                const auto v = static_cast<double>(blk.t22[(r2 * blk.lda) + c2]);
-                sum += v * v;
-            }
-            out_diag[blk.n1 + c2] = sum;
+            const std::size_t c_base = t * k_t22_tile;
+            const std::size_t c_end = std::min(c_base + k_t22_tile, blk.k);
+            accumulate_t22_inv_diag_tile(blk.t22, blk.lda, blk.k, c_base, c_end, out_diag_n1);
         }
 #endif
         return {};

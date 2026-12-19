@@ -17,6 +17,7 @@
 #include "core/finite_simd.hpp"
 #include "kernel/distance_desc.hpp"
 #include "kernel/distance_internal.hpp"
+#include "kernel/exp_simd.hpp"
 #include "kernel/rfp_ops.hpp"
 
 namespace cxxgpr
@@ -1594,10 +1595,7 @@ namespace cxxgpr
             const auto& src_tbl = src.scalar_tables[at];
             auto& dst_tbl = impl->scalar_tables[at];
             dst_tbl.resize(src_tbl.size());
-            for (std::size_t idx = 0U; idx < src_tbl.size(); ++idx)
-            {
-                dst_tbl[idx] = static_cast<double>(src_tbl[idx]);
-            }
+            detail::scale_set_f32_to_f64_slice(dst_tbl.data(), src_tbl.data(), 1.0, src_tbl.size());
         }
 
         for (std::size_t at = 0U; at < num_ard; ++at)
@@ -1605,10 +1603,7 @@ namespace cxxgpr
             const auto& src_ard = src.ard_data[at];
             auto& dst_ard = impl->ard_data[at];
             dst_ard.resize(src_ard.size());
-            for (std::size_t idx = 0U; idx < src_ard.size(); ++idx)
-            {
-                dst_ard[idx] = static_cast<double>(src_ard[idx]);
-            }
+            detail::scale_set_f32_to_f64_slice(dst_ard.data(), src_ard.data(), 1.0, src_ard.size());
         }
         return CheckedDistanceStore<double>(std::move(impl));
     }
@@ -1665,10 +1660,7 @@ namespace cxxgpr
             const auto& src_tbl = src.scalar_tables[at];
             auto& dst_tbl = impl.scalar_tables[at];
             dst_tbl.resize(blk_len);
-            for (std::size_t idx = 0U; idx < blk_len; ++idx)
-            {
-                dst_tbl[idx] = static_cast<double>(src_tbl[idx]);
-            }
+            detail::scale_set_f32_to_f64_slice(dst_tbl.data(), src_tbl.data(), 1.0, blk_len);
         }
 
         for (std::size_t at = 0U; at < num_ard; ++at)
@@ -1676,10 +1668,7 @@ namespace cxxgpr
             const auto& src_ard = src.ard_data[at];
             auto& dst_ard = impl.ard_data[at];
             dst_ard.resize(src_ard.size());
-            for (std::size_t idx = 0U; idx < src_ard.size(); ++idx)
-            {
-                dst_ard[idx] = static_cast<double>(src_ard[idx]);
-            }
+            detail::scale_set_f32_to_f64_slice(dst_ard.data(), src_ard.data(), 1.0, src_ard.size());
         }
         return &*dst;
     }

@@ -17,6 +17,7 @@
 #include <variant>
 
 #include "core/noinline.hpp"
+#include "kernel/cross_level.hpp"
 #include "kernel/exp_simd.hpp"
 #include "kernel/leaf_eval.hpp"
 #include "kernel/rfp_ops.hpp"
@@ -766,13 +767,14 @@ namespace cxxgpr
         /// @param[in] x1 形状 `(n1, d)` の第 1 点行列。
         /// @param[in] x2 形状 `(n2, d)` の第 2 点行列。
         /// @param[in] out 形状 `(n1, n2)` の基準出力行列。
+        /// @param[in] skip_finite_check 呼び出し元で全座標の有限性検証が完了済みの場合 `true`。
         /// @return 成功時は空の expected、失敗時は検証エラー。
         /// @retval GprErrorCode::EmptyInput `x1` または `x2` の行数・列数が 0 の場合。
         /// @retval GprErrorCode::LengthMismatch `out` が `(x1.rows(), x2.rows())` でない場合。
         /// @retval GprErrorCode::DimensionMismatch `x1.cols() != x2.cols()` または ARD リーフ次元が不一致の場合。
         /// @retval GprErrorCode::NonFiniteInput `x1` または `x2` のいずれかの要素が非有限の場合。
         [[nodiscard]] std::expected<void, GprError> validate_cross_points_call(
-            MatrixRef<T> x1, MatrixRef<T> x2, MatrixRef<T> out
+            MatrixRef<T> x1, MatrixRef<T> x2, MatrixRef<T> out, bool skip_finite_check = false
         ) const
         {
             if (x1.rows() == 0 || x1.cols() == 0 || x2.rows() == 0 || x2.cols() == 0)
@@ -790,6 +792,10 @@ namespace cxxgpr
             if (auto ard = validate_ard_dims(x1.cols()); !ard.has_value())
             {
                 return ard;
+            }
+            if (skip_finite_check)
+            {
+                return {};
             }
             if (auto f1 = require_matrix_finite_simd(x1); !f1.has_value())
             {
@@ -1980,11 +1986,13 @@ namespace cxxgpr
         {
             return sc;
         }
-        if (auto v = impl_->validate_cross_points_call(x1, x2, out.as_ref()); !v.has_value())
+        const detail::CrossEvalThreadHint hint = detail::current_cross_eval_hint();
+        if (auto v = impl_->validate_cross_points_call(x1, x2, out.as_ref(), hint.coordinates_prevalidated);
+            !v.has_value())
         {
             return v;
         }
-        return impl_->eval_term_cross_points(impl_->root, x1, x2, out, scratch, nested, 0);
+        return impl_->eval_term_cross_points(impl_->root, x1, x2, out, scratch, nested, hint.base_level);
     }
 
     /// @brief 一時ネストバッファを用いて点行列から矩形クロス共分散行列を評価する。

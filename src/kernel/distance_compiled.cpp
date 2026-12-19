@@ -16,12 +16,17 @@
 
 #include "core/finite_simd.hpp"
 #include "core/noinline.hpp"
+#include "kernel/cross_level.hpp"
 #include "kernel/distance_internal.hpp"
 #include "kernel/exp_simd.hpp"
 #include "kernel/leaf_eval.hpp"
 #include "kernel/rfp_ops.hpp"
 #include "kernel/tree_eval.hpp"
 #include "linalg/rfp.hpp"
+
+#ifdef _OPENMP
+#    include <omp.h>
+#endif
 
 namespace cxxgpr
 {
@@ -111,12 +116,7 @@ namespace cxxgpr
         /// @param[in] alpha 有理二次形状パラメータ $\alpha > 0$。
         template <KernelScalarConcept T> void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T alpha) noexcept
         {
-            for (std::size_t k = 0U; k < len; ++k)
-            {
-                const T w = col_ptr[k] < T{0} ? T{0} : col_ptr[k];
-                col_ptr[k] = std::log1p(w);
-            }
-            detail::exp_scaled_nonpos_in_place(col_ptr, len, -alpha);
+            detail::rq_s2_in_place(col_ptr, len, T{1}, alpha);
         }
 
         /// @brief スライスに沿ってスケール係数付きの有理二次（Rational Quadratic）放射変換
@@ -129,12 +129,7 @@ namespace cxxgpr
         template <KernelScalarConcept T>
         void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
         {
-            for (std::size_t k = 0U; k < len; ++k)
-            {
-                const T d2 = col_ptr[k] < T{0} ? T{0} : col_ptr[k];
-                col_ptr[k] = std::log1p(d2 * w_scale);
-            }
-            detail::exp_scaled_nonpos_in_place(col_ptr, len, -alpha);
+            detail::rq_s2_in_place(col_ptr, len, w_scale, alpha);
         }
 
         /// @brief `scratch` が `out` と同一形状であり、`out` とエイリアスしていないことを検証する。
@@ -896,9 +891,10 @@ namespace cxxgpr
         /// すべて満たす必要がある。
         /// @param[in] x 評価・微分に渡される任意の座標行列。
         /// @param[in] expected_rows 対になる距離ストアによって決まる行数（または列数）。
+        /// @param[in] skip_finite_check 呼び出し元で全座標の有限性検証が完了済みの場合 `true`。
         /// @return 成功時は空の expected、欠落・不一致・非有限入力時はそのエラー。
         [[nodiscard]] std::expected<void, GprError> validate_optional_points(
-            std::optional<MatrixRef<T>> x, std::size_t expected_rows
+            std::optional<MatrixRef<T>> x, std::size_t expected_rows, bool skip_finite_check = false
         ) const
         {
             if (!has_coord_points)
@@ -935,6 +931,10 @@ namespace cxxgpr
             if (auto ard = validate_ard_coord_dims(x->cols()); !ard.has_value())
             {
                 return ard;
+            }
+            if (skip_finite_check)
+            {
+                return {};
             }
             for (std::size_t col = 0; col < x->cols(); ++col)
             {
@@ -1028,7 +1028,7 @@ namespace cxxgpr
             {
                 const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n_rows * cols_cur) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n_rows * cols_cur) >= 65536U && omp_in_parallel() == 0)
 #endif
                 for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
                 {
@@ -1805,7 +1805,9 @@ namespace cxxgpr
             if (x1.has_value() && x2.has_value())
             {
                 const KernelLeaf& kl = leaves[c.leaf_idx];
-                return capture_expected(detail::leaf_apply_cross_points(kl, *x1, *x2, out, cached_ls[c.leaf_idx]), err);
+                return capture_expected(
+                    detail::leaf_apply_cross_points(kl, *x1, *x2, out, cached_ls[c.leaf_idx], true), err
+                );
             }
             const T val = std::holds_alternative<ConstantKernel>(leaves[c.leaf_idx])
                 ? static_cast<T>(std::get<ConstantKernel>(leaves[c.leaf_idx]).constant())
@@ -2807,11 +2809,14 @@ namespace cxxgpr
         {
             return sc;
         }
-        if (auto vp1 = kernel.impl_->validate_optional_points(x1, store.rows()); !vp1.has_value())
+        const detail::CrossEvalThreadHint hint = detail::current_cross_eval_hint();
+        if (auto vp1 = kernel.impl_->validate_optional_points(x1, store.rows(), hint.coordinates_prevalidated);
+            !vp1.has_value())
         {
             return vp1;
         }
-        if (auto vp2 = kernel.impl_->validate_optional_points(x2_block, cols_cur); !vp2.has_value())
+        if (auto vp2 = kernel.impl_->validate_optional_points(x2_block, cols_cur, hint.coordinates_prevalidated);
+            !vp2.has_value())
         {
             return vp2;
         }
@@ -2820,7 +2825,7 @@ namespace cxxgpr
             return std::unexpected(GprError::dimension_mismatch(x2_block->cols(), x1->cols()));
         }
         return kernel.impl_->eval_term_cross_block(
-            kernel.impl_->root, store, x1, x2_block, col_begin, col_end, out, scratch, nested, 0U
+            kernel.impl_->root, store, x1, x2_block, col_begin, col_end, out, scratch, nested, hint.base_level
         );
     }
 
@@ -3344,22 +3349,21 @@ namespace cxxgpr
                     std::size_t t = 0U;
                     if (m_base == 0U)
                     {
-                        const float* const src0 = &vec[0U](row_begin, col_idx);
-                        const double w0 = w_tile[0U];
-                        for (std::size_t k = 0U; k < len; ++k)
-                        {
-                            dst_ptr[k] = static_cast<double>(src0[k]) * w0;
-                        }
+                        detail::scale_set_f32_to_f64_slice(dst_ptr, &vec[0U](row_begin, col_idx), w_tile[0U], len);
                         t = 1U;
+                    }
+                    for (; t + 4U <= tile_n; t += 4U)
+                    {
+                        const std::size_t m = m_base + t;
+                        detail::axpy_f32_to_f64_slice_4(
+                            dst_ptr, &vec[m](row_begin, col_idx), w_tile[t], &vec[m + 1U](row_begin, col_idx),
+                            w_tile[t + 1U], &vec[m + 2U](row_begin, col_idx), w_tile[t + 2U],
+                            &vec[m + 3U](row_begin, col_idx), w_tile[t + 3U], len
+                        );
                     }
                     for (; t < tile_n; ++t)
                     {
-                        const float* const srcm = &vec[m_base + t](row_begin, col_idx);
-                        const double wm = w_tile[t];
-                        for (std::size_t k = 0U; k < len; ++k)
-                        {
-                            dst_ptr[k] += static_cast<double>(srcm[k]) * wm;
-                        }
+                        detail::axpy_f32_to_f64_slice(dst_ptr, &vec[m_base + t](row_begin, col_idx), w_tile[t], len);
                     }
                 }
             }
@@ -3442,10 +3446,7 @@ namespace cxxgpr
                         {
                             const auto sl = detail::rfp_slice(dst, static_cast<std::size_t>(si));
                             const float* const col_ptr = &mat(sl.partner_begin, sl.anchor);
-                            for (std::size_t k = 0U; k < sl.len; ++k)
-                            {
-                                sl.ptr[k] = static_cast<double>(col_ptr[k]);
-                            }
+                            detail::scale_set_f32_to_f64_slice(sl.ptr, col_ptr, 1.0, sl.len);
                             sl.ptr[sl.diag_pos] = 0.0;
                         }
                         auto res = detail::leaf_apply_dist_packed_rfp(
@@ -3621,10 +3622,7 @@ namespace cxxgpr
                     {
                         const auto sl = detail::rfp_slice(out, static_cast<std::size_t>(si));
                         const float* const col_ptr = &mat(sl.partner_begin, sl.anchor);
-                        for (std::size_t k = 0U; k < sl.len; ++k)
-                        {
-                            sl.ptr[k] = static_cast<double>(col_ptr[k]);
-                        }
+                        detail::scale_set_f32_to_f64_slice(sl.ptr, col_ptr, 1.0, sl.len);
                         sl.ptr[sl.diag_pos] = 0.0;
                     }
                     return detail::leaf_apply_dist_packed_rfp(
@@ -3723,9 +3721,14 @@ namespace cxxgpr
                             {
                                 const auto* const src_col = &vec[inline_dirty[j]](sl_out.partner_begin, sl_out.anchor);
                                 const double dw = inline_dw[j];
-                                for (std::size_t k = 0U; k < len; ++k)
+                                using SrcElemT = std::remove_const_t<std::remove_pointer_t<decltype(src_col)>>;
+                                if constexpr (std::is_same_v<SrcElemT, double>)
                                 {
-                                    s2_ptr[k] += dw * static_cast<double>(src_col[k]);
+                                    detail::axpy_slice(s2_ptr, src_col, dw, len);
+                                }
+                                else
+                                {
+                                    detail::axpy_f32_to_f64_slice(s2_ptr, src_col, dw, len);
                                 }
                             }
                             for (std::size_t k = 0U; k < len; ++k)
@@ -3746,9 +3749,14 @@ namespace cxxgpr
                             {
                                 const auto* const src_col = &vec[inline_dirty[j]](sl_out.partner_begin, sl_out.anchor);
                                 const double dw = inline_dw[j];
-                                for (std::size_t k = 0U; k < len; ++k)
+                                using SrcElemT = std::remove_const_t<std::remove_pointer_t<decltype(src_col)>>;
+                                if constexpr (std::is_same_v<SrcElemT, double>)
                                 {
-                                    out_ptr[k] += dw * static_cast<double>(src_col[k]);
+                                    detail::axpy_slice(out_ptr, src_col, dw, len);
+                                }
+                                else
+                                {
+                                    detail::axpy_f32_to_f64_slice(out_ptr, src_col, dw, len);
                                 }
                             }
                             for (std::size_t k = 0U; k < len; ++k)
@@ -3967,9 +3975,14 @@ namespace cxxgpr
                     {
                         const auto* const src_col = &vec[inline_dirty[j]](sl.partner_begin, sl.anchor);
                         const double dw = inline_dw[j];
-                        for (std::size_t k = 0U; k < len; ++k)
+                        using SrcElemT = std::remove_const_t<std::remove_pointer_t<decltype(src_col)>>;
+                        if constexpr (std::is_same_v<SrcElemT, double>)
                         {
-                            s2_ptr[k] += dw * static_cast<double>(src_col[k]);
+                            detail::axpy_slice(s2_ptr, src_col, dw, len);
+                        }
+                        else
+                        {
+                            detail::axpy_f32_to_f64_slice(s2_ptr, src_col, dw, len);
                         }
                     }
                     for (std::size_t k = 0U; k < len; ++k)
@@ -4043,11 +4056,13 @@ namespace cxxgpr
             return sc;
         }
         const auto& impl = *kernel.impl_;
-        if (auto vp1 = impl.validate_optional_points(x1, n); !vp1.has_value())
+        const detail::CrossEvalThreadHint hint = detail::current_cross_eval_hint();
+        if (auto vp1 = impl.validate_optional_points(x1, n, hint.coordinates_prevalidated); !vp1.has_value())
         {
             return vp1;
         }
-        if (auto vp2 = impl.validate_optional_points(x2_block, cols_cur); !vp2.has_value())
+        if (auto vp2 = impl.validate_optional_points(x2_block, cols_cur, hint.coordinates_prevalidated);
+            !vp2.has_value())
         {
             return vp2;
         }
@@ -4058,7 +4073,7 @@ namespace cxxgpr
 
         std::optional<GprError> err;
         const bool ok = impl.eval_tree_buf(
-            impl.root, out, scratch, 0U, nested, err, n, cols_cur,
+            impl.root, out, scratch, hint.base_level, nested, err, n, cols_cur,
             [&](const CompiledDistanceKernel<double>::Impl::Term& term, MatrixMut<double> dst,
                 std::size_t /*level*/) -> bool
         {
@@ -4093,12 +4108,7 @@ namespace cxxgpr
                     {
                         for (std::size_t c = 0U; c < cols_cur; ++c)
                         {
-                            const float* const src_col = &mat(0U, col_begin + c);
-                            double* const dst_col = &dst(0U, c);
-                            for (std::size_t r = 0U; r < n; ++r)
-                            {
-                                dst_col[r] = static_cast<double>(src_col[r]);
-                            }
+                            detail::scale_set_f32_to_f64_slice(&dst(0U, c), &mat(0U, col_begin + c), 1.0, n);
                         }
                         const MatrixRef<double> dst_as_dist(dst.data(), n, cols_cur, dst.col_stride());
                         auto res = detail::leaf_apply_cross_dist(impl.leaves[s->leaf_idx], dst_as_dist, dst, false);
@@ -4132,7 +4142,7 @@ namespace cxxgpr
                 {
                     const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
 #ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
+#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U && omp_in_parallel() == 0)
 #endif
                     for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
                     {
@@ -4163,7 +4173,7 @@ namespace cxxgpr
             {
                 return ImplT::capture_expected(
                     detail::leaf_apply_cross_points(
-                        impl.leaves[c.leaf_idx], *x1, *x2_block, dst, impl.cached_ls[c.leaf_idx]
+                        impl.leaves[c.leaf_idx], *x1, *x2_block, dst, impl.cached_ls[c.leaf_idx], true
                     ),
                     err
                 );
