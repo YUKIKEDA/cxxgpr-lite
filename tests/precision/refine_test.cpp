@@ -156,25 +156,12 @@ namespace
         return std::exp(-(diff * diff) * inv_two_ell2);
     }
 
-    /// @brief RBF 系上で PromoteStorage とブロック化 ReevaluateKernel を模擬するテスト用 RefineSystem。
+    /// @brief RBF 系上でブロック化 ReevaluateKernel を模擬するテスト用 RefineSystem。
     /// @details 単精度および倍精度コレスキー因子を事前計算し、すべての作業バッファを事前確保することで、
     /// residual()、correct()、accept()、fallback() がヒープ確保ゼロで動作するようにする。
     class RbfTestRefineSystem final : public cxxgpr::RefineSystem
     {
     public:
-        /// @brief テスト用の残差計算および真の行列受理モードを選択する。
-        /// @details float 厳密昇格行列、真の f64 RBF 要素で検証する昇格ストレージ、
-        /// およびブロック化倍精度カーネル再評価を区別する。
-        enum class Mode : std::uint8_t
-        {
-            /// @brief f64 参照行列が static_cast<double>(a_f32) に等しい昇格 float ストレージを使用する。
-            PromoteExactF32,
-            /// @brief 昇格 float ストレージに対して改良しつつ、accept() では真の初等関数 f64 RBF を検査する。
-            PromoteAgainstF64Rbf,
-            /// @brief 真の倍精度 RBF 列を refinement_column_block 列単位のブロックで再評価する。
-            ReevaluateBlockedF64,
-        };
-
         /// @brief RBF グラム行列、float/double コレスキー因子、および事前確保作業バッファを構築する。
         /// @details 収束精度比較のため、float コレスキー求解から initial_w()、
         /// 厳密倍精度コレスキー求解から truth_f64() を計算する。
@@ -182,14 +169,7 @@ namespace
         /// @param[in] y 右辺目的変数ベクトル。
         /// @param[in] ell RBF 長さスケールパラメータ。
         /// @param[in] diag_offset K に加算される対角ノイズおよびジッタのシフト量。
-        /// @param[in] mode 残差評価および受理検証モード。
-        RbfTestRefineSystem(
-            std::span<const double> pts,
-            std::span<const double> y,
-            double ell,
-            double diag_offset,
-            [[maybe_unused]] Mode mode
-        ) :
+        RbfTestRefineSystem(std::span<const double> pts, std::span<const double> y, double ell, double diag_offset) :
             n_(pts.size()),
             inv_two_ell2_(1.0 / (2.0 * ell * ell)),
             diag_offset_(diag_offset),
@@ -575,14 +555,10 @@ namespace
         EXPECT_FALSE(cxxgpr::meets_relative_residual(5.0, w, b, r_small, 0.0));
     }
 
-    /// @brief promoted_residual_into() が行単位の倍精度内積とビット完全一致することを検証する。
-    /// @details ストライド 4 のパディング済み float 行列を用い、n を超える末尾要素に触れずに再利用前に
-    /// 作業バッファがクリアされること、便利関数 promoted_residual() との一致、
-    /// および NoAllocationScope 下でのヒープ確保ゼロを監査する。
-    /// @brief 反復改良がヒープ確保ゼロで倍精度まで収束することを検証する。
-    /// @details PromoteExactF32 と ReevaluateBlockedF64（32 + 8 列ブロック）の両方で n = 40 の Forrester RBF 系を
-    /// テストし、初期 float 誤差 > 1e-8 がフォールバックなしで < 1e-9 に改善されることを確認する。
-    TEST(PrecisionRefineTest, ConvergesForBothPromoteStorageAndReevaluateKernelWithZeroAlloc)
+    /// @brief ブロック化カーネル再評価による反復改良がヒープ確保ゼロで倍精度まで収束することを検証する。
+    /// @details 複数 32 列ブロック（40 = 32 + 8）にわたる n = 40 の Forrester RBF 系をテストし、
+    /// 初期 float 誤差 > 1e-8 がフォールバックなしで < 1e-9 に改善されることを確認する。
+    TEST(PrecisionRefineTest, ConvergesForReevaluateBlockedF64WithZeroAlloc)
     {
         constexpr std::size_t n = 40U;
         const auto pts = make_grid_points(n);
@@ -592,7 +568,7 @@ namespace
         // ell = 0.5、diag_offset = 1e-3 で複数 32 列 f64 ブロック（40 = 32 + 8）にわたる
         // ReevaluateKernel を検証する。
         {
-            RbfTestRefineSystem sys{pts, y, 0.5, 1e-3, RbfTestRefineSystem::Mode::ReevaluateBlockedF64};
+            RbfTestRefineSystem sys{pts, y, 0.5, 1e-3};
             const double initial_err = relative_inf_error(sys.initial_w(), sys.truth_f64());
             EXPECT_GT(initial_err, 1e-8);
 

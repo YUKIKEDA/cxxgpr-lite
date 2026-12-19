@@ -1072,13 +1072,11 @@ namespace cxxgpr::detail
         return FittedPayload{
             .kernel_spec = std::move(updated_spec),
             .likelihood = likelihood,
-            .compiled_kernel = std::move(compiled),
             .compiled_kernel_f64 = std::move(compiled64),
             .input_transform = std::move(*fitted_in),
             .target_transform = std::move(*fitted_tgt),
             .x_raw = std::move(x_raw),
             .y_raw = std::move(y_raw),
-            .x_train = std::move(x_storage),
             .x_train_f64 = std::move(x_train_f64_out),
             .y_transformed = std::move(y_refine),
             .l_factor = std::move(buffers->core.k_matrix),
@@ -1141,82 +1139,12 @@ namespace cxxgpr::detail
     namespace
     {
 
-        /// @brief クエリ座標 xs を検証・変換・キャストしてワークスペースバッファへ格納する。
-        /// @details ワークスペース容量を確保し、特徴量数と有限性を検証し、学習済み入力変換を倍精度で適用した後、
-        /// 変換済み特徴量を Storage 精度へキャストする。
-        /// @param[in] payload n_train・n_features・compiled_kernel・input_transform
-        /// を提供する学習済みモデルペイロード。
-        /// @param[in] xs_var 列優先クエリ特徴量行列 (m x d)、double または float。
-        /// @param[in,out] workspace 呼び出し間で再利用される可変クエリワークスペース。
-        /// @return workspace.query_x を参照する列優先 MatrixRef<Storage>、または不正クエリ時は GprError。
-        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
-        /// @retval GprErrorCode::DimensionMismatch xs.cols() != payload.n_features の場合。
-        /// @retval GprErrorCode::NonFiniteInput xs に NaN または Inf が含まれる場合。
-        [[nodiscard]] std::expected<MatrixRef<float>, GprError> prepare_query_matrix(
-            const FittedPayload& payload, PointMatrixRef xs_var, QueryWorkspace& workspace
-        )
-        {
-            using Storage = float;
-
-            return std::visit(
-                [&](auto xs) -> std::expected<MatrixRef<Storage>, GprError>
-            {
-                if (xs.is_empty() || xs.data() == nullptr)
-                {
-                    return std::unexpected(GprError::empty_input());
-                }
-                const std::size_t m = xs.rows();
-                const std::size_t d = xs.cols();
-                if (d != payload.n_features)
-                {
-                    return std::unexpected(GprError::dimension_mismatch(d, payload.n_features));
-                }
-                // m、n、d、またはネスト深度が現在容量を超えた場合にのみ再利用可能クエリワークスペースを拡張する。
-                if (auto ens = workspace.ensure(payload.n_train, m, d, payload.compiled_kernel->nested_depth());
-                    !ens.has_value())
-                {
-                    return std::unexpected(std::move(ens).error());
-                }
-
-                // 有限性を検査しながら、クエリ座標を列優先で倍精度ステージングバッファへコピー/拡張する。
-                for (std::size_t col = 0; col < d; ++col)
-                {
-                    for (std::size_t row = 0; row < m; ++row)
-                    {
-                        const auto val = static_cast<double>(xs(row, col));
-                        if (!std::isfinite(val))
-                        {
-                            return std::unexpected(GprError::non_finite_input());
-                        }
-                        workspace.query_xs[(col * m) + row] = val;
-                    }
-                }
-
-                // Storage
-                // へダウンキャストする前に、学習済み入力変換を倍精度で適用する。ワークスペースは拡張専用のため、
-                // スパンを厳密に m * d 要素に制限する (大きいバッチの後に小さいバッチが続く場合がある)。
-                const std::span<double> query_span(workspace.query_xs.data(), m * d);
-                if (auto ap = payload.input_transform->apply(query_span, m, d); !ap.has_value())
-                {
-                    return std::unexpected(std::move(ap).error());
-                }
-
-                const std::size_t md = m * d;
-                for (std::size_t i = 0; i < md; ++i)
-                {
-                    workspace.query_x[i] = static_cast<Storage>(workspace.query_xs[i]);
-                }
-                return MatrixRef<Storage>(workspace.query_x.data(), m, d, m);
-            }, xs_var
-            );
-        }
-
         /// @brief `apply_target_inverse_prediction` を実行する。
         /// @param[in] target_tf `target_tf` パラメータ。
         /// @param[in,out] pred `pred` パラメータ。
         /// @return 成功時は空の `expected`、失敗時は `GprError`。
         [[nodiscard]] std::expected<void, GprError> apply_target_inverse_prediction(
-            const transform::FittedTargetTransform& target_tf, Prediction<double>& pred, std::span<double> = {}
+            const transform::FittedTargetTransform& target_tf, Prediction<double>& pred
         )
         {
             if (auto m_res = target_tf.inverse_transform_mean(pred.mean); !m_res.has_value())
@@ -1227,96 +1155,6 @@ namespace cxxgpr::detail
         }
 
     }  // namespace
-
-    /// @brief 幅 32 ブロックにより倍精度事後平均の寄与 mu = K_*^T * alpha を計算する。
-    /// @details 事前サイズ確保済みのワークスペースバッファと決定的な行昇順内積を用い、幅最大
-    /// refinement_column_block (32) の倍精度列ブロックで交差共分散 K(X_train_f64, X_query_f64) を
-    /// 評価する。
-    /// @param[in] kernel_f64 倍精度コンパイル済みカーネル評価器。
-    /// @param[in] x_train_f64 変換済みの倍精度学習特徴量 (n x d、列優先)。
-    /// @param[in] x_query_f64 変換済みの倍精度クエリ特徴量 (m x d、列優先)。
-    /// @param[in] alpha 長さ n の倍精度重みベクトル。
-    /// @param[in,out] ws 倍精度列ブロックスクラッチを保持する再利用可能クエリワークスペース。
-    /// @param[out] out_mean 長さ m の出力先変換後スケール事後平均ベクトル。
-    /// @return 成功時は空の expected、空・不一致・カーネル評価失敗時は GprError。
-    std::expected<void, GprError> compute_reeval_cross_mean_f64(
-        const CompiledKernel<double>& kernel_f64,
-        MatrixRef<double> x_train_f64,
-        MatrixRef<double> x_query_f64,
-        std::span<const double> alpha,
-        QueryWorkspace& ws,
-        std::span<double> out_mean
-    )
-    {
-        const std::size_t n = x_train_f64.rows();
-        const std::size_t d = x_train_f64.cols();
-        const std::size_t m = x_query_f64.rows();
-        if (n == 0U || m == 0U || d == 0U)
-        {
-            return std::unexpected(GprError::empty_input());
-        }
-        if (x_query_f64.cols() != d)
-        {
-            return std::unexpected(GprError::dimension_mismatch(x_query_f64.cols(), d));
-        }
-        if (alpha.size() != n || out_mean.size() != m)
-        {
-            return std::unexpected(GprError::length_mismatch("alpha or mean size mismatch in f64 cross evaluation"));
-        }
-
-        const std::size_t block_cols = std::min(m, refinement_column_block);
-        if (ws.query_x_block_f64.size() < block_cols * d)
-        {
-            ws.query_x_block_f64.resize(block_cols * d);
-        }
-        if (ws.query_k_block_f64.size() < n * block_cols)
-        {
-            ws.query_k_block_f64.resize(n * block_cols);
-        }
-        if (ws.query_scratch_block_f64.size() < n * block_cols)
-        {
-            ws.query_scratch_block_f64.resize(n * block_cols);
-        }
-        if (ws.query_nested_f64.depth() < kernel_f64.nested_depth() || ws.query_nested_f64.rows() < n
-            || ws.query_nested_f64.cols() < block_cols)
-        {
-            ws.query_nested_f64.resize(
-                std::max(ws.query_nested_f64.depth(), kernel_f64.nested_depth()),
-                std::max(ws.query_nested_f64.rows(), n), std::max(ws.query_nested_f64.cols(), block_cols)
-            );
-        }
-
-        for (std::size_t col_begin = 0U; col_begin < m; col_begin += block_cols)
-        {
-            const std::size_t cols_cur = std::min(block_cols, m - col_begin);
-            for (std::size_t feat = 0U; feat < d; ++feat)
-            {
-                for (std::size_t c = 0U; c < cols_cur; ++c)
-                {
-                    ws.query_x_block_f64[(feat * cols_cur) + c] = x_query_f64(col_begin + c, feat);
-                }
-            }
-            const MatrixRef<double> xqb_ref(ws.query_x_block_f64.data(), cols_cur, d, cols_cur);
-            const MatrixMut<double> kb_mut(ws.query_k_block_f64.data(), n, cols_cur, n);
-            const MatrixMut<double> sb_mut(ws.query_scratch_block_f64.data(), n, cols_cur, n);
-            if (auto ap = kernel_f64.apply_cross_points(x_train_f64, xqb_ref, kb_mut, sb_mut, ws.query_nested_f64);
-                !ap.has_value())
-            {
-                return ap;
-            }
-            const auto cols_cur_s = static_cast<std::ptrdiff_t>(cols_cur);
-#ifdef _OPENMP
-#    pragma omp parallel for schedule(static) if ((n * cols_cur) >= 65536U)
-#endif
-            for (std::ptrdiff_t c_s = 0; c_s < cols_cur_s; ++c_s)
-            {
-                const auto c = static_cast<std::size_t>(c_s);
-                const double* col_ptr = ws.query_k_block_f64.data() + (c * n);
-                out_mean[col_begin + c] = engine_dot_f64(std::span<const double>(col_ptr, n), alpha);
-            }
-        }
-        return {};
-    }
 
     /// @brief float 因子コピーなしで、保持されたフォールバック RFP 因子 L_f64 を用いて厳密な倍精度予測を計算する。
     /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
@@ -1369,13 +1207,6 @@ namespace cxxgpr::detail
         {
             return std::unexpected(std::move(bxd).error());
         }
-        auto bnm = checked_mul(n, block_cols);
-        if (!bnm.has_value())
-        {
-            return std::unexpected(std::move(bnm).error());
-        }
-
-        (void)bnm;
         if (ws.query_x_block_f64.size() < *bxd)
         {
             ws.query_x_block_f64.resize(*bxd);
@@ -1414,67 +1245,63 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief 保持されたフォールバック RFP 因子 L_f64 を用いて厳密な倍精度完全事後共分散を計算する。
-    /// @param[in] kernel_f64 倍精度コンパイル済みカーネル。
-    /// @param[in] likelihood 学習済みガウス尤度。
-    /// @param[in] x_train_f64 倍精度学習座標 `(n x d)`。
-    /// @param[in] l_f64 次数 `n` の保持された倍精度 RFP コレスキー因子。
-    /// @param[in] alpha 長さ `n` の改良済み倍精度重み。
-    /// @param[in] x_query_f64 倍精度クエリ座標 `(m x d)`。
-    /// @param[in] options 予測共分散オプション。
-    /// @return 変換後目的変数スケールでの倍精度事後共分散、または `GprError`。
-    /// @brief O(nm) の単精度ワークスペースを確保せずにクエリ座標を検証し `workspace.query_xs` に倍精度変換する。
-    /// @param[in] payload 学習済みモデルペイロード。
-    /// @param[in] xs_var 入力クエリ座標ビュー（`double` または `float`）。
-    /// @param[in,out] workspace `query_xs` を保持する再利用可能ワークスペース。
-    /// @return 変換済み倍精度クエリ行列ビュー、または検証エラー。
-    [[nodiscard]] std::expected<MatrixRef<double>, GprError> prepare_query_matrix_f64_only(
-        const FittedPayload& payload, PointMatrixRef xs_var, QueryWorkspace& workspace
-    )
+    namespace
     {
-        return std::visit(
-            [&](auto xs) -> std::expected<MatrixRef<double>, GprError>
+
+        /// @brief O(nm) の単精度ワークスペースを確保せずにクエリ座標を検証し `workspace.query_xs` に倍精度変換する。
+        /// @param[in] payload 学習済みモデルペイロード。
+        /// @param[in] xs_var 入力クエリ座標ビュー（`double` または `float`）。
+        /// @param[in,out] workspace `query_xs` を保持する再利用可能ワークスペース。
+        /// @return 変換済み倍精度クエリ行列ビュー、または検証エラー。
+        [[nodiscard]] std::expected<MatrixRef<double>, GprError> prepare_query_matrix_f64_only(
+            const FittedPayload& payload, PointMatrixRef xs_var, QueryWorkspace& workspace
+        )
         {
-            if (xs.is_empty() || xs.data() == nullptr)
+            return std::visit(
+                [&](auto xs) -> std::expected<MatrixRef<double>, GprError>
             {
-                return std::unexpected(GprError::empty_input());
-            }
-            const std::size_t m = xs.rows();
-            const std::size_t d = xs.cols();
-            if (d != payload.n_features)
-            {
-                return std::unexpected(GprError::dimension_mismatch(d, payload.n_features));
-            }
-            auto md = checked_mul(m, d);
-            if (!md.has_value())
-            {
-                return std::unexpected(std::move(md).error());
-            }
-            if (workspace.query_xs.size() < *md)
-            {
-                workspace.query_xs.resize(*md);
-            }
-            for (std::size_t col = 0U; col < d; ++col)
-            {
-                for (std::size_t row = 0U; row < m; ++row)
+                if (xs.is_empty() || xs.data() == nullptr)
                 {
-                    const auto val = static_cast<double>(xs(row, col));
-                    if (!std::isfinite(val))
-                    {
-                        return std::unexpected(GprError::non_finite_input());
-                    }
-                    workspace.query_xs[(col * m) + row] = val;
+                    return std::unexpected(GprError::empty_input());
                 }
-            }
-            const std::span<double> query_span(workspace.query_xs.data(), *md);
-            if (auto ap = payload.input_transform->apply(query_span, m, d); !ap.has_value())
-            {
-                return std::unexpected(std::move(ap).error());
-            }
-            return MatrixRef<double>(workspace.query_xs.data(), m, d, m);
-        }, xs_var
-        );
-    }
+                const std::size_t m = xs.rows();
+                const std::size_t d = xs.cols();
+                if (d != payload.n_features)
+                {
+                    return std::unexpected(GprError::dimension_mismatch(d, payload.n_features));
+                }
+                auto md = checked_mul(m, d);
+                if (!md.has_value())
+                {
+                    return std::unexpected(std::move(md).error());
+                }
+                if (workspace.query_xs.size() < *md)
+                {
+                    workspace.query_xs.resize(*md);
+                }
+                for (std::size_t col = 0U; col < d; ++col)
+                {
+                    for (std::size_t row = 0U; row < m; ++row)
+                    {
+                        const auto val = static_cast<double>(xs(row, col));
+                        if (!std::isfinite(val))
+                        {
+                            return std::unexpected(GprError::non_finite_input());
+                        }
+                        workspace.query_xs[(col * m) + row] = val;
+                    }
+                }
+                const std::span<double> query_span(workspace.query_xs.data(), *md);
+                if (auto ap = payload.input_transform->apply(query_span, m, d); !ap.has_value())
+                {
+                    return std::unexpected(std::move(ap).error());
+                }
+                return MatrixRef<double>(workspace.query_xs.data(), m, d, m);
+            }, xs_var
+            );
+        }
+
+    }  // namespace
 
     /// @brief 学習済みモデルペイロードからクエリ点の事後平均と分散を予測し逆変換を適用する。
     /// @param[in] payload 学習済みモデルペイロード。
@@ -1492,63 +1319,40 @@ namespace cxxgpr::detail
     )
     {
         using Storage = float;
-        if (payload.compiled_kernel_f64 && payload.x_train_f64.size() == payload.n_train * payload.n_features)
+        auto xq_f64_ref = prepare_query_matrix_f64_only(payload, xs, workspace);
+        if (!xq_f64_ref.has_value())
         {
-            auto xq_f64_ref = prepare_query_matrix_f64_only(payload, xs, workspace);
-            if (!xq_f64_ref.has_value())
-            {
-                return std::unexpected(std::move(xq_f64_ref).error());
-            }
-            const MatrixRef<double> x_train_f64_ref(
-                payload.x_train_f64.data(), payload.n_train, payload.n_features, payload.n_train
-            );
-            if (!payload.l_factor_f64.empty())
-            {
-                const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
-                if (auto res = predict_f64_fallback_into(
-                        *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_f64_ref, payload.alpha,
-                        *xq_f64_ref, options, workspace, out
-                    );
-                    !res.has_value())
-                {
-                    return res;
-                }
-                return apply_target_inverse_prediction(*payload.target_transform, out, workspace.query_xs);
-            }
-            const RfpRef<Storage> l_ref(payload.l_factor.data(), payload.n_train);
-            if (auto res = predict_mixed_streamed_into(
-                    *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_ref, payload.alpha,
+            return std::unexpected(std::move(xq_f64_ref).error());
+        }
+        const MatrixRef<double> x_train_f64_ref(
+            payload.x_train_f64.data(), payload.n_train, payload.n_features, payload.n_train
+        );
+        if (!payload.l_factor_f64.empty())
+        {
+            const RfpRef<double> l_f64_ref(payload.l_factor_f64.data(), payload.n_train);
+            if (auto res = predict_f64_fallback_into(
+                    *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_f64_ref, payload.alpha,
                     *xq_f64_ref, options, workspace, out
                 );
                 !res.has_value())
             {
                 return res;
             }
-            return apply_target_inverse_prediction(*payload.target_transform, out, workspace.query_xs);
+            return apply_target_inverse_prediction(*payload.target_transform, out);
         }
-
-        auto xq_ref = prepare_query_matrix(payload, xs, workspace);
-        if (!xq_ref.has_value())
-        {
-            return std::unexpected(std::move(xq_ref).error());
-        }
-        const MatrixRef<Storage> x_train_ref(
-            payload.x_train.data(), payload.n_train, payload.n_features, payload.n_train
-        );
         const RfpRef<Storage> l_ref(payload.l_factor.data(), payload.n_train);
-        if (auto res = predict_diagonal_into(
-                *payload.compiled_kernel, payload.likelihood, x_train_ref, l_ref, payload.alpha, *xq_ref, options,
-                workspace, out, linalg::detail::FactorValidation::AlreadyValidated
+        if (auto res = predict_mixed_streamed_into(
+                *payload.compiled_kernel_f64, payload.likelihood, x_train_f64_ref, l_ref, payload.alpha, *xq_f64_ref,
+                options, workspace, out
             );
             !res.has_value())
         {
             return res;
         }
-        return apply_target_inverse_prediction(*payload.target_transform, out, workspace.query_xs);
+        return apply_target_inverse_prediction(*payload.target_transform, out);
     }
 
     /// @brief 元の目的変数スケールで閉形式 Leave-One-Out 予測モーメントを計算する。
-    /// @brief 学習済みモデルペイロードから事後平均および分散を `out` へ予測する。
     /// @param[in] payload 学習済みモデルペイロード。
     /// @param[in] options 予測分散オプション。
     /// @return 元の目的変数スケールでの Prediction<Refine>、失敗時は GprError。

@@ -193,17 +193,10 @@ namespace cxxgpr::persist::detail
 
     /// @brief JSON から座標 KernelSpec ツリーをデコードする（実装は config_json_kernel.cpp）。
     /// @param[in] j デコード対象の JSON 値。
-    /// @param[in] registry カスタム拡張の永続化レジストリ。
     /// @param[in] depth 現在の AST 再帰またはネスト深さ。
     /// @param[out] out 計算結果の書き込み先出力バッファ。
     /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
-    void decode_kernel_node(
-        const nlohmann::json& j,
-        const PersistRegistry& registry,
-        std::size_t depth,
-        std::optional<KernelSpec>& out,
-        ErrorSlot& err
-    );
+    void decode_kernel_node(const nlohmann::json& j, std::size_t depth, std::optional<KernelSpec>& out, ErrorSlot& err);
 
     /// @brief 記述済みの DistanceKernel ツリーを JSON へエンコードする（実装は config_json_kernel.cpp）。
     /// @param[in] node `node` パラメータ。
@@ -216,13 +209,11 @@ namespace cxxgpr::persist::detail
 
     /// @brief JSON から記述済みの DistanceKernel ツリーをデコードする（実装は config_json_kernel.cpp）。
     /// @param[in] j デコード対象の JSON 値。
-    /// @param[in] registry カスタム拡張の永続化レジストリ。
     /// @param[in] depth 現在の AST 再帰またはネスト深さ。
     /// @param[in,out] out 計算結果の書き込み先出力バッファ。
     /// @param[out] err 失敗時にエラー詳細を受け取る出力先。
     void decode_distance_node(
         const nlohmann::json& j,
-        const PersistRegistry& registry,
         std::size_t depth,
         std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc>& out,
         ErrorSlot& err

@@ -91,9 +91,8 @@ namespace cxxgpr::persist
     struct CustomOptimizerHandle
     {
         /// @brief LoadedGpr::refit() 中に MLL 目的関数に対して呼び出される最適化コールバック。
-        std::function<std::expected<optimizer::OptimizerResult, GprError>(
-            optimizer::Objective&, std::span<const double>
-        )>
+        std::function<
+            std::expected<optimizer::OptimizerResult, GprError>(optimizer::Objective&, std::span<const double>)>
             optimize;
         /// @brief 最適化器がインクリメンタル座標変更更新を使用する場合は true。
         bool uses_change_indices{false};
@@ -219,7 +218,6 @@ namespace cxxgpr::persist
         ) const;
 
     private:
-        /// @brief persist_id をキーとする登録済みカスタムカーネルリーフファクトリ。
         /// @brief persist_id をキーとする登録済みカスタム未学習入力変換ファクトリ。
         std::unordered_map<std::string, UnfittedInputFactory> unfitted_inputs_;
         /// @brief persist_id をキーとする登録済みカスタム学習済み入力変換ファクトリ。
@@ -241,16 +239,14 @@ namespace cxxgpr::persist
         {
             /// @brief config.json に格納される検証済み拡張識別子。
             std::string persist_id;
-            /// @brief persist_state_json() から返された、または config.json からデコードされたシリアライズ済み JSON 状態文字列。
+            /// @brief persist_state_json() から返された、または config.json からデコードされたシリアライズ済み JSON
+            /// 状態文字列。
             std::string state_json;
         };
 
         /// @brief 組み込み最適化器設定またはカスタム最適化器のいずれかを記述する型安全な variant。
-        using OptimizerVariant = std::variant<
-            optimizer::NelderMead,
-            optimizer::FastSimulatedAnnealing,
-            optimizer::Fixed,
-            CustomOptimizerDesc>;
+        using OptimizerVariant = std::
+            variant<optimizer::NelderMead, optimizer::FastSimulatedAnnealing, optimizer::Fixed, CustomOptimizerDesc>;
 
         /// @brief OptimizerVariant を公開の PersistOptimizerKind 判別子へ対応付ける。
         /// @param[in] opt 永続化された最適化器記述子。
@@ -367,7 +363,8 @@ namespace cxxgpr::persist
         /// @param[in] dir config.json と model.safetensors を含むディレクトリ。
         /// @param[in] registry カスタムカーネルおよび変換用の任意カスタム拡張レジストリ。
         /// @return 検証済みの LoadedGpr ハンドル、または I/O・スキーマ・バージョン・因子失敗時は GprError。
-        /// @retval GprErrorCode::PersistFailed ディレクトリファイル、JSON、テンソル、またはレジストリ検索に失敗した場合。
+        /// @retval GprErrorCode::PersistFailed
+        /// ディレクトリファイル、JSON、テンソル、またはレジストリ検索に失敗した場合。
         /// @retval GprErrorCode::UnsupportedPersistVersion アーティファクトの format_version が未サポートの場合。
         /// @retval GprErrorCode::CholeskyFailed has_factor が false のときに因子再構築に失敗した場合。
         [[nodiscard]] static std::expected<LoadedGpr, GprError> load(
@@ -596,8 +593,8 @@ namespace cxxgpr::persist
         }
 
         /// @brief 指定された最適化器を用いて型付き FittedGpr<O> を抽出する。
-        /// @details 結果の FittedGpr が mmap の寿命から完全に独立するよう、復元されたテンソルを独立した FittedPayload へ
-        /// コピーし、クローンされた未学習・学習済み変換と対にする。
+        /// @details 結果の FittedGpr が mmap の寿命から完全に独立するよう、復元されたテンソルを独立した FittedPayload
+        /// へ コピーし、クローンされた未学習・学習済み変換と対にする。
         /// @tparam O 返却される FittedGpr に refit / into_trainer 用として関連付ける最適化器型。
         /// @param[in] optimizer 抽出された FittedGpr に格納される最適化器インスタンス。
         /// @return 成功時は型付き FittedGpr、変換の複製失敗時は GprError。
@@ -635,7 +632,7 @@ namespace cxxgpr::persist
         /// @param[out] out_unfitted_in クローンされた未学習入力変換が格納される出力ポインタ。
         /// @param[out] out_unfitted_tgt クローンされた未学習目的変数変換が格納される出力ポインタ。
         /// @return 所有 FittedPayload、または抽出失敗時は GprError。
-                [[nodiscard]] std::expected<cxxgpr::detail::FittedPayload, GprError> extract_payload(
+        [[nodiscard]] std::expected<cxxgpr::detail::FittedPayload, GprError> extract_payload(
             std::unique_ptr<transform::UnfittedInputTransform>& out_unfitted_in,
             std::unique_ptr<transform::UnfittedTargetTransform>& out_unfitted_tgt
         ) const;
@@ -668,8 +665,7 @@ namespace cxxgpr::persist
     /// @tparam O 返却される FittedGpr に付与する最適化器型。
     /// @param[in] optimizer 返却される FittedGpr へ転送される最適化器設定。
     /// @return 型付き FittedGpr、失敗時は GprError。
-    template <typename O>
-    std::expected<FittedGpr<O>, GprError> LoadedGpr::into_fitted(O optimizer) const
+    template <typename O> std::expected<FittedGpr<O>, GprError> LoadedGpr::into_fitted(O optimizer) const
     {
         // FittedGpr が mmap バッキングより長生きするよう、テンソルおよび変換の所有コピーを抽出する。
         std::unique_ptr<transform::UnfittedInputTransform> unfitted_in;
@@ -679,9 +675,7 @@ namespace cxxgpr::persist
         {
             return std::unexpected(std::move(payload).error());
         }
-        return FittedGpr<O>(
-            std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt)
-        );
+        return FittedGpr<O>(std::move(*payload), std::move(optimizer), std::move(unfitted_in), std::move(unfitted_tgt));
     }
 
     /// @endcond
@@ -733,13 +727,12 @@ namespace cxxgpr::persist
         /// @details dir 内に一時ファイルをステージングし、成功時に所定の位置へアトミックにリネームする。
         /// @param[in] input 借用されたモデル設定および生データ/因子テンソルスパン。
         /// @param[in] dir 出力先ディレクトリパス（存在しない場合は作成される）。
-        /// @param[in] registry カスタム拡張レジストリ（保存時は現在未使用、対称性のために予約）。
         /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
         /// @retval GprErrorCode::EmptyInput n_train または n_features が 0 の場合。
         /// @retval GprErrorCode::NonFiniteInput 永続化対象テンソルのいずれかの要素が非有限の場合。
         /// @retval GprErrorCode::PersistFailed シリアライズ、ディレクトリ作成、書き込み、またはリネームに失敗した場合。
         [[nodiscard]] std::expected<void, GprError> save_model_impl(
-            const SaveInput& input, const std::filesystem::path& dir, const PersistRegistry& registry
+            const SaveInput& input, const std::filesystem::path& dir
         );
 
     }  // namespace detail
@@ -756,7 +749,9 @@ namespace cxxgpr::persist
     /// @retval GprErrorCode::PersistFailed カスタムカーネル/変換が永続化不可、または I/O に失敗した場合。
     template <typename O>
     [[nodiscard]] std::expected<void, GprError> save(
-        const FittedGpr<O>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedGpr<O>& model,
+        const std::filesystem::path& dir,
+        [[maybe_unused]] const PersistRegistry& registry = {}
     )
     {
         auto opt_desc = detail::make_optimizer_save_desc(model.optimizer());
@@ -782,7 +777,7 @@ namespace cxxgpr::persist
             .alpha_f32 = {},
             .optimizer = &*opt_desc,
         };
-        return detail::save_model_impl(input, dir, registry);
+        return detail::save_model_impl(input, dir);
     }
 
     /// @brief 因子 L および alpha テンソルを含めて学習済みモデルをアトミックに永続化する（has_factor = true）。
@@ -797,7 +792,9 @@ namespace cxxgpr::persist
     /// @retval GprErrorCode::PersistFailed カスタムカーネル/変換が永続化不可、または I/O に失敗した場合。
     template <typename O>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
-        const FittedGpr<O>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedGpr<O>& model,
+        const std::filesystem::path& dir,
+        [[maybe_unused]] const PersistRegistry& registry = {}
     )
     {
         auto opt_desc = detail::make_optimizer_save_desc(model.optimizer());
@@ -837,7 +834,7 @@ namespace cxxgpr::persist
             .alpha_f32 = alpha_f32,
             .optimizer = &*opt_desc,
         };
-        return detail::save_model_impl(input, dir, registry);
+        return detail::save_model_impl(input, dir);
     }
 
     /// @brief 因子テンソルを含めずに型消去された LoadedGpr をアトミックに永続化する（has_factor = false）。
@@ -921,8 +918,7 @@ namespace cxxgpr::persist
             )
             {
                 return FittedDistanceGpr<O, C>(
-                    std::move(payload), std::move(optimizer), std::move(input_transform),
-                    std::move(target_transform)
+                    std::move(payload), std::move(optimizer), std::move(input_transform), std::move(target_transform)
                 );
             }
         };
@@ -936,7 +932,6 @@ namespace cxxgpr::persist
             std::size_t n_features{0};
             /// @brief 因子および重みを書き込むかどうか。
             bool has_factor{false};
-            /// @brief 指数評価モード。
             /// @brief モデルのカーネル（そのモードにより DistanceOnly または WithPoints が決まる）。
             std::variant<const DistanceKernel<DistanceOnly>*, const DistanceKernel<WithPoints>*> kernel;
             /// @brief 検証済み学習テーブル（スカラ型により格納精度が決まる）。
@@ -970,10 +965,9 @@ namespace cxxgpr::persist
         /// @brief 外部提供距離モデルのチェックポイントを検証し、アトミックに書き込む。
         /// @param[in] input 借用されたモデル記述。
         /// @param[in] dir 出力先ディレクトリ。
-        /// @param[in] registry カスタムカーネルおよび変換のレジストリ。
         /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
         [[nodiscard]] std::expected<void, GprError> save_distance_model_impl(
-            const DistanceSaveInput& input, const std::filesystem::path& dir, const PersistRegistry& registry
+            const DistanceSaveInput& input, const std::filesystem::path& dir
         );
 
         /// @brief 学習済み外部提供距離モデルの借用記述を構築して書き込む。
@@ -981,15 +975,11 @@ namespace cxxgpr::persist
         /// @tparam C 距離モード。
         /// @param[in] model 学習済みモデル。
         /// @param[in] dir 出力先ディレクトリ。
-        /// @param[in] registry カスタムカーネルおよび変換のレジストリ。
         /// @param[in] with_factor 因子および重みを書き込むかどうか。
         /// @return 成功時は空の expected、または GprError。
         template <typename O, DistanceModeConcept C>
         [[nodiscard]] std::expected<void, GprError> save_distance_model(
-            const FittedDistanceGpr<O, C>& model,
-            const std::filesystem::path& dir,
-            const PersistRegistry& registry,
-            bool with_factor
+            const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, bool with_factor
         )
         {
             if (!model.retains_distances())
@@ -1027,7 +1017,7 @@ namespace cxxgpr::persist
                 .n_train = payload.n_train,
                 .n_features = payload.n_features,
                 .has_factor = with_factor,
-                    .kernel = &payload.kernel,
+                .kernel = &payload.kernel,
                 .store = payload.store.get(),
                 .likelihood = payload.likelihood,
                 .unfitted_input = DistanceModelAccess::unfitted_input(model),
@@ -1042,7 +1032,7 @@ namespace cxxgpr::persist
                 .alpha_f32 = alpha_f32,
                 .optimizer = &*opt_desc,
             };
-            return save_distance_model_impl(input, dir, registry);
+            return save_distance_model_impl(input, dir);
         }
 
     }  // namespace detail
@@ -1053,15 +1043,17 @@ namespace cxxgpr::persist
     /// @tparam C 距離モード。
     /// @param[in] model 学習済み外部提供距離モデル。
     /// @param[in] dir 出力先ディレクトリ（必要に応じて作成される）。
-    /// @param[in] registry カスタムカーネルおよび変換を指定するレジストリ。
+    /// @param[in] registry カスタム拡張レジストリ（読み込み側との対称性のために受理）。
     /// @return 成功時は空の expected、または GprError。
     /// @retval GprErrorCode::PersistFailed カスタムコンポーネントが永続化不可、または書き込みに失敗した場合。
     template <typename O, DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save(
-        const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedDistanceGpr<O, C>& model,
+        const std::filesystem::path& dir,
+        [[maybe_unused]] const PersistRegistry& registry = {}
     )
     {
-        return detail::save_distance_model(model, dir, registry, false);
+        return detail::save_distance_model(model, dir, false);
     }
 
     /// @brief 因子および重みを含めて外部提供距離モデルを保存する。
@@ -1070,20 +1062,23 @@ namespace cxxgpr::persist
     /// @tparam C 距離モード。
     /// @param[in] model 学習済み外部提供距離モデル。
     /// @param[in] dir 出力先ディレクトリ（必要に応じて作成される）。
-    /// @param[in] registry カスタムカーネルおよび変換を指定するレジストリ。
+    /// @param[in] registry カスタム拡張レジストリ（読み込み側との対称性のために受理）。
     /// @return 成功時は空の expected、または GprError。
     /// @retval GprErrorCode::PersistFailed カスタムコンポーネントが永続化不可、または書き込みに失敗した場合。
     template <typename O, DistanceModeConcept C>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
-        const FittedDistanceGpr<O, C>& model, const std::filesystem::path& dir, const PersistRegistry& registry = {}
+        const FittedDistanceGpr<O, C>& model,
+        const std::filesystem::path& dir,
+        [[maybe_unused]] const PersistRegistry& registry = {}
     )
     {
-        return detail::save_distance_model(model, dir, registry, true);
+        return detail::save_distance_model(model, dir, true);
     }
 
     /// @brief ディスクから復元された外部提供距離モデル。
     /// @details 4 つの精度ポリシーのいずれかの学習済み状態を保持する。読み込まれたカーネルは新規発行された
-    /// スロットを所有するため、kernel().slots() から取得してクエリテーブルをバインドする。コピーは独立したクエリバッファを所有する。
+    /// スロットを所有するため、kernel().slots()
+    /// から取得してクエリテーブルをバインドする。コピーは独立したクエリバッファを所有する。
     /// @tparam C チェックポイント保存時の距離モード。
     template <DistanceModeConcept C> class LoadedDistanceGpr
     {
@@ -1092,7 +1087,8 @@ namespace cxxgpr::persist
         /// @param[in] dir config.json と model.safetensors を保持するディレクトリ。
         /// @param[in] registry カスタムカーネルおよび変換を再生成するレジストリ。
         /// @return 読み込まれたモデル、または GprError。
-        /// @retval GprErrorCode::PersistFailed ファイルが読み取り不可・形式不正、または別種別のモデルを保持している場合。
+        /// @retval GprErrorCode::PersistFailed
+        /// ファイルが読み取り不可・形式不正、または別種別のモデルを保持している場合。
         /// @retval GprErrorCode::UnsupportedPersistVersion フォーマットバージョンが未サポートの場合。
         /// @retval GprErrorCode::InvalidDistance 格納されている距離テーブルが不正な場合。
         [[nodiscard]] static std::expected<LoadedDistanceGpr, GprError> load(
@@ -1277,7 +1273,7 @@ namespace cxxgpr::persist
 
         /// @brief 精度ポリシー P に対する共有学習済み状態を返す。
         /// @return 共有された学習済み状態。
-                [[nodiscard]] std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> fitted_payload() const;
+        [[nodiscard]] std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> fitted_payload() const;
 
         /// @brief 未学習座標変換のコピーを返す。
         /// @return クローンされた変換。

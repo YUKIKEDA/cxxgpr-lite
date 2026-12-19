@@ -284,12 +284,10 @@ namespace cxxgpr::persist::detail
         /// @brief カーネルリーフノード（タグが "sum" でも "product" でもないノード）をデコードする。
         /// @param[in] key ノードのタグ。
         /// @param[in] body key の配下に格納された JSON 値。
-        /// @param[in] registry "custom" リーフをインスタンス化するために使用する拡張レジストリ。
-        /// @return 成功時は復元されたリーフ KernelSpec、スキーマ・区間・レジストリ失敗時は GprError。
-        /// @retval GprErrorCode::PersistFailed スキーマが不正、タグが未知、またはカスタム ID が
-        /// 欠落している場合。
+        /// @return 成功時は復元されたリーフ KernelSpec、スキーマ・区間失敗時は GprError。
+        /// @retval GprErrorCode::PersistFailed スキーマが不正またはタグが未知の場合。
         [[nodiscard]] std::expected<KernelSpec, GprError> decode_kernel_leaf(
-            const std::string& key, const nlohmann::json& body, const PersistRegistry& /*registry*/
+            const std::string& key, const nlohmann::json& body
         )
         {
             if (!body.is_object())
@@ -538,26 +536,17 @@ namespace cxxgpr::persist::detail
             }
         }
 
-        /// @brief カーネル JSON ノードを KernelSpec ツリーへ再帰的にデコードする。
-        /// @details 各ネスト階層がスタック上に保持するのはデコード済みの右子ノードのみであり、左子ノードは
-        /// 直接 out へデコードされる。リーフのデコード、子探索、合成、およびエラー構築は独立したフレームで
-        /// 実行する。
     }  // namespace
 
-    /// @brief `decode_kernel_node` を実行する。
+    /// @brief カーネル JSON ノードを KernelSpec ツリーへ再帰的にデコードする。
+    /// @details 各ネスト階層がスタック上に保持するのはデコード済みの右子ノードのみであり、左子ノードは
+    /// 直接 out へデコードされる。リーフのデコード、子探索、合成、およびエラー構築は独立したフレームで
+    /// 実行する。
     /// @param[in] j リーフ、和、または積のカーネルノードを表す単一キーの JSON オブジェクト。
-    /// @param[in] registry "custom" リーフをインスタンス化するために使用する拡張レジストリ。
     /// @param[in] depth k_max_nesting_depth で上限管理される現在の AST 再帰深度。
     /// @param[out] out 復元された KernelSpec の出力先。
-    /// @param[out] err 最初の失敗を受け取るエラースロット（ネストが 128 を超えた場合、スキーマが不正な場合、
-    /// カスタム ID が欠落している場合の PersistFailed、またはリーフの区間／レジストリエラー）。
-    void decode_kernel_node(
-        const nlohmann::json& j,
-        const PersistRegistry& registry,
-        std::size_t depth,
-        std::optional<KernelSpec>& out,
-        ErrorSlot& err
-    )
+    /// @param[out] err 最初の失敗を受け取るエラースロット。
+    void decode_kernel_node(const nlohmann::json& j, std::size_t depth, std::optional<KernelSpec>& out, ErrorSlot& err)
     {
         if (depth > k_max_nesting_depth)
         {
@@ -576,7 +565,7 @@ namespace cxxgpr::persist::detail
         // リーフバリアントより先に二項の和・積合成を復元する。
         if (key != "sum" && key != "product")
         {
-            produce_into(out, err, [&] { return decode_kernel_leaf(key, body, registry); });
+            produce_into(out, err, [&] { return decode_kernel_leaf(key, body); });
             return;
         }
         const auto [left, right] = composite_kernel_children(body, err);
@@ -584,24 +573,19 @@ namespace cxxgpr::persist::detail
         {
             return;
         }
-        decode_kernel_node(*left, registry, depth + 1U, out, err);
+        decode_kernel_node(*left, depth + 1U, out, err);
         if (err.has_value())
         {
             return;
         }
         std::optional<KernelSpec> rhs;
-        decode_kernel_node(*right, registry, depth + 1U, rhs, err);
+        decode_kernel_node(*right, depth + 1U, rhs, err);
         if (err.has_value())
         {
             return;
         }
         combine_kernel_children(key == "sum", out, std::move(rhs));
     }
-
-    /// @brief persist_id() と persist_state_json() を実装するユーザー定義変換をシリアライズする。
-    /// @tparam CustomTransformT 入力または出力変換のインターフェース型。
-    /// @param[in] t シリアライズ対象のカスタム変換インスタンス。
-    /// @return JSON オブジェクト {"custom": {"persist_id": ..., "state": ...}}。永続化不可の場合は GprError。
 
     namespace
     {
@@ -679,15 +663,12 @@ namespace cxxgpr::persist::detail
 
         /// @brief 距離ツリーリーフのカーネル JSON（単一のカーネルリーフでなければならない）をデコードする。
         /// @param[in] leaf_json リーフのカーネル JSON ノード。
-        /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
-        /// @return カーネルリーフ。スキーマ／レジストリ失敗時、またはノードが複合ノードの場合は GprError。
-        [[nodiscard]] std::expected<KernelLeaf, GprError> decode_distance_leaf_kernel(
-            const nlohmann::json& leaf_json, const PersistRegistry& registry
-        )
+        /// @return カーネルリーフ。スキーマ失敗時、またはノードが複合ノードの場合は GprError。
+        [[nodiscard]] std::expected<KernelLeaf, GprError> decode_distance_leaf_kernel(const nlohmann::json& leaf_json)
         {
             std::optional<KernelSpec> spec;
             ErrorSlot err;
-            decode_kernel_node(leaf_json, registry, 0U, spec, err);
+            decode_kernel_node(leaf_json, 0U, spec, err);
             if (err.has_value())
             {
                 return std::unexpected(std::move(*err));
@@ -714,12 +695,10 @@ namespace cxxgpr::persist::detail
 
         /// @brief 複合ノード以外の距離ツリーノードをデコードするか、複合ノードの子要素を取得する。
         /// @param[in] j JSON ノード（和、積、距離リーフ、または座標リーフ）。
-        /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
         /// @param[out] children j が有効な "sum" または "product" ノードの場合の子要素（それ以外は null のまま）。
-        /// @return 記述済みリーフノード、j が複合ノードの場合はヌルポインタ、スキーマまたはレジストリ失敗時は
-        /// GprError。
+        /// @return 記述済みリーフノード、j が複合ノードの場合はヌルポインタ、スキーマ失敗時は GprError。
         [[nodiscard]] std::expected<std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc>, GprError>
-            decode_distance_leaf(const nlohmann::json& j, const PersistRegistry& registry, DistanceChildren& children)
+            decode_distance_leaf(const nlohmann::json& j, DistanceChildren& children)
         {
             using Kind = cxxgpr::detail::DistanceNodeDesc::Kind;
             if (!j.is_object() || j.size() != 1U)
@@ -747,7 +726,7 @@ namespace cxxgpr::persist::detail
                 {
                     return std::unexpected(config_err("distance node needs an unsigned slot and a leaf"));
                 }
-                auto leaf = decode_distance_leaf_kernel(body["leaf"], registry);
+                auto leaf = decode_distance_leaf_kernel(body["leaf"]);
                 if (!leaf.has_value())
                 {
                     return std::unexpected(std::move(leaf).error());
@@ -757,7 +736,7 @@ namespace cxxgpr::persist::detail
                 node->leaf = std::move(*leaf);
                 return node;
             }
-            auto leaf = decode_distance_leaf_kernel(j, registry);
+            auto leaf = decode_distance_leaf_kernel(j);
             if (!leaf.has_value())
             {
                 return std::unexpected(std::move(leaf).error());
@@ -787,19 +766,15 @@ namespace cxxgpr::persist::detail
             out = std::move(node);
         }
 
-        /// @brief 単一のカーネル JSON ノードを記述済み DistanceKernel サブツリーへ再帰的にデコードする。
-        /// @details 各ネスト階層がスタック上に保持するのは 2 つのデコード済み子ノードのみであり、ノードのデコード、
     }  // namespace
 
-    /// @brief 複合ノード構築、およびエラー構築は独立したフレームで実行する。
+    /// @brief 単一のカーネル JSON ノードを記述済み DistanceKernel サブツリーへ再帰的にデコードする。
     /// @param[in] j JSON ノード（和、積、距離リーフ、または座標リーフ）。
-    /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
     /// @param[in] depth k_max_nesting_depth で上限管理される現在の再帰深度。
     /// @param[out] out 記述済みサブツリーの出力先。
-    /// @param[out] err 最初のスキーマ・深度・レジストリエラーを受け取るエラースロット。
+    /// @param[out] err 最初のスキーマ・深度エラーを受け取るエラースロット。
     void decode_distance_node(
         const nlohmann::json& j,
-        const PersistRegistry& registry,
         std::size_t depth,
         std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc>& out,
         ErrorSlot& err
@@ -811,19 +786,19 @@ namespace cxxgpr::persist::detail
             return;
         }
         DistanceChildren children;
-        produce_into(out, err, [&] { return decode_distance_leaf(j, registry, children); });
+        produce_into(out, err, [&] { return decode_distance_leaf(j, children); });
         if (err.has_value() || children.left == nullptr)
         {
             return;
         }
         std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc> lhs;
-        decode_distance_node(*children.left, registry, depth + 1U, lhs, err);
+        decode_distance_node(*children.left, depth + 1U, lhs, err);
         if (err.has_value())
         {
             return;
         }
         std::shared_ptr<const cxxgpr::detail::DistanceNodeDesc> rhs;
-        decode_distance_node(*children.right, registry, depth + 1U, rhs, err);
+        decode_distance_node(*children.right, depth + 1U, rhs, err);
         if (err.has_value())
         {
             return;

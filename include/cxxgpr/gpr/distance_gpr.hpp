@@ -111,8 +111,6 @@ namespace cxxgpr
             std::vector<double> x_raw;
             /// @brief 生の学習目的変数。
             std::vector<double> y_raw;
-            /// @brief 格納スカラー型の変換済み学習座標（WithPoints のみ）。
-            std::vector<Storage> x_train;
             /// @brief 倍精度の変換済み学習座標（WithPoints モードのみ）。
             std::vector<double> x_train_f64;
             /// @brief 反復改良スカラー型の変換済み学習目的変数。
@@ -143,39 +141,25 @@ namespace cxxgpr
         /// @tparam Storage 格納スカラー型。
         template <typename Storage> struct DistanceQueryScratch
         {
-            /// @brief 最新クエリの検証済みクロス距離テーブル（毎回の呼び出しでインプレース更新される）。
+            /// @brief tidy 指定時の最新クエリ検証済み単精度クロス距離テーブル。
             std::optional<CheckedDistanceStore<Storage>> cross_store;
-            /// @brief 事前対角評価用スクラッチ。
-            std::vector<Storage> diag_scratch;
-            /// @brief 相互共分散 K(X, X*)、その後は L^-1 K(X, X*)（n x m）。
+            /// @brief 列ブロック単位の単精度三角求解バッファ L^-1 K(X, X*_block)（n x min(m, 64)）。
             std::vector<Storage> k_star;
-            /// @brief カーネルツリー評価用スクラッチ（n x m）。
-            std::vector<Storage> scratch;
-            /// @brief 事前対角成分 k(x*, x*)（長さ m）。
-            std::vector<Storage> k_ss;
             /// @brief 倍精度の変換済みクエリ座標（m x d）。
             std::vector<double> xq_double;
-            /// @brief 格納スカラー型の変換済みクエリ座標（m x d）。
-            std::vector<Storage> xq;
-            /// @brief クロス評価用のネストバッファ。
-            NestedBuffers<Storage> nested;
-            /// @brief 目的変数逆変換用の倍精度平均ステージングバッファ。
-            std::vector<double> mean_tmp;
-            /// @brief 目的変数逆変換用の倍精度分散ステージングバッファ。
-            std::vector<double> var_tmp;
             /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度クロス距離ストア。
             std::optional<CheckedDistanceStore<double>> cross_store64;
-            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度相互共分散ブロック（n x min(m, 32)）。
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度相互共分散ブロック（n x min(m, 64)）。
             std::vector<double> k_block64;
-            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度カーネルスクラッチブロック（n x min(m, 32)）。
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度カーネルスクラッチブロック（n x min(m, 64)）。
             std::vector<double> scratch_block64;
-            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度クエリ座標ブロック（min(m, 32) x d）。
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度クエリ座標ブロック（min(m, 64) x d）。
             std::vector<double> xq_block64;
-            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度ネストツリーバッファ（depth x n x min(m, 32)）。
+            /// @brief 倍精度クロスカーネル予測用の再利用可能な倍精度ネストツリーバッファ（depth x n x min(m, 64)）。
             NestedBuffers<double> nested64;
-            /// @brief 倍精度フォールバック因子が有効なときの倍精度事前対角成分 k(x*, x*)。
+            /// @brief 倍精度事前対角成分 k(x*, x*)（長さ m）。
             std::vector<double> k_ss64;
-            /// @brief 倍精度フォールバック因子が有効なときの倍精度事前対角評価用スクラッチ。
+            /// @brief 倍精度事前対角評価用スクラッチ。
             std::vector<double> diag_scratch64;
         };
 
@@ -191,7 +175,6 @@ namespace cxxgpr
             const transform::UnfittedInputTransform& input_transform;
             /// @brief 未学習の目的変数変換。
             const transform::UnfittedTargetTransform& target_transform;
-            /// @brief 指数関数評価バックエンド。
             /// @brief 学習済みモデルが検証済み学習距離テーブルを保持する場合に true（永続化に必須）。
             bool retain_distances = true;
             /// @brief ハイパーパラメータを最適化する場合は true、初期値で分解のみ行う場合は false。
@@ -199,8 +182,6 @@ namespace cxxgpr
             /// @brief 呼び出し元の最適化器がパラメータ変更インデックスを追跡する場合に true（増分リーフキャッシュを
             /// 有効化する）。
             bool use_change_indices = false;
-            /// @brief 最適化が目的関数値のみを使用するか最適化を行わない場合に true（コレスキーバッファを
-            /// 再利用する）。
         };
 
         /// @brief 呼び出し元の DistanceSource または事前検証済み CheckedDistanceStore を参照するバリアント。
@@ -328,10 +309,12 @@ namespace cxxgpr
             const DistanceEstimateConfig<C>& cfg, std::size_t n_samples, std::size_t n_features
         );
 
-        extern template std::expected<FitMemoryEstimate, GprError> estimate_distance_memory<
-                        DistanceOnly>(const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t);
-        extern template std::expected<FitMemoryEstimate, GprError> estimate_distance_memory<
-                        WithPoints>(const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t);
+        extern template std::expected<FitMemoryEstimate, GprError> estimate_distance_memory<DistanceOnly>(
+            const DistanceEstimateConfig<DistanceOnly>&, std::size_t, std::size_t
+        );
+        extern template std::expected<FitMemoryEstimate, GprError> estimate_distance_memory<WithPoints>(
+            const DistanceEstimateConfig<WithPoints>&, std::size_t, std::size_t
+        );
 
     }  // namespace detail
 
@@ -348,10 +331,7 @@ namespace cxxgpr
     /// 使用してはならない。代わりにスレッドごとにモデルをコピーすること。
     /// @tparam O refit() および into_trainer() のために保持される最適化器ポリシー。
     /// @tparam C 距離モード（DistanceOnly または WithPoints）。
-    template <
-        typename O = optimizer::NelderMead,
-        DistanceModeConcept C = DistanceOnly>
-    class FittedDistanceGpr
+    template <typename O = optimizer::NelderMead, DistanceModeConcept C = DistanceOnly> class FittedDistanceGpr
     {
     public:
         /// @brief 格納スカラー型。
@@ -443,7 +423,8 @@ namespace cxxgpr
         /// @retval GprErrorCode::DistanceSlot スロットが欠落、重複、または種別不一致の場合。
         /// @retval GprErrorCode::LengthMismatch テーブル間で形状が異なる、行数が n_train() と異なる、または
         /// xq.rows() がテーブル列数と異なる場合。
-        /// @retval GprErrorCode::DimensionMismatch xq.cols() != n_features()、または ARD スロットのテーブル数不一致の場合。
+        /// @retval GprErrorCode::DimensionMismatch xq.cols() != n_features()、または ARD
+        /// スロットのテーブル数不一致の場合。
         ///
         /// @retval GprErrorCode::NonFiniteInput xq に NaN または Inf が含まれる場合。
         /// @retval GprErrorCode::InvalidDistance テーブル要素が非有限または負の場合。
@@ -492,7 +473,8 @@ namespace cxxgpr
         /// @param[out] out 予測出力バッファ。
         /// @param[in] options 分散種別の選択。
         /// @return 成功時は空の expected、失敗時は GprError（predict() を参照）。
-        /// @note モデルのコピーは個別のワークスペースを所有する。同一オブジェクトを複数スレッドから同時にクエリしてはならない。
+        /// @note
+        /// モデルのコピーは個別のワークスペースを所有する。同一オブジェクトを複数スレッドから同時にクエリしてはならない。
         template <DistanceInputConcept<Storage> CrossT>
         [[nodiscard]] std::expected<void, GprError> predict_into(
             const CrossT& cross, Prediction<Refine>& out, const PredictOptions& options = {}
@@ -677,7 +659,8 @@ namespace cxxgpr
         [[nodiscard]] std::span<const Refine> alpha() const noexcept { return payload_->alpha; }
 
         /// @brief 通常下三角 RFP コレスキー因子 L の読み取り専用ビューを返す。
-        /// @details 学習時に直接倍精度コレスキー分解へフォールバックした場合は空となる。代わりに l_factor_f64() を参照すること。
+        /// @details 学習時に直接倍精度コレスキー分解へフォールバックした場合は空となる。代わりに l_factor_f64()
+        /// を参照すること。
         /// @return 次数 n_train() の通常下三角 RFP 因子ビュー。倍精度フォールバック因子が有効な場合は空ビュー。
         ///
         [[nodiscard]] RfpRef<Storage> l_factor() const noexcept
@@ -700,10 +683,7 @@ namespace cxxgpr
 
         /// @brief 推論および因子シリアライズが倍精度 RFP コレスキー因子を使用しているか報告する。
         /// @return 学習時に倍精度フォールバック因子を保持した場合は true。
-        [[nodiscard]] bool uses_f64_factor() const noexcept
-        {
-            return !payload_->l_factor_f64.view().empty();
-        }
+        [[nodiscard]] bool uses_f64_factor() const noexcept { return !payload_->l_factor_f64.view().empty(); }
 
         /// @brief 最終重みに対する混合精度反復改良サマリを返す。
         /// @return サマリ。精度ポリシーが倍精度反復改良を行わない場合は std::nullopt。
@@ -753,7 +733,6 @@ namespace cxxgpr
         std::unique_ptr<transform::UnfittedInputTransform> input_transform_;
         /// @brief 再学習のために保持する未学習目的変数変換。
         std::unique_ptr<transform::UnfittedTargetTransform> target_transform_;
-        /// @brief カーネル指数関数評価モード。
         /// @brief 予測呼び出し間で再利用されるモデルごとのスクラッチバッファ。
         mutable detail::DistanceQueryScratch<Storage> scratch_;
     };
@@ -763,10 +742,7 @@ namespace cxxgpr
     /// トレーナーおよび既存の学習済みモデルは一切変更されない。
     /// @tparam O 最適化器ポリシー（NelderMead、FastSimulatedAnnealing、Fixed、またはユーザー型）。
     /// @tparam C 距離モード（DistanceOnly または WithPoints）。
-    template <
-        typename O = optimizer::NelderMead,
-        DistanceModeConcept C = DistanceOnly>
-    class DistanceGpr
+    template <typename O = optimizer::NelderMead, DistanceModeConcept C = DistanceOnly> class DistanceGpr
     {
     public:
         /// @brief 格納スカラー型。
@@ -1242,7 +1218,6 @@ namespace cxxgpr
         std::unique_ptr<transform::UnfittedInputTransform> input_transform_;
         /// @brief 未学習の目的変数変換。
         std::unique_ptr<transform::UnfittedTargetTransform> target_transform_;
-        /// @brief カーネル指数関数評価モード。
         /// @brief 学習済みモデルが検証済み学習距離ストアを保持するかどうか。
         bool retain_distances_{true};
     };
@@ -1251,8 +1226,7 @@ namespace cxxgpr
     /// @return 学習済みカーネル、尤度、および構成で初期化されたトレーナー。
     /// @tparam O 最適化器型。
     /// @tparam C 距離モード（距離のみ、または距離と座標の併用）。
-    template <typename O, DistanceModeConcept C>
-    DistanceGpr<O, C> FittedDistanceGpr<O, C>::into_trainer() const
+    template <typename O, DistanceModeConcept C> DistanceGpr<O, C> FittedDistanceGpr<O, C>::into_trainer() const
     {
         DistanceGpr<O, C> trainer(payload_->kernel, optimizer_);
         trainer.likelihood_ = payload_->likelihood;

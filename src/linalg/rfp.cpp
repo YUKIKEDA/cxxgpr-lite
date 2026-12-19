@@ -235,7 +235,6 @@ namespace cxxgpr::linalg::rfp
         /// @brief 生のインプレース RFP コレスキー分解 (`DPFTRF` / `SPFTRF` 相当) を実行する。
         /// @tparam T スカラー型 (`double` または `float`)。
         /// @param[in,out] a インプレースで `L` に上書きされる検証済み RFP 行列。
-        /// @param[in] validation 入力有限性検査ポリシー。
         /// @return 成功時は 0、非 SPD 失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
         template <KernelScalarConcept T> [[nodiscard]] std::size_t run_rfp_cholesky_raw(RfpMut<T> a) noexcept
         {
@@ -252,26 +251,6 @@ namespace cxxgpr::linalg::rfp
                 l.order(), rhs.cols(), l.data(), rhs.data(), rhs.col_stride()
             );
         }
-
-        /// @brief A11/A21 の行ブロック `[r0, min(r0 + 4, n1))` に対して昇格 `residual` と `row_abs_scratch`
-        /// を計算する。
-        /// @tparam BlocksT 分割 RFP ブロックポインタ構造体型。
-        /// @param[in] blk `a_f32` 上の分割 RFP ブロックポインタ。
-        /// @param[in] n 行列次数 (`n1 + k`)。
-        /// @param[in] r0 `[0, n1)` 内の開始行インデックス。
-        /// @param[in] alpha 長さ `n` の倍精度反復ベクトル。
-        /// @param[in] y 長さ `n` の倍精度右辺目的変数ベクトル。
-        /// @param[out] residual 長さ `n` の出力 binary64 残差ベクトル。
-        /// @param[out] row_abs_scratch 長さ `n` の出力 binary64 行 l1 ノルムスクラッチ。
-
-        /// @brief T22 の行ブロック `[r2_0, min(r2_0 + 4, k))` に対して昇格 `residual` と `row_abs_scratch` を計算する。
-        /// @tparam BlocksT 分割 RFP ブロックポインタ構造体型。
-        /// @param[in] blk `a_f32` 上の分割 RFP ブロックポインタ。
-        /// @param[in] r2_0 `T22` 内の開始行オフセット (`[0, k)`)。
-        /// @param[in] alpha 長さ `n` の倍精度反復ベクトル。
-        /// @param[in] y 長さ `n` の倍精度右辺目的変数ベクトル。
-        /// @param[out] residual 長さ `n` の出力 binary64 残差ベクトル。
-        /// @param[out] row_abs_scratch 長さ `n` の出力 binary64 行 l1 ノルムスクラッチ。
 
     }  // namespace
 
@@ -615,46 +594,6 @@ namespace cxxgpr::linalg::rfp
             return std::unexpected(GprError::non_positive_definite_matrix());
         }
         return {};
-    }
-
-    /// @brief `rfp_compute_w` オーバーロード間で共有される入力を検証し、行列次数 `n` を返す。
-    /// @tparam T スカラー型 (`double` または `float`)。
-    /// @param[in] l 読み取り専用 RFP コレスキー因子ビュー。
-    /// @param[in] alpha 求解済み重みベクトル `A^{-1} y`。
-    /// @param[out] w_out 対称行列 `W` を受け取る出力 RFP 行列ビュー。
-    /// @param[in] validation 因子検証モード。
-    /// @return 成功時は次数 `n`、失敗時は `GprError`。
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<std::size_t, GprError> validate_rfp_w_inputs(
-        RfpView<T> l, std::span<const T> alpha, RfpMut<T> w_out, linalg::detail::FactorValidation validation
-    )
-    {
-        if (const auto ok = validate_rfp_factor(l, validation); !ok.has_value())
-        {
-            return std::unexpected(ok.error());
-        }
-        if (const auto w_ok = validate_rfp_view(w_out); !w_ok.has_value())
-        {
-            return std::unexpected(w_ok.error());
-        }
-        const std::size_t n = l.order();
-        if (w_out.order() != n)
-        {
-            return std::unexpected(GprError::length_mismatch("RFP output W order must match L order"));
-        }
-        if (alpha.empty() || alpha.data() == nullptr)
-        {
-            return std::unexpected(GprError::empty_input());
-        }
-        if (alpha.size() != n)
-        {
-            return std::unexpected(GprError::length_mismatch("alpha length must match factor order"));
-        }
-        if (const auto fin_a = require_span_finite(alpha); !fin_a.has_value())
-        {
-            return std::unexpected(fin_a.error());
-        }
-        return n;
     }
 
     /// @brief RFP スクラッチバッファのみを用い、binary64 で対角成分 `diag((L L^T)^{-1})` を計算する。

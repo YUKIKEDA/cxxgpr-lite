@@ -217,16 +217,6 @@ namespace cxxgpr
             return true;
         }
 
-        /// @brief 失敗した正方距離行列に対して、正規の最初の `GprError` を逐次的に特定する。
-        /// @details 任意のスレッド数にわたって決定的なエラー優先順（`non-finite` > `negative` > `nonzero diagonal` >
-        /// `asymmetry` > `overflow`）を保持する。
-        /// @tparam SrcT 入力スカラー型（`double` または `float`）。
-        /// @tparam DstT 格納先スカラー型（`double` または `float`）。
-        /// @param[in] src 入力の正方二乗距離行列ビュー。
-        /// @param[in] tidy_tol 微小な負値・対角誤差・非対称性の修復を有効にする任意の相対許容誤差。
-        /// @param[in] slot_idx エラー診断用のパックスロットインデックス。
-        /// @param[in] dim_idx エラー診断用の任意 ARD 次元インデックス。
-        /// @return 最初の違反要素を特定する正規の `GprError`。
         /// @brief スケール済み tidy 許容誤差 `*tidy_tol * max_abs` を計算・検証し、double オーバーフローを拒否する。
         /// @param[in] tidy_tol 任意の相対 tidy 許容誤差。
         /// @param[in] max_abs ブロック内の有限な距離要素の絶対値最大値。
@@ -264,15 +254,14 @@ namespace cxxgpr
             return std::max(0.0, mean);
         }
 
-        /// @brief 失敗した正方距離行列に対して、正規の最初の `GprError` を逐次的に特定する。
-        /// @tparam SrcT 入力スカラー型（`double` または `float`）。
-        /// @tparam DstT 格納先スカラー型（`double` または `float`）。
-        /// @param[in] src 入力の正方二乗距離行列ビュー。
-        /// @param[in] tidy_tol 微小な負値・対角誤差・非対称性の修復を有効にする任意の相対許容誤差。
-        /// @param[in] slot_idx エラー診断用のパックスロットインデックス。
-        /// @param[in] dim_idx エラー診断用の任意 ARD 次元インデックス。
-        /// @return 最初の違反要素を特定する正規の `GprError`。
         /// @brief @p src の非有限要素を走査し、実効 tidy 許容誤差を計算する。
+        /// @tparam SrcT 供給距離行列のスカラー要素型（`double` または `float`）。
+        /// @param[in] src 検査対象の距離行列ビュー。
+        /// @param[in] tidy_tol 任意の相対 tidy 許容誤差。
+        /// @param[in] slot_idx 診断用の 0 始まり距離スロットインデックス。
+        /// @param[in] dim_idx 診断用の任意 ARD 次元インデックス。
+        /// @return スケール済み実効 tidy 許容誤差（`tidy_tol` 未指定時は `0.0`）、非有限要素またはオーバーフロー時は
+        /// `GprError`。
         template <typename SrcT>
         [[nodiscard]] std::expected<double, GprError> diagnose_finiteness_and_tol(
             MatrixRef<SrcT> src,
@@ -528,9 +517,7 @@ namespace cxxgpr
         /// @param[in] tidy_tol 微小な負値・対角誤差・非対称性の修復を有効にする任意の相対許容誤差。
         /// @param[in] slot_idx エラー診断用のパックスロットインデックス。
         /// @param[in] dim_idx エラー診断用の任意 ARD 次元インデックス。
-        /// @param[in] pack_lower @c true なら下三角パックを追記、そうでなければ全 @c n x n にリサイズしてミラーする。
         /// @param[in] skip_value_checks @c true なら要素検証走査を省略する（`assume_valid`）。
-        /// @param[in,out] dst 出力先の下三角パック格納ベクタ。
         /// @return 成功時は空の expected、不正要素またはオーバーフロー時はそれを記述する @c GprError。
         /// @param[out] out_ptr `out_ptr` パラメータ。
         /// @param[in] allow_inner_omp `allow_inner_omp` パラメータ。
@@ -1298,7 +1285,6 @@ namespace cxxgpr
     /// @param[in] source 検証してパックまたは借用する供給データ。
     /// @param[in] shape check_structure() が返した共通テーブル形状。
     /// @param[in] is_square 訓練用（正方）ストアなら true、クロスストアなら false。
-    /// @param[in] allow_borrow 互換な呼び出し側ビューの一時的ゼロコピー借用を許可する場合は true。
     /// @param[in,out] impl インプレースで再充填されるストア状態。
     /// @return 空の expected、または最初の不正要素に対する InvalidDistance。
     template <KernelScalarConcept T>
@@ -1450,7 +1436,6 @@ namespace cxxgpr
     /// @param[in] kernel 期待されるスロット署名を定義するコンパイル済み混合距離カーネル。
     /// @param[in] source スカラーおよび次元別 ARD ブロックを提供する未検証のビルダーソース。
     /// @param[in] is_square 訓練用正方距離ストアなら @c true、矩形クロスストアなら @c false。
-    /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
     /// @return 成功時は不変の @c CheckedDistanceStore、失敗時は原因を説明する構造化 @c GprError。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> DistanceStoreBuilder::build(
@@ -1479,7 +1464,6 @@ namespace cxxgpr
     /// @param[in] shape check_structure() が返した共通テーブル形状。
     /// @param[in] is_square 訓練用（正方）ストアなら true、クロスストアなら false。
     /// @param[in,out] store 再利用可能ストア。失敗後は部分的なデータを保持する。
-    /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
     /// @return 再充填されたストアへのポインタ（非 null）、または最初の不正要素に対する InvalidDistance。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<const CheckedDistanceStore<T>*, GprError> DistanceStoreBuilder::build_into(
@@ -1508,7 +1492,6 @@ namespace cxxgpr
     /// @param[in] source 検証してパックする供給データ。
     /// @param[in] shape check_structure() が返した共通テーブル形状。
     /// @param[in] is_square 訓練用（正方）ストアなら true、クロスストアなら false。
-    /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
     /// @return 新規ストア、または最初の不正要素に対する InvalidDistance。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<CheckedDistanceStore<T>, GprError> DistanceStoreBuilder::build_shaped(
@@ -1798,14 +1781,8 @@ namespace cxxgpr
         return DistanceStoreBuilder::validate_cross_values(kernel, source);
     }
 
-    /// @brief 点行列の列数を座標リーフに対して検証する（distance_store.hpp を参照）。
-    /// @tparam T 格納スカラー型。
-    /// @param[in] kernel コンパイル済みカーネル。
-    /// @param[in] cols 点行列の列数。
-
     /// @brief `fill_distance_store` を実行する。
     /// @param[in,out] store 再利用可能ストア。
-    /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
     /// @return 再充填されたストアへのポインタ、または InvalidDistance。
     /// @tparam T 評価スカラー型（`double` または `float`）。
     /// @param[in] kernel 評価対象のコンパイル済みカーネル。
@@ -1830,7 +1807,6 @@ namespace cxxgpr
     /// @param[in] source 検証対象の供給データ。
     /// @param[in] shape 構造検査から得た形状。
     /// @param[in] is_square 正方ストアなら true。
-    /// @param[in] allow_borrow 一致する呼び出し側ビューのゼロコピー借用を許可する場合は true。
     /// @return 新規ストア、または InvalidDistance。
     template <KernelScalarConcept T>
     std::expected<CheckedDistanceStore<T>, GprError> detail::make_distance_store(
@@ -1888,14 +1864,6 @@ namespace cxxgpr
     {
         return DistanceStoreBuilder::share_store(store);
     }
-
-    /// @brief 再利用可能スクラッチを用いてカーネル対角成分を評価する（distance_store.hpp を参照）。
-    /// @tparam T 格納スカラー型。
-    /// @param[in] kernel コンパイル済みカーネル。
-    /// @param[in] n 対角要素数。
-    /// @param[in] x 任意の点行列。
-    /// @param[out] out 長さ n の出力先。
-    /// @param[in,out] scratch 拡張専用スクラッチ。
 
     template class CheckedDistanceStore<double>;
     template class CheckedDistanceStore<float>;

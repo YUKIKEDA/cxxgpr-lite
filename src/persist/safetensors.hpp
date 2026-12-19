@@ -138,7 +138,8 @@ namespace cxxgpr::persist::detail
         /// テンソルシェイプ（オーバーフロー検査付き）、およびファイル内の非重複境界を検査する。
         /// @param[in] path model.safetensors のファイルシステムパス。
         /// @return 検証済み MappedSafetensors アーカイブへの共有ハンドル。失敗時は GprError。
-        /// @retval GprErrorCode::PersistFailed ファイルマッピング、JSON パース、アライメント、または境界検査に失敗した場合。
+        /// @retval GprErrorCode::PersistFailed ファイルマッピング、JSON
+        /// パース、アライメント、または境界検査に失敗した場合。
         /// @retval GprErrorCode::SizeOverflow テンソルシェイプの要素積が std::size_t をオーバーフローした場合。
         [[nodiscard]] static std::expected<std::shared_ptr<const MappedSafetensors>, GprError> open(
             const std::filesystem::path& path
@@ -147,11 +148,6 @@ namespace cxxgpr::persist::detail
         /// @brief `__metadata__["cxxgpr.save_id"]` に検証済みのペアリング識別子が存在すれば返す。
         /// @return ヘッダメタデータに格納された省略可能な 32 文字の小文字 16 進識別子。
         [[nodiscard]] const std::optional<std::string>& save_id() const noexcept { return save_id_; }
-
-        /// @brief パース済みのヘッダインデックスに name という名前のテンソルが存在すれば true を返す。
-        /// @param[in] name 検索するテンソルキー名。
-        /// @return records_ に name が存在する場合は true。
-        [[nodiscard]] bool contains(std::string_view name) const;
 
         /// @brief パース済みのヘッダインデックスにテンソル @p name が存在する場合、その宣言済み dtype を返す。
         /// @param[in] name 検索するテンソルキー名。
@@ -191,7 +187,8 @@ namespace cxxgpr::persist::detail
         std::optional<std::string> save_id_;
     };
 
-    /// @brief 8 バイトアライメントされた JSON ヘッダと 8 バイトアライメントされたテンソルペイロードで Safetensors ファイルを書き出す。
+    /// @brief 8 バイトアライメントされた JSON ヘッダと 8 バイトアライメントされたテンソルペイロードで Safetensors
+    /// ファイルを書き出す。
     /// @details ゼロコピー mmap アクセスに適するよう、格納されるすべてのテンソルが 8 バイト境界から開始されるように
     /// JSON ヘッダを ASCII スペースでパディングし、テンソル間の隙間をゼロバイトで埋める。
     /// @param[in] path 出力先パス（通常はアトミックリネーム前の一時ステージングファイル）。

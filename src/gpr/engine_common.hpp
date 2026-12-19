@@ -940,7 +940,7 @@ namespace cxxgpr::detail
         }
         const std::size_t fallback_peak_bytes = std::max(peak_bytes, *fallback_phase_bytes);
 
-        auto fitted_x = checked_mul_all(in.nd, (2U * f64_bytes) + f32_bytes);
+        auto fitted_x = checked_mul_all(in.nd, 2U * f64_bytes);
         auto fitted_y = checked_mul_all(in.n_samples, 3U * f64_bytes);
         auto fitted_l = checked_mul_all(in.rfp_len, f32_bytes);
         if (!fitted_x.has_value() || !fitted_y.has_value() || !fitted_l.has_value())
@@ -1002,13 +1002,18 @@ namespace cxxgpr::detail
         EvalCrossBlockFn&& eval_cross_block
     )
     {
-        if (k_block64.size() < n * block_cols)
+        auto bnm = checked_mul(n, block_cols);
+        if (!bnm.has_value())
         {
-            k_block64.resize(n * block_cols);
+            return std::unexpected(std::move(bnm).error());
         }
-        if (scratch_block64.size() < n * block_cols)
+        if (k_block64.size() < *bnm)
         {
-            scratch_block64.resize(n * block_cols);
+            k_block64.resize(*bnm);
+        }
+        if (scratch_block64.size() < *bnm)
+        {
+            scratch_block64.resize(*bnm);
         }
         if (nested64.depth() < need_depth64 || nested64.rows() < n || nested64.cols() < block_cols)
         {

@@ -11,7 +11,6 @@ namespace cxxgpr::detail
     namespace
     {
 
-        /// @brief 対称要素 `(row, col)` に対する列優先パック下三角インデックスを計算します。
         /// @brief RFP パック済み正方ARD二乗差分に対する軽量な非所有アダプタ。
         /// @tparam T 格納用浮動小数点スカラー型。
         template <KernelScalarConcept T> struct ArdSquareView
@@ -49,12 +48,6 @@ namespace cxxgpr::detail
             std::array<ArdDeltaDim, k_inline_ard_delta_cap> inline_deltas{};
         };
 
-        /// @brief インクリメンタルARD評価とキャッシュコミットヘルパーで共有される入力を検証します。
-        /// @tparam T 格納用浮動小数点スカラー型。
-        /// @param[in] leaf ARDカーネルリーフバリアント。
-        /// @param[in] ls 現在の次元ごとの長さスケールスパン。
-        /// @param[in] x 学習座標行列（`ard_packed` が空のときに必須）。
-        /// @param[in] ard_packed 事前計算済みの次元ごと下三角パック `(dx_d)^2` バッファ、または空。
         /// @brief ARD正方カーネル評価向けに解決された入力モード。
         struct ArdInputMode
         {
@@ -393,15 +386,6 @@ namespace cxxgpr::detail
                     return &dense(col, col);
                 }
                 return &packed[rfp_packed_lower_index(n, col, col)];
-            }
-
-            /// @brief 下三角スライス `[col .. col + len)` を `dst` にコピーします。
-            /// @param[in] col 0始まりの列インデックス。
-            /// @param[out] dst 長さ `len` 以上の出力先スライスバッファ。
-            /// @param[in] len コピーする連続要素数。
-            void copy_lower_col(std::size_t col, T* dst, std::size_t len) const noexcept
-            {
-                std::copy_n(lower_col_ptr(col), len, dst);
             }
 
             /// @brief 密行列の上三角が下三角と対称ミラー済みである場合は true。

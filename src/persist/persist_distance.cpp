@@ -24,10 +24,10 @@
 
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
-#include "persist_common.hpp"
 #include "kernel/distance_desc.hpp"
 #include "linalg/rfp.hpp"
 #include "persist/save_id.hpp"
+#include "persist_common.hpp"
 #include "safetensors.hpp"
 
 namespace cxxgpr::persist
@@ -144,15 +144,12 @@ namespace cxxgpr::persist
         /// ステージング用一時ファイル経由で両ファイルを書き出す。
         /// @param[in] input 借用したモデル記述。
         /// @param[in] dir 必要に応じて作成される出力先ディレクトリ。
-        /// @param[in] registry 未使用（座標モデルとの対称性のため保持）。
         /// @return 成功時は空の expected、検証・シリアライズ・I/O 失敗時は GprError。
         /// @retval GprErrorCode::EmptyInput 学習点が存在しない、または座標がモードと一致しない場合。
         /// @retval GprErrorCode::NonFiniteInput 永続化対象の値が NaN または無限大の場合。
         /// @retval GprErrorCode::PersistFailed シリアライズ、ディレクトリ作成、または書き込みに失敗した場合。
         std::expected<void, GprError> save_distance_model_impl(
-            const DistanceSaveInput& input,
-            const std::filesystem::path& dir,
-            [[maybe_unused]] const PersistRegistry& registry
+            const DistanceSaveInput& input, const std::filesystem::path& dir
         )
         {
             const bool missing_store = std::visit([](const auto* p) noexcept { return p == nullptr; }, input.store);
@@ -171,9 +168,8 @@ namespace cxxgpr::persist
             {
                 return std::unexpected(GprError::empty_input());
             }
-            if (!all_finite(input.x_raw) || !all_finite(input.y_raw)
-                || !all_finite(input.l_f64) || !all_finite(input.l_f32) || !all_finite(input.alpha_f64)
-                || !all_finite(input.alpha_f32))
+            if (!all_finite(input.x_raw) || !all_finite(input.y_raw) || !all_finite(input.l_f64)
+                || !all_finite(input.l_f32) || !all_finite(input.alpha_f64) || !all_finite(input.alpha_f32))
             {
                 return std::unexpected(GprError::non_finite_input());
             }
@@ -228,7 +224,9 @@ namespace cxxgpr::persist
                 );
             }
             tensors.push_back(
-                TensorWriteView{.name = "y", .dtype = TensorDtype::F64, .shape = {n}, .bytes = detail::as_bytes(input.y_raw)}
+                TensorWriteView{
+                    .name = "y", .dtype = TensorDtype::F64, .shape = {n}, .bytes = detail::as_bytes(input.y_raw)
+                }
             );
             if (input.has_factor)
             {
@@ -323,7 +321,8 @@ namespace cxxgpr::persist
         /// @param[in] y_raw 生の学習ターゲット。
         /// @param[in] st マップ済みのチェックポイントテンソル群。
         /// @param[in] keepalive マッピングを参照する倍精度因子によって保持されるマッピング所有者。
-        /// @param[out] out_is_mmap `l` が @p st から直接メモリマップされたままの場合に true が設定される省略可能なフラグ。
+        /// @param[out] out_is_mmap `l` が @p st から直接メモリマップされたままの場合に true
+        /// が設定される省略可能なフラグ。
         /// @return 学習済みモデル。保存済み因子またはテーブルが使用不能な場合は GprError。
         template <DistanceModeConcept C>
         [[nodiscard]] std::expected<FittedDistanceGpr<optimizer::NelderMead, C>, GprError> build_fitted(
@@ -570,9 +569,7 @@ namespace cxxgpr::persist
         bool has_mmap_factor = false;
         std::optional<typename Impl::Model> model;
         {
-            auto m = build_fitted<C>(
-                *cfg, *kernel, source, x_sp, *y_sp, **st, keepalive, has_mmap_factor
-            );
+            auto m = build_fitted<C>(*cfg, *kernel, source, x_sp, *y_sp, **st, keepalive, has_mmap_factor);
             if (!m.has_value())
             {
                 return std::unexpected(std::move(m).error());
@@ -654,6 +651,7 @@ namespace cxxgpr::persist
     {
         return impl_->d;
     }
+
     /// @brief チェックポイントに因子と重みが含まれていたかどうかを返す。
     /// @tparam C 距離モード。
     /// @return 因子が保存されていた場合は true。
@@ -783,7 +781,7 @@ namespace cxxgpr::persist
             return std::visit(
                 [&](const auto& m) -> std::expected<std::unique_ptr<ImplT>, GprError>
             {
-                                using Storage = float;
+                using Storage = float;
                 const auto& old_payload = *detail::DistanceModelAccess::payload(m);
                 const cxxgpr::detail::DistanceTrainConfig<C> train_cfg{
                     .kernel = old_payload.kernel,
@@ -806,8 +804,7 @@ namespace cxxgpr::persist
                 const std::size_t new_d = payload->n_features;
                 auto fitted = detail::DistanceModelAccess::make<optimizer::NelderMead, C>(
                     std::make_shared<const cxxgpr::detail::DistanceFittedPayload<C>>(std::move(*payload)),
-                    optimizer::NelderMead{},
-                    detail::DistanceModelAccess::unfitted_input(m).clone(),
+                    optimizer::NelderMead{}, detail::DistanceModelAccess::unfitted_input(m).clone(),
                     detail::DistanceModelAccess::unfitted_target(m).clone()
                 );
                 return std::make_unique<ImplT>(ImplT{
@@ -828,18 +825,17 @@ namespace cxxgpr::persist
         /// @tparam ImplT LoadedDistanceGpr<C>::Impl 型。
         /// @param[in] impl 永続化対象の LoadedDistanceGpr<C>::Impl。
         /// @param[in] dir 出力先ディレクトリ。
-        /// @param[in] registry 拡張レジストリ。
         /// @param[in] with_factor L および alpha テンソルを書き出すかどうか。
         /// @return 成功時は空の expected、失敗時は GprError。
         template <DistanceModeConcept C, typename ImplT>
         [[nodiscard]] std::expected<void, GprError> save_loaded_distance_impl(
-            const ImplT& impl, const std::filesystem::path& dir, const PersistRegistry& registry, bool with_factor
+            const ImplT& impl, const std::filesystem::path& dir, bool with_factor
         )
         {
             return std::visit(
                 [&](const auto& m) -> std::expected<void, GprError>
             {
-                                const auto& payload = *detail::DistanceModelAccess::payload(m);
+                const auto& payload = *detail::DistanceModelAccess::payload(m);
                 std::span<const double> l_f64;
                 std::span<const float> l_f32;
                 std::span<const double> alpha_f64;
@@ -875,7 +871,7 @@ namespace cxxgpr::persist
                     .alpha_f32 = alpha_f32,
                     .optimizer = impl.optimizer.has_value() ? &*impl.optimizer : nullptr,
                 };
-                return detail::save_distance_model_impl(input, dir, registry);
+                return detail::save_distance_model_impl(input, dir);
             }, impl.model
             );
         }
@@ -931,10 +927,12 @@ namespace cxxgpr::persist
     /// @return 成功時は空の expected、失敗時は GprError。
     template <DistanceModeConcept C>
     std::expected<void, GprError> save(
-        const LoadedDistanceGpr<C>& model, const std::filesystem::path& dir, const PersistRegistry& registry
+        const LoadedDistanceGpr<C>& model,
+        const std::filesystem::path& dir,
+        [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_distance_impl<C>(*model.impl_, dir, registry, false);
+        return save_loaded_distance_impl<C>(*model.impl_, dir, false);
     }
 
     /// @brief 型消去された LoadedDistanceGpr を因子および重みとともに保存する。
@@ -945,10 +943,12 @@ namespace cxxgpr::persist
     /// @return 成功時は空の expected、失敗時は GprError。
     template <DistanceModeConcept C>
     std::expected<void, GprError> save_with_factor(
-        const LoadedDistanceGpr<C>& model, const std::filesystem::path& dir, const PersistRegistry& registry
+        const LoadedDistanceGpr<C>& model,
+        const std::filesystem::path& dir,
+        [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_distance_impl<C>(*model.impl_, dir, registry, true);
+        return save_loaded_distance_impl<C>(*model.impl_, dir, true);
     }
 
     /// @brief DistanceOnly モデルのクエリ点における平均と分散を予測する。
@@ -1073,6 +1073,5 @@ namespace cxxgpr::persist
     template std::expected<void, GprError> save_with_factor<WithPoints>(
         const LoadedDistanceGpr<WithPoints>&, const std::filesystem::path&, const PersistRegistry&
     );
-
 
 }  // namespace cxxgpr::persist

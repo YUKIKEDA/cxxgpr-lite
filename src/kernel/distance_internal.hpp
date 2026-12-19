@@ -23,20 +23,6 @@ namespace cxxgpr
     /// @brief 内部実装名前空間 `detail`。
     namespace detail
     {
-        /// @brief 対称要素 `(row, col)` に対する列優先パック下三角インデックスを計算する。
-        /// @param[in] n 標本数または正方行列の次数。
-        /// @param[in] row `row` パラメータ。
-        /// @param[in] col `col` パラメータ。
-        /// @return `packed_lower_index` の計算結果。
-        [[nodiscard]] inline constexpr std::size_t packed_lower_index(
-            std::size_t n, std::size_t row, std::size_t col
-        ) noexcept
-        {
-            const std::size_t i = row >= col ? row : col;
-            const std::size_t j = row >= col ? col : row;
-            return (j * ((2U * n) - j + 1U) / 2U) + (i - j);
-        }
-
         /// @brief resize() 時の不要なシングルスレッドゼロ初期化を省くデフォルト初期化アロケータ。
         /// @tparam T 評価スカラー型（`double` または `float`）。
         template <typename T> struct DefaultInitAllocator : std::allocator<T>
@@ -407,7 +393,6 @@ namespace cxxgpr
         /// @param[in] store 検証済みの距離ストア。
         /// @param[in] x 入力特徴量座標ビュー。
         /// @param[out] out 計算結果の書き込み先出力バッファ。
-        /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
         /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
         /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
         /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
@@ -421,7 +406,6 @@ namespace cxxgpr
             const CheckedDistanceStore<T>& store,
             std::optional<MatrixRef<T>> x,
             RfpMut<T> out,
-            NestedBuffers<T>& nested,
             std::span<T> ard_s2_cache,
             std::span<double> prev_ls,
             bool& s2_valid,
@@ -492,7 +476,6 @@ namespace cxxgpr
         /// @param[in] source 呼び出し元から供給された距離ソース。
         /// @param[in] x 入力特徴量座標ビュー。
         /// @param[out] out 計算結果の書き込み先出力バッファ。
-        /// @param[in,out] nested 複合カーネル評価用のネストバッファプール。
         /// @param[in] ard_s2_cache ARD 重み付き二乗距離の RFP キャッシュ。
         /// @param[in] prev_ls 前回確定時の ARD 長さスケール配列。
         /// @param[in,out] s2_valid ARD 二乗距離キャッシュが有効かどうかを示すフラグ。
@@ -505,7 +488,6 @@ namespace cxxgpr
             const DistanceSource& source,
             std::optional<MatrixRef<double>> x,
             RfpMut<double> out,
-            NestedBuffers<double>& nested,
             std::span<double> ard_s2_cache,
             std::span<double> prev_ls,
             bool& s2_valid,

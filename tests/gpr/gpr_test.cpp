@@ -54,6 +54,12 @@ namespace
         ASSERT_TRUE(mem_est.has_value());
         EXPECT_GT(mem_est->peak_bytes, 0U);
         EXPECT_GE(mem_est->fallback_peak_bytes, mem_est->peak_bytes);
+        const std::size_t expected_fitted_bytes =
+            (n * 1U * 2U * sizeof(double)) + (n * 3U * sizeof(double)) + (cxxgpr::rfp_size(n) * sizeof(float));
+        EXPECT_EQ(mem_est->fitted_bytes, expected_fitted_bytes);
+        const auto fac_est = nm_trainer.estimate_factor_memory(n, 1U);
+        ASSERT_TRUE(fac_est.has_value());
+        EXPECT_EQ(fac_est->fitted_bytes, expected_fitted_bytes);
 
         auto nm_fitted = nm_trainer.fit(x_ref, y_train);
         ASSERT_TRUE(nm_fitted.has_value()) << nm_fitted.error().message();

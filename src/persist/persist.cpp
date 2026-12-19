@@ -123,13 +123,9 @@ namespace cxxgpr::persist
             /// @brief 変換済みターゲットおよび重み alpha の反復改良・出力スカラー型。
             using Refine = double;
 
-            /// @brief 復元された kernel_spec と kernel_exp で構成されたコンパイル済みカーネル評価器。
-            std::shared_ptr<const CompiledKernel<Storage>> compiled_kernel;
             /// @brief MixedPrecision<ReevaluateKernel> 予測で使用される倍精度コンパイル済みカーネル。
             std::shared_ptr<const CompiledKernel<double>> compiled_kernel_f64;
-            /// @brief Storage 精度へキャストされた変換済み列優先学習特徴量（n * d）。
-            std::vector<Storage> x_train;
-            /// @brief 倍精度の変換済み学習特徴量（MixedPrecision<ReevaluateKernel> 専用）。
+            /// @brief 倍精度の変換済み学習特徴量。
             std::vector<double> x_train_f64;
             /// @brief Refine 精度へキャストされた変換済み学習ターゲット（n）。
             std::vector<Refine> y_transformed;
@@ -221,17 +217,6 @@ namespace cxxgpr::persist
             }
 
             LoadedTypedState state;
-            {
-                auto ck =
-                    std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(*cfg.kernel_spec));
-                state.compiled_kernel = std::move(ck);
-            }
-
-            state.x_train.resize(x_trans.size());
-            for (std::size_t i = 0; i < x_trans.size(); ++i)
-            {
-                state.x_train[i] = static_cast<Storage>(x_trans[i]);
-            }
             state.y_transformed.resize(n);
             for (std::size_t i = 0; i < n; ++i)
             {
@@ -337,10 +322,16 @@ namespace cxxgpr::persist
 
             // 変換済みデータと保存設定から L と alpha を再構築する（has_factor == false）。
             out_is_mmap = false;
+            const CompiledKernel<Storage> ck_f32 = CompiledKernel<Storage>::from_spec(*cfg.kernel_spec);
+            std::vector<Storage> x_f32(x_trans.size());
+            for (std::size_t i = 0; i < x_trans.size(); ++i)
+            {
+                x_f32[i] = static_cast<Storage>(x_trans[i]);
+            }
             const MatrixRef<double> x_f64_ref(x_trans.data(), n, d, n);
-            const MatrixRef<float> x_f32_ref(state.x_train.data(), n, d, n);
+            const MatrixRef<float> x_f32_ref(x_f32.data(), n, d, n);
             auto res = cxxgpr::detail::factor_mixed_reevaluate_transformed(
-                *cfg.kernel_spec, *cfg.likelihood, x_f64_ref, x_f32_ref, y_trans, *state.compiled_kernel
+                *cfg.kernel_spec, *cfg.likelihood, x_f64_ref, x_f32_ref, y_trans, ck_f32
             );
             if (!res.has_value())
             {
@@ -358,91 +349,6 @@ namespace cxxgpr::persist
             return state;
         }
 
-        /// @brief クエリ行列を検証・ステージング・変換・キャストして読み込み済み状態のクエリワークスペースへ格納する。
-        /// @details 必要に応じて st.query_ws を拡張し、有限性を検査しながら xs を列優先で query_xs へコピーし、
-        /// ステージングされた先頭 m * d 要素ちょうどに in_tf を適用して Storage へキャストし query_x へ格納する。
-        /// ワークスペースは拡張のみ行うため、すべてのアクセスはベクタ長ではなく m * d で上限管理される。
-        /// したがって同じ読み込み済みモデル上で大きいバッチの後に小さいバッチを続けても安全に動作する。
-        /// @param[in] st 可変クエリワークスペースを所有する読み込み済み精度型付き状態。
-        /// @param[in] in_tf 復元された学習済み入力特徴量変換。
-        /// @param[in] n 学習サンプル数 n。
-        /// @param[in] d 学習特徴量の次元数 d。
-        /// @param[in] xs_var double または float の列優先クエリ特徴量行列（m x d）。
-        /// @return st.query_ws.query_x に裏付けられた列優先 MatrixRef<Storage>（m x d）、または GprError。
-        /// @retval GprErrorCode::EmptyInput xs が空または null の場合。
-        /// @retval GprErrorCode::DimensionMismatch xs.cols() != d の場合。
-        /// @retval GprErrorCode::NonFiniteInput xs に NaN または Inf が含まれる場合。
-        [[nodiscard]] std::expected<MatrixRef<float>, GprError> stage_loaded_query(
-            const LoadedTypedState& st,
-            const transform::FittedInputTransform& in_tf,
-            std::size_t n,
-            std::size_t d,
-            cxxgpr::detail::PointMatrixRef xs_var
-        )
-        {
-            using Storage = float;
-
-            return std::visit(
-                [&](auto xs) -> std::expected<MatrixRef<Storage>, GprError>
-            {
-                if (xs.is_empty() || xs.data() == nullptr)
-                {
-                    return std::unexpected(GprError::empty_input());
-                }
-                const std::size_t m = xs.rows();
-                if (xs.cols() != d)
-                {
-                    return std::unexpected(GprError::dimension_mismatch(xs.cols(), d));
-                }
-                // ensure() は後続のバッファ添字アクセスの前に m * d のオーバーフローを拒否する。
-                if (auto ens = st.query_ws.ensure(n, m, d, st.compiled_kernel->nested_depth()); !ens.has_value())
-                {
-                    return std::unexpected(std::move(ens).error());
-                }
-                // 変換前に有限性を検査しながらクエリ座標を列優先でコピー／拡幅する。
-                for (std::size_t col = 0; col < d; ++col)
-                {
-                    for (std::size_t row = 0; row < m; ++row)
-                    {
-                        const auto val = static_cast<double>(xs(row, col));
-                        if (!std::isfinite(val))
-                        {
-                            return std::unexpected(GprError::non_finite_input());
-                        }
-                        st.query_ws.query_xs[(col * m) + row] = val;
-                    }
-                }
-                // 変換はスパン長を m * d と照合するため、ステージング済みの先頭プレフィックスちょうどを渡す。
-                const std::size_t md = m * d;
-                const std::span<double> staged(st.query_ws.query_xs.data(), md);
-                if (auto ap = in_tf.apply(staged, m, d); !ap.has_value())
-                {
-                    return std::unexpected(std::move(ap).error());
-                }
-                for (std::size_t i = 0; i < md; ++i)
-                {
-                    st.query_ws.query_x[i] = static_cast<Storage>(st.query_ws.query_xs[i]);
-                }
-                return MatrixRef<Storage>(st.query_ws.query_x.data(), m, d, m);
-            }, xs_var
-            );
-        }
-
-        /// @brief 読み込み済み精度状態上で double 昇格された事後平均および分散を評価する。
-        /// @details xs を検証し、in_tf を適用して Storage へキャストし、FactorValidation::AlreadyValidated 付きで
-        /// detail::predict_diagonal_into() を呼び出し（因子は読み込み時に一度検証済み）、Refine が float なら
-        /// float 出力を double へ昇格して tgt_tf の逆平均／逆分散変換を適用する。
-        /// @param[in] st
-        /// コンパイル済みカーネル、因子ビュー、およびクエリワークスペースを所有する読み込み済み精度型付き状態。
-        /// @param[in] lik 復元されたガウス観測ノイズ尤度。
-        /// @param[in] in_tf 復元された学習済み入力特徴量変換。
-        /// @param[in] tgt_tf 復元された学習済み出力変換。
-        /// @param[in] n 学習サンプル数 n。
-        /// @param[in] d 学習特徴量の次元数 d。
-        /// @param[in] xs double または float 精度の列優先クエリ特徴量行列（m x d）。
-        /// @param[in] options 予測分散の制御オプション。
-        /// @param[out] out 元のターゲットスケールで書き込まれる出力先の倍精度 Prediction 構造体。
-        /// @return 成功時は空の expected、クエリ検証・予測・変換失敗時は GprError。
         /// @brief O(nm) の単精度バッファ確保を省き、クエリ座標を検証・入力変換して倍精度ビューを返す。
         /// @param[in] st 読み込み済み精度型付き状態。
         /// @param[in] in_tf 復元された学習済み入力変換。
@@ -524,51 +430,30 @@ namespace cxxgpr::persist
         {
             using Storage = float;
 
-            if (st.compiled_kernel_f64 && st.x_train_f64.size() == n * d)
+            auto xq_f64 = stage_loaded_query_f64_only(st, in_tf, d, xs);
+            if (!xq_f64.has_value())
             {
-                auto xq_f64 = stage_loaded_query_f64_only(st, in_tf, d, xs);
-                if (!xq_f64.has_value())
+                return std::unexpected(std::move(xq_f64).error());
+            }
+            const MatrixRef<double> x_train_f64_ref(st.x_train_f64.data(), n, d, n);
+            if (!st.l_f64_view.empty())
+            {
+                const RfpRef<double> l_f64_ref(st.l_f64_view.data(), n);
+                if (auto pr = cxxgpr::detail::predict_f64_fallback_into(
+                        *st.compiled_kernel_f64, lik, x_train_f64_ref, l_f64_ref, st.alpha_view, *xq_f64, options,
+                        st.query_ws, out
+                    );
+                    !pr.has_value())
                 {
-                    return std::unexpected(std::move(xq_f64).error());
-                }
-                const MatrixRef<double> x_train_f64_ref(st.x_train_f64.data(), n, d, n);
-                if (!st.l_f64_view.empty())
-                {
-                    const RfpRef<double> l_f64_ref(st.l_f64_view.data(), n);
-                    if (auto pr = cxxgpr::detail::predict_f64_fallback_into(
-                            *st.compiled_kernel_f64, lik, x_train_f64_ref, l_f64_ref, st.alpha_view, *xq_f64, options,
-                            st.query_ws, out
-                        );
-                        !pr.has_value())
-                    {
-                        return pr;
-                    }
-                }
-                else
-                {
-                    const RfpRef<Storage> l_ref(st.l_view.data(), n);
-                    if (auto pr = cxxgpr::detail::predict_mixed_streamed_into(
-                            *st.compiled_kernel_f64, lik, x_train_f64_ref, l_ref, st.alpha_view, *xq_f64, options,
-                            st.query_ws, out
-                        );
-                        !pr.has_value())
-                    {
-                        return pr;
-                    }
+                    return pr;
                 }
             }
             else
             {
-                auto xq = stage_loaded_query(st, in_tf, n, d, xs);
-                if (!xq.has_value())
-                {
-                    return std::unexpected(std::move(xq).error());
-                }
-                const MatrixRef<Storage> x_train_ref(st.x_train.data(), n, d, n);
                 const RfpRef<Storage> l_ref(st.l_view.data(), n);
-                if (auto pr = cxxgpr::detail::predict_diagonal_into(
-                        *st.compiled_kernel, lik, x_train_ref, l_ref, st.alpha_view, *xq, options, st.query_ws, out,
-                        linalg::detail::FactorValidation::AlreadyValidated
+                if (auto pr = cxxgpr::detail::predict_mixed_streamed_into(
+                        *st.compiled_kernel_f64, lik, x_train_f64_ref, l_ref, st.alpha_view, *xq_f64, options,
+                        st.query_ws, out
                     );
                     !pr.has_value())
                 {
@@ -946,9 +831,7 @@ namespace cxxgpr::persist
         [[nodiscard]] LoadedTypedState typed_state_from_payload(cxxgpr::detail::FittedPayload& payload)
         {
             LoadedTypedState st;
-            st.compiled_kernel = std::move(payload.compiled_kernel);
             st.compiled_kernel_f64 = std::move(payload.compiled_kernel_f64);
-            st.x_train = std::move(payload.x_train);
             st.x_train_f64 = std::move(payload.x_train_f64);
             st.y_transformed = std::move(payload.y_transformed);
             st.l_owned = std::move(payload.l_factor);
@@ -1023,12 +906,11 @@ namespace cxxgpr::persist
         /// @tparam ImplT LoadedGpr::Impl 型。
         /// @param[in] impl 不変の LoadedGpr 実装。
         /// @param[in] dir 出力先チェックポイントディレクトリパス。
-        /// @param[in] registry カスタム拡張レジストリ。
         /// @param[in] with_factor L および alpha テンソルを永続化するかどうか。
         /// @return 成功時は空の expected、失敗時は GprError。
         template <typename ImplT>
         [[nodiscard]] std::expected<void, GprError> save_loaded_impl(
-            const ImplT& impl, const std::filesystem::path& dir, const PersistRegistry& registry, bool with_factor
+            const ImplT& impl, const std::filesystem::path& dir, bool with_factor
         )
         {
             std::span<const double> l_f64;
@@ -1087,7 +969,7 @@ namespace cxxgpr::persist
                 .alpha_f32 = alpha_f32,
                 .optimizer = impl.optimizer.has_value() ? &*impl.optimizer : nullptr,
             };
-            return detail::save_model_impl(input, dir, registry);
+            return detail::save_model_impl(input, dir);
         }
 
     }  // namespace
@@ -1129,10 +1011,10 @@ namespace cxxgpr::persist
     /// @param[in] registry カスタム拡張レジストリ。
     /// @return 成功時は空の expected、失敗時は GprError。
     std::expected<void, GprError> save(
-        const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry
+        const LoadedGpr& model, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_impl(*model.impl_, dir, registry, false);
+        return save_loaded_impl(*model.impl_, dir, false);
     }
 
     /// @brief 因子 L および重み alpha とともに LoadedGpr をアトミックに永続化する。
@@ -1141,10 +1023,10 @@ namespace cxxgpr::persist
     /// @param[in] registry カスタム拡張レジストリ。
     /// @return 成功時は空の expected、失敗時は GprError。
     std::expected<void, GprError> save_with_factor(
-        const LoadedGpr& model, const std::filesystem::path& dir, const PersistRegistry& registry
+        const LoadedGpr& model, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_impl(*model.impl_, dir, registry, true);
+        return save_loaded_impl(*model.impl_, dir, true);
     }
 
     /// @brief double 昇格された事後平均および分散を計算して out へ書き込む。
@@ -1285,13 +1167,11 @@ namespace cxxgpr::persist
         return cxxgpr::detail::FittedPayload{
             .kernel_spec = impl_->kernel_spec,
             .likelihood = impl_->likelihood,
-            .compiled_kernel = st.compiled_kernel,
             .compiled_kernel_f64 = st.compiled_kernel_f64,
             .input_transform = impl_->x_transform->clone(),
             .target_transform = impl_->y_transform->clone(),
             .x_raw = impl_->x_raw,
             .y_raw = impl_->y_raw,
-            .x_train = st.x_train,
             .x_train_f64 = st.x_train_f64,
             .y_transformed = st.y_transformed,
             .l_factor = std::vector<float>(st.l_view.begin(), st.l_view.end()),
@@ -1392,9 +1272,7 @@ namespace cxxgpr::persist
         /// @retval GprErrorCode::NonFiniteInput 永続化対象のテンソル要素に非有限値が含まれる場合。
         /// @retval GprErrorCode::PersistFailed
         /// 設定シリアライズ、ディレクトリ作成、書き込み、またはリネームに失敗した場合。
-        std::expected<void, GprError> save_model_impl(
-            const SaveInput& input, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
-        )
+        std::expected<void, GprError> save_model_impl(const SaveInput& input, const std::filesystem::path& dir)
         {
             if (input.n_train == 0U || input.n_features == 0U)
             {
