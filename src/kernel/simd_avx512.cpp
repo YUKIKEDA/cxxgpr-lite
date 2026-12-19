@@ -1351,6 +1351,7 @@ namespace cxxgpr::detail::avx512
         const __m512d vquarter = _mm512_set1_pd(0.25);
         // x < 2^26 の通常領域を整数周期丸めと八分円折り返しで評価し、巨大距離は呼び出し側スカラーへ委譲する。
         const __m512d vmax_x = _mm512_set1_pd(67108864.0);
+        const __m512d vmagic = _mm512_set1_pd(6755399441055744.0);
         const __m512d vinv_p = _mm512_set1_pd(inv_period);
         const __m512d vneg_c = _mm512_set1_pd(neg_two_inv_ell2);
 
@@ -1375,7 +1376,7 @@ namespace cxxgpr::detail::avx512
             {
                 return k;
             }
-            const __m512d vn = _mm512_roundscale_pd(vx, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+            const __m512d vn = _mm512_sub_pd(_mm512_add_pd(vx, vmagic), vmagic);
             const __m512d vt = _mm512_abs_pd(_mm512_sub_pd(vx, vn));
             const __mmask8 use_cos = _mm512_cmp_pd_mask(vt, vquarter, _CMP_GT_OQ);
             const __m512d vb = _mm512_mask_blend_pd(use_cos, vt, _mm512_sub_pd(vhalf, vt));
@@ -1419,6 +1420,7 @@ namespace cxxgpr::detail::avx512
         const __m512 vhalf = _mm512_set1_ps(0.5F);
         const __m512 vquarter = _mm512_set1_ps(0.25F);
         const __m512 vmax_x = _mm512_set1_ps(65536.0F);
+        const __m512 vmagic = _mm512_set1_ps(12582912.0F);
         const __m512 vinv_p = _mm512_set1_ps(inv_period);
         const __m512 vneg_c = _mm512_set1_ps(neg_two_inv_ell2);
 
@@ -1440,7 +1442,7 @@ namespace cxxgpr::detail::avx512
             {
                 return k;
             }
-            const __m512 vn = _mm512_roundscale_ps(vx, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+            const __m512 vn = _mm512_sub_ps(_mm512_add_ps(vx, vmagic), vmagic);
             const __m512 vt = _mm512_abs_ps(_mm512_sub_ps(vx, vn));
             const __mmask16 use_cos = _mm512_cmp_ps_mask(vt, vquarter, _CMP_GT_OQ);
             const __m512 vb = _mm512_mask_blend_ps(use_cos, vt, _mm512_sub_ps(vhalf, vt));
