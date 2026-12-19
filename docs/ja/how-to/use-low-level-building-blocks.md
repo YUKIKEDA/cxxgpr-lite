@@ -179,7 +179,7 @@ leave-one-out RMSE against the noisy targets = 0.120851
 | メンバ | 意味 |
 |---|---|
 | `ensure(n, m, d, nested_depth)` | $n$ 個の学習点、$m$ 個のクエリ、$d$ 個の特徴量に対応できるよう、すべてのバッファを広げる。縮めることはない |
-| `query_xs`、`query_x` | 変換後のクエリを `double` と `Storage` で持つ（m × d） |
+| `query_xs` | 変換後のクエリを `double` で持つ（m × d） |
 | `query_k_star`、`query_scratch` | 交差共分散 $K_*$（のちに $L^{-1}K_*$）とそのスクラッチ（n × m） |
 | `query_nested` | 交差共分散の木のための `NestedBuffers` |
 | `query_kss`、`query_diag_scratch` | 事前分散 $k(x_*,x_*)$ と、対角評価のスクラッチ |

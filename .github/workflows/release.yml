@@ -190,14 +190,14 @@ jobs:
           python tools/docs/gen_api_reference.py
       - name: Check API coverage
         run: python -X utf8 tools/qa/doc_api_coverage.py
-      - name: Build both sites
+      - name: Build Japanese site
         run: |
           python -m sphinx -b html -W --keep-going -c docs -D language=ja docs/ja out/docs/html/ja
-      - name: Archive the sites
+      - name: Archive the site
         run: |
           version=$(python tools/release/package.py version)
           mkdir -p out/dist
-          (cd out/docs/html && zip -qr "../../dist/cxxgpr-${version}-docs.zip" en ja)
+          (cd out/docs/html && zip -qr "../../dist/cxxgpr-${version}-docs.zip" ja)
       - uses: actions/upload-artifact@v4
         with:
           name: docs

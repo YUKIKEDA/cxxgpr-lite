@@ -58,7 +58,8 @@ namespace cxxgpr::transform
         ~FittedColumnwiseInput() override = default;
 
         /// @brief 列単位写像の個数を返す。
-        /// @details apply()、apply_into()、inverse_apply()、および inverse_apply_into() に渡す n_cols と一致する必要がある。
+        /// @details apply()、apply_into()、inverse_apply()、および inverse_apply_into() に渡す n_cols
+        /// と一致する必要がある。
         /// @return 設定された特徴量列写像の個数。
         [[nodiscard]] std::size_t size() const noexcept { return maps_.size(); }
 

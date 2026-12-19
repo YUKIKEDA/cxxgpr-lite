@@ -127,11 +127,11 @@ namespace cxxgpr::linalg::rfp
             return checked_rfp_size(view.order());
         }
 
-        /// @brief RFP コレスキー因子の全対角要素 `L_ii` が有限かつ狭義正であることを検証する。
+        /// @brief RFP コレスキー因子の全対角要素 `L_ii` が有限かつ狭義正であるかを判定する。
         /// @tparam T スカラー型 (`double` または `float`)。
         /// @param[in] l 非ゼロ次数の読み取り専用 RFP 因子ビュー。
-        /// @return 成功時は空の expected、非正または非有限ピボット時は `NonPositiveDefiniteMatrix`。
-        template <KernelScalarConcept T> [[nodiscard]] std::expected<void, GprError> require_positive_diag(RfpView<T> l)
+        /// @return すべての対角要素が有限かつ `> 0` であれば `true`。
+        template <KernelScalarConcept T> [[nodiscard]] bool has_positive_finite_diag(RfpView<T> l) noexcept
         {
             const auto blk = rfp_blocks(l);
             for (std::size_t j = 0U; j < blk.n1; ++j)
@@ -139,7 +139,7 @@ namespace cxxgpr::linalg::rfp
                 const T d = blk.a11[(j * blk.lda) + j];
                 if (!std::isfinite(d) || !(d > T{0}))
                 {
-                    return std::unexpected(GprError::non_positive_definite_matrix());
+                    return false;
                 }
             }
             for (std::size_t j = 0U; j < blk.k; ++j)
@@ -147,8 +147,21 @@ namespace cxxgpr::linalg::rfp
                 const T d = blk.t22[(j * blk.lda) + j];
                 if (!std::isfinite(d) || !(d > T{0}))
                 {
-                    return std::unexpected(GprError::non_positive_definite_matrix());
+                    return false;
                 }
+            }
+            return true;
+        }
+
+        /// @brief RFP コレスキー因子の全対角要素 `L_ii` が有限かつ狭義正であることを検証する。
+        /// @tparam T スカラー型 (`double` または `float`)。
+        /// @param[in] l 非ゼロ次数の読み取り専用 RFP 因子ビュー。
+        /// @return 成功時は空の expected、非正または非有限ピボット時は `NonPositiveDefiniteMatrix`。
+        template <KernelScalarConcept T> [[nodiscard]] std::expected<void, GprError> require_positive_diag(RfpView<T> l)
+        {
+            if (!has_positive_finite_diag(l))
+            {
+                return std::unexpected(GprError::non_positive_definite_matrix());
             }
             return {};
         }
@@ -535,24 +548,7 @@ namespace cxxgpr::linalg::rfp
         {
             return false;
         }
-        const auto blk = rfp_blocks(a);
-        for (std::size_t j = 0U; j < blk.n1; ++j)
-        {
-            const T d = blk.a11[(j * blk.lda) + j];
-            if (!std::isfinite(d) || !(d > T{0}))
-            {
-                return false;
-            }
-        }
-        for (std::size_t j = 0U; j < blk.k; ++j)
-        {
-            const T d = blk.t22[(j * blk.lda) + j];
-            if (!std::isfinite(d) || !(d > T{0}))
-            {
-                return false;
-            }
-        }
-        return true;
+        return has_positive_finite_diag(a.as_ref());
     }
 
     /// @brief RFP 行列をインプレースで分解し、狭義正定値でない場合は `CholeskyFailed` で失敗する。
@@ -706,10 +702,10 @@ namespace cxxgpr::linalg::rfp
         const auto blk = rfp_blocks(z_rfp_scratch);
         constexpr std::size_t k_t22_tile = 64U;
         const std::size_t num_t22_tiles = (blk.k + k_t22_tile - 1U) / k_t22_tile;
-        const auto n1_s = static_cast<std::ptrdiff_t>(blk.n1);
-        const auto t22_tiles_s = static_cast<std::ptrdiff_t>(num_t22_tiles);
         double* const out_diag_n1 = out_diag.data() + blk.n1;
 #ifdef _OPENMP
+        const auto n1_s = static_cast<std::ptrdiff_t>(blk.n1);
+        const auto t22_tiles_s = static_cast<std::ptrdiff_t>(num_t22_tiles);
         const std::size_t nt = (n >= 384U && omp_in_parallel() == 0) ? cxxgpr::linalg::openmp_max_threads() : 1U;
 #    pragma omp parallel if (nt > 1U) num_threads(static_cast<int>(nt))
         {
@@ -729,8 +725,6 @@ namespace cxxgpr::linalg::rfp
             }
         }
 #else
-        (void)n1_s;
-        (void)t22_tiles_s;
         for (std::size_t i = 0U; i < blk.n1; ++i)
         {
             const T* const z_col = blk.a11 + (i * blk.lda) + i;

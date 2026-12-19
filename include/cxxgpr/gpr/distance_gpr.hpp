@@ -295,7 +295,6 @@ namespace cxxgpr
             bool optimize;
             /// @brief 最適化器が増分 LeafCache 更新を使用する場合に true。
             bool use_change_indices;
-            /// @brief 最適化が目的関数値のみを使用する場合に true。
         };
 
         /// @brief DistanceGpr のピーク、フォールバック時ピーク、学習済み、およびバッファ別ヒープバイト数を見積もる。

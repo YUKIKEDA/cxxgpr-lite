@@ -18,6 +18,7 @@ namespace cxxgpr::detail
     /// @param[in] options 予測オプション。
     /// @param[in,out] ws 再利用可能クエリワークスペース。
     /// @param[out] out 出力予測モーメント。
+    /// @param[in] train_prevalidated x_train_f64 の有限性が事前検証済みである場合は true。
     /// @return 成功時は空の expected、失敗時は `GprError`。
     [[nodiscard]] std::expected<void, GprError> predict_mixed_streamed_into(
         const CompiledKernel<double>& kernel_f64,
@@ -28,6 +29,7 @@ namespace cxxgpr::detail
         MatrixRef<double> x_query_f64,
         const PredictOptions& options,
         QueryWorkspace& ws,
-        Prediction<double>& out
+        Prediction<double>& out,
+        bool train_prevalidated = false
     );
 }  // namespace cxxgpr::detail

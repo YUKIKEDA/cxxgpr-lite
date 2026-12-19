@@ -12,7 +12,6 @@
 #include "cxxgpr/kernel/leaves.hpp"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -27,6 +26,7 @@
 #endif
 
 #include "kernel/simd_avx512.hpp"
+#include "kernel/simd_math_constants.hpp"
 
 /// @brief 内部SIMDおよびバッチカーネル評価ヘルパー。
 namespace cxxgpr::detail
@@ -368,7 +368,7 @@ namespace cxxgpr::detail
         const __m256d vone = _mm256_set1_pd(1.0);
         const __m256d vtwo = _mm256_set1_pd(2.0);
         const __m256d vhalf = _mm256_set1_pd(0.5);
-        const __m256i voffset = _mm256_set1_epi64x(0x00095F619980C433LL);
+        const __m256i voffset = _mm256_set1_epi64x(simd_math::k_log1p_offset_f64);
         const __m256i v1023 = _mm256_set1_epi64x(1023LL);
 
         const __m256d vu = _mm256_add_pd(vone, vw_fin);
@@ -393,13 +393,13 @@ namespace cxxgpr::detail
         const __m256d vz = _mm256_mul_pd(vs, vs);
         const __m256d vw2 = _mm256_mul_pd(vz, vz);
 
-        const __m256d vlg1 = _mm256_set1_pd(6.666666666666735130e-01);
-        const __m256d vlg2 = _mm256_set1_pd(3.999999999940941908e-01);
-        const __m256d vlg3 = _mm256_set1_pd(2.857142874366239149e-01);
-        const __m256d vlg4 = _mm256_set1_pd(2.222219843214978396e-01);
-        const __m256d vlg5 = _mm256_set1_pd(1.818357216161805012e-01);
-        const __m256d vlg6 = _mm256_set1_pd(1.531383769920937332e-01);
-        const __m256d vlg7 = _mm256_set1_pd(1.479819860511658591e-01);
+        const __m256d vlg1 = _mm256_set1_pd(simd_math::k_log1p_lg1_f64);
+        const __m256d vlg2 = _mm256_set1_pd(simd_math::k_log1p_lg2_f64);
+        const __m256d vlg3 = _mm256_set1_pd(simd_math::k_log1p_lg3_f64);
+        const __m256d vlg4 = _mm256_set1_pd(simd_math::k_log1p_lg4_f64);
+        const __m256d vlg5 = _mm256_set1_pd(simd_math::k_log1p_lg5_f64);
+        const __m256d vlg6 = _mm256_set1_pd(simd_math::k_log1p_lg6_f64);
+        const __m256d vlg7 = _mm256_set1_pd(simd_math::k_log1p_lg7_f64);
 
         const __m256d vt1 = _mm256_mul_pd(vw2, simd_fmadd_pd(vw2, simd_fmadd_pd(vw2, vlg6, vlg4), vlg2));
         const __m256d vt2 =
@@ -411,8 +411,8 @@ namespace cxxgpr::detail
             _mm256_set1_pd(4503599627370496.0)
         );
 
-        const __m256d vln2_hi = _mm256_set1_pd(std::bit_cast<double>(std::uint64_t{0x3fe62e42fee00000ULL}));
-        const __m256d vln2_lo = _mm256_set1_pd(1.90821492927058770002e-10);
+        const __m256d vln2_hi = _mm256_set1_pd(simd_math::k_log1p_ln2_hi_f64);
+        const __m256d vln2_lo = _mm256_set1_pd(simd_math::k_log1p_ln2_lo_f64);
         const __m256d vcorr = simd_fmadd_pd(vs, _mm256_add_pd(vhfsq, vr), simd_fmadd_pd(vdk, vln2_lo, vc));
         return simd_fnmadd_pd(vone, _mm256_sub_pd(_mm256_sub_pd(vhfsq, vcorr), vf), _mm256_mul_pd(vdk, vln2_hi));
     }
@@ -425,7 +425,7 @@ namespace cxxgpr::detail
         const __m256 vone = _mm256_set1_ps(1.0F);
         const __m256 vtwo = _mm256_set1_ps(2.0F);
         const __m256 vhalf = _mm256_set1_ps(0.5F);
-        const __m256i voffset = _mm256_set1_epi32(0x004AFB0D);
+        const __m256i voffset = _mm256_set1_epi32(simd_math::k_log1p_offset_f32);
         const __m256i v127 = _mm256_set1_epi32(127);
 
         const __m256 vu = _mm256_add_ps(vone, vw_fin);
@@ -449,18 +449,18 @@ namespace cxxgpr::detail
         const __m256 vs = _mm256_div_ps(vf, _mm256_add_ps(vtwo, vf));
         const __m256 vz = _mm256_mul_ps(vs, vs);
 
-        const __m256 vlg1 = _mm256_set1_ps(0.6666666865348816F);
-        const __m256 vlg2 = _mm256_set1_ps(0.4000000059604645F);
-        const __m256 vlg3 = _mm256_set1_ps(0.2857142984867096F);
-        const __m256 vlg4 = _mm256_set1_ps(0.2222219854593277F);
+        const __m256 vlg1 = _mm256_set1_ps(simd_math::k_log1p_lg1_f32);
+        const __m256 vlg2 = _mm256_set1_ps(simd_math::k_log1p_lg2_f32);
+        const __m256 vlg3 = _mm256_set1_ps(simd_math::k_log1p_lg3_f32);
+        const __m256 vlg4 = _mm256_set1_ps(simd_math::k_log1p_lg4_f32);
 
         const __m256 vr =
             _mm256_mul_ps(vz, simd_fmadd_ps(vz, simd_fmadd_ps(vz, simd_fmadd_ps(vz, vlg4, vlg3), vlg2), vlg1));
         const __m256 vhfsq = _mm256_mul_ps(vhalf, _mm256_mul_ps(vf, vf));
         const __m256 vdk = _mm256_cvtepi32_ps(vk);
 
-        const __m256 vln2_hi = _mm256_set1_ps(std::bit_cast<float>(std::uint32_t{0x3f317200U}));
-        const __m256 vln2_lo = _mm256_set1_ps(1.428606765330187e-06F);
+        const __m256 vln2_hi = _mm256_set1_ps(simd_math::k_log1p_ln2_hi_f32);
+        const __m256 vln2_lo = _mm256_set1_ps(simd_math::k_log1p_ln2_lo_f32);
         const __m256 vcorr = simd_fmadd_ps(vs, _mm256_add_ps(vhfsq, vr), simd_fmadd_ps(vdk, vln2_lo, vc));
         return simd_fnmadd_ps(vone, _mm256_sub_ps(_mm256_sub_ps(vhfsq, vcorr), vf), _mm256_mul_ps(vdk, vln2_hi));
     }
@@ -674,7 +674,7 @@ namespace cxxgpr::detail
                 }
             }
 #endif
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(__AVX2__)
             if (k + 2U <= len)
             {
                 const __m128d vw = _mm_set1_pd(weight);
@@ -697,7 +697,7 @@ namespace cxxgpr::detail
                 }
             }
 #endif
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(__AVX2__)
             if (k + 4U <= len)
             {
                 const __m128 vw = _mm_set1_ps(weight);
@@ -755,7 +755,7 @@ namespace cxxgpr::detail
                 }
             }
 #endif
-#if defined(_M_X64) || defined(__x86_64__) && !defined(__AVX2__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(__AVX2__)
             if (k + 2U <= len)
             {
                 const __m128d vw = _mm_set1_pd(weight);
@@ -2481,15 +2481,15 @@ namespace cxxgpr::detail
                 const __m256d vinv_p = _mm256_set1_pd(inv_period);
                 const __m256d vneg_c = _mm256_set1_pd(neg_two_inv_ell2);
 
-                const __m256d vpi_hi = _mm256_set1_pd(std::numbers::pi);
-                const __m256d vpi_lo = _mm256_set1_pd(1.224646799147353207173764029458396604625692124678e-16);
-                const __m256d vc1 = _mm256_set1_pd(-5.1677127800499700292460525111835658670375e+00);
-                const __m256d vc2 = _mm256_set1_pd(2.5501640398773454438561957236351854131279e+00);
-                const __m256d vc3 = _mm256_set1_pd(-5.9926452932079207671726659777637959571546e-01);
-                const __m256d vc4 = _mm256_set1_pd(8.2145886611128226867461533881213807026207e-02);
-                const __m256d vc5 = _mm256_set1_pd(-7.3704309457143497885579480189958173437530e-03);
-                const __m256d vc6 = _mm256_set1_pd(4.6630280576761252516608694265103463689505e-04);
-                const __m256d vc7 = _mm256_set1_pd(-2.1915353447830215882158565516244140417811e-05);
+                const __m256d vpi_hi = _mm256_set1_pd(simd_math::k_sinpi_pi_hi_f64);
+                const __m256d vpi_lo = _mm256_set1_pd(simd_math::k_sinpi_pi_lo_f64);
+                const __m256d vc1 = _mm256_set1_pd(simd_math::k_sinpi_c1_f64);
+                const __m256d vc2 = _mm256_set1_pd(simd_math::k_sinpi_c2_f64);
+                const __m256d vc3 = _mm256_set1_pd(simd_math::k_sinpi_c3_f64);
+                const __m256d vc4 = _mm256_set1_pd(simd_math::k_sinpi_c4_f64);
+                const __m256d vc5 = _mm256_set1_pd(simd_math::k_sinpi_c5_f64);
+                const __m256d vc6 = _mm256_set1_pd(simd_math::k_sinpi_c6_f64);
+                const __m256d vc7 = _mm256_set1_pd(simd_math::k_sinpi_c7_f64);
 
                 for (; k + 4U <= len; k += 4U)
                 {
@@ -2536,16 +2536,15 @@ namespace cxxgpr::detail
                     const bool use_cos = (t > 0.25);
                     const double b = use_cos ? (0.5 - t) : t;
                     const double b2 = b * b;
-                    double p = -2.1915353447830215882158565516244140417811e-05;
-                    p = scalar_fmadd(p, b2, 4.6630280576761252516608694265103463689505e-04);
-                    p = scalar_fmadd(p, b2, -7.3704309457143497885579480189958173437530e-03);
-                    p = scalar_fmadd(p, b2, 8.2145886611128226867461533881213807026207e-02);
-                    p = scalar_fmadd(p, b2, -5.9926452932079207671726659777637959571546e-01);
-                    p = scalar_fmadd(p, b2, 2.5501640398773454438561957236351854131279e+00);
-                    p = scalar_fmadd(p, b2, -5.1677127800499700292460525111835658670375e+00);
+                    double p = simd_math::k_sinpi_c7_f64;
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c6_f64);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c5_f64);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c4_f64);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c3_f64);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c2_f64);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c1_f64);
                     const double s = scalar_fmadd(
-                        std::numbers::pi, b,
-                        scalar_fmadd(1.224646799147353207173764029458396604625692124678e-16, b, (b * b2) * p)
+                        simd_math::k_sinpi_pi_hi_f64, b, scalar_fmadd(simd_math::k_sinpi_pi_lo_f64, b, (b * b2) * p)
                     );
                     const double s2_raw = s * s;
                     s2 = use_cos ? (1.0 - s2_raw) : s2_raw;
@@ -2583,12 +2582,12 @@ namespace cxxgpr::detail
                 const __m256 vinv_p = _mm256_set1_ps(inv_period);
                 const __m256 vneg_c = _mm256_set1_ps(neg_two_inv_ell2);
 
-                const __m256 vpi_hi = _mm256_set1_ps(std::numbers::pi_v<float>);
-                const __m256 vpi_lo = _mm256_set1_ps(-8.742277657347586e-08F);
-                const __m256 vc1 = _mm256_set1_ps(-5.167712688446045F);
-                const __m256 vc2 = _mm256_set1_ps(2.550163984298706F);
-                const __m256 vc3 = _mm256_set1_ps(-0.5992645025253296F);
-                const __m256 vc4 = _mm256_set1_ps(0.08214588463306427F);
+                const __m256 vpi_hi = _mm256_set1_ps(simd_math::k_sinpi_pi_hi_f32);
+                const __m256 vpi_lo = _mm256_set1_ps(simd_math::k_sinpi_pi_lo_f32);
+                const __m256 vc1 = _mm256_set1_ps(simd_math::k_sinpi_c1_f32);
+                const __m256 vc2 = _mm256_set1_ps(simd_math::k_sinpi_c2_f32);
+                const __m256 vc3 = _mm256_set1_ps(simd_math::k_sinpi_c3_f32);
+                const __m256 vc4 = _mm256_set1_ps(simd_math::k_sinpi_c4_f32);
 
                 for (; k + 8U <= len; k += 8U)
                 {
@@ -2632,12 +2631,12 @@ namespace cxxgpr::detail
                     const bool use_cos = (t > 0.25F);
                     const float b = use_cos ? (0.5F - t) : t;
                     const float b2 = b * b;
-                    float p = 0.08214588463306427F;
-                    p = scalar_fmadd(p, b2, -0.5992645025253296F);
-                    p = scalar_fmadd(p, b2, 2.550163984298706F);
-                    p = scalar_fmadd(p, b2, -5.167712688446045F);
+                    float p = simd_math::k_sinpi_c4_f32;
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c3_f32);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c2_f32);
+                    p = scalar_fmadd(p, b2, simd_math::k_sinpi_c1_f32);
                     const auto s = scalar_fmadd(
-                        std::numbers::pi_v<float>, b, scalar_fmadd(-8.742277657347586e-08F, b, (b * b2) * p)
+                        simd_math::k_sinpi_pi_hi_f32, b, scalar_fmadd(simd_math::k_sinpi_pi_lo_f32, b, (b * b2) * p)
                     );
                     const float s2_raw = s * s;
                     s2 = use_cos ? (1.0F - s2_raw) : s2_raw;

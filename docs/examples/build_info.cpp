@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // リンクされた cxxgpr ライブラリのビルド来歴を確認する。
 #include <cxxgpr/core/build_info.hpp>
-
 #include <iostream>
 
 int main()

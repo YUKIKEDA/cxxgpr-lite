@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // 反復改良エンジンの単体利用: float コレスキー因子上のカスタム RefineSystem。
-#include <cxxgpr/precision/refine.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cxxgpr/precision/refine.hpp>
 #include <iomanip>
 #include <iostream>
 #include <span>
@@ -99,8 +98,11 @@ namespace
     {
     public:
         FloatFactorSystem(
-            cxxgpr::MatrixRef<double> a_f64, cxxgpr::MatrixRef<float> l_f32,
-            std::span<const double> b, Residual residual, double damping = 1.0
+            cxxgpr::MatrixRef<double> a_f64,
+            cxxgpr::MatrixRef<float> l_f32,
+            std::span<const double> b,
+            Residual residual,
+            double damping = 1.0
         ) :
             a_f64_(a_f64),
             l_f32_(l_f32),
@@ -198,6 +200,7 @@ namespace
         std::vector<double> sum_;
         std::vector<float> delta_;
     };
+
     // [end]
 
     double relative_error(const std::vector<double>& a, const std::vector<double>& b)
@@ -275,6 +278,7 @@ int main()
               << " corrections, stagnation above ratio " << std::fixed << std::setprecision(1)
               << refinement_stagnation_ratio << " twice in a row\n"
               << std::scientific << std::setprecision(3);
+
     // [end]
 
     // [run]
@@ -285,11 +289,12 @@ int main()
         double damping;
         RefinementStatus expected;
     };
+
     const Case cases[] = {
-        {"exact double residual      ", Residual::ExactDouble, 1.0, RefinementStatus::Converged},
-        {"rejected by accept()       ", Residual::ExactDoubleRejected, 1.0, RefinementStatus::RejectedByAccept},
-        {"useless correction (x0)    ", Residual::ExactDouble, 0.0, RefinementStatus::Stagnated},
-        {"weak correction (x0.2)     ", Residual::ExactDouble, 0.2, RefinementStatus::MaxCorrectionsReached},
+        {"exact double residual      ",         Residual::ExactDouble, 1.0,             RefinementStatus::Converged},
+        {"rejected by accept()       ", Residual::ExactDoubleRejected, 1.0,      RefinementStatus::RejectedByAccept},
+        {"useless correction (x0)    ",         Residual::ExactDouble, 0.0,             RefinementStatus::Stagnated},
+        {"weak correction (x0.2)     ",         Residual::ExactDouble, 0.2, RefinementStatus::MaxCorrectionsReached},
     };
     bool ok = true;
     for (const Case& c : cases)
@@ -303,9 +308,9 @@ int main()
             std::cerr << summary.error().message() << '\n';
             return 1;
         }
-        std::cout << c.label << to_string(summary->status) << ", corrections " << summary->iterations
-                  << ", fallback " << summary->used_fallback() << ", relative residual "
-                  << summary->final_relative_residual << ", error " << relative_error(w, reference) << '\n';
+        std::cout << c.label << to_string(summary->status) << ", corrections " << summary->iterations << ", fallback "
+                  << summary->used_fallback() << ", relative residual " << summary->final_relative_residual
+                  << ", error " << relative_error(w, reference) << '\n';
         ok = ok && summary->status == c.expected;
     }
     // [end]
@@ -324,8 +329,8 @@ int main()
     const double a_inf = exact.residual(*refined, r).value();
     const double r_inf = inf_norm(r);
     const bool met = meets_relative_residual(a_inf, *refined, b, r, refinement_tolerance(n));
-    std::cout << "refine(): ||r||_inf = " << r_inf << ", ||A||_inf = " << a_inf
-              << ", tolerance met: " << met << ", error " << relative_error(*refined, reference) << '\n';
+    std::cout << "refine(): ||r||_inf = " << r_inf << ", ||A||_inf = " << a_inf << ", tolerance met: " << met
+              << ", error " << relative_error(*refined, reference) << '\n';
     ok = ok && met;
     // [end]
     return ok ? 0 : 1;

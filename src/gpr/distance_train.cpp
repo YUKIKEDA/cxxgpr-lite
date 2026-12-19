@@ -4,15 +4,12 @@
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/distance_gpr.hpp"
-#include "cxxgpr/workspace/inference.hpp"
 #include "cxxgpr/workspace/leaf_cache.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <numbers>
 #include <variant>
 
 #include "core/finite_simd.hpp"
@@ -737,10 +734,9 @@ namespace cxxgpr
             std::optional<detail::DoubleFallbackWorkspace> fallback_f64_;
         };
 
-        /// @brief 混合精度ポリシー下での提供距離モデル向け反復改良線形システム。
-        /// @details float 因子で倍精度残差を補正する。PromoteStorage は格納された float 行列から残差を評価し、
-        /// ReevaluateKernel は倍精度テーブルから構築された厳密な倍精度グラム行列から残差を評価する。
-        /// 採択判定とフォールバックは常に厳密な倍精度システムを使用する。
+        /// @brief 混合精度ポリシー下での提供距離モデル向け列ブロック再評価反復改良アダプタ。
+        /// @details float RFP 因子を前処理子として用い、倍精度距離テーブルおよび座標から構築された厳密な倍精度
+        /// グラム行列ブロックで残差を評価する。停滞時や非収束時は直接倍精度 RFP 分解へフォールバックする。
         struct DistanceRefineAdapter
         {
             /// @brief `kernel64` を保持するメンバまたは定数。

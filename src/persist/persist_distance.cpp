@@ -24,8 +24,8 @@
 
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
+#include "core/finite_simd.hpp"
 #include "kernel/distance_desc.hpp"
-#include "linalg/rfp.hpp"
 #include "persist/save_id.hpp"
 #include "persist_common.hpp"
 #include "safetensors.hpp"
@@ -55,31 +55,18 @@ namespace cxxgpr::persist
         /// @return NaN または無限大の要素が 1 つもなければ true。
         template <typename T> [[nodiscard]] bool all_finite(std::span<const T> s) noexcept
         {
-            return std::ranges::all_of(s, [](T v) { return std::isfinite(v); });
+            return cxxgpr::detail::all_finite_simd(s.data(), s.size());
         }
 
-        /// @brief 指定された格納精度のテンソルを読み込み、double へ拡幅する。
+        /// @brief 単精度で保存された距離テーブルテンソルを読み込み、double へ拡幅する。
         /// @param[in] st マップ済みの safetensors ファイル。
         /// @param[in] name テンソル名。
         /// @param[in] shape 期待されるシェイプ。
-        /// @param[in] as_double F64 テンソルを読む場合は true、F32 テンソルを読む場合は false。
         /// @return double 値列。テンソルが欠落しているかシェイプ／dtype が異なる場合は GprError。
-        [[nodiscard]] std::expected<std::vector<double>, GprError> read_widened(
-            const detail::MappedSafetensors& st,
-            std::string_view name,
-            std::span<const std::size_t> shape,
-            bool as_double
+        [[nodiscard]] std::expected<std::vector<double>, GprError> read_widened_f32(
+            const detail::MappedSafetensors& st, std::string_view name, std::span<const std::size_t> shape
         )
         {
-            if (as_double)
-            {
-                auto sp = st.read_f64(name, shape);
-                if (!sp.has_value())
-                {
-                    return std::unexpected(std::move(sp).error());
-                }
-                return std::vector<double>(sp->begin(), sp->end());
-            }
             auto sp = st.read_f32(name, shape);
             if (!sp.has_value())
             {
@@ -350,66 +337,62 @@ namespace cxxgpr::persist
             }
             const GaussianLikelihood likelihood = *cfg.likelihood;
 
-            std::expected<cxxgpr::detail::DistanceFittedPayload<C>, GprError> payload =
-                std::unexpected(GprError::empty_input());
-            if (cfg.has_factor)
+            auto make_payload = [&]() -> std::expected<cxxgpr::detail::DistanceFittedPayload<C>, GprError>
             {
-                auto rfp_len = checked_rfp_size(n);
-                if (!rfp_len.has_value())
+                if (cfg.has_factor)
                 {
-                    return std::unexpected(std::move(rfp_len).error());
-                }
-                const std::array<std::size_t, 1> rfp_shape{*rfp_len};
-                const std::array<std::size_t, 1> a_shape{n};
-                std::variant<std::span<const float>, std::span<const double>> l_var;
-                std::span<const Refine> a_span;
-                const auto dtype = st.dtype_of("l");
-                if (!dtype.has_value())
-                {
-                    return std::unexpected(
-                        GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
+                    auto rfp_len = checked_rfp_size(n);
+                    if (!rfp_len.has_value())
+                    {
+                        return std::unexpected(std::move(rfp_len).error());
+                    }
+                    const std::array<std::size_t, 1> rfp_shape{*rfp_len};
+                    const std::array<std::size_t, 1> a_shape{n};
+                    std::variant<std::span<const float>, std::span<const double>> l_var;
+                    const auto dtype = st.dtype_of("l");
+                    if (!dtype.has_value())
+                    {
+                        return std::unexpected(
+                            GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
+                        );
+                    }
+                    if (*dtype == detail::TensorDtype::F64)
+                    {
+                        auto l = st.read_f64("l", rfp_shape);
+                        if (!l.has_value())
+                        {
+                            return std::unexpected(std::move(l).error());
+                        }
+                        l_var = *l;
+                        out_is_mmap = true;
+                    }
+                    else
+                    {
+                        auto l = st.read_f32("l", rfp_shape);
+                        if (!l.has_value())
+                        {
+                            return std::unexpected(std::move(l).error());
+                        }
+                        l_var = *l;
+                        out_is_mmap = false;
+                    }
+                    auto a = st.read_f64("alpha", a_shape);
+                    if (!a.has_value())
+                    {
+                        return std::unexpected(std::move(a).error());
+                    }
+                    const std::span<const Refine> a_span = *a;
+                    std::shared_ptr<const transform::FittedInputTransform> x_fit;
+                    if constexpr (with_points)
+                    {
+                        x_fit = std::shared_ptr<const transform::FittedInputTransform>(std::move(cfg.x_transform));
+                    }
+                    return cxxgpr::detail::assemble_distance_payload<C>(
+                        kernel, likelihood, source, x_raw, d, y_raw, x_fit,
+                        std::shared_ptr<const transform::FittedTargetTransform>(std::move(cfg.y_transform)), l_var,
+                        a_span, out_is_mmap ? keepalive : nullptr
                     );
                 }
-                const bool load_as_f64 = (*dtype == detail::TensorDtype::F64);
-                if (load_as_f64)
-                {
-                    auto l = st.read_f64("l", rfp_shape);
-                    if (!l.has_value())
-                    {
-                        return std::unexpected(std::move(l).error());
-                    }
-                    l_var = *l;
-                    out_is_mmap = true;
-                }
-                else
-                {
-                    auto l = st.read_f32("l", rfp_shape);
-                    if (!l.has_value())
-                    {
-                        return std::unexpected(std::move(l).error());
-                    }
-                    l_var = *l;
-                    out_is_mmap = false;
-                }
-                auto a = st.read_f64("alpha", a_shape);
-                if (!a.has_value())
-                {
-                    return std::unexpected(std::move(a).error());
-                }
-                a_span = *a;
-                std::shared_ptr<const transform::FittedInputTransform> x_fit;
-                if constexpr (with_points)
-                {
-                    x_fit = std::shared_ptr<const transform::FittedInputTransform>(std::move(cfg.x_transform));
-                }
-                payload = cxxgpr::detail::assemble_distance_payload<C>(
-                    kernel, likelihood, source, x_raw, d, y_raw, x_fit,
-                    std::shared_ptr<const transform::FittedTargetTransform>(std::move(cfg.y_transform)), l_var, a_span,
-                    out_is_mmap ? keepalive : nullptr
-                );
-            }
-            else
-            {
                 // 保存済み因子がない場合は、保存されたハイパーパラメータで再分解する（最適化は行わない）。
                 const cxxgpr::detail::DistanceTrainConfig<C> train_cfg{
                     .kernel = kernel,
@@ -423,11 +406,12 @@ namespace cxxgpr::persist
                 {
                     x = cxxgpr::detail::PointMatrixRef(MatrixRef<double>(x_raw.data(), n, d, n));
                 }
-                payload = cxxgpr::detail::train_distance_payload<C>(
+                return cxxgpr::detail::train_distance_payload<C>(
                     train_cfg, cxxgpr::detail::DistanceTableRef<Storage>(&source), x,
                     cxxgpr::detail::TargetSpanRef(y_raw), nullptr, nullptr
                 );
-            }
+            };
+            auto payload = make_payload();
             if (!payload.has_value())
             {
                 return std::unexpected(std::move(payload).error());
@@ -510,7 +494,6 @@ namespace cxxgpr::persist
         }
 
         // 保存されたすべてのテーブルを完全な対称行列へ展開し、新しいスロットへバインドする。
-        const bool tables_f64 = false;
         // n は config.json 由来のため、メモリ確保の前に n に関するサイズ演算を検査する。
         const auto packed_len_or = checked_packed_length(n);
         if (!packed_len_or.has_value())
@@ -536,7 +519,7 @@ namespace cxxgpr::persist
             {
                 shape = {dims, packed_len};
             }
-            auto packed = read_widened(**st, name, shape, tables_f64);
+            auto packed = read_widened_f32(**st, name, shape);
             if (!packed.has_value())
             {
                 return std::unexpected(std::move(packed).error());

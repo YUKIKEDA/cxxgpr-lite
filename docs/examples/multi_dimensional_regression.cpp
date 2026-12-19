@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // チュートリアル: スケールが大きく異なる 2 つの入力に対するガウス過程回帰、
 // ARD カーネル、標準化変換、および 1 個抜き交差検証（LOO）。
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/transform/transform.hpp>
-
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/transform/transform.hpp>
 #include <iostream>
 #include <random>
 #include <vector>
@@ -16,7 +15,10 @@
 namespace
 {
     // 未知とみなす真の関数: x1 方向に振動し、x2 方向に緩やかに線形増加する。
-    double truth(double x1, double x2) { return std::sin(x1) + x2 / 500.0; }
+    double truth(double x1, double x2)
+    {
+        return std::sin(x1) + x2 / 500.0;
+    }
 }  // namespace
 
 int main()
@@ -27,7 +29,10 @@ int main()
     std::vector<double> x(n * 2);
     std::vector<double> y(n);
     std::mt19937 gen(7U);  // mt19937 の出力は標準規格で規定されているため、データは移植可能である。
-    const auto unit = [&gen] { return static_cast<double>(gen()) / 4294967296.0; };
+    const auto unit = [&gen]
+    {
+        return static_cast<double>(gen()) / 4294967296.0;
+    };
     for (std::size_t i = 0; i < n; ++i)
     {
         x[i] = 6.0 * unit();
@@ -79,8 +84,10 @@ int main()
 
     // [predict]
     // 3 つのクエリ（列優先 3 x 2）: データ範囲内が 2 点、範囲外が大きく離れた 1 点。
-    const std::array<double, 6> xq{3.0, 1.0, 12.0,    // x1
-                                   250.0, 100.0, 250.0};  // x2
+    const std::array<double, 6> xq{
+        3.0, 1.0, 12.0,  // x1
+        250.0, 100.0, 250.0
+    };  // x2
     auto pred = fitted->predict(xq, 3U, 2U);
     if (!pred)
     {

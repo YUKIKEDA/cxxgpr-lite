@@ -125,7 +125,7 @@ namespace
     }
 
     /// @brief すべての RNG サンプリングメソッドがホットパスでヒープ確保を行わないことを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内で next_u64()、unit()、open_unit()、
+    /// @details NoAllocationScope 内で next_u64()、unit()、open_unit()、
     /// unit_normal()、up_to() を実行し、delta_allocations() == 0 を確認する。
     TEST(RngTest, GenerationAllocatesZero)
     {
@@ -136,7 +136,7 @@ namespace
 
         // RNG 生成が最適化で除去されないようスコープ退出前に累積出力を参照する。
         {
-            cxxgpr::test_support::NoAllocationScope scope(cxxgpr::test_support::AuditMode::CppOnly);
+            cxxgpr::test_support::NoAllocationScope scope;
             for (int i = 0; i < 64; ++i)
             {
                 word ^= rng.next_u64();

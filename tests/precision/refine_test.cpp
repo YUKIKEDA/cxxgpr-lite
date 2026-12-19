@@ -3,7 +3,7 @@
 /// @file refine_test.cpp
 /// @brief 混合精度反復改良および残差ヘルパーの単体・数値テスト。
 /// @details 改良許容誤差、無限大ノルム、下三角対称化、ゼロアロケーション昇格 float-to-double 残差、
-/// PromoteStorage およびブロック化 ReevaluateKernel 系の収束、受理拒否／停滞／最大反復到達時の
+/// カスタム RefineSystem およびブロック化反復改良系の収束、受理拒否／停滞／最大反復到達時の
 /// 倍精度フォールバック、ゼロ右辺の境界ケース、およびエラー伝播を検証する。
 ///
 
@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -828,7 +827,7 @@ namespace
 
     /// @brief SIMD 境界次元にわたる promoted_residual_into() のゼロアロケーション動作を検証する。
     /// @details 混合符号・ゼロ・非正規化数の float 行列要素を用いて n ∈ {1, 3, 4, 7, 8, 15, 16, 33, 65} を
-    /// NoAllocationScope(AuditMode::CppOnly) 下でテストし、残差ベクトルと作用素無限大ノルムを
+    /// NoAllocationScope 下でテストし、残差ベクトルと作用素無限大ノルムを
     /// 素朴な倍精度スカラー参照実装と照合する。
 
 }  // namespace

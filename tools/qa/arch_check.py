@@ -18,6 +18,7 @@ TABLE_ROW_RE = re.compile(r"^\|\s*`([a-z_]+)`\s*\|\s*([^|]+)\|\s*[^|]+\|\s*$")
 BACKTICK_MOD_RE = re.compile(r"`([a-z_]+)`")
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s+([<"])([^>"]+)[>"]')
 CXXGPR_INCLUDE_RE = re.compile(r"^cxxgpr/([a-z_]+)/")
+INTERNAL_MOD_INCLUDE_RE = re.compile(r"^([a-z_]+)/")
 
 EIGEN_MODULES = frozenset({"linalg", "kernel", "workspace", "gpr"})
 OPENMP_MODULES = frozenset({"linalg", "kernel", "workspace", "gpr"})
@@ -138,6 +139,17 @@ def check_repository(
                             f"{rel_posix}:{line_no}: disallowed dependency "
                             f"'{mod}' -> '{target_mod}'"
                         )
+                elif internal_match := INTERNAL_MOD_INCLUDE_RE.match(target):
+                    target_mod = internal_match.group(1)
+                    if (
+                        target_mod in allowed_deps
+                        and target_mod != mod
+                        and target_mod not in allowed_deps[mod]
+                    ):
+                        errors.append(
+                            f"{rel_posix}:{line_no}: disallowed internal dependency "
+                            f"'{mod}' -> '{target_mod}'"
+                        )
                 if (
                     target.startswith(("Eigen/", "eigen3/"))
                     and mod not in EIGEN_MODULES
@@ -199,9 +211,13 @@ def _self_test() -> int:
         bench = root / "benchmarks"
         (pub / "core").mkdir(parents=True)
         (src / "kernel").mkdir(parents=True)
+        (src / "workspace").mkdir(parents=True)
         bench.mkdir(parents=True)
         (pub / "core" / "bad.hpp").write_text("#include <Eigen/Core>\n", encoding="utf-8")
         (src / "kernel" / "bad.cpp").write_text('#include "cxxgpr/gpr/fit.hpp"\n', encoding="utf-8")
+        (src / "workspace" / "bad.cpp").write_text(
+            '#include "gpr/engine_common.hpp"\n', encoding="utf-8"
+        )
         (bench / "bad_bench.cpp").write_text('#include "src/core/internal.hpp"\n', encoding="utf-8")
         errs = check_repository(
             arch_doc=ARCH_DOC,
@@ -210,8 +226,8 @@ def _self_test() -> int:
             tests_root=root / "tests",
             benchmarks_root=bench,
         )
-        if len(errs) != 3:
-            print(f"Self-test expected 3 errors, got {len(errs)}: {errs}")
+        if len(errs) != 4:
+            print(f"Self-test expected 4 errors, got {len(errs)}: {errs}")
             return 1
     print("Architecture check self-test passed.")
     return 0

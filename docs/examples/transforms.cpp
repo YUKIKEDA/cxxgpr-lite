@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: 入力／目的変数変換の学習・適用・合成を行い、Gpr 内で使用する。
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/transform/transform.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/transform/transform.hpp>
 #include <iomanip>
 #include <iostream>
 #include <vector>
@@ -105,8 +104,8 @@ int main()
     {
         return 1;
     }
-    std::cout << "columnwise: row 0 -> (" << mixed[0] << ", " << mixed[n_rows] << "), row "
-              << n_rows - 1 << " -> (" << mixed[n_rows - 1] << ", " << mixed[2 * n_rows - 1] << ")\n";
+    std::cout << "columnwise: row 0 -> (" << mixed[0] << ", " << mixed[n_rows] << "), row " << n_rows - 1 << " -> ("
+              << mixed[n_rows - 1] << ", " << mixed[2 * n_rows - 1] << ")\n";
     // [end]
 
     // [pipeline]
@@ -150,9 +149,8 @@ int main()
     const std::array<double, 2> length_scales{1.0, 1.0};
     const auto kernel = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
         * cxxgpr::KernelSpec(cxxgpr::RbfArdKernel::create(length_scales).value());
-    const auto likelihood = cxxgpr::GaussianLikelihood::create(1e-3)
-        .and_then([](const cxxgpr::GaussianLikelihood& lik)
-                  { return lik.with_bounds(cxxgpr::Interval::positive(1e-4, 1.0).value()); });
+    const auto likelihood = cxxgpr::GaussianLikelihood::create(1e-3).and_then([](const cxxgpr::GaussianLikelihood& lik)
+    { return lik.with_bounds(cxxgpr::Interval::positive(1e-4, 1.0).value()); });
     if (!likelihood)
     {
         return 1;

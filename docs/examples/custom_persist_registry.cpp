@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: PersistRegistry を介してカスタム入力変換を使うモデルを永続化する。
-#include <cxxgpr/core/rng.hpp>
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/persist/persist.hpp>
-#include <cxxgpr/transform/transform.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -13,6 +7,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cxxgpr/core/rng.hpp>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/persist/persist.hpp>
+#include <cxxgpr/transform/transform.hpp>
 #include <expected>
 #include <filesystem>
 #include <iostream>
@@ -62,18 +61,21 @@ namespace
         {
             return map(x, n_rows, n_cols, true, [](double v) { return std::log(v); });
         }
+
         std::expected<void, GprError> inverse_apply(
             std::span<double> x, std::size_t n_rows, std::size_t n_cols
         ) const override
         {
             return map(x, n_rows, n_cols, false, [](double v) { return std::exp(v); });
         }
+
         std::unique_ptr<cxxgpr::transform::FittedInputTransform> clone() const override
         {
             return std::make_unique<FittedLog>(*this);
         }
 
         std::string_view persist_id() const override { return "example.log.fitted"; }
+
         std::expected<std::string, GprError> persist_state_json() const override { return std::to_string(n_cols_); }
 
     private:
@@ -104,6 +106,7 @@ namespace
             }
             return {};
         }
+
         std::size_t n_cols_;
     };
 
@@ -120,14 +123,17 @@ namespace
             }
             return std::make_unique<FittedLog>(n_cols);
         }
+
         std::unique_ptr<cxxgpr::transform::UnfittedInputTransform> clone() const override
         {
             return std::make_unique<UnfittedLog>(*this);
         }
 
         std::string_view persist_id() const override { return "example.log.unfitted"; }
+
         std::expected<std::string, GprError> persist_state_json() const override { return "0"; }
     };
+
     // [end]
 
     // [registry]
@@ -139,32 +145,37 @@ namespace
         (void)registry.register_unfitted_input(
             "example.log.unfitted",
             [](std::string_view) -> std::expected<std::unique_ptr<cxxgpr::transform::UnfittedInputTransform>, GprError>
-            { return std::make_unique<UnfittedLog>(); }
+        { return std::make_unique<UnfittedLog>(); }
         );
         (void)registry.register_fitted_input(
             "example.log.fitted",
-            [](std::string_view state) -> std::expected<std::unique_ptr<cxxgpr::transform::FittedInputTransform>, GprError>
+            [](
+                std::string_view state
+            ) -> std::expected<std::unique_ptr<cxxgpr::transform::FittedInputTransform>, GprError>
+        {
+            auto n_cols = parse_state<std::size_t>(state);
+            if (!n_cols)
             {
-                auto n_cols = parse_state<std::size_t>(state);
-                if (!n_cols)
-                {
-                    return std::unexpected(std::move(n_cols).error());
-                }
-                return std::make_unique<FittedLog>(*n_cols);
+                return std::unexpected(std::move(n_cols).error());
             }
+            return std::make_unique<FittedLog>(*n_cols);
+        }
         );
         return registry;
     }
+
     // [end]
 
     struct ScratchDir
     {
         std::filesystem::path path = std::filesystem::temp_directory_path() / "cxxgpr_example_custom_registry";
+
         ScratchDir()
         {
             std::error_code ec;
             std::filesystem::remove_all(path, ec);
         }
+
         ~ScratchDir()
         {
             std::error_code ec;
@@ -263,12 +274,14 @@ int main()
 
     // [registration-errors]
     auto reserved = make_registry().register_unfitted_input(
-        "cxxgpr.mine", [](std::string_view) -> std::expected<std::unique_ptr<cxxgpr::transform::UnfittedInputTransform>, GprError>
-        { return std::unexpected(GprError::empty_input()); }
+        "cxxgpr.mine",
+        [](std::string_view) -> std::expected<std::unique_ptr<cxxgpr::transform::UnfittedInputTransform>, GprError>
+    { return std::unexpected(GprError::empty_input()); }
     );
     auto duplicate = make_registry().register_unfitted_input(
-        "example.log.unfitted", [](std::string_view) -> std::expected<std::unique_ptr<cxxgpr::transform::UnfittedInputTransform>, GprError>
-        { return std::unexpected(GprError::empty_input()); }
+        "example.log.unfitted",
+        [](std::string_view) -> std::expected<std::unique_ptr<cxxgpr::transform::UnfittedInputTransform>, GprError>
+    { return std::unexpected(GprError::empty_input()); }
     );
     std::cout << "reserved prefix rejected: " << !reserved << ", duplicate rejected: " << !duplicate << '\n';
     // [end]

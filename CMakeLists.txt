@@ -49,37 +49,10 @@ if(CXXGPR_ARCH_KEY STREQUAL "x64")
     add_library(cxxgpr_avx512 OBJECT
         src/kernel/simd_avx512.cpp
     )
-    target_compile_features(cxxgpr_avx512 PRIVATE cxx_std_23)
+    cxxgpr_configure_target(cxxgpr_avx512 X86_ISA AVX512)
     target_include_directories(cxxgpr_avx512 PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
-    if(MSVC)
-        target_compile_options(cxxgpr_avx512 PRIVATE
-            /W4
-            /WX
-            /permissive-
-            /utf-8
-            /EHsc
-            /fp:precise
-            /arch:AVX512
-        )
-    else()
-        target_compile_options(cxxgpr_avx512 PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror
-            -Wconversion
-            -Wsign-conversion
-            -fno-fast-math
-            -ffp-contract=off
-            -mavx512f
-            -mavx512dq
-            -mavx512vl
-            -mfma
-            $<$<CXX_COMPILER_ID:Clang>:-Wno-defaulted-function-deleted>
-        )
-    endif()
     set(CXXGPR_AVX512_OBJECTS $<TARGET_OBJECTS:cxxgpr_avx512>)
 endif()
 
@@ -159,10 +132,8 @@ target_compile_definitions(cxxgpr
 target_link_libraries(cxxgpr
     PRIVATE
         nlohmann_json::nlohmann_json
+        MKL::MKL
 )
-if(NOT "${CXXGPR_BLAS_TARGET}" STREQUAL "")
-    target_link_libraries(cxxgpr PRIVATE "${CXXGPR_BLAS_TARGET}")
-endif()
 if(TARGET OpenMP::OpenMP_CXX)
     target_link_libraries(cxxgpr PRIVATE OpenMP::OpenMP_CXX)
 endif()

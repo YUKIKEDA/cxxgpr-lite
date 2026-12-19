@@ -305,7 +305,7 @@ namespace cxxgpr::detail
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        transform_periodic_d2_slice(&dist(0U, col), &out(0U, col), n_rows, neg_coeff, period);
+                        detail::periodic_d2(&dist(0U, col), &out(0U, col), n_rows, neg_coeff, period);
                     }
                     return {};
                 }
@@ -321,7 +321,7 @@ namespace cxxgpr::detail
                     for (std::ptrdiff_t col_s = 0; col_s < cols_s; ++col_s)
                     {
                         const auto col = static_cast<std::size_t>(col_s);
-                        transform_rq_slice(&dist(0U, col), &out(0U, col), n_rows, w_scale, alpha);
+                        detail::rq_s2(&dist(0U, col), &out(0U, col), n_rows, w_scale, alpha);
                     }
                     return {};
                 }
@@ -399,7 +399,7 @@ namespace cxxgpr::detail
                     return with_ard_ls(
                         k, cached_ls, [&](std::span<const double> ls)
                     {
-                        if (auto d = check_ard_dim<T>(x1.cols(), ls.size()); !d.has_value())
+                        if (auto d = check_ard_dim(x1.cols(), ls.size()); !d.has_value())
                         {
                             return d;
                         }
@@ -430,7 +430,7 @@ namespace cxxgpr::detail
                     return with_ard_ls(
                         k, cached_ls, [&](std::span<const double> ls)
                     {
-                        if (auto d = check_ard_dim<T>(x1.cols(), ls.size()); !d.has_value())
+                        if (auto d = check_ard_dim(x1.cols(), ls.size()); !d.has_value())
                         {
                             return d;
                         }
@@ -455,7 +455,7 @@ namespace cxxgpr::detail
                     const T neg_coeff = -T{2} / (ell * ell);
                     eval_cross_points_sq_dist_cols(
                         x1, x2, out, ArdWeightView<T>{}, [neg_coeff, period](T* col_ptr, std::size_t len)
-                    { transform_periodic_d2_slice_in_place(col_ptr, len, neg_coeff, period); }
+                    { detail::periodic_d2_in_place(col_ptr, len, neg_coeff, period); }
                     );
                     return {};
                 }
@@ -466,7 +466,7 @@ namespace cxxgpr::detail
                     const T w_scale = T{1} / (T{2} * alpha * ell * ell);
                     eval_cross_points_sq_dist_cols(
                         x1, x2, out, ArdWeightView<T>{}, [w_scale, alpha](T* col_ptr, std::size_t len)
-                    { transform_rq_slice_in_place(col_ptr, len, w_scale, alpha); }
+                    { detail::rq_s2_in_place(col_ptr, len, w_scale, alpha); }
                     );
                     return {};
                 }
@@ -475,7 +475,7 @@ namespace cxxgpr::detail
                     return with_ard_ls(
                         k, cached_ls, [&](std::span<const double> ls)
                     {
-                        if (auto d = check_ard_dim<T>(x1.cols(), ls.size()); !d.has_value())
+                        if (auto d = check_ard_dim(x1.cols(), ls.size()); !d.has_value())
                         {
                             return d;
                         }
@@ -485,7 +485,7 @@ namespace cxxgpr::detail
                             ls, inv_2alpha, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
                         {
                             eval_cross_points_sq_dist_cols(x1, x2, out, weights, [alpha](T* col_ptr, std::size_t len) {
-                                transform_rq_slice_in_place(col_ptr, len, T{1}, alpha);
+                                detail::rq_s2_in_place(col_ptr, len, T{1}, alpha);
                             });
                             return {};
                         }

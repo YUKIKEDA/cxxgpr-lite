@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: 自前で計算した二乗距離（ここでは円周上の弧長）からカーネルを評価し、
 // 座標カーネルと混在させ、座標カーネル向けに DistanceCache を再利用する。
-#include <cxxgpr/kernel/kernel.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cxxgpr/kernel/kernel.hpp>
 #include <iostream>
 #include <numbers>
 #include <optional>
@@ -79,6 +78,7 @@ namespace
         }
         return d2;
     }
+
     // [end]
 
 }  // namespace
@@ -94,17 +94,18 @@ int main()
     // [kernel]
     // k(a, b) = 2 * exp(-arc(a, b) / 1.0) + 0.1 * delta: 円周上の指数（Matern 1/2）カーネル。
     const ScalarDistance arc_slot;  // 新しいスロット。その同一性によってテーブルがカーネルに紐付けられる
-    const DistanceKernel<DistanceOnly> kernel =
-        DistanceKernel<DistanceOnly>(unwrap(ConstantKernel::create(2.0))) *
-            arc_slot.matern(unwrap(MaternKernel::create(1.0, MaternNu::OneHalf))) +
-        DistanceKernel<DistanceOnly>(unwrap(WhiteKernel::create(0.1)));
+    const DistanceKernel<DistanceOnly> kernel = DistanceKernel<DistanceOnly>(unwrap(ConstantKernel::create(2.0)))
+            * arc_slot.matern(unwrap(MaternKernel::create(1.0, MaternNu::OneHalf)))
+        + DistanceKernel<DistanceOnly>(unwrap(WhiteKernel::create(0.1)));
     // [end]
     std::cout << "num_params = " << kernel.num_params() << ", scalar slots = " << kernel.num_scalar_slots()
               << ", ARD slots = " << kernel.num_ard_slots() << '\n';
     expect(kernel.num_params() == 3 && kernel.num_scalar_slots() == 1 && kernel.num_ard_slots() == 0, "slot counts");
     const std::vector<SlotDescriptor> slots = kernel.slots();
-    expect(slots.size() == 1 && slots[0].id == arc_slot.slot() && !slots[0].ard_dims.has_value() && slots[0].at == 0,
-           "slot descriptor");
+    expect(
+        slots.size() == 1 && slots[0].id == arc_slot.slot() && !slots[0].ard_dims.has_value() && slots[0].at == 0,
+        "slot descriptor"
+    );
 
     // [prepare]
     const CompiledDistanceKernel<double> compiled = kernel.compile<double>();
@@ -144,8 +145,10 @@ int main()
     const CheckedDistanceStore<double>& cross_store = borrow(prepared_cross);
     std::vector<double> cross(2 * n);
     std::vector<double> cross_scratch(2 * n);
-    check(compiled.apply_cross(cross_store, std::nullopt, std::nullopt, MatrixMut<double>(cross.data(), 2, n),
-                               MatrixMut<double>(cross_scratch.data(), 2, n)));
+    check(compiled.apply_cross(
+        cross_store, std::nullopt, std::nullopt, MatrixMut<double>(cross.data(), 2, n),
+        MatrixMut<double>(cross_scratch.data(), 2, n)
+    ));
     // [end]
     std::cout << "k(1.0, 0.0) = " << cross[0] << " (hand " << 2.0 * std::exp(-1.0) << ")\n";
     expect(std::abs(cross[0] - 2.0 * std::exp(-1.0)) < 1e-5, "cross-covariance without white noise");
@@ -193,11 +196,11 @@ int main()
         }
     }
     const ArdDistance ard_slot = unwrap(ArdDistance::create(2));
-    const auto ard_kernel =
-        unwrap(ard_slot.rbf_ard(unwrap(RbfArdKernel::create(std::array<double, 2>{1.0, 2.0}))));
+    const auto ard_kernel = unwrap(ard_slot.rbf_ard(unwrap(RbfArdKernel::create(std::array<double, 2>{1.0, 2.0}))));
     const auto ard_compiled = ard_kernel.compile<double>();
-    const std::array<MatrixRef<double>, 2> tables{MatrixRef<double>(d2_t.data(), 3, 3),
-                                                  MatrixRef<double>(d2_s.data(), 3, 3)};
+    const std::array<MatrixRef<double>, 2> tables{
+        MatrixRef<double>(d2_t.data(), 3, 3), MatrixRef<double>(d2_s.data(), 3, 3)
+    };
     DistanceSource ard_source;
     ard_source.bind_ard(ard_slot.slot(), tables);
     const auto prepared_ard = ard_compiled.prepare_square(ard_source);
@@ -207,38 +210,46 @@ int main()
     const RfpMut<double> ard_gram(ard_gram_buf.data(), 3);
     check(ard_compiled.apply(ard_store, std::nullopt, ard_gram, RfpMut<double>(ard_scratch_buf.data(), 3)));
     // [end]
-    std::cout << "ARD K(1,0) = " << ard_gram.as_ref()(1, 0) << " (hand " << std::exp(-1.0) << "), dims = "
-              << ard_slot.dims() << '\n';
-    expect(std::abs(ard_gram.as_ref()(1, 0) - std::exp(-1.0)) < 1e-5 && ard_slot.dims() == 2,
-           "ARD from per-feature tables");
-    const auto wrong = ard_slot.matern_ard(unwrap(MaternArdKernel::create(std::array<double, 3>{1.0, 1.0, 1.0}, MaternNu::FiveHalves)));
+    std::cout << "ARD K(1,0) = " << ard_gram.as_ref()(1, 0) << " (hand " << std::exp(-1.0)
+              << "), dims = " << ard_slot.dims() << '\n';
+    expect(
+        std::abs(ard_gram.as_ref()(1, 0) - std::exp(-1.0)) < 1e-5 && ard_slot.dims() == 2, "ARD from per-feature tables"
+    );
+    const auto wrong = ard_slot.matern_ard(
+        unwrap(MaternArdKernel::create(std::array<double, 3>{1.0, 1.0, 1.0}, MaternNu::FiveHalves))
+    );
     expect(!wrong && wrong.error().code() == GprErrorCode::DimensionMismatch, "ARD leaf must match the slot");
     expect(!ArdDistance::create(0) && ArdDistance::create(0).error().code() == GprErrorCode::EmptyInput, "dims > 0");
     // 2 種類のスロット型におけるその他の葉ファクトリ。
     const auto rbf_k = arc_slot.rbf(unwrap(RbfKernel::create(1.0)));
     const auto per_k = arc_slot.periodic(unwrap(PeriodicKernel::create(1.0, 6.0)));
     const auto rq_k = arc_slot.rational_quadratic(unwrap(RationalQuadraticKernel::create(1.0, 1.0)));
-    const auto rq_ard_k = ard_slot.rational_quadratic_ard(unwrap(RationalQuadraticArdKernel::create(std::array<double, 2>{1.0, 1.0}, 1.0)));
-    expect(rbf_k.num_params() == 1 && per_k.num_params() == 2 && rq_k.num_params() == 2 && rq_ard_k.has_value(),
-           "slot leaf factories");
+    const auto rq_ard_k = ard_slot.rational_quadratic_ard(
+        unwrap(RationalQuadraticArdKernel::create(std::array<double, 2>{1.0, 1.0}, 1.0))
+    );
+    expect(
+        rbf_k.num_params() == 1 && per_k.num_params() == 2 && rq_k.num_params() == 2 && rq_ard_k.has_value(),
+        "slot leaf factories"
+    );
 
     // [with-points]
     // 外部供給の弧長距離と、数値共変量（ここでは各点のインデックス）上の座標カーネルを混在させる。
     const std::vector<double> index{0.0, 1.0, 2.0, 3.0, 4.0};
-    const DistanceKernel<WithPoints> mixed =
-        arc_slot.matern(unwrap(MaternKernel::create(1.0, MaternNu::OneHalf))) +
-        KernelSpec(unwrap(LinearKernel::create(0.5)));
+    const DistanceKernel<WithPoints> mixed = arc_slot.matern(unwrap(MaternKernel::create(1.0, MaternNu::OneHalf)))
+        + KernelSpec(unwrap(LinearKernel::create(0.5)));
     const auto mixed_compiled = mixed.compile<double>();
     std::vector<double> mixed_gram_buf(rfp_size(n), 0.0);
     const RfpMut<double> mixed_gram(mixed_gram_buf.data(), n);
     check(mixed_compiled.apply(store, MatrixRef<double>(index.data(), n, 1), mixed_gram, scratch));
     // [end]
     // k(0, 1) = exp(-0.5) + 0.5 * (0 * 1)、k(1, 2) = exp(-1.0) + 0.5 * (1 * 2)。
-    std::cout << "mixed requires_points = " << mixed_compiled.requires_points() << ", K(2,1) = "
-              << mixed_gram.as_ref()(2, 1) << '\n';
-    expect(mixed_compiled.requires_points() && std::abs(mixed_gram.as_ref()(1, 0) - std::exp(-0.5)) < 1e-5 &&
-               std::abs(mixed_gram.as_ref()(2, 1) - (std::exp(-1.0) + 0.5 * 2.0)) < 1e-5,
-           "supplied distance plus coordinate kernel");
+    std::cout << "mixed requires_points = " << mixed_compiled.requires_points()
+              << ", K(2,1) = " << mixed_gram.as_ref()(2, 1) << '\n';
+    expect(
+        mixed_compiled.requires_points() && std::abs(mixed_gram.as_ref()(1, 0) - std::exp(-0.5)) < 1e-5
+            && std::abs(mixed_gram.as_ref()(2, 1) - (std::exp(-1.0) + 0.5 * 2.0)) < 1e-5,
+        "supplied distance plus coordinate kernel"
+    );
     const auto promoted = kernel.with_points();
     expect(promoted.num_params() == kernel.num_params(), "with_points keeps the parameters");
 
@@ -253,17 +264,22 @@ int main()
     DistanceCache<double> cache = unwrap(DistanceCache<double>::build(x));
     std::cout << "cache: points = " << cache.num_points() << ", dims = " << cache.num_dims()
               << ", has_dist = " << cache.has_dist() << '\n';
-    const auto cached_kernel = KernelSpec(unwrap(RbfArdKernel::create(std::array<double, 2>{1.0, 2.0}))).compile<double>();
+    const auto cached_kernel =
+        KernelSpec(unwrap(RbfArdKernel::create(std::array<double, 2>{1.0, 2.0}))).compile<double>();
     std::vector<double> cached_gram_buf(rfp_size(3), 0.0);
     const RfpMut<double> cached_gram(cached_gram_buf.data(), 3);
     check(cached_kernel.apply_cached(x, cache, cached_gram, RfpMut<double>(ard_scratch_buf.data(), 3)));
     // [end]
     expect(cache.has_dist() && cache.dist_view().rows() == 3 && cache.dist_view().cols() == 3, "cache sizes");
     expect(std::abs(cache.dist_view()(1, 0) - (1.0 + 4.0)) < 1e-15, "cached squared distance");
-    expect(std::abs(cached_gram.as_ref()(1, 0) - ard_gram.as_ref()(1, 0)) < 1e-12,
-           "cached evaluation equals distance-table evaluation");
+    expect(
+        std::abs(cached_gram.as_ref()(1, 0) - ard_gram.as_ref()(1, 0)) < 1e-12,
+        "cached evaluation equals distance-table evaluation"
+    );
     cache.reset();
-    expect(!cache.has_dist() && cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_view().is_empty(), "reset");
+    expect(
+        !cache.has_dist() && cache.num_points() == 0 && cache.num_dims() == 0 && cache.dist_view().is_empty(), "reset"
+    );
 
     return all_ok ? 0 : 1;
 }

@@ -9,11 +9,9 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <utility>
 
 #include "kernel/exp_simd.hpp"
@@ -187,70 +185,13 @@ namespace cxxgpr::detail::leaf_eval_internal
         return T{1};
     }
 
-    /// @brief 連続スライス `src[0..len)` に対して `periodic` 動径変換を単一パス融合SIMDで `dst` へ評価します。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in] src 非負の二乗距離を保持する入力スライス（`dst` とのエイリアス可）。
-    /// @param[out] dst Periodic カーネル値が書き込まれる出力スライス。
-    /// @param[in] len スライスの要素数。
-    /// @param[in] inv_two_ell2_coeff 事前計算済みの負の乗数 `-2 / ell^2`。
-    /// @param[in] period 正の周期 `period > 0`。
-    template <KernelScalarConcept T>
-    inline void transform_periodic_d2_slice(
-        const T* src, T* dst, std::size_t len, T inv_two_ell2_coeff, T period
-    ) noexcept
-    {
-        detail::periodic_d2(src, dst, len, inv_two_ell2_coeff, period);
-    }
-
-    /// @brief 連続列スライス `col_ptr[0..len)` に対して `periodic` 動径変換をインプレースで適用します。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in,out] col_ptr 非負の二乗距離を保持する連続列スライス。
-    /// @param[in] len 列スライスの要素数。
-    /// @param[in] inv_two_ell2_coeff 事前計算済みの負の乗数 `-2 / ell^2`。
-    /// @param[in] period 正の周期 `period > 0`。
-    template <KernelScalarConcept T>
-    inline void transform_periodic_d2_slice_in_place(
-        T* col_ptr, std::size_t len, T inv_two_ell2_coeff, T period
-    ) noexcept
-    {
-        detail::periodic_d2_in_place(col_ptr, len, inv_two_ell2_coeff, period);
-    }
-
-    /// @brief 連続スライス `src[0..len)` に対して `rational_quadratic` 動径変換を単一パス融合SIMDで `dst`
-    /// へ評価します。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in] src 非負の二乗距離を保持する入力スライス（`dst` とのエイリアス可）。
-    /// @param[out] dst Rational Quadratic カーネル値が書き込まれる出力スライス。
-    /// @param[in] len スライスの要素数。
-    /// @param[in] w_scale 生の `d^2` を `w` に変換するスケール係数（既にスケーリング済みの場合は `T{1}`）。
-    /// @param[in] alpha 有理二次カーネルの形状パラメータ `alpha > 0`。
-    template <KernelScalarConcept T>
-    inline void transform_rq_slice(const T* src, T* dst, std::size_t len, T w_scale, T alpha) noexcept
-    {
-        detail::rq_s2(src, dst, len, w_scale, alpha);
-    }
-
-    /// @brief 連続スライス `col_ptr[0..len)` に対して `rational_quadratic` 動径変換をインプレースで適用します。
-    /// @tparam T 格納用浮動小数点スカラー型。
-    /// @param[in,out] col_ptr `w >= 0`（または `w_scale` を乗じる前の `d^2`）を保持する連続列スライス。
-    /// @param[in] len 列スライスの要素数。
-    /// @param[in] w_scale 生の `d^2` を `w` に変換するスケール係数（既にスケーリング済みの場合は `T{1}`）。
-    /// @param[in] alpha 有理二次カーネルの形状パラメータ `alpha > 0`。
-    template <KernelScalarConcept T>
-    inline void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
-    {
-        detail::rq_s2_in_place(col_ptr, len, w_scale, alpha);
-    }
-
     /// @brief 点行列の特徴次元数がARDカーネルリーフと一致することを検証します。
     /// @details `x_dim != expected` の場合、`GprErrorCode::DimensionMismatch` を返します。
-    /// @tparam T 格納用浮動小数点スカラー型。
     /// @param[in] x_dim 入力点行列の列数。
     /// @param[in] expected ARDリーフが期待する長さスケール数。
     /// @return 一致時は空の `expected`、不一致時は次元不一致エラー。
     /// @retval GprErrorCode::DimensionMismatch `x_dim != expected` の場合。
-    template <KernelScalarConcept T>
-    [[nodiscard]] std::expected<void, GprError> check_ard_dim(std::size_t x_dim, std::size_t expected)
+    [[nodiscard]] inline std::expected<void, GprError> check_ard_dim(std::size_t x_dim, std::size_t expected)
     {
         if (x_dim != expected)
         {

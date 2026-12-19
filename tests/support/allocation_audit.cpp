@@ -8,7 +8,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <new>
@@ -18,13 +17,6 @@ namespace
 
     /// @brief 追跡対象のグローバル operator new 呼び出しごとに加算されるスレッドローカルカウンタ。
     thread_local std::size_t g_thread_alloc_count = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-    /// @brief 追跡対象の operator new 呼び出しごとに更新されるスレッドローカル累積バイトカウンタ。
-    thread_local std::size_t g_thread_alloc_bytes = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-    /// @brief アクティブな AllocationBytesScope 内で観測されたスレッドローカル単一確保最大バイト数。
-    thread_local std::size_t g_thread_max_alloc_bytes =
-        0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
     /// @brief デッドストア除去を防ぐため touch_for_test() が書き込む volatile ポインタシンク。
     volatile const void* g_escape_sink = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -37,8 +29,6 @@ namespace
     {
         // 失敗した確保も監査カウンタに現れるよう malloc より前に加算する。
         ++g_thread_alloc_count;
-        g_thread_alloc_bytes += size;
-        g_thread_max_alloc_bytes = std::max(g_thread_max_alloc_bytes, size);
         // 各 libc 実装間で移植性のある非ヌル返却を得るため、0 バイト確保は 1 バイトに丸める。
         return std::malloc(size == 0 ? 1 : size);
     }
@@ -51,8 +41,6 @@ namespace
     void* alloc_aligned(std::size_t size, std::size_t alignment) noexcept
     {
         ++g_thread_alloc_count;
-        g_thread_alloc_bytes += size;
-        g_thread_max_alloc_bytes = std::max(g_thread_max_alloc_bytes, size);
         // アラインメントがプラットフォーム最小値（>= sizeof(void*)）を満たすようにする。
         const std::size_t effective_align = alignment < sizeof(void*) ? sizeof(void*) : alignment;
         const std::size_t effective_size = size == 0 ? effective_align : size;
@@ -269,14 +257,6 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 namespace cxxgpr::test_support
 {
 
-    /// @brief 追跡対象の C++ ヒープ確保回数のスレッドローカル累積値を返す。
-    /// @details 上書きされたすべてのグローバル operator new 関数で更新されるスレッドローカルカウンタを読み取る。
-    /// @return 呼び出しスレッドでの追跡対象確保の累積回数。
-    std::size_t thread_allocation_count() noexcept
-    {
-        return g_thread_alloc_count;
-    }
-
     /// @brief デッドストア除去を抑止するため volatile シンク経由でポインタを観測する。
     /// @details 指し先を読み取ったり参照外ししたりせず、ptr をグローバル volatile シンクに書き込む。
     /// @param[in] ptr 生存状態を維持すべきテストデータへのポインタ。
@@ -285,14 +265,11 @@ namespace cxxgpr::test_support
         g_escape_sink = ptr;
     }
 
-    /// @brief thread_allocation_count() のスナップショットを取得する。
+    /// @brief スレッドローカル確保カウンタのスナップショットを取得する。
     /// @details アクティブなスコープに対する基準 C++ 確保カウンタを記録する。
-    /// @param[in] mode 確保監査モード。
     /// @param[in] expectation 破棄時に追跡対象確保がゼロであることを表明するかどうか。
     /// @param[in] loc スコープ退出時の失敗診断に使用する呼び出し元のソース位置。
-    NoAllocationScope::NoAllocationScope(
-        AuditMode /*mode*/, AuditExpectation expectation, std::source_location loc
-    ) noexcept :
+    NoAllocationScope::NoAllocationScope(AuditExpectation expectation, std::source_location loc) noexcept :
         start_count_(g_thread_alloc_count),
         expectation_(expectation),
         loc_(loc)
@@ -300,7 +277,6 @@ namespace cxxgpr::test_support
     }
 
     /// @brief 設定されている場合に確保ゼロを表明する。
-    /// @details GoogleTest 失敗を報告する前に prev_eigen_allowed_ を復元し、入れ子不変条件を維持する。
     NoAllocationScope::~NoAllocationScope() noexcept
     {
         const std::size_t delta = g_thread_alloc_count - start_count_;
@@ -317,34 +293,6 @@ namespace cxxgpr::test_support
     std::size_t NoAllocationScope::delta_allocations() const noexcept
     {
         return g_thread_alloc_count - start_count_;
-    }
-
-    /// @brief 累積バイト数をスナップショットし、スレッドローカル単一確保最大値をリセットする。
-    AllocationBytesScope::AllocationBytesScope() noexcept :
-        start_bytes_(g_thread_alloc_bytes),
-        prev_max_bytes_(g_thread_max_alloc_bytes)
-    {
-        g_thread_max_alloc_bytes = 0U;
-    }
-
-    /// @brief 破棄時に外側スコープの単一確保ピークバイト数を復元する。
-    AllocationBytesScope::~AllocationBytesScope() noexcept
-    {
-        g_thread_max_alloc_bytes = std::max(prev_max_bytes_, g_thread_max_alloc_bytes);
-    }
-
-    /// @brief スコープ構築以降に C++ ヒープ確保で要求された累積バイト数を返す。
-    /// @return 構築以降に呼び出しスレッドで確保された総バイト数。
-    std::size_t AllocationBytesScope::delta_bytes() const noexcept
-    {
-        return g_thread_alloc_bytes - start_bytes_;
-    }
-
-    /// @brief このスコープ中に要求された最大の単一 C++ ヒープ確保サイズを返す。
-    /// @return 呼び出しスレッドでの単一確保ピークサイズ（バイト）。
-    std::size_t AllocationBytesScope::max_single_allocation_bytes() const noexcept
-    {
-        return g_thread_max_alloc_bytes;
     }
 
 }  // namespace cxxgpr::test_support

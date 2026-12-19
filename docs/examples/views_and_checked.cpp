@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // 行列ビュー、予測結果構造体、およびチェック付き算術／検証ヘルパー。
+#include <array>
+#include <cstddef>
 #include <cxxgpr/core/checked.hpp>
 #include <cxxgpr/core/error.hpp>
 #include <cxxgpr/core/views.hpp>
-
-#include <array>
-#include <cstddef>
 #include <expected>
 #include <iostream>
 #include <limits>
@@ -30,7 +29,11 @@ int main()
 
     // [layout]
     // 行優先の元データ: サンプルごとに 1 配列（3 サンプル、2 特徴量）。
-    const std::vector<std::array<double, 2>> samples{{1.0, 10.0}, {2.0, 20.0}, {3.0, 30.0}};
+    const std::vector<std::array<double, 2>> samples{
+        {1.0, 10.0},
+        {2.0, 20.0},
+        {3.0, 30.0}
+    };
     // 列優先バッファ: 特徴量 0 の全要素に続けて特徴量 1 の全要素を配置する。
     std::vector<double> column_major(samples.size() * 2U);
     for (std::size_t row = 0; row < samples.size(); ++row)
@@ -121,9 +124,13 @@ int main()
     const std::array<double, 4> bad{0.0, 1.0, std::numeric_limits<double>::quiet_NaN(), 3.0};
     ok = ok && cxxgpr::require_nonempty(4U).has_value();
     ok = ok && expect_code("require_nonempty(0)", cxxgpr::require_nonempty(0U), cxxgpr::GprErrorCode::EmptyInput);
-    ok = ok && expect_code("require_count(3, 4)", cxxgpr::require_count(3U, 4U, "y"), cxxgpr::GprErrorCode::LengthMismatch);
-    ok = ok && expect_code("require_finite(bad)", cxxgpr::require_finite(std::span<const double>(bad)),
-                           cxxgpr::GprErrorCode::NonFiniteInput);
+    ok = ok
+        && expect_code("require_count(3, 4)", cxxgpr::require_count(3U, 4U, "y"), cxxgpr::GprErrorCode::LengthMismatch);
+    ok = ok
+        && expect_code(
+            "require_finite(bad)", cxxgpr::require_finite(std::span<const double>(bad)),
+            cxxgpr::GprErrorCode::NonFiniteInput
+        );
     ok = ok && cxxgpr::require_finite(std::span<const double>(good)).has_value();
     // [end]
 
@@ -133,9 +140,9 @@ int main()
     prediction.variance = {0.04, 0.09};
     const cxxgpr::PredictOptions latent{.variance_kind = cxxgpr::VarianceKind::Latent};
     const cxxgpr::PredictOptions defaults;
-    std::cout << "default options are Observation: "
-              << (defaults.variance_kind == cxxgpr::VarianceKind::Observation) << ", options equal: "
-              << (latent == defaults) << ", prediction == itself: " << (prediction == prediction) << '\n';
+    std::cout << "default options are Observation: " << (defaults.variance_kind == cxxgpr::VarianceKind::Observation)
+              << ", options equal: " << (latent == defaults) << ", prediction == itself: " << (prediction == prediction)
+              << '\n';
     ok = ok && latent != defaults && prediction == prediction;
     // [end]
 

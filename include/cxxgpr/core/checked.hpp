@@ -169,7 +169,8 @@ namespace cxxgpr
     [[nodiscard]] std::expected<void, GprError> require_nonempty(std::size_t n) noexcept;
 
     /// @brief actual と expected の一致を検証し、不一致の場合は LengthMismatch を返す。
-    /// @details 一致時の高速パスをインラインで処理し、診断メッセージ整形は detail::make_count_mismatch_error() へ委譲する。
+    /// @details 一致時の高速パスをインラインで処理し、診断メッセージ整形は detail::make_count_mismatch_error()
+    /// へ委譲する。
     /// @param[in] actual 観測された個数。
     /// @param[in] expected 要求される個数。
     /// @param[in] what 診断メッセージ用の人間可読なラベル。

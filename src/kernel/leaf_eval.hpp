@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file leaf_eval.hpp
-/// @brief 内部カーネルリーフ評価、勾配、ヘッセ行列、およびパックARDディスパッチの宣言。
+/// @brief 内部カーネルリーフ評価、パラメータ操作、およびパックARDディスパッチの宣言。
 /// @details 二乗距離、座標、およびパック下三角ARD入力にわたって KernelSpec、CompiledKernel、
 /// CompiledDistanceKernel で共有される低レベルリーフ演算を宣言します。
 #pragma once
@@ -47,6 +47,29 @@ namespace cxxgpr::detail
     /// @param[in] leaf 検査対象のカーネルリーフバリアント。
     /// @return `leaf` に必要な `CoordMode`。
     [[nodiscard]] CoordMode leaf_coord_mode(const KernelLeaf& leaf) noexcept;
+
+    /// @brief 合成演算子をまたいで 2 つのリーフまたは部分木の `CoordMode` 要件を結合します。
+    /// @details `CoordMode::Either` は単位元として振る舞い、異なる `Dist` と `Points` の組は `CoordMode::Mixed`
+    /// になります。
+    /// @param[in] a 左の子ノードの座標モード。
+    /// @param[in] b 右の子ノードの座標モード。
+    /// @return 両部分木の要件を包含する `CoordMode`。
+    [[nodiscard]] constexpr CoordMode combine_coord_mode(CoordMode a, CoordMode b) noexcept
+    {
+        if (a == b)
+        {
+            return a;
+        }
+        if (a == CoordMode::Either)
+        {
+            return b;
+        }
+        if (b == CoordMode::Either)
+        {
+            return a;
+        }
+        return CoordMode::Mixed;
+    }
 
     /// @brief 単一のカーネルリーフが所有する対数空間ハイパーパラメータ数を返します。
     /// @details アクティブなバリアント要素の `num_params()` に委譲します。

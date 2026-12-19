@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: std::expected<T, GprError> で返されるエラーを検査して対処する。
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <cxxgpr/core/error.hpp>
 #include <cxxgpr/core/interval.hpp>
 #include <cxxgpr/core/likelihood.hpp>
@@ -7,10 +10,6 @@
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/optimizer/optimizer.hpp>
 #include <cxxgpr/persist/persist.hpp>
-
-#include <array>
-#include <cmath>
-#include <cstddef>
 #include <expected>
 #include <iostream>
 #include <limits>
@@ -31,28 +30,48 @@ namespace
     {
         switch (code)
         {
-            case GprErrorCode::EmptyInput: return "EmptyInput";
-            case GprErrorCode::SizeOverflow: return "SizeOverflow";
-            case GprErrorCode::LengthMismatch: return "LengthMismatch";
-            case GprErrorCode::DimensionMismatch: return "DimensionMismatch";
-            case GprErrorCode::IndexOutOfRange: return "IndexOutOfRange";
-            case GprErrorCode::NonFiniteInput: return "NonFiniteInput";
-            case GprErrorCode::NonFiniteKernelValue: return "NonFiniteKernelValue";
-            case GprErrorCode::InvalidHyperparameter: return "InvalidHyperparameter";
-            case GprErrorCode::InvalidNoiseVariance: return "InvalidNoiseVariance";
-            case GprErrorCode::InvalidInterval: return "InvalidInterval";
-            case GprErrorCode::InvalidConfig: return "InvalidConfig";
-            case GprErrorCode::InvalidDistance: return "InvalidDistance";
-            case GprErrorCode::DistanceSlot: return "DistanceSlot";
-            case GprErrorCode::UnsupportedKernelOperation: return "UnsupportedKernelOperation";
-            case GprErrorCode::CholeskyFailed: return "CholeskyFailed";
-            case GprErrorCode::NonPositiveDefiniteMatrix: return "NonPositiveDefiniteMatrix";
-            case GprErrorCode::WorkspaceTooSmall: return "WorkspaceTooSmall";
-            case GprErrorCode::PersistFailed: return "PersistFailed";
-            case GprErrorCode::UnsupportedPersistVersion: return "UnsupportedPersistVersion";
+            case GprErrorCode::EmptyInput:
+                return "EmptyInput";
+            case GprErrorCode::SizeOverflow:
+                return "SizeOverflow";
+            case GprErrorCode::LengthMismatch:
+                return "LengthMismatch";
+            case GprErrorCode::DimensionMismatch:
+                return "DimensionMismatch";
+            case GprErrorCode::IndexOutOfRange:
+                return "IndexOutOfRange";
+            case GprErrorCode::NonFiniteInput:
+                return "NonFiniteInput";
+            case GprErrorCode::NonFiniteKernelValue:
+                return "NonFiniteKernelValue";
+            case GprErrorCode::InvalidHyperparameter:
+                return "InvalidHyperparameter";
+            case GprErrorCode::InvalidNoiseVariance:
+                return "InvalidNoiseVariance";
+            case GprErrorCode::InvalidInterval:
+                return "InvalidInterval";
+            case GprErrorCode::InvalidConfig:
+                return "InvalidConfig";
+            case GprErrorCode::InvalidDistance:
+                return "InvalidDistance";
+            case GprErrorCode::DistanceSlot:
+                return "DistanceSlot";
+            case GprErrorCode::UnsupportedKernelOperation:
+                return "UnsupportedKernelOperation";
+            case GprErrorCode::CholeskyFailed:
+                return "CholeskyFailed";
+            case GprErrorCode::NonPositiveDefiniteMatrix:
+                return "NonPositiveDefiniteMatrix";
+            case GprErrorCode::WorkspaceTooSmall:
+                return "WorkspaceTooSmall";
+            case GprErrorCode::PersistFailed:
+                return "PersistFailed";
+            case GprErrorCode::UnsupportedPersistVersion:
+                return "UnsupportedPersistVersion";
         }
         return "unknown";
     }
+
     // [end]
 
     // [report]
@@ -85,6 +104,7 @@ namespace
                 return Reaction::FixCaller;
         }
     }
+
     // [end]
 
     // [give-up]
@@ -100,6 +120,7 @@ namespace
             return std::unexpected(cxxgpr::GprError::invalid_config("custom optimizer gave up"));
         }
     };
+
     // [end]
 }  // namespace
 
@@ -117,9 +138,9 @@ int main()
     }
     const auto kernel = KernelSpec(ConstantKernel::create(1.0).value()) * KernelSpec(RbfKernel::create(0.3).value());
     const auto likelihood = GaussianLikelihood::create(0.01)
-        .and_then([](const GaussianLikelihood& lik)
-                  { return lik.with_bounds(Interval::positive(1e-4, 1.0).value()); })
-        .value();
+                                .and_then([](const GaussianLikelihood& lik) {
+        return lik.with_bounds(Interval::positive(1e-4, 1.0).value());
+    }).value();
     const auto trainer = Gpr<optimizer::NelderMead>(kernel).with_likelihood(likelihood);
 
     // [check]
@@ -175,7 +196,8 @@ int main()
         && *outside.error().interval_value() == 5.0 && *bad_interval.error().interval_lo() == 2.0;
 
     // [cholesky]
-    // 巨大なスケールと極小のノイズを持つランク 1 の定数カーネルは CholeskyFailed を引き起こす。ノイズを増やすと回復する。
+    // 巨大なスケールと極小のノイズを持つランク 1 の定数カーネルは CholeskyFailed
+    // を引き起こす。ノイズを増やすと回復する。
     std::vector<double> xs;
     std::vector<double> ys;
     for (std::size_t i = 0; i < 64U; ++i)
@@ -190,8 +212,8 @@ int main()
     if (!strict)
     {
         const auto& e = strict.error();
-        std::cout << code_name(e.code()) << ": matrix order " << *e.matrix_size()
-                  << ", stage " << (*e.cholesky_stage() == CholeskyStage::Fit ? "Fit" : "Predict") << '\n';
+        std::cout << code_name(e.code()) << ": matrix order " << *e.matrix_size() << ", stage "
+                  << (*e.cholesky_stage() == CholeskyStage::Fit ? "Fit" : "Predict") << '\n';
     }
     const auto recovered = Gpr<optimizer::Fixed>(KernelSpec(ConstantKernel::create(1.0).value()))
                                .with_noise_variance(1e-2)
@@ -205,19 +227,16 @@ int main()
     ok = ok && !strict && strict.error().code() == GprErrorCode::CholeskyFailed && recovered.has_value();
 
     // [and-then]
-    const auto chained = trainer.with_noise_variance(0.02).and_then(
-        [&](const auto& configured) { return configured.with_likelihood(likelihood).fit(x, x.size(), 1U, y); }
-    );
-    const auto chained_bad = trainer.with_noise_variance(-0.02).and_then(
-        [&](const auto& configured) { return configured.fit(x, x.size(), 1U, y); }
-    );
-    const auto mean_at_half = chained.and_then(
-        [](const auto& model)
-        {
-            const std::array<double, 1> q{0.5};
-            return model.predict(q, 1U, 1U);
-        }
-    ).transform([](const Prediction<double>& p) { return p.mean[0]; });
+    const auto chained = trainer.with_noise_variance(0.02).and_then([&](const auto& configured)
+    { return configured.with_likelihood(likelihood).fit(x, x.size(), 1U, y); });
+    const auto chained_bad = trainer.with_noise_variance(-0.02).and_then([&](const auto& configured)
+    { return configured.fit(x, x.size(), 1U, y); });
+    const auto mean_at_half = chained
+                                  .and_then([](const auto& model)
+    {
+        const std::array<double, 1> q{0.5};
+        return model.predict(q, 1U, 1U);
+    }).transform([](const Prediction<double>& p) { return p.mean[0]; });
     std::cout << "chained mean at 0.5: " << mean_at_half.value_or(-99.0)
               << ", failing chain stops at: " << code_name(chained_bad.error().code()) << '\n';
     // [end]
@@ -235,7 +254,8 @@ int main()
     bool threw = false;
     try
     {
-        (void)bad_length.value();  // エラー状態の expected に対する value() 呼び出しは std::bad_expected_access<GprError> を送出する
+        (void)bad_length.value();  // エラー状態の expected に対する value() 呼び出しは
+                                   // std::bad_expected_access<GprError> を送出する
     }
     catch (const std::bad_expected_access<GprError>& ex)
     {
@@ -246,18 +266,22 @@ int main()
     ok = ok && threw;
 
     // [factories]
-    const auto distance_error = GprError::invalid_distance(2U, 0U, std::pair<std::size_t, std::size_t>{1U, 2U}, "negative entry");
+    const auto distance_error =
+        GprError::invalid_distance(2U, 0U, std::pair<std::size_t, std::size_t>{1U, 2U}, "negative entry");
     std::cout << "invalid_distance: " << distance_error.message() << " | slot " << *distance_error.distance_slot()
-              << ", dim " << *distance_error.distance_dim() << ", pair (" << distance_error.distance_pair()->first << ", "
-              << distance_error.distance_pair()->second << "), reason \"" << *distance_error.distance_reason() << "\"\n";
+              << ", dim " << *distance_error.distance_dim() << ", pair (" << distance_error.distance_pair()->first
+              << ", " << distance_error.distance_pair()->second << "), reason \"" << *distance_error.distance_reason()
+              << "\"\n";
     const GprError slot_error = GprError::distance_slot(SlotErrorKind::Missing, 1U);
     std::cout << "distance_slot: " << slot_error.message() << '\n';
     std::cout << "size_overflow: " << GprError::size_overflow().message() << '\n';
     std::cout << "non_finite_kernel_value: " << GprError::non_finite_kernel_value().message() << '\n';
     std::cout << "non_positive_definite_matrix: " << GprError::non_positive_definite_matrix().message() << '\n';
-    std::cout << "unsupported_kernel_operation: " << GprError::unsupported_kernel_operation("no coordinates").message() << '\n';
+    std::cout << "unsupported_kernel_operation: " << GprError::unsupported_kernel_operation("no coordinates").message()
+              << '\n';
     std::cout << "workspace_too_small: " << GprError::workspace_too_small().message() << '\n';
-    std::cout << "invalid_hyperparameter: " << GprError::invalid_hyperparameter("scale must be positive").message() << '\n';
+    std::cout << "invalid_hyperparameter: " << GprError::invalid_hyperparameter("scale must be positive").message()
+              << '\n';
     std::cout << "length_mismatch: " << GprError::length_mismatch("expected 3 values").message() << '\n';
     std::cout << "index_out_of_range: " << GprError::index_out_of_range("leaf 4 of 3").message() << '\n';
     std::cout << "persist_failed: " << GprError::persist_failed(PersistErrorKind::Config, "bad json").message() << '\n';
@@ -268,7 +292,8 @@ int main()
     std::cout << "dimension_mismatch: " << GprError::dimension_mismatch(2U, 3U).message() << '\n';
     std::cout << "cholesky_failed: " << GprError::cholesky_failed(10U, CholeskyStage::Predict).message() << '\n';
     std::cout << "invalid_interval_bounds: " << GprError::invalid_interval_bounds(2.0, 1.0).message() << '\n';
-    std::cout << "invalid_interval_out_of_range: " << GprError::invalid_interval_out_of_range(5.0, 0.0, 1.0).message() << '\n';
+    std::cout << "invalid_interval_out_of_range: " << GprError::invalid_interval_out_of_range(5.0, 0.0, 1.0).message()
+              << '\n';
     std::cout << "invalid_noise_variance: " << GprError::invalid_noise_variance("must be positive").message() << '\n';
     // [end]
     ok = ok && *distance_error.distance_slot() == 2U && *distance_error.distance_dim() == 0U
@@ -292,8 +317,7 @@ int main()
     // [end]
     ok = ok && missing.error().code() == GprErrorCode::PersistFailed
         && classify(missing.error().code()) == Reaction::Environment
-        && classify(strict.error().code()) == Reaction::Retry
-        && classify(empty.error().code()) == Reaction::FixCaller;
+        && classify(strict.error().code()) == Reaction::Retry && classify(empty.error().code()) == Reaction::FixCaller;
 
     std::cout << (ok ? "OK" : "FAILED") << '\n';
     return ok ? 0 : 1;

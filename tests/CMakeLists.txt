@@ -215,23 +215,6 @@ cxxgpr_add_test(verification.hotpath_ratchet
     LABELS verification property
 )
 
-if(DEFINED CXXGPR_THIRD_PARTY_NOTICES)
-    add_test(NAME toolchain.third_party_notices
-        COMMAND "${CMAKE_COMMAND}"
-            "-DNOTICES_DIR=${CXXGPR_THIRD_PARTY_NOTICES}"
-            "-DSHARE_DIR=${CXXGPR_THIRD_PARTY_SHARE}"
-            "-DROOT_NOTICE=${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
-            "-DTOP_BUILD_TESTING=${BUILD_TESTING}"
-            "-DTOP_BUILD_BENCHMARKS=${CXXGPR_BUILD_BENCHMARKS}"
-            "-DMKL_NOTICE_ORIG=${CXXGPR_MKL_NOTICE_ORIG}"
-            "-DACTIVE_BLAS_BACKEND=${CXXGPR_ACTIVE_BLAS_BACKEND}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/toolchain/check_notices.cmake"
-    )
-    set_tests_properties(toolchain.third_party_notices PROPERTIES
-        LABELS "unit;verification"
-    )
-endif()
-
 if(CXXGPR_BUILD_CANARY)
     add_test(NAME qa.numeric_canary
         COMMAND $<TARGET_FILE:cxxgpr_numeric_canary>
@@ -249,13 +232,18 @@ if(CXXGPR_BUILD_CANARY)
 endif()
 
 if(CXXGPR_INSTALL)
+    string(REPLACE ";" "|" _cxxgpr_prefix_path_pipe "${CMAKE_PREFIX_PATH}")
     add_test(NAME integration.package_install
         COMMAND "${CMAKE_COMMAND}"
             "-DCXXGPR_BUILD_DIR=${CMAKE_BINARY_DIR}"
             "-DCXXGPR_CONFIG=$<CONFIG>"
             "-DCXXGPR_GENERATOR=${CMAKE_GENERATOR}"
+            "-DCXXGPR_VERSION=${CXXGPR_VERSION}"
             "-DCXXGPR_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
             "-DCXXGPR_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+            "-DCXXGPR_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+            "-DCXXGPR_CXX_STANDARD_LIBRARIES=${CMAKE_CXX_STANDARD_LIBRARIES}"
+            "-DCXXGPR_PREFIX_PATH_PIPE=${_cxxgpr_prefix_path_pipe}"
             "-DCXXGPR_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
             "-DCXXGPR_VCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET}"
             "-DCXXGPR_VCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}"

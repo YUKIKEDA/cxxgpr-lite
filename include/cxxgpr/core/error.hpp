@@ -202,7 +202,8 @@ namespace cxxgpr
         [[nodiscard]] static GprError invalid_config(std::string reason);
 
         /// @brief スロット、ARD 次元、行列座標対、および原因を特定する InvalidDistance エラーを構築する。
-        /// @details 外側のラッパーが未設定のスロットや次元インデックスを補完できるよう、指定された位置メタデータをすべて保持する。
+        /// @details
+        /// 外側のラッパーが未設定のスロットや次元インデックスを補完できるよう、指定された位置メタデータをすべて保持する。
         /// @param[in] slot 違反が発生した任意の距離スロットインデックス。
         /// @param[in] dim 距離ソース内の任意の ARD 次元インデックス。
         /// @param[in] pair 問題のある要素の任意の (row, col) 行列座標。
