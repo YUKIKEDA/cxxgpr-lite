@@ -143,7 +143,8 @@ namespace cxxgpr
     /// @param[in] params 候補の log(sigma_n^2) を保持する長さ 1 の入力スパン。
     /// @return 成功時は空の expected、検証失敗時は GprError。
     /// @retval GprErrorCode::LengthMismatch params.size() != 1 の場合。
-    /// @retval GprErrorCode::InvalidNoiseVariance params[0] が非有限、または exp() がオーバーフロー/アンダーフローする場合。
+    /// @retval GprErrorCode::InvalidNoiseVariance params[0] が非有限、または exp()
+    /// がオーバーフロー/アンダーフローする場合。
     /// @retval GprErrorCode::InvalidInterval exp(params[0]) が bounds() の範囲外の場合。
     std::expected<void, GprError> GaussianLikelihood::set_params(std::span<const double> params)
     {

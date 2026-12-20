@@ -27,8 +27,6 @@ namespace
     using cxxgpr::GprError;
     /// @brief GprErrorCode を無名テスト名前空間に導入する。
     using cxxgpr::GprErrorCode;
-    /// @brief 確保の AuditMode 列挙型を無名テスト名前空間に導入する。
-    using cxxgpr::test_support::AuditMode;
     /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
     /// @brief ColumnwiseInput 仕様ビルダーを無名テスト名前空間に導入する。
@@ -226,7 +224,7 @@ namespace
     }
 
     /// @brief FittedColumnwiseInput の apply/inverse メソッドがヒープ確保ゼロであることを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内で apply、inverse_apply、apply_into、
+    /// @details NoAllocationScope 内で apply、inverse_apply、apply_into、
     /// inverse_apply_into を実行し delta_allocations() == 0 を確認する。
     TEST(TransformColumnwiseTest, HotPathZeroAllocation)
     {
@@ -238,7 +236,7 @@ namespace
         std::array<double, 6> mut_buf = x;
         std::array<double, 6> out_buf{};
         {
-            const NoAllocationScope audit(AuditMode::CppOnly);
+            const NoAllocationScope audit;
             ASSERT_TRUE(fitted->apply(mut_buf, 3, 2).has_value());
             ASSERT_TRUE(fitted->inverse_apply(mut_buf, 3, 2).has_value());
             ASSERT_TRUE(fitted->apply_into(x, 3, 2, out_buf).has_value());

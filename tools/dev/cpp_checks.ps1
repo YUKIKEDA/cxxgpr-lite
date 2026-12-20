@@ -20,7 +20,7 @@ function Get-CppFiles {
 }
 
 if ($Mode -eq 'format-check') {
-    $files = Get-CppFiles -Roots @('include', 'src', 'tests', 'qa', 'benchmarks')
+    $files = Get-CppFiles -Roots @('include', 'src', 'tests', 'qa', 'benchmarks', 'docs/examples')
     if ($files.Count -eq 0) {
         exit 0
     }
@@ -29,7 +29,7 @@ if ($Mode -eq 'format-check') {
 }
 
 if ($Mode -eq 'format') {
-    $files = Get-CppFiles -Roots @('include', 'src', 'tests', 'qa', 'benchmarks')
+    $files = Get-CppFiles -Roots @('include', 'src', 'tests', 'qa', 'benchmarks', 'docs/examples')
     if ($files.Count -gt 0) {
         clang-format -i @files
         if ($LASTEXITCODE -ne 0) {

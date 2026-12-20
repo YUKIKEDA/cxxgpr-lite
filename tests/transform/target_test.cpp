@@ -28,8 +28,6 @@ namespace
     using cxxgpr::GprErrorCode;
     /// @brief PersistErrorKind を無名テスト名前空間に導入する。
     using cxxgpr::PersistErrorKind;
-    /// @brief 確保の AuditMode 列挙型を無名テスト名前空間に導入する。
-    using cxxgpr::test_support::AuditMode;
     /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
     /// @brief FittedMinMaxTarget を無名テスト名前空間に導入する。
@@ -276,7 +274,7 @@ namespace
     }
 
     /// @brief 組込みの IdentityTarget、StandardizeTarget、MinMaxTarget がヒープ確保ゼロであることを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内でインプレース・非インプレース計 8 操作を実行し、
+    /// @details NoAllocationScope 内でインプレース・非インプレース計 8 操作を実行し、
     /// delta_allocations() == 0 を確認する。
     TEST(TransformTargetTest, HotPathZeroAllocationForBuiltins)
     {
@@ -293,7 +291,7 @@ namespace
         std::array<double, 3> out_buf{};
         for (const auto* map : {id->get(), st->get(), mm->get()})
         {
-            const NoAllocationScope audit(AuditMode::CppOnly);
+            const NoAllocationScope audit;
             ASSERT_TRUE(map->transform(mut_buf).has_value());
             ASSERT_TRUE(map->inverse_transform_mean(mut_buf).has_value());
             ASSERT_TRUE(map->inverse_transform_variance(mut_buf).has_value());

@@ -18,31 +18,6 @@
 namespace cxxgpr::transform
 {
 
-    namespace
-    {
-
-        /// @brief 多相変換 unique_ptr のベクタをディープクローンする。
-        /// @details 出力先ベクタを構築する際、ヌルポインタはスキップする。
-        /// @tparam Ptr clone() を公開するスマートポインタ型。
-        /// @param[in] src 多相変換ポインタのコピー元ベクタ。
-        /// @return src 内の非ヌル要素すべてのクローンを保持するベクタ。
-        template <typename Ptr> std::vector<Ptr> clone_ptr_vec(const std::vector<Ptr>& src)
-        {
-            // 事前に十分な容量を確保し、各要素をクローンする際にヌルエントリをスキップする。
-            std::vector<Ptr> out;
-            out.reserve(src.size());
-            for (const auto& item : src)
-            {
-                if (item != nullptr)
-                {
-                    out.push_back(item->clone());
-                }
-            }
-            return out;
-        }
-
-    }  // namespace
-
     // --- FittedColumnwiseInput ---
 
     /// @brief 特徴量ごとの学習済みマップから学習済み列別変換を構築する。
@@ -56,7 +31,8 @@ namespace cxxgpr::transform
     /// @brief 学習済み列別変換をディープコピーする。
     /// @details clone_ptr_vec によりすべての非ヌル列別マップをクローンする。
     /// @param[in] other コピー元の FittedColumnwiseInput。
-    FittedColumnwiseInput::FittedColumnwiseInput(const FittedColumnwiseInput& other) : maps_(clone_ptr_vec(other.maps_))
+    FittedColumnwiseInput::FittedColumnwiseInput(const FittedColumnwiseInput& other) :
+        maps_(detail::clone_ptr_vec(other.maps_))
     {
     }
 
@@ -68,7 +44,7 @@ namespace cxxgpr::transform
     {
         if (this != &other)
         {
-            maps_ = clone_ptr_vec(other.maps_);
+            maps_ = detail::clone_ptr_vec(other.maps_);
         }
         return *this;
     }
@@ -246,7 +222,7 @@ namespace cxxgpr::transform
     /// @brief 未学習列別変換をディープコピーする。
     /// @details clone_ptr_vec によりすべての非ヌル未学習マップをクローンする。
     /// @param[in] other コピー元の ColumnwiseInput。
-    ColumnwiseInput::ColumnwiseInput(const ColumnwiseInput& other) : maps_(clone_ptr_vec(other.maps_)) {}
+    ColumnwiseInput::ColumnwiseInput(const ColumnwiseInput& other) : maps_(detail::clone_ptr_vec(other.maps_)) {}
 
     /// @brief 未学習列別変換をディープコピー代入する。
     /// @details &other != this のとき、所有するマップを other のマップのディープクローンで置き換える。
@@ -256,7 +232,7 @@ namespace cxxgpr::transform
     {
         if (this != &other)
         {
-            maps_ = clone_ptr_vec(other.maps_);
+            maps_ = detail::clone_ptr_vec(other.maps_);
         }
         return *this;
     }

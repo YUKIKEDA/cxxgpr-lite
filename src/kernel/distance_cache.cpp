@@ -13,6 +13,7 @@
 #include <limits>
 #include <utility>
 
+#include "core/finite_simd.hpp"
 #include "kernel/exp_simd.hpp"
 
 #ifdef _OPENMP
@@ -62,15 +63,20 @@ namespace cxxgpr
                 return std::unexpected(GprError::empty_input());
             }
             // キャッシュ確保前に NaN/inf を弾くため、連続メモリ順で列を走査する。
+            if (x.is_contiguous())
+            {
+                if (!detail::all_finite_simd(x.data(), x.rows() * x.cols()))
+                {
+                    return std::unexpected(GprError::non_finite_input());
+                }
+                return {};
+            }
             for (std::size_t col = 0; col < x.cols(); ++col)
             {
                 const auto column = x.col(col);
-                for (std::size_t row = 0; row < x.rows(); ++row)
+                if (!detail::all_finite_simd(column.data(), x.rows()))
                 {
-                    if (!std::isfinite(column[row]))
-                    {
-                        return std::unexpected(GprError::non_finite_input());
-                    }
+                    return std::unexpected(GprError::non_finite_input());
                 }
             }
             return {};

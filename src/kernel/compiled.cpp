@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file compiled.cpp
-/// @brief 実行層におけるコンパイル済みカーネル木の評価・微分・随伴走査。
-/// @details `NestedBuffers`、`CompiledKernel::Impl` 内の結合則に基づく和・積の平坦化、キャッシュあり・
-/// なしのカーネルグラム評価、解析的な対数ハイパーパラメータ 1 階・2 階微分、`keep_plan` による因数グラム
-/// 保持、およびシングルパス `weighted_grads` 逆伝播縮約走査を実装する。
+/// @brief 実行層におけるコンパイル済みカーネル木の評価およびインクリメンタル ARD 更新。
+/// @details 和・積の平坦化、深さ計算、アトミックな対数空間パラメータ更新、およびホットパスでのヒープ確保なしの
+/// RFP グラム評価・交差共分散評価・対角評価を実装する。
 
 #include "cxxgpr/kernel/compiled.hpp"
 
@@ -57,29 +56,8 @@ namespace cxxgpr
                 || std::holds_alternative<RationalQuadraticArdKernel>(leaf);
         }
 
-        /// @brief 合成演算子をまたいで 2 つのリーフまたは部分木の `CoordMode` 値を結合する。
-        /// @details `Either` は単位元として振る舞い、一致するモードはそのまま保持され、競合する
-        /// `Dist` と `Points` の要求は `CoordMode::Mixed` へ昇格される。
-        /// @param[in] a 第 1 子の座標モード。
-        /// @param[in] b 第 2 子の座標モード。
-        /// @return 親ノードに対する結合済み `CoordMode`。
-        [[nodiscard]] CoordMode combine_coord_mode(CoordMode a, CoordMode b) noexcept
-        {
-            // Either は + および * に関して中立であり、異なる Dist と Points モードは Mixed に結合される。
-            if (a == b)
-            {
-                return a;
-            }
-            if (a == CoordMode::Either)
-            {
-                return b;
-            }
-            if (b == CoordMode::Either)
-            {
-                return a;
-            }
-            return CoordMode::Mixed;
-        }
+        /// @brief 共通の座標モード結合ヘルパーを導入する。
+        using detail::combine_coord_mode;
 
         /// @brief 分岐なしの SSE2 走査を用いて、列優先行列ビューの全要素が有限であることを検証する。
         /// @tparam T 格納浮動小数点スカラー型。
@@ -217,7 +195,7 @@ namespace cxxgpr
     /// @brief `CompiledKernel<T>` の内部平坦化木表現および評価エンジン。
     /// @details ネストされた `KernelSpec` の和・積木を結合則により平坦化した `SumTerm` と `ProductTerm` ノードへ
     /// コンパイルし、深さ優先・左から右の順序でハイパーパラメータを束縛し、ゼロアロケーション評価のため ARD
-    /// 長さスケールを キャッシュし、値・勾配・ヘシアン・`keep_plan`・`weighted_grads` の各パスを実装する。
+    /// 長さスケールをキャッシュし、RFP グラム・交差共分散・対角・増分 ARD キャッシュの各パスを実装する。
     /// @tparam T 格納浮動小数点スカラー型。
     template <KernelScalarConcept T> struct CompiledKernel<T>::Impl
     {
@@ -1112,11 +1090,9 @@ namespace cxxgpr
 
         /// @brief サイズ不足の対角スクラッチバッファに対する LengthMismatch をアウトオブラインで書き込む。
         /// @param[out] err 出力先エラースロット。
-        /// @return 常に false。
-        [[nodiscard]] static CXXGPR_NOINLINE bool fail_diag_scratch_too_small(std::optional<GprError>& err)
+        static CXXGPR_NOINLINE void fail_diag_scratch_too_small(std::optional<GprError>& err)
         {
             err = GprError::length_mismatch("diagonal evaluation scratch buffer is too small");
-            return false;
         }
 
         /// @brief 再帰フレームに `std::expected` を置かないよう、対角リーフ 1 つをアウトオブラインで評価する。
@@ -1177,7 +1153,7 @@ namespace cxxgpr
                     const std::size_t slice_offset = level_idx * n;
                     if (ctx->scratch_vec.size() < slice_offset + n)
                     {
-                        (void)fail_diag_scratch_too_small(ctx->err);
+                        fail_diag_scratch_too_small(ctx->err);
                         return nullptr;
                     }
                     return ctx->scratch_vec.data() + slice_offset;

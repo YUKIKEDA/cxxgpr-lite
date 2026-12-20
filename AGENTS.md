@@ -14,13 +14,13 @@
 | ディレクトリ構成と命名規約 | [docs/internal/conventions.md](docs/internal/conventions.md) |
 | 決定の理由（ADR） | [docs/internal/adr/](docs/internal/adr/0001-exact-gpr-cpp23-scope.md) |
 | 品質保証（追跡・基準結果・変更管理・来歴） | [docs/internal/quality/quality-plan.md](docs/internal/quality/quality-plan.md) |
-| ビルド・試験・ゲートのレシピ | `justfile`（M0-2 で追加） |
+| ビルド・試験・ゲートのレシピ | `justfile` |
 
 現在の行のIDは [docs/internal/roadmap.md](docs/internal/roadmap.md) だけが持つ。`.dev/` は手元の一時領域であり、決定を置かない。
 
 ## スコープの基本原則
 
-- 対象は **Exact GPR**（`Gpr` / `FittedGpr`、供給二乗距離で学習する `DistanceGpr` / `FittedDistanceGpr`（[ADR 0003](docs/internal/adr/0003-supplied-distance-models.md)）、全 10 種の組込みカーネル葉・合成・`Custom`、供給二乗距離 `DistanceKernel`、前処理変換、`Double`/`Single`/`MixedPrecision`、5 種最適化器、`persist`）に限る。
+- 対象は **Exact GPR**（`Gpr` / `FittedGpr`、供給二乗距離で学習する `DistanceGpr` / `FittedDistanceGpr`（[ADR 0003](docs/internal/adr/0003-supplied-distance-models.md)）、全 10 種の組込みカーネル葉・合成、供給二乗距離 `DistanceKernel`、前処理変換、固定混合精度（`float` RFP コレスキー + `double` 反復改良）、勾配不要の 3 種最適化器（`Fixed`・`NelderMead`・`FastSimulatedAnnealing`）、`persist`）に限る。
 - `Sgpr` / `Svgp` / `OnlineGpr`（`LdltStore` / `PointId` / `ldlt` persist）と誘導点座標微分は対象外とする。
 - 公開ヘッダ（`include/cxxgpr/`）へ Intel oneMKL・nlohmann/json・OpenMP の型やヘッダを露出させない。例外は API 境界へ送出せず、`std::expected<T, GprError>` を返す。入力行列は列優先（column-major）とする。
 
@@ -48,9 +48,9 @@
 | `no-dead-code` | 取り除いた経路だけに仕えていたものを全て取り除く |
 | `layout` | 置き場所。必要になる前に作らない。役目を終えたものを残さない |
 | `design-docs` | 仕様の置き場所と変え方。実装が先に仕様から外れない |
-| `dev-docs` | 図は Mermaid、数式は LaTeX。Doxygen コメントは英語で内部 ID を書かない |
+| `dev-docs` | 図は Mermaid、数式は LaTeX。Doxygen コメントに内部 ID を書かない |
 | `quality` | 試験に決定 ID のタグ・コメント。基準結果の変化には結果変更記録。環境の認定 |
-| `publish` | Apache-2.0 準拠、公開ヘッダの非漏洩、第三者通知、英語 README |
+| `publish` | Apache-2.0 準拠、公開ヘッダの非漏洩、第三者通知、日本語 README |
 | `evidence` | 凍結した基準・参照・結果を書き換えない |
 | `reference-data` | 独立参照（参照実装の出力／解析解／R&D スクリプト）との比較・不確かさ |
 | `api-contract` | 所有結果、`Gpr::fit` / `factor` は `const`、`std::expected`、非例外、決定性 |
@@ -78,4 +78,4 @@ Skills の正本は `.agents/skills/` とする。
 
 ## 環境
 
-Windows 11（PowerShell 7、MSVC + Ninja + vcpkg `VCPKG_ROOT`）および Linux（GCC 14 + Ninja + vcpkg）。詳細なビルド構成とゲートは M0-2（`CMakePresets.json` / `justfile` / `.github/workflows/ci.yml`）で整備する。
+Windows 11（PowerShell 7、MSVC + Ninja + vcpkg `VCPKG_ROOT`）および Linux（GCC 14 / Clang 18+ + Ninja + vcpkg）。ビルド構成とゲートは `CMakePresets.json` / `justfile` / `.github/workflows/ci.yml` に定義されている。

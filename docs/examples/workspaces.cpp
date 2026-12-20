@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // ワークスペース層の構成要素: RFP 因子、周辺尤度、増分グラム更新、
 // および事後推論をすべて呼び出し側所有バッファ上で実行する。
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/workspace/workspace.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/workspace/workspace.hpp>
 #include <iomanip>
 #include <iostream>
 #include <numbers>
@@ -135,8 +134,7 @@ int main()
     const RfpMut<float> scr(scratch.data(), n);
 
     const std::array<std::size_t, p> everything{0, 1, 2};
-    if (auto r = cache.evaluate_incremental(kernel, x_ref, nullptr, theta, everything, p, out, scr, nested);
-        !r)
+    if (auto r = cache.evaluate_incremental(kernel, x_ref, nullptr, theta, everything, p, out, scr, nested); !r)
     {
         return fail("evaluate_incremental", r.error());
     }
@@ -149,10 +147,7 @@ int main()
         return 1;
     }
     const std::array<std::size_t, 1> only_length_scale{1};
-    if (auto r = cache.evaluate_incremental(
-            kernel, x_ref, nullptr, theta, only_length_scale, p, out, scr, nested
-        );
-        !r)
+    if (auto r = cache.evaluate_incremental(kernel, x_ref, nullptr, theta, only_length_scale, p, out, scr, nested); !r)
     {
         return fail("evaluate_incremental", r.error());
     }
@@ -171,8 +166,8 @@ int main()
     auto cheat = theta;
     cheat[0] += 0.5;
     const auto rejected = cache.prepare_step(cheat, only_length_scale, kernel, p);
-    std::cout << "undeclared change rejected: " << (!rejected && rejected.error().code() == GprErrorCode::IndexOutOfRange)
-              << '\n';
+    std::cout << "undeclared change rejected: "
+              << (!rejected && rejected.error().code() == GprErrorCode::IndexOutOfRange) << '\n';
     if (gram_diff > 1e-5F || rejected)
     {
         return 1;
@@ -249,7 +244,8 @@ int main()
 
     // 1 個抜き予測（LOO）には因子、重み、目的変数のみが必要である。
     const std::span<const double> y_span(y);
-    auto loo = loo_predict(likelihood, buffers->core.k_ref(), std::span<const double>(alpha_d), y_span, PredictOptions{});
+    auto loo =
+        loo_predict(likelihood, buffers->core.k_ref(), std::span<const double>(alpha_d), y_span, PredictOptions{});
     if (!loo)
     {
         return fail("loo_predict", loo.error());

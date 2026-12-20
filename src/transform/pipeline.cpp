@@ -82,25 +82,6 @@ namespace cxxgpr::transform
     namespace
     {
 
-        /// @brief 多相変換 unique_ptr のベクタをディープクローンする。
-        /// @details 各変換ステップを事前予約済みベクタへクローンする際、ヌルポインタはスキップする。
-        /// @tparam Ptr clone() を公開するスマートポインタ型。
-        /// @param[in] src 多相変換ポインタのコピー元ベクタ。
-        /// @return src 内の非ヌル要素すべてのディープコピーを保持するベクタ。
-        template <typename Ptr> std::vector<Ptr> clone_ptr_vec(const std::vector<Ptr>& src)
-        {
-            std::vector<Ptr> out;
-            out.reserve(src.size());
-            for (const auto& item : src)
-            {
-                if (item != nullptr)
-                {
-                    out.push_back(item->clone());
-                }
-            }
-            return out;
-        }
-
         /// @brief ネストされた学習済みパイプラインをリーフステップと検証境界へ反復的に平坦化する。
         /// @tparam PipeT 具象学習済みパイプラインクラス（`FittedPipeline` または `FittedTargetPipeline`）。
         /// @tparam BaseT 基底学習済み変換インターフェース（`FittedInputTransform` または `FittedTargetTransform`）。
@@ -189,7 +170,7 @@ namespace cxxgpr::transform
     /// @brief 学習済み入力パイプラインをディープコピーする。
     /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
     /// @param[in] other コピー元の FittedPipeline。
-    FittedPipeline::FittedPipeline(const FittedPipeline& other) : steps_(clone_ptr_vec(other.steps_))
+    FittedPipeline::FittedPipeline(const FittedPipeline& other) : steps_(detail::clone_ptr_vec(other.steps_))
     {
         rebuild_flat_steps();
     }
@@ -202,7 +183,7 @@ namespace cxxgpr::transform
     {
         if (this != &other)
         {
-            steps_ = clone_ptr_vec(other.steps_);
+            steps_ = detail::clone_ptr_vec(other.steps_);
             rebuild_flat_steps();
         }
         return *this;
@@ -475,7 +456,7 @@ namespace cxxgpr::transform
     /// @brief 未学習入力パイプラインをディープコピーする。
     /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
     /// @param[in] other コピー元の Pipeline。
-    Pipeline::Pipeline(const Pipeline& other) : steps_(clone_ptr_vec(other.steps_)) {}
+    Pipeline::Pipeline(const Pipeline& other) : steps_(detail::clone_ptr_vec(other.steps_)) {}
 
     /// @brief 未学習入力パイプラインをディープコピー代入する。
     /// @details &other != this のとき、所有するステップを other のステップのディープクローンで置き換える。
@@ -485,7 +466,7 @@ namespace cxxgpr::transform
     {
         if (this != &other)
         {
-            steps_ = clone_ptr_vec(other.steps_);
+            steps_ = detail::clone_ptr_vec(other.steps_);
         }
         return *this;
     }
@@ -676,7 +657,8 @@ namespace cxxgpr::transform
     /// @brief 学習済みターゲットパイプラインをディープコピーする。
     /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
     /// @param[in] other コピー元の FittedTargetPipeline。
-    FittedTargetPipeline::FittedTargetPipeline(const FittedTargetPipeline& other) : steps_(clone_ptr_vec(other.steps_))
+    FittedTargetPipeline::FittedTargetPipeline(const FittedTargetPipeline& other) :
+        steps_(detail::clone_ptr_vec(other.steps_))
     {
         rebuild_flat_steps();
     }
@@ -689,7 +671,7 @@ namespace cxxgpr::transform
     {
         if (this != &other)
         {
-            steps_ = clone_ptr_vec(other.steps_);
+            steps_ = detail::clone_ptr_vec(other.steps_);
             rebuild_flat_steps();
         }
         return *this;
@@ -746,7 +728,8 @@ namespace cxxgpr::transform
     }
 
     /// @brief メモリ確保を行わずに全ステップを順方向に y から out へ適用する。
-    /// @details ステップ 0 を transform_into で out へアウトオブプレース実行し、ステップ 1..k-1 を out 上でインプレース実行する。
+    /// @details ステップ 0 を transform_into で out へアウトオブプレース実行し、ステップ 1..k-1 を out
+    /// 上でインプレース実行する。
     /// @param[in] y ターゲット値の読み取り専用スパン。
     /// @param[out] out 一致する長さの事前確保済み可変出力バッファ。
     /// @return 成功時は空の expected、不正入力・長さ不一致・ヌルステップ時は GprError。
@@ -1105,7 +1088,7 @@ namespace cxxgpr::transform
     /// @brief 未学習ターゲットパイプラインをディープコピーする。
     /// @details 順方向順序を保ったまま各非ヌルステップをクローンする。
     /// @param[in] other コピー元の TargetPipeline。
-    TargetPipeline::TargetPipeline(const TargetPipeline& other) : steps_(clone_ptr_vec(other.steps_)) {}
+    TargetPipeline::TargetPipeline(const TargetPipeline& other) : steps_(detail::clone_ptr_vec(other.steps_)) {}
 
     /// @brief 未学習ターゲットパイプラインをディープコピー代入する。
     /// @details &other != this のとき、所有するステップを other のステップのディープクローンで置き換える。
@@ -1115,7 +1098,7 @@ namespace cxxgpr::transform
     {
         if (this != &other)
         {
-            steps_ = clone_ptr_vec(other.steps_);
+            steps_ = detail::clone_ptr_vec(other.steps_);
         }
         return *this;
     }

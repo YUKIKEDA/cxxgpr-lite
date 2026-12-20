@@ -83,9 +83,7 @@ namespace cxxgpr::detail
     /// @brief 供給データのテーブル値を検証し、再利用可能ストアに格納する。
     /// @details check_distance_structure() が @p shape を返し、check_distance_ard_counts() が @p source を
     /// 受理していることが前提。初回呼び出しでストアを作成し、以降はインプレースで再充填してテーブル拡大時のみ
-    /// メモリ確保を行う。@p allow_borrow が true で束縛された入力スカラー型が @c T と一致し @c tidy() なしの場合、
-    /// スカラーブロック（およびクロス ARD ブロック）はコピーせず呼び出し側ビューを直接借用する。失敗後、ストアは
-    /// 部分的なデータを保持するため使用前に再充填が必要。
+    /// メモリ確保を行う。失敗後、ストアは部分的なデータを保持するため使用前に再充填が必要。
     /// @tparam T 格納スカラー型。
     /// @param[in] kernel コンパイル済みカーネル。
     /// @param[in] source 検証対象の供給データ。

@@ -98,7 +98,7 @@ namespace cxxgpr::detail
             {
                 return std::unexpected(GprError::length_mismatch("point matrix row count mismatch"));
             }
-            if (auto d_ok = check_ard_dim<T>(x.cols(), ls.size()); !d_ok.has_value())
+            if (auto d_ok = check_ard_dim(x.cols(), ls.size()); !d_ok.has_value())
             {
                 return std::unexpected(d_ok.error());
             }
@@ -238,7 +238,7 @@ namespace cxxgpr::detail
             {
                 const T alpha = static_cast<T>(rq->alpha());
                 const T rq_scale = T{1} / (T{2} * alpha);
-                transform_rq_slice(s2_ptr, out_ptr, len, rq_scale, alpha);
+                detail::rq_s2(s2_ptr, out_ptr, len, rq_scale, alpha);
                 out_ptr[diag_pos] = T{1};
             }
         }
@@ -496,7 +496,7 @@ namespace cxxgpr::detail
                 const T neg_coeff = -T{2} / (ell * ell);
                 eval_sq_dist_rfp_slices(
                     src, out, [neg_coeff, period](const T* s_ptr, T* d_ptr, std::size_t len) noexcept
-                { transform_periodic_d2_slice(s_ptr, d_ptr, len, neg_coeff, period); }
+                { detail::periodic_d2(s_ptr, d_ptr, len, neg_coeff, period); }
                 );
                 return {};
             }
@@ -506,7 +506,7 @@ namespace cxxgpr::detail
                 const T alpha = static_cast<T>(rq->alpha());
                 const T w_scale = T{1} / (T{2} * alpha * ell * ell);
                 eval_sq_dist_rfp_slices(src, out, [w_scale, alpha](const T* s_ptr, T* d_ptr, std::size_t len) noexcept {
-                    transform_rq_slice(s_ptr, d_ptr, len, w_scale, alpha);
+                    detail::rq_s2(s_ptr, d_ptr, len, w_scale, alpha);
                 });
                 return {};
             }
@@ -906,7 +906,7 @@ namespace cxxgpr::detail
                 return with_ard_ls(
                     k, cached_ls, [&](std::span<const double> ls)
                 {
-                    if (auto d = check_ard_dim<T>(x.cols(), ls.size()); !d.has_value())
+                    if (auto d = check_ard_dim(x.cols(), ls.size()); !d.has_value())
                     {
                         return d;
                     }
@@ -937,7 +937,7 @@ namespace cxxgpr::detail
                 return with_ard_ls(
                     k, cached_ls, [&](std::span<const double> ls)
                 {
-                    if (auto d = check_ard_dim<T>(x.cols(), ls.size()); !d.has_value())
+                    if (auto d = check_ard_dim(x.cols(), ls.size()); !d.has_value())
                     {
                         return d;
                     }
@@ -962,7 +962,7 @@ namespace cxxgpr::detail
                 const T neg_coeff = -T{2} / (ell * ell);
                 eval_points_sq_dist_rfp_slices(
                     x, out, ArdWeightView<T>{}, [neg_coeff, period](T* ptr, std::size_t len) noexcept
-                { transform_periodic_d2_slice_in_place(ptr, len, neg_coeff, period); }
+                { detail::periodic_d2_in_place(ptr, len, neg_coeff, period); }
                 );
                 return {};
             }
@@ -973,7 +973,7 @@ namespace cxxgpr::detail
                 const T w_scale = T{1} / (T{2} * alpha * ell * ell);
                 eval_points_sq_dist_rfp_slices(
                     x, out, ArdWeightView<T>{}, [w_scale, alpha](T* ptr, std::size_t len) noexcept
-                { transform_rq_slice_in_place(ptr, len, w_scale, alpha); }
+                { detail::rq_s2_in_place(ptr, len, w_scale, alpha); }
                 );
                 return {};
             }
@@ -982,7 +982,7 @@ namespace cxxgpr::detail
                 return with_ard_ls(
                     k, cached_ls, [&](std::span<const double> ls)
                 {
-                    if (auto d = check_ard_dim<T>(x.cols(), ls.size()); !d.has_value())
+                    if (auto d = check_ard_dim(x.cols(), ls.size()); !d.has_value())
                     {
                         return d;
                     }
@@ -993,7 +993,7 @@ namespace cxxgpr::detail
                     {
                         eval_points_sq_dist_rfp_slices(
                             x, out, weights, [rq_scale, alpha](T* ptr, std::size_t len) noexcept
-                        { transform_rq_slice_in_place(ptr, len, rq_scale, alpha); }
+                        { detail::rq_s2_in_place(ptr, len, rq_scale, alpha); }
                         );
                         return {};
                     }
@@ -1125,7 +1125,7 @@ namespace cxxgpr::detail
                 ls, T{1}, [&](ArdWeightView<T> weights) -> std::expected<void, GprError>
             {
                 eval_packed_ard_rfp_slices(ard, weights, out, [rq_scale, alpha](T* ptr, std::size_t len) noexcept {
-                    transform_rq_slice_in_place(ptr, len, rq_scale, alpha);
+                    detail::rq_s2_in_place(ptr, len, rq_scale, alpha);
                 });
                 return {};
             }

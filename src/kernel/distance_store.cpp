@@ -97,13 +97,6 @@ namespace cxxgpr
         return impl_ && impl_->square;
     }
 
-    // --- CompiledDistanceKernel<T>::Impl ---
-
-    /// @brief 外部提供距離と座標を混在させたコンパイル済みカーネルの PIMPL 状態。
-    /// @details ゼロアロケーションの評価・勾配・ヘシアン計算を支援するため、平坦化された加算・乗算 AST ノード、
-    /// パラメータ束縛、距離スロット記述子、およびキャッシュ済み ARD 長さスケールを保持する。
-    /// @tparam T スカラー型（@c double または @c float）。
-
     namespace
     {
         /// @brief 対称性検証時に使用するタイル次元（上下三角タイルが L1D キャッシュに収まる 32x32）。
@@ -148,9 +141,9 @@ namespace cxxgpr
             const std::size_t n_cols = src.cols();
             double max_abs = 0.0;
 
+#ifdef _OPENMP
             if ((n_rows * n_cols) >= 65536U)
             {
-#ifdef _OPENMP
                 const auto cols_s = static_cast<std::ptrdiff_t>(n_cols);
                 std::atomic<bool> finite_failed{false};
 #    pragma omp parallel shared(src, max_abs, finite_failed, n_rows, cols_s)
@@ -184,23 +177,10 @@ namespace cxxgpr
                 {
                     return false;
                 }
-#else
-                for (std::size_t col = 0U; col < n_cols; ++col)
-                {
-                    const SrcT* const col_ptr = &src(0U, col);
-                    if (!detail::all_finite_simd(col_ptr, n_rows))
-                    {
-                        return false;
-                    }
-                    for (std::size_t row = 0U; row < n_rows; ++row)
-                    {
-                        max_abs = std::max(max_abs, static_cast<double>(std::abs(col_ptr[row])));
-                    }
-                }
-#endif
                 out_max_abs = max_abs;
                 return true;
             }
+#endif
 
             for (std::size_t col = 0U; col < n_cols; ++col)
             {
@@ -1007,20 +987,12 @@ namespace cxxgpr
     /// 重複束縛（DistanceSlot Duplicate）、欠落スロット（DistanceSlot Missing）、スロットなしカーネル
     /// （UnsupportedKernelOperation）、空テーブル（EmptyInput）、オーバーフローするサイズ積（SizeOverflow）、
     /// 形状の異なるテーブルまたは非正方の訓練テーブル（LengthMismatch）。次元ごとの ARD テーブル数は
-    /// 形状の異なるテーブルまたは非正方の訓練テーブル（LengthMismatch）。次元ごとの ARD テーブル数は
     /// check_ard_counts() で別途検査される。この検査ではメモリ確保を一切行わない。
     /// @tparam T コンパイル済みカーネルの格納スカラー型。
     /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
     /// @param[in] source 未検証の供給データ。
     /// @param[in] is_square 訓練用（正方）供給データなら true、クロス供給データなら false。
     /// @return 共通のテーブル形状、または最初に違反した GprError。
-
-    /// @brief `check_structure` を実行する。
-    /// @tparam T 評価スカラー型（`double` または `float`）。
-    /// @param[in] kernel 評価対象のコンパイル済みカーネル。
-    /// @param[in] source 呼び出し元から供給された距離ソース。
-    /// @param[in] is_square `is_square` パラメータ。
-    /// @return 成功時は計算結果、失敗時は `GprError`。
     template <KernelScalarConcept T>
     [[nodiscard]] std::expected<detail::DistanceTableShape, GprError> DistanceStoreBuilder::check_structure(
         const CompiledDistanceKernel<T>& kernel, const DistanceSource& source, bool is_square
@@ -1129,14 +1101,15 @@ namespace cxxgpr
         }, source.ards_[0].d2_per_dim);
 
         // カーネルが期待する次元数を用いて、格納ブロックのサイズ積を計算する。
-        const auto block_len = is_square ? packed_len(shape.rows) : column_major_len(shape.rows, shape.cols);
+        const auto dense = column_major_len(shape.rows, shape.cols);
+        if (!dense.has_value())
+        {
+            return std::unexpected(dense.error());
+        }
+        const auto block_len = is_square ? packed_len(shape.rows) : dense;
         if (!block_len.has_value())
         {
             return std::unexpected(block_len.error());
-        }
-        if (auto dense = column_major_len(shape.rows, shape.cols); !dense.has_value())
-        {
-            return std::unexpected(std::move(dense).error());
         }
         for (const auto& desc : kslots)
         {
@@ -1277,10 +1250,9 @@ namespace cxxgpr
         return {};
     }
 
-    /// @brief @p source のテーブルを検証（@c assume_valid 設定時は省略）し、@p impl に格納または借用する。
+    /// @brief @p source のテーブルを検証（@c assume_valid 設定時は省略）し、@p impl にパック格納する。
     /// @details check_structure() と check_ard_counts() が @p source を受理していることが前提。所有出力先
-    /// ベクタはクリアして再充填され、呼び出し間で容量を保持する。@p allow_borrow が true で束縛エントリの
-    /// スカラー型が @c T と一致し @c tidy() なしの場合、テーブルコピーなしで呼び出し側ビューを直接借用する。
+    /// ベクタは再充填され、呼び出し間で容量を保持する。
     /// @tparam T 格納スカラー型。
     /// @param[in] kernel 期待されるスロットを定義するコンパイル済みカーネル。
     /// @param[in] source 検証してパックまたは借用する供給データ。
@@ -1558,6 +1530,42 @@ namespace cxxgpr
         return std::shared_ptr<const CheckedDistanceStore<T>>(new CheckedDistanceStore<T>(store.impl_));
     }
 
+    namespace
+    {
+        /// @brief 検証済み `float` 距離ストアのスカラー・ARD テーブル群を `double` ストア実装へ SIMD 拡幅コピーする。
+        /// @tparam SrcImpl コピー元の単精度距離ストア実装型。
+        /// @tparam DstImpl コピー先の倍精度距離ストア実装型。
+        /// @param[in] src コピー元の単精度距離ストア状態。
+        /// @param[in,out] dst コピー先の倍精度距離ストア状態。
+        template <typename SrcImpl, typename DstImpl> void copy_promoted_store_tables(const SrcImpl& src, DstImpl& dst)
+        {
+            const std::size_t num_scalar = src.scalar_tables.size();
+            const std::size_t num_ard = src.ard_data.size();
+            dst.kernel_slots = src.kernel_slots;
+            dst.n_rows = src.n_rows;
+            dst.n_cols = src.n_cols;
+            dst.square = src.square;
+            dst.scalar_tables.resize(num_scalar);
+            dst.ard_dims = src.ard_dims;
+            dst.ard_data.resize(num_ard);
+
+            for (std::size_t at = 0U; at < num_scalar; ++at)
+            {
+                const auto& src_tbl = src.scalar_tables[at];
+                auto& dst_tbl = dst.scalar_tables[at];
+                dst_tbl.resize(src_tbl.size());
+                detail::scale_set_f32_to_f64_slice(dst_tbl.data(), src_tbl.data(), 1.0, src_tbl.size());
+            }
+            for (std::size_t at = 0U; at < num_ard; ++at)
+            {
+                const auto& src_ard = src.ard_data[at];
+                auto& dst_ard = dst.ard_data[at];
+                dst_ard.resize(src_ard.size());
+                detail::scale_set_f32_to_f64_slice(dst_ard.data(), src_ard.data(), 1.0, src_ard.size());
+            }
+        }
+    }  // namespace
+
     /// @brief 反復改良のため、事前検証済み float 訓練ストアを所有 double ストアへ拡幅する。
     /// @param[in] kernel64 ストアのスロットに一致する倍精度コンパイル済みカーネル。
     /// @param[in] store32 事前検証済みの単精度訓練ストア。
@@ -1577,34 +1585,8 @@ namespace cxxgpr
                 GprError::unsupported_kernel_operation("distance store does not match this kernel's slots")
             );
         }
-        const std::size_t n = src.n_rows;
-        const std::size_t cols = src.n_cols;
         auto impl = std::make_shared<CheckedDistanceStore<double>::Impl>();
-        impl->kernel_slots = src.kernel_slots;
-        impl->n_rows = n;
-        impl->n_cols = cols;
-        impl->square = src.square;
-        const std::size_t num_scalar = src.scalar_tables.size();
-        const std::size_t num_ard = src.ard_data.size();
-        impl->scalar_tables.resize(num_scalar);
-        impl->ard_dims = src.ard_dims;
-        impl->ard_data.resize(num_ard);
-
-        for (std::size_t at = 0U; at < num_scalar; ++at)
-        {
-            const auto& src_tbl = src.scalar_tables[at];
-            auto& dst_tbl = impl->scalar_tables[at];
-            dst_tbl.resize(src_tbl.size());
-            detail::scale_set_f32_to_f64_slice(dst_tbl.data(), src_tbl.data(), 1.0, src_tbl.size());
-        }
-
-        for (std::size_t at = 0U; at < num_ard; ++at)
-        {
-            const auto& src_ard = src.ard_data[at];
-            auto& dst_ard = impl->ard_data[at];
-            dst_ard.resize(src_ard.size());
-            detail::scale_set_f32_to_f64_slice(dst_ard.data(), src_ard.data(), 1.0, src_ard.size());
-        }
+        copy_promoted_store_tables(src, *impl);
         return CheckedDistanceStore<double>(std::move(impl));
     }
 
@@ -1635,41 +1617,11 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::unsupported_kernel_operation("expected rectangular cross distance store"));
         }
-
         if (!dst.has_value() || !dst->impl_)
         {
             dst = CheckedDistanceStore<double>(std::make_shared<CheckedDistanceStore<double>::Impl>());
         }
-        auto& impl = *dst->impl_;
-        const std::size_t n = src.n_rows;
-        const std::size_t cols = src.n_cols;
-        const std::size_t num_scalar = src.scalar_tables.size();
-        const std::size_t num_ard = src.ard_data.size();
-
-        impl.kernel_slots = src.kernel_slots;
-        impl.n_rows = n;
-        impl.n_cols = cols;
-        impl.square = false;
-        impl.scalar_tables.resize(num_scalar);
-        impl.ard_dims = src.ard_dims;
-        impl.ard_data.resize(num_ard);
-
-        const std::size_t blk_len = n * cols;
-        for (std::size_t at = 0U; at < num_scalar; ++at)
-        {
-            const auto& src_tbl = src.scalar_tables[at];
-            auto& dst_tbl = impl.scalar_tables[at];
-            dst_tbl.resize(blk_len);
-            detail::scale_set_f32_to_f64_slice(dst_tbl.data(), src_tbl.data(), 1.0, blk_len);
-        }
-
-        for (std::size_t at = 0U; at < num_ard; ++at)
-        {
-            const auto& src_ard = src.ard_data[at];
-            auto& dst_ard = impl.ard_data[at];
-            dst_ard.resize(src_ard.size());
-            detail::scale_set_f32_to_f64_slice(dst_ard.data(), src_ard.data(), 1.0, src_ard.size());
-        }
+        copy_promoted_store_tables(src, *dst->impl_);
         return &*dst;
     }
 

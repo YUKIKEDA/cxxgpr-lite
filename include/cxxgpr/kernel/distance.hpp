@@ -129,7 +129,8 @@ namespace cxxgpr
         ScalarDistance();
 
         /// @brief スロット識別子を返す。
-        /// @details DistanceSource::bind_scalar() と組み合わせて、このスロット用の n x n または n x m 行列を提供するために使用する。
+        /// @details DistanceSource::bind_scalar() と組み合わせて、このスロット用の n x n または n x m
+        /// 行列を提供するために使用する。
         /// @return このスカラ距離スロットのプロセス一意な SlotId。
         [[nodiscard]] constexpr SlotId slot() const noexcept { return id_; }
 
@@ -157,7 +158,6 @@ namespace cxxgpr
         /// @return このスロットを読み取る単一リーフ DistanceKernel<DistanceOnly>。
         [[nodiscard]] DistanceKernel<DistanceOnly> rational_quadratic(RationalQuadraticKernel leaf) const;
 
-
     private:
         /// @brief 割り当てられたプロセス一意なスロット識別子。
         SlotId id_;
@@ -181,7 +181,8 @@ namespace cxxgpr
         [[nodiscard]] constexpr SlotId slot() const noexcept { return id_; }
 
         /// @brief このスロットが期待する特徴量次元数を返す。
-        /// @details バインドされるすべての ARD リーフおよび提供される DistanceSource 配列はこの個数と一致する必要がある。
+        /// @details バインドされるすべての ARD リーフおよび提供される DistanceSource
+        /// 配列はこの個数と一致する必要がある。
         /// @return 正の特徴量次元数 dims_。
         [[nodiscard]] constexpr std::size_t dims() const noexcept { return dims_; }
 
@@ -423,7 +424,8 @@ namespace cxxgpr
     {
     public:
         /// @brief 単一の倍精度スカラ二乗距離テーブル（正方時は n x n、相互時は n x m）をバインドする。
-        /// @details 後続の prepare_square() または prepare_cross() 時に検証されるスカラスロットバインディングを追加する。
+        /// @details 後続の prepare_square() または prepare_cross()
+        /// 時に検証されるスカラスロットバインディングを追加する。
         /// @param[in] slot ScalarDistance::slot() から取得した対象スカラ SlotId。
         /// @param[in] d2 倍精度の列優先二乗距離行列ビュー。
         /// @return フルーエントなチェーン呼び出しのための *this への参照。
@@ -454,7 +456,7 @@ namespace cxxgpr
         /// @details 負要素 >= -rel_tol * max_abs、対角 |d2(i,i)| <= rel_tol * max_abs、および
         /// 非対称性 |d2(i,j) - d2(j,i)| <= rel_tol * max_abs を許容し、負値を 0 にクランプ、正方対角を 0 に設定、
         /// 非対角ペアを平均化して対称化する。assume_valid(true) との併用は不可。
-        /// 
+        ///
         /// @param[in] rel_tol max_abs に対する非負の有限相対許容誤差乗数。
         /// @return フルーエントなチェーン呼び出しのための *this への参照。
         DistanceSource& tidy(double rel_tol);
@@ -478,7 +480,8 @@ namespace cxxgpr
         [[nodiscard]] bool assumes_valid() const noexcept { return assume_valid_; }
 
     private:
-        /// @brief 1 つのスカラスロット ID と提供された double または float 二乗距離ビューを関連付けるバインディングエントリ。
+        /// @brief 1 つのスカラスロット ID と提供された double または float
+        /// 二乗距離ビューを関連付けるバインディングエントリ。
         struct ScalarEntry
         {
             /// @brief バインドされたスカラスロット識別子。
@@ -487,7 +490,8 @@ namespace cxxgpr
             std::variant<MatrixRef<double>, MatrixRef<float>> d2;
         };
 
-        /// @brief 1 つの ARD スロット ID と次元別の double または float 二乗距離ビューを関連付けるバインディングエントリ。
+        /// @brief 1 つの ARD スロット ID と次元別の double または float
+        /// 二乗距離ビューを関連付けるバインディングエントリ。
         struct ArdEntry
         {
             /// @brief バインドされた ARD スロット識別子。
@@ -509,8 +513,9 @@ namespace cxxgpr
     };
 
     /// @brief ゼロアロケーション評価の準備が整った検証済み（および任意修復済み）外部提供二乗距離ストア。
-    /// @details スカラ型 T のパック済み下三角または借用スカラ・ARD 二乗距離テーブルを保持する不変な内部ペイロードを共有する。
-    /// コピーは $O(1)$ であり、不変の検証済み状態を安全に共有する。
+    /// @details スカラ型 T のパック済み下三角または借用スカラ・ARD
+    /// 二乗距離テーブルを保持する不変な内部ペイロードを共有する。 コピーは $O(1)$
+    /// であり、不変の検証済み状態を安全に共有する。
     /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CheckedDistanceStore
     {
@@ -578,7 +583,7 @@ namespace cxxgpr
 
     /// @brief 検証済み DistanceSource スロット（および任意の点座標）を読み取る平坦化済み実行レイヤカーネル。
     /// @details DistanceKernel<Mode> を結合則平坦化済みの実行ツリーへコンパイルし、
-    /// 距離のみおよび距離・座標混在の評価、勾配、ヘッセ行列をサポートする。
+    /// 距離のみおよび距離・座標混在のグラム・交差・対角評価をサポートする。
     /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CompiledDistanceKernel
     {
@@ -631,8 +636,6 @@ namespace cxxgpr
         /// @return 必要な NestedBuffers の深度。
         [[nodiscard]] std::size_t nested_depth() const noexcept;
 
-
-
         /// @brief このカーネルおよび形状 rows x cols の出力行列向けにサイズ設定された NestedBuffers を確保する。
         /// @details 形状 rows x cols の中間行列を nested_depth() 個確保する。
         /// @param[in] rows 対象行列の行数。
@@ -640,8 +643,8 @@ namespace cxxgpr
         /// @return ゼロアロケーションの評価呼び出しに使用可能な事前サイズ済み NestedBuffers<T>。
         [[nodiscard]] NestedBuffers<T> make_nested_buffers(std::size_t rows, std::size_t cols) const;
 
-
-        /// @brief 次数 `order` の通常下三角 RFP 評価向けにサイズ設定された再利用可能な `NestedBuffers<T>` プールを確保する。
+        /// @brief 次数 `order` の通常下三角 RFP 評価向けにサイズ設定された再利用可能な `NestedBuffers<T>`
+        /// プールを確保する。
         /// @details RFP 階層数を `nested_depth()` に設定する。
         /// @param[in] order 行列次数 `n`。
         /// @return RFP 呼び出し向けに事前サイズ設定された `NestedBuffers<T>` ワークスペース。
@@ -687,7 +690,8 @@ namespace cxxgpr
         /// @param[in] source バインドされた DistanceSource テーブルと任意の tidy 相対許容誤差。
         /// @return 検証済みの CheckedDistanceStore<T>、またはスロット・形状・距離が不正な場合は GprError。
         /// @retval GprErrorCode::InvalidConfig tidy 相対許容誤差が負または非有限の場合。
-        /// @retval GprErrorCode::UnsupportedKernelOperation source が未知スロットをバインドしている、またはカーネルにスロットがない場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation source
+        /// が未知スロットをバインドしている、またはカーネルにスロットがない場合。
         /// @retval GprErrorCode::DistanceSlot スロットの欠落、重複、または種別不一致（スカラ対 ARD）がある場合。
         /// @retval GprErrorCode::EmptyInput 供給されたいずれかの行列または ARD スパンが空の場合。
         /// @retval GprErrorCode::LengthMismatch 距離ブロックが正方でない、または形状が一致しない場合。
@@ -705,7 +709,8 @@ namespace cxxgpr
         /// @param[in] source バインドされた DistanceSource テーブルと任意の tidy 相対許容誤差。
         /// @return 検証済みの矩形 CheckedDistanceStore<T>、または不正なソース時は GprError。
         /// @retval GprErrorCode::InvalidConfig tidy 相対許容誤差が負または非有限の場合。
-        /// @retval GprErrorCode::UnsupportedKernelOperation source が未知スロットをバインドしている、またはカーネルにスロットがない場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation source
+        /// が未知スロットをバインドしている、またはカーネルにスロットがない場合。
         /// @retval GprErrorCode::DistanceSlot スロットの欠落、重複、または種別不一致（スカラ対 ARD）がある場合。
         /// @retval GprErrorCode::EmptyInput 供給されたいずれかの行列または ARD スパンが空の場合。
         /// @retval GprErrorCode::LengthMismatch バインドされたスロット間でブロック形状が異なる場合。
@@ -717,10 +722,9 @@ namespace cxxgpr
             const DistanceSource& source
         ) const;
 
-
-
         /// @brief 対称学習グラム行列を通常下三角 RFP ストレージへ直接評価する。
-        /// @details 全行列パディングを行わず、呼び出し側提供の RFP スクラッチと事前確保済み RFP ネストバッファを使用する。
+        /// @details 全行列パディングを行わず、呼び出し側提供の RFP スクラッチと事前確保済み RFP
+        /// ネストバッファを使用する。
         /// @param[in] store このカーネルのスロットと一致する事前検証済み正方 `CheckedDistanceStore`。
         /// @param[in] x 任意の点座標行列（`requires_points()` が true の場合に必須）。
         /// @param[out] out 次数 `store.rows()` の通常下三角 RFP 出力先グラム行列ビュー。
@@ -757,7 +761,8 @@ namespace cxxgpr
         /// @return 成功時は空の expected、ストア・点・バッファ検証失敗時は GprError。
         /// @retval GprErrorCode::WorkspaceTooSmall scratch または nested バッファのサイズが不足している場合。
         /// @retval GprErrorCode::InvalidConfig scratch が out とエイリアスしている場合。
-        /// @retval GprErrorCode::UnsupportedKernelOperation ストアのスロット/モードが不一致、または x1/x2 が欠落している場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation ストアのスロット/モードが不一致、または x1/x2
+        /// が欠落している場合。
         /// @retval GprErrorCode::EmptyInput store、x1、または x2 が空の場合。
         /// @retval GprErrorCode::LengthMismatch out または点の行数が store と一致しない場合。
         /// @retval GprErrorCode::DimensionMismatch x1/x2 の列数が互いに不一致、または座標 ARD 次元数と一致しない場合。
@@ -781,7 +786,8 @@ namespace cxxgpr
         /// @return 成功時は空の expected、ストア・点・バッファ検証失敗時は GprError。
         /// @retval GprErrorCode::WorkspaceTooSmall scratch のサイズが不足している場合。
         /// @retval GprErrorCode::InvalidConfig scratch が out とエイリアスしている場合。
-        /// @retval GprErrorCode::UnsupportedKernelOperation ストアのスロット/モードが不一致、または x1/x2 が欠落している場合。
+        /// @retval GprErrorCode::UnsupportedKernelOperation ストアのスロット/モードが不一致、または x1/x2
+        /// が欠落している場合。
         /// @retval GprErrorCode::EmptyInput store、x1、または x2 が空の場合。
         /// @retval GprErrorCode::LengthMismatch out または点の行数が store と一致しない場合。
         /// @retval GprErrorCode::DimensionMismatch x1/x2 の列数が互いに不一致、または座標 ARD 次元数と一致しない場合。
@@ -809,10 +815,6 @@ namespace cxxgpr
         [[nodiscard]] std::expected<void, GprError> fill_diag(
             std::size_t n, std::optional<MatrixRef<T>> x, std::span<T> out
         ) const;
-
-
-
-
 
     private:
         /// @brief 平坦化実行 AST、リーフ、スロット記述子、およびバインディングを保持する Pimpl 状態。

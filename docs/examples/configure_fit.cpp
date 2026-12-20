@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: ガウス過程の学習設定（ノイズ、精度、最適化器、バッファ）を構成する。
+#include <array>
+#include <cmath>
+#include <concepts>
+#include <cstddef>
 #include <cxxgpr/core/rng.hpp>
 #include <cxxgpr/gpr/gpr.hpp>
 #include <cxxgpr/kernel/kernel.hpp>
 #include <cxxgpr/optimizer/optimizer.hpp>
 #include <cxxgpr/transform/transform.hpp>
-
-#include <array>
-#include <cmath>
-#include <concepts>
-#include <cstddef>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -73,9 +72,8 @@ int main()
         std::cerr << with_noise.error().message() << '\n';
         return 1;
     }
-    const auto bounded_noise = GaussianLikelihood::create(0.05).and_then(
-        [](const GaussianLikelihood& lik) { return lik.with_bounds(Interval::positive(1e-4, 1.0).value()); }
-    );
+    const auto bounded_noise = GaussianLikelihood::create(0.05).and_then([](const GaussianLikelihood& lik)
+    { return lik.with_bounds(Interval::positive(1e-4, 1.0).value()); });
     if (!bounded_noise)
     {
         std::cerr << bounded_noise.error().message() << '\n';
@@ -88,8 +86,8 @@ int main()
 
     // [reject]
     const auto bad_noise = base.with_noise_variance(-1.0);
-    std::cout << "negative noise rejected: " << (!bad_noise && bad_noise.error().code() == GprErrorCode::InvalidNoiseVariance)
-              << '\n';
+    std::cout << "negative noise rejected: "
+              << (!bad_noise && bad_noise.error().code() == GprErrorCode::InvalidNoiseVariance) << '\n';
     ok = ok && !bad_noise;
     // [end]
 
@@ -133,11 +131,13 @@ int main()
     ok = ok && std::abs(fitted->neg_log_marginal_likelihood() - mixed_fit->neg_log_marginal_likelihood()) < 1e-2;
 
     // [optimizer]
-    const auto restarts = trainer.with_optimizer(optimizer::NelderMead().with_max_iterations(400U).with_restarts(3U, 42U));
+    const auto restarts =
+        trainer.with_optimizer(optimizer::NelderMead().with_max_iterations(400U).with_restarts(3U, 42U));
     const auto restarted = restarts.fit(x, data.y);
     std::cout << "with 3 restarts: neg-MLL " << restarted->neg_log_marginal_likelihood() << '\n';
     // [end]
-    ok = ok && restarted.has_value() && restarted->neg_log_marginal_likelihood() <= fitted->neg_log_marginal_likelihood() + 1e-2;
+    ok = ok && restarted.has_value()
+        && restarted->neg_log_marginal_likelihood() <= fitted->neg_log_marginal_likelihood() + 1e-2;
 
     // [policy]
     const auto lean = trainer;

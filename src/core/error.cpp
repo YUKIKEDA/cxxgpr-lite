@@ -276,7 +276,8 @@ namespace cxxgpr
         std::string reason
     )
     {
-        // with_*_if_unset がメッセージを再構築できるよう、reason を distance_reason_ へムーブする前にメッセージを整形する。
+        // with_*_if_unset がメッセージを再構築できるよう、reason を distance_reason_
+        // へムーブする前にメッセージを整形する。
         GprError err(GprErrorCode::InvalidDistance, format_invalid_distance_message(slot, dim, pair, reason));
         err.distance_slot_ = slot;
         err.distance_dim_ = dim;

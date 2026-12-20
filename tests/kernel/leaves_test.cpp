@@ -15,6 +15,8 @@
 #include <limits>
 #include <vector>
 
+#include "allocation_audit.hpp"
+
 namespace
 {
 
@@ -124,6 +126,51 @@ namespace
         EXPECT_NEAR(rq_ard->lengthscales()[0], 3.0, 1e-12);
         EXPECT_NEAR(rq_ard->lengthscales()[1], 4.0, 1e-12);
         EXPECT_NEAR(rq_ard->alpha(), 2.5, 1e-12);
+    }
+
+    /// @brief ARD 葉の set_params がスタック上限内外（d <= 256 および d > 256）の双方で
+    /// ヒープ確保ゼロかつエラー時に完全ロールバックすることを検証する。
+    TEST(KernelLeavesTest, ArdSetParamsZeroAllocationAndHighDimRollback)
+    {
+        for (const std::size_t d : {8U, 256U, 300U})
+        {
+            const std::vector<double> init_ls(d, 0.5);
+            auto rbf_ard = cxxgpr::RbfArdKernel::create(init_ls);
+            auto matern_ard = cxxgpr::MaternArdKernel::create(init_ls, cxxgpr::MaternNu::FiveHalves);
+            auto rq_ard = cxxgpr::RationalQuadraticArdKernel::create(init_ls, 1.5);
+            ASSERT_TRUE(rbf_ard.has_value());
+            ASSERT_TRUE(matern_ard.has_value());
+            ASSERT_TRUE(rq_ard.has_value());
+
+            const std::vector<double> next_log(d, std::log(1.25));
+            std::vector<double> next_rq_log(d + 1U, std::log(1.25));
+            next_rq_log[d] = std::log(2.5);
+
+            {
+                const cxxgpr::test_support::NoAllocationScope audit;
+                ASSERT_TRUE(rbf_ard->set_params(next_log).has_value());
+                ASSERT_TRUE(matern_ard->set_params(next_log).has_value());
+                ASSERT_TRUE(rq_ard->set_params(next_rq_log).has_value());
+                EXPECT_EQ(audit.delta_allocations(), 0U);
+            }
+
+            EXPECT_NEAR(rbf_ard->lengthscales().front(), 1.25, 1e-12);
+            EXPECT_NEAR(rbf_ard->lengthscales().back(), 1.25, 1e-12);
+            EXPECT_NEAR(rq_ard->alpha(), 2.5, 1e-12);
+
+            std::vector<double> bad_tail = next_log;
+            bad_tail.front() = std::log(3.0);
+            bad_tail.back() = std::log(1e6);
+            EXPECT_EQ(rbf_ard->set_params(bad_tail).error().code(), cxxgpr::GprErrorCode::InvalidInterval);
+            EXPECT_NEAR(rbf_ard->lengthscales().front(), 1.25, 1e-12);
+            EXPECT_NEAR(rbf_ard->lengthscales().back(), 1.25, 1e-12);
+
+            std::vector<double> bad_rq_alpha(d + 1U, std::log(3.0));
+            bad_rq_alpha[d] = std::log(1e6);
+            EXPECT_EQ(rq_ard->set_params(bad_rq_alpha).error().code(), cxxgpr::GprErrorCode::InvalidInterval);
+            EXPECT_NEAR(rq_ard->lengthscales().front(), 1.25, 1e-12);
+            EXPECT_NEAR(rq_ard->alpha(), 2.5, 1e-12);
+        }
     }
 
 }  // namespace

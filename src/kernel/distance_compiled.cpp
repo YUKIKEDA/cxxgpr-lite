@@ -54,10 +54,6 @@ namespace cxxgpr
             /// @brief 各二乗逆数重みに畳み込まれる追加スカラー係数。
             T extra_scale{T{1}};
 
-            /// @brief このビューが空かどうかを報告する。
-            /// @return 事前計算重みも元の長さスケールも設定されていない場合は true。
-            [[nodiscard]] bool empty() const noexcept { return precomputed.empty() && ls.empty(); }
-
             /// @brief 次元別重みの個数を返す。
             /// @return 次元数。
             [[nodiscard]] std::size_t size() const noexcept
@@ -104,32 +100,6 @@ namespace cxxgpr
                 );
             }
             return fn(ArdWeightView<T>{.precomputed = {}, .ls = ls, .extra_scale = extra_scale});
-        }
-
-        /// @brief スライスに沿って有理二次（Rational Quadratic）放射変換 $\exp(-\alpha \log(1 + w))$
-        /// をインプレース適用する。
-        /// @details `col_ptr[k]` に $w_k \ge 0$ が格納されていることを前提とし、負の丸め誤差を 0 にクランプして `log1p`
-        /// を評価し、 指数評価を `detail::exp_scaled_nonpos_in_place` にディスパッチする。
-        /// @tparam T 格納浮動小数点スカラー型。
-        /// @param[in,out] col_ptr スケール済み二乗距離 `w` を格納する連続列スライス。
-        /// @param[in] len 列スライス内の要素数。
-        /// @param[in] alpha 有理二次形状パラメータ $\alpha > 0$。
-        template <KernelScalarConcept T> void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T alpha) noexcept
-        {
-            detail::rq_s2_in_place(col_ptr, len, T{1}, alpha);
-        }
-
-        /// @brief スライスに沿ってスケール係数付きの有理二次（Rational Quadratic）放射変換
-        /// $\exp(-\alpha \log(1 + s^2 \cdot w_{\mathrm{scale}}))$ をインプレース適用する。
-        /// @tparam T 格納浮動小数点スカラー型。
-        /// @param[in,out] col_ptr 重み付き二乗距離 `s^2` を格納する連続列スライス。
-        /// @param[in] len 列スライス内の要素数。
-        /// @param[in] w_scale `log1p` 前に乗じる正のスケール係数 $1 / (2\alpha)$。
-        /// @param[in] alpha 有理二次形状パラメータ $\alpha > 0$。
-        template <KernelScalarConcept T>
-        void transform_rq_slice_in_place(T* col_ptr, std::size_t len, T w_scale, T alpha) noexcept
-        {
-            detail::rq_s2_in_place(col_ptr, len, w_scale, alpha);
         }
 
         /// @brief `scratch` が `out` と同一形状であり、`out` とエイリアスしていないことを検証する。
@@ -307,7 +277,6 @@ namespace cxxgpr
         bool has_coord_points = false;
         /// @brief ネストされた和・積の評価に必要な最大スクラッチネスト深さ。
         std::size_t nested_depth = 0;
-        /// @brief @c Rbf、@c Matern52、および @c Matern32 項で共有される指数評価精度モード。
 
         /// @brief 空のコンパイル済み距離実装をデフォルト構築する。
         Impl() = default;
@@ -764,11 +733,15 @@ namespace cxxgpr
         /// @param[in] expect_square 正方訓練ストアを要求するなら @c true、クロスストアなら @c false。
         /// @param[in] out 行数・列数が @p store と一致すべき出力行列。
         /// @return 成功時は空の expected、不一致時は原因を記述する構造化 @c GprError。
-        [[nodiscard]] std::expected<void, GprError> validate_store(
-            const CheckedDistanceStore<T>& store, bool expect_square, MatrixRef<T> out
+        /// @brief 供給距離ストアが非空で、このカーネルのスロットと正方／矩形モードに一致することを検証する。
+        /// @param[in] store 検査対象の距離ストア。
+        /// @param[in] expect_square 正方訓練ストアを期待する場合は true、矩形クロスストアなら false。
+        /// @return 成功時は空の expected、不一致時は構造化 `GprError`。
+        [[nodiscard]] std::expected<void, GprError> validate_store_base(
+            const CheckedDistanceStore<T>& store, bool expect_square
         ) const
         {
-            if (!store.impl_ || store.rows() == 0 || store.cols() == 0)
+            if (!store.impl_ || store.rows() == 0U || store.cols() == 0U)
             {
                 return std::unexpected(GprError::empty_input());
             }
@@ -786,6 +759,22 @@ namespace cxxgpr
                                       : "expected rectangular cross distance store"
                     )
                 );
+            }
+            return {};
+        }
+
+        /// @brief 距離ストアおよび出力密行列の形状一致を検証する。
+        /// @param[in] store 検査対象の距離ストア。
+        /// @param[in] expect_square 正方ストアを期待する場合 true。
+        /// @param[in] out 出力先密行列ビュー。
+        /// @return 成功時は空の expected、不一致時は `GprError`。
+        [[nodiscard]] std::expected<void, GprError> validate_store(
+            const CheckedDistanceStore<T>& store, bool expect_square, MatrixRef<T> out
+        ) const
+        {
+            if (auto base = validate_store_base(store, expect_square); !base.has_value())
+            {
+                return base;
             }
             if (out.rows() != store.rows() || out.cols() != store.cols())
             {
@@ -946,40 +935,15 @@ namespace cxxgpr
             return {};
         }
 
-        // --- 外部提供 ARD の評価・勾配・ヘシアン ---
+        // --- 外部提供 ARD の評価 ---
 
         /// @brief パック済み正方 ARD 二乗差に対する軽量な非所有アダプタ。
         struct ArdSquareView
         {
             /// @brief 下三角パック形式の `(dx_d)^2` バッファ。
             std::span<const T> packed{};
-            /// @brief 正方行列次数 `n`。
-            std::size_t n{0U};
             /// @brief 1 次元あたりのパック要素数 `n * (n + 1) / 2`。
             std::size_t per_dim{0U};
-
-            /// @brief 次元 @p dim・ペア `(row, col)` の対称二乗差を読み取る。
-            /// @param[in] dim 0 始まりの特徴次元インデックス。
-            /// @param[in] row 0 始まりの行インデックス。
-            /// @param[in] col 0 始まりの列インデックス。
-            /// @return 格納されている `(x_{row, dim} - x_{col, dim})^2` 要素。
-            [[nodiscard]] T at(std::size_t dim, std::size_t row, std::size_t col) const noexcept
-            {
-                const std::size_t r = (row >= col) ? row : col;
-                const std::size_t c = (row >= col) ? col : row;
-                return packed[(dim * per_dim) + detail::rfp_index(n, r, c)];
-            }
-
-            /// @brief `(row_begin, col)` から始まる下三角列スライスへの連続ポインタを返す。
-            /// @param[in] dim 0 始まりの特徴次元インデックス。
-            /// @param[in] col 0 始まりの列インデックス。
-            /// @param[in] row_begin 開始行インデックス（`row_begin >= col`）。
-            /// @return 連続する列要素 `[row_begin .. n - 1]` へのポインタ。
-            [[nodiscard]] const T* lower_col_ptr(std::size_t dim, std::size_t col, std::size_t row_begin) const noexcept
-            {
-                const std::size_t col_packed_base = ((col * ((2U * n) - col - 1U)) / 2U) + row_begin;
-                return &packed[(dim * per_dim) + col_packed_base];
-            }
         };
 
         /// @brief @p store の ARD スロット @p slot_at に対する `ArdSquareView` を構築する。
@@ -994,7 +958,6 @@ namespace cxxgpr
             const std::size_t per_dim = (n * (n + 1U)) / 2U;
             return ArdSquareView{
                 .packed = std::span<const T>(store.impl_->ard_data[slot_at]),
-                .n = n,
                 .per_dim = per_dim,
             };
         }
@@ -1094,7 +1057,7 @@ namespace cxxgpr
                 ls, rq_scale, [&](ArdWeightView<T> weights)
             {
                 run_cross(weights, [alpha](T* col_ptr, std::size_t len) noexcept {
-                    transform_rq_slice_in_place(col_ptr, len, alpha);
+                    detail::rq_s2_in_place(col_ptr, len, T{1}, alpha);
                 });
             }
             );
@@ -1272,21 +1235,9 @@ namespace cxxgpr
             const CheckedDistanceStore<T>& store, std::size_t order
         ) const
         {
-            if (!store.impl_ || store.rows() == 0U || store.cols() == 0U)
+            if (auto base = validate_store_base(store, true); !base.has_value())
             {
-                return std::unexpected(GprError::empty_input());
-            }
-            if (store.impl_->kernel_slots != slots)
-            {
-                return std::unexpected(
-                    GprError::unsupported_kernel_operation("distance store does not match this kernel's slots")
-                );
-            }
-            if (!store.impl_->square)
-            {
-                return std::unexpected(
-                    GprError::unsupported_kernel_operation("expected square training distance store")
-                );
+                return base;
             }
             if (order != store.rows())
             {
@@ -1372,7 +1323,7 @@ namespace cxxgpr
             const auto& wk = std::get<WhiteKernel>(leaves[c.leaf_idx]);
             const T var = static_cast<T>(wk.variance());
             detail::fill_rfp(out, T{0});
-            for (std::size_t s = 0U; s < store.rows(); ++s)
+            for (std::size_t s = 0U; s < out.order(); ++s)
             {
                 const auto sl = detail::rfp_slice(out, s);
                 sl.ptr[sl.diag_pos] = var;
@@ -1958,13 +1909,11 @@ namespace cxxgpr
             const std::span<const double> ls(cached_ls[ref.leaf_idx]);
             const auto& leaf = leaves[ref.leaf_idx];
             const auto cols_s = static_cast<std::ptrdiff_t>(cols_cur);
-            const bool use_parallel = ((rows_cur * cols_cur) >= 65536U) && (cols_cur > 1U);
+            [[maybe_unused]] const bool use_parallel = ((rows_cur * cols_cur) >= 65536U) && (cols_cur > 1U);
             auto run_block = [&ard, col_begin, n, cols_s, out, use_parallel](ArdWeightView<T> weights, auto&& slice_fn)
             {
 #ifdef _OPENMP
 #    pragma omp parallel for schedule(static) if (use_parallel)
-#else
-                (void)use_parallel;
 #endif
                 for (std::ptrdiff_t c_s = 0; c_s < cols_s; ++c_s)
                 {
@@ -2043,7 +1992,7 @@ namespace cxxgpr
                 ls, rq_scale, [&](ArdWeightView<T> weights)
             {
                 run_block(weights, [alpha](T* col_ptr, std::size_t len) noexcept {
-                    transform_rq_slice_in_place(col_ptr, len, alpha);
+                    detail::rq_s2_in_place(col_ptr, len, T{1}, alpha);
                 });
             }
             );
@@ -2589,19 +2538,9 @@ namespace cxxgpr
         std::vector<T>& dist_block
     )
     {
-        if (!store.impl_ || store.rows() == 0U || store.cols() == 0U)
+        if (auto base = kernel.impl_->validate_store_base(store, true); !base.has_value())
         {
-            return std::unexpected(GprError::empty_input());
-        }
-        if (store.impl_->kernel_slots != kernel.impl_->slots)
-        {
-            return std::unexpected(
-                GprError::unsupported_kernel_operation("distance store does not match this kernel's slots")
-            );
-        }
-        if (!store.impl_->square)
-        {
-            return std::unexpected(GprError::unsupported_kernel_operation("expected square training distance store"));
+            return base;
         }
         if (col_begin >= col_end || col_end > store.rows())
         {
@@ -2782,19 +2721,9 @@ namespace cxxgpr
         NestedBuffers<T>& nested
     )
     {
-        if (!store.impl_ || store.rows() == 0U || store.cols() == 0U)
+        if (auto base = kernel.impl_->validate_store_base(store, false); !base.has_value())
         {
-            return std::unexpected(GprError::empty_input());
-        }
-        if (store.impl_->kernel_slots != kernel.impl_->slots)
-        {
-            return std::unexpected(
-                GprError::unsupported_kernel_operation("distance store does not match this kernel's slots")
-            );
-        }
-        if (store.impl_->square)
-        {
-            return std::unexpected(GprError::unsupported_kernel_operation("expected rectangular cross distance store"));
+            return base;
         }
         if (col_begin >= col_end || col_end > store.cols())
         {
@@ -3274,20 +3203,80 @@ namespace cxxgpr
 
     namespace
     {
-        /// @brief Matérn 滑らかさパラメータに対応する二次スケール係数を返す。
-        /// @param[in] nu Matérn 次数列挙値。
-        /// @return 1/2 のとき 1.0、3/2 のとき 3.0、5/2 のとき 5.0。
-        [[nodiscard]] constexpr double matern_scale_c_f64(MaternNu nu) noexcept
+        /// @brief `ConstantKernel` または `WhiteKernel` リーフを正方 RFP バッファへ直接書き込む。
+        /// @tparam ScalarT RFP バッファの格納スカラー型。
+        /// @param[in] leaf `ConstantKernel` または `WhiteKernel` を保持するリーフ variant。
+        /// @param[out] out 出力先の正方通常下三角 RFP バッファ。
+        template <KernelScalarConcept ScalarT>
+        void fill_const_or_white_rfp(const KernelLeaf& leaf, RfpMut<ScalarT> out) noexcept
         {
-            if (nu == MaternNu::OneHalf)
+            if (const auto* ck = std::get_if<ConstantKernel>(&leaf))
             {
-                return 1.0;
+                detail::fill_rfp(out, static_cast<ScalarT>(ck->constant()));
+                return;
             }
-            if (nu == MaternNu::ThreeHalves)
+            const auto* const wk = std::get_if<WhiteKernel>(&leaf);
+            const auto var = (wk != nullptr) ? static_cast<ScalarT>(wk->variance()) : ScalarT{0};
+            detail::fill_rfp(out, ScalarT{0});
+            const std::size_t n = out.order();
+            for (std::size_t s_idx = 0U; s_idx < n; ++s_idx)
             {
-                return 3.0;
+                const auto sl = detail::rfp_slice(out, s_idx);
+                sl.ptr[sl.diag_pos] = var;
             }
-            return 5.0;
+        }
+
+        /// @brief ARD 増分更新向けに変化した次元インデックスと二乗逆数重み差分をスタック上に収集する。
+        struct ArdDirtyScanResult
+        {
+            /// @brief インライン保持できる最大変更次元数。
+            static constexpr std::size_t k_inline_cap = 64U;
+            /// @brief 変更された次元インデックス配列。
+            std::array<std::size_t, k_inline_cap> dirty_dims{};
+            /// @brief 対応する `1 / ls_new^2 - 1 / ls_prev^2` 重み差分配列。
+            std::array<double, k_inline_cap> delta_weights{};
+            /// @brief 検出された総変更次元数（`k_inline_cap` 超も含む）。
+            std::size_t dirty_count = 0U;
+            /// @brief 増分更新が全再計算より有利かつ容量内に収まる場合 true。
+            bool can_apply_incremental = false;
+        };
+
+        /// @brief 前回確定時の長さスケール `prev_ls` と現在値 `ls` を比較し、増分更新可能性を判定する。
+        /// @param[in] ls 現在の長さスケール配列。
+        /// @param[in] prev_ls 前回確定時の長さスケール配列。
+        /// @param[in] s2_valid キャッシュが有効かどうか。
+        /// @param[in] inc_steps 連続増分ステップ数。
+        /// @return 変更次元リストおよび増分適用可否フラグ。
+        [[nodiscard]] ArdDirtyScanResult scan_ard_dirty_dims(
+            std::span<const double> ls, std::span<const double> prev_ls, bool s2_valid, std::size_t inc_steps
+        ) noexcept
+        {
+            constexpr std::size_t k_max_inc_steps = 64U;
+            ArdDirtyScanResult res{};
+            if (!s2_valid || inc_steps >= k_max_inc_steps)
+            {
+                return res;
+            }
+            const std::size_t dims = ls.size();
+            for (std::size_t m = 0U; m < dims; ++m)
+            {
+                if (ls[m] != prev_ls[m])
+                {
+                    if (res.dirty_count < ArdDirtyScanResult::k_inline_cap)
+                    {
+                        res.dirty_dims[res.dirty_count] = m;
+                        res.delta_weights[res.dirty_count] =
+                            (1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m]));
+                    }
+                    ++res.dirty_count;
+                }
+            }
+            if (res.dirty_count == 0U
+                || (res.dirty_count <= ArdDirtyScanResult::k_inline_cap && (res.dirty_count * 2U) <= dims))
+            {
+                res.can_apply_incremental = true;
+            }
+            return res;
         }
 
         /// @brief 64 次元固定スタックタイルで重み付き二乗距離スライスを動的確保ゼロで累算する。
@@ -3496,11 +3485,11 @@ namespace cxxgpr
                         else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
                         {
                             const MaternNu nu = mat_k->nu();
-                            detail::matern_s2_in_place(out_ptr, len, matern_scale_c_f64(nu), nu);
+                            detail::matern_s2_in_place(out_ptr, len, matern_scale_sq_d(nu), nu);
                         }
                         else if (rq_k != nullptr)
                         {
-                            transform_rq_slice_in_place(out_ptr, len, rq_k->alpha());
+                            detail::rq_s2_in_place(out_ptr, len, 1.0, rq_k->alpha());
                         }
                     };
 #ifdef _OPENMP
@@ -3526,19 +3515,7 @@ namespace cxxgpr
                 }
                 return true;
             }
-            if (const auto* ck = std::get_if<ConstantKernel>(&impl.leaves[c.leaf_idx]))
-            {
-                detail::fill_rfp(dst, ck->constant());
-                return true;
-            }
-            const auto& wk = std::get<WhiteKernel>(impl.leaves[c.leaf_idx]);
-            const double var = wk.variance();
-            detail::fill_rfp(dst, 0.0);
-            for (std::size_t s_idx = 0U; s_idx < n; ++s_idx)
-            {
-                const auto sl = detail::rfp_slice(dst, s_idx);
-                sl.ptr[sl.diag_pos] = var;
-            }
+            fill_const_or_white_rfp(impl.leaves[c.leaf_idx], dst);
             return true;
         }
         );
@@ -3649,31 +3626,11 @@ namespace cxxgpr
                 return std::unexpected(GprError::length_mismatch("ARD s2 cache size mismatch"));
             }
 
-            constexpr std::size_t k_max_inc_steps = 64U;
-            constexpr std::size_t k_inline_cap = 64U;
-            std::array<std::size_t, k_inline_cap> inline_dirty{};
-            std::array<double, k_inline_cap> inline_dw{};
-            std::size_t dirty_count = 0U;
-            bool do_incremental = false;
-            if (s2_valid && inc_steps < k_max_inc_steps)
-            {
-                for (std::size_t m = 0U; m < dims; ++m)
-                {
-                    if (ls[m] != prev_ls[m])
-                    {
-                        if (dirty_count < k_inline_cap)
-                        {
-                            inline_dirty[dirty_count] = m;
-                            inline_dw[dirty_count] = (1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m]));
-                        }
-                        ++dirty_count;
-                    }
-                }
-                if (dirty_count == 0U || (dirty_count <= k_inline_cap && (dirty_count * 2U) <= dims))
-                {
-                    do_incremental = true;
-                }
-            }
+            const ArdDirtyScanResult dirty_scan = scan_ard_dirty_dims(ls, prev_ls, s2_valid, inc_steps);
+            const auto& inline_dirty = dirty_scan.dirty_dims;
+            const auto& inline_dw = dirty_scan.delta_weights;
+            const std::size_t dirty_count = dirty_scan.dirty_count;
+            const bool do_incremental = dirty_scan.can_apply_incremental;
 
             auto apply_radial = [&](double* ptr, std::size_t len) noexcept
             {
@@ -3684,13 +3641,13 @@ namespace cxxgpr
                 else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
                 {
                     const MaternNu nu = mat_k->nu();
-                    detail::matern_s2_in_place(ptr, len, matern_scale_c_f64(nu), nu);
+                    detail::matern_s2_in_place(ptr, len, matern_scale_sq_d(nu), nu);
                 }
                 else if (const auto* rq_k = std::get_if<RationalQuadraticArdKernel>(&leaf))
                 {
                     const double alpha = rq_k->alpha();
                     const double rq_scale = 1.0 / (2.0 * alpha);
-                    transform_rq_slice_in_place(ptr, len, rq_scale, alpha);
+                    detail::rq_s2_in_place(ptr, len, rq_scale, alpha);
                 }
             };
 
@@ -3840,19 +3797,7 @@ namespace cxxgpr
         {
             return detail::leaf_apply_points_rfp(leaf, *x, out, impl.cached_ls[leaf_idx]);
         }
-        if (const auto* ck = std::get_if<ConstantKernel>(&leaf))
-        {
-            detail::fill_rfp(out, ck->constant());
-            return {};
-        }
-        const auto& wk = std::get<WhiteKernel>(leaf);
-        const double var = wk.variance();
-        detail::fill_rfp(out, 0.0);
-        for (std::size_t s_idx = 0U; s_idx < n; ++s_idx)
-        {
-            const auto sl = detail::rfp_slice(out, s_idx);
-            sl.ptr[sl.diag_pos] = var;
-        }
+        fill_const_or_white_rfp(leaf, out);
         return {};
     }
 
@@ -3925,35 +3870,15 @@ namespace cxxgpr
             return std::unexpected(GprError::length_mismatch("ARD s2 cache size mismatch"));
         }
 
-        constexpr std::size_t k_max_inc_steps = 64U;
-        constexpr std::size_t k_inline_cap = 64U;
-        std::array<std::size_t, k_inline_cap> inline_dirty{};
-        std::array<double, k_inline_cap> inline_dw{};
-        std::size_t dirty_count = 0U;
-        bool do_incremental = false;
-        if (s2_valid && inc_steps < k_max_inc_steps)
+        const ArdDirtyScanResult dirty_scan = scan_ard_dirty_dims(ls, prev_ls, s2_valid, inc_steps);
+        if (dirty_scan.can_apply_incremental && dirty_scan.dirty_count == 0U)
         {
-            for (std::size_t m = 0U; m < dims; ++m)
-            {
-                if (ls[m] != prev_ls[m])
-                {
-                    if (dirty_count < k_inline_cap)
-                    {
-                        inline_dirty[dirty_count] = m;
-                        inline_dw[dirty_count] = (1.0 / (ls[m] * ls[m])) - (1.0 / (prev_ls[m] * prev_ls[m]));
-                    }
-                    ++dirty_count;
-                }
-            }
-            if (dirty_count == 0U)
-            {
-                return {};
-            }
-            if (dirty_count <= k_inline_cap && (dirty_count * 2U) <= dims)
-            {
-                do_incremental = true;
-            }
+            return {};
         }
+        const auto& inline_dirty = dirty_scan.dirty_dims;
+        const auto& inline_dw = dirty_scan.delta_weights;
+        const std::size_t dirty_count = dirty_scan.dirty_count;
+        const bool do_incremental = dirty_scan.can_apply_incremental;
 
         RfpMut<double> s2_rfp(ard_s2_cache.data(), n);
         if (do_incremental)
@@ -4157,11 +4082,11 @@ namespace cxxgpr
                         else if (const auto* mat_k = std::get_if<MaternArdKernel>(&leaf))
                         {
                             const MaternNu nu = mat_k->nu();
-                            detail::matern_s2_in_place(out_col, n, matern_scale_c_f64(nu), nu);
+                            detail::matern_s2_in_place(out_col, n, matern_scale_sq_d(nu), nu);
                         }
                         else if (rq_k != nullptr)
                         {
-                            transform_rq_slice_in_place(out_col, n, rq_k->alpha());
+                            detail::rq_s2_in_place(out_col, n, 1.0, rq_k->alpha());
                         }
                     }
                     return true;

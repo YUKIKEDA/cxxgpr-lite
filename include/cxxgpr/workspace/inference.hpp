@@ -44,7 +44,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow ワークスペースのサイズ計算が std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットが含まれる場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf になった場合。
-        [[nodiscard]] std::expected<void, GprError> predict_into(
+    [[nodiscard]] std::expected<void, GprError> predict_into(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
         MatrixRef<float> x_train,
@@ -74,7 +74,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::SizeOverflow ワークスペースのサイズ計算が std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor に非正の対角ピボットが含まれる場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 潜在予測分散が NaN または +/-Inf になった場合。
-        [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
+    [[nodiscard]] std::expected<Prediction<double>, GprError> predict(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
         MatrixRef<float> x_train,
@@ -105,7 +105,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor が特異であるか q_ii <= 0 を生じた場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 1 / q_ii、LOO 平均、または LOO 分散がオーバーフローして
     /// 非有限になった場合。
-        [[nodiscard]] std::expected<void, GprError> loo_predict_into(
+    [[nodiscard]] std::expected<void, GprError> loo_predict_into(
         const GaussianLikelihood& likelihood,
         RfpRef<float> l_factor,
         std::span<const double> alpha,
@@ -132,7 +132,7 @@ namespace cxxgpr
     /// @retval GprErrorCode::NonPositiveDefiniteMatrix l_factor が特異であるか q_ii <= 0 を生じた場合。
     /// @retval GprErrorCode::NonFiniteKernelValue 1 / q_ii、LOO 平均、または LOO 分散がオーバーフローして
     /// 非有限になった場合。
-        [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict(
+    [[nodiscard]] std::expected<Prediction<double>, GprError> loo_predict(
         const GaussianLikelihood& likelihood,
         RfpRef<float> l_factor,
         std::span<const double> alpha,
@@ -154,9 +154,5 @@ namespace cxxgpr
         std::span<const double> y_train,
         const PredictOptions& options
     );
-
-
-
-
 
 }  // namespace cxxgpr

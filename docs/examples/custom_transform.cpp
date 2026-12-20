@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: カスタム入力変換（対数写像）を作成し、Gpr 内のパイプラインで使用する。
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/transform/transform.hpp>
-
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/transform/transform.hpp>
 #include <expected>
 #include <iostream>
 #include <memory>
@@ -102,6 +101,7 @@ namespace
     private:
         std::size_t n_cols_;
     };
+
     // [end]
 
     // [unfitted]
@@ -122,6 +122,7 @@ namespace
 
         std::unique_ptr<UnfittedInputTransform> clone() const override { return std::make_unique<LogInput>(*this); }
     };
+
     // [end]
 }  // namespace
 
@@ -131,7 +132,10 @@ int main()
     const std::size_t n = 25;
     std::vector<double> x(n);
     std::vector<double> y(n);
-    auto truth = [](double v) { return 2.0 + std::sin(1.2 * std::log(v)); };
+    auto truth = [](double v)
+    {
+        return 2.0 + std::sin(1.2 * std::log(v));
+    };
     for (std::size_t i = 0; i < n; ++i)
     {
         x[i] = std::pow(10.0, 3.7 * static_cast<double>(i) / static_cast<double>(n - 1));
@@ -145,9 +149,8 @@ int main()
 
     const auto kernel = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
         * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(1.0, cxxgpr::Interval::create(0.1, 10.0).value()).value());
-    const auto likelihood = cxxgpr::GaussianLikelihood::create(1e-3)
-        .and_then([](const cxxgpr::GaussianLikelihood& lik)
-                  { return lik.with_bounds(cxxgpr::Interval::positive(1e-4, 1.0).value()); });
+    const auto likelihood = cxxgpr::GaussianLikelihood::create(1e-3).and_then([](const cxxgpr::GaussianLikelihood& lik)
+    { return lik.with_bounds(cxxgpr::Interval::positive(1e-4, 1.0).value()); });
     if (!likelihood)
     {
         return 1;

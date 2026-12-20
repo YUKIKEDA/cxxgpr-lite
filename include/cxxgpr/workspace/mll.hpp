@@ -7,9 +7,9 @@
 #pragma once
 
 #include "cxxgpr/core/error.hpp"
+#include "cxxgpr/core/likelihood.hpp"
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/kernel/compiled.hpp"
-#include "cxxgpr/core/likelihood.hpp"
 #include "cxxgpr/workspace/buffers.hpp"
 
 #include <expected>
@@ -26,13 +26,12 @@ namespace cxxgpr
     /// @param[in] y 格納精度の学習目的変数ベクトル（長さ n）。
     /// @param[in,out] buffers L と alpha を受け取る事前確保済み FitBuffers。
     /// @return 負の周辺対数尤度。入力無効または分解失敗時は GprError。
-        [[nodiscard]] std::expected<double, GprError> factor_and_mll(
+    [[nodiscard]] std::expected<double, GprError> factor_and_mll(
         const CompiledKernel<float>& kernel,
         const GaussianLikelihood& likelihood,
         MatrixRef<float> x,
         std::span<const float> y,
         FitBuffers& buffers
     );
-
 
 }  // namespace cxxgpr

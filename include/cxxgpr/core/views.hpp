@@ -83,7 +83,8 @@ namespace cxxgpr
     namespace detail
     {
 
-        /// @brief row >= col を満たす (row, col) の通常下三角 RFP フラットインデックス（TRANSR='N', UPLO='L'）を計算する。
+        /// @brief row >= col を満たす (row, col) の通常下三角 RFP フラットインデックス（TRANSR='N',
+        /// UPLO='L'）を計算する。
         /// @param[in] n 正方行列の次数（n >= 1）。
         /// @param[in] row [col, n) の範囲にある 0 始まりの行インデックス。
         /// @param[in] col [0, n) の範囲にある 0 始まりの列インデックス。
@@ -156,7 +157,8 @@ namespace cxxgpr
         /// @param[in] cols 行列の列数。
         /// @param[in] col_stride 連続する列間の要素単位の距離。
         /// @pre rows と cols が非ゼロのとき、data は少なくとも (cols - 1) * col_stride + rows 個の読み取り可能要素を
-        /// 指していること。本コンストラクタはこれを検査しないため、スパン上の検証済みビュー構築には from_span() を使用すること。
+        /// 指していること。本コンストラクタはこれを検査しないため、スパン上の検証済みビュー構築には from_span()
+        /// を使用すること。
         constexpr MatrixRef(const T* data, std::size_t rows, std::size_t cols, std::size_t col_stride) noexcept :
             data_(data),
             rows_(rows),
@@ -170,7 +172,8 @@ namespace cxxgpr
         /// @param[in] data 密にパッキングされた列優先バッファへのポインタ。
         /// @param[in] rows 行列の行数。
         /// @param[in] cols 行列の列数。
-        /// @pre data は少なくとも rows * cols 個の読み取り可能要素を指していること。本コンストラクタはこれを検査しないため、
+        /// @pre data は少なくとも rows * cols
+        /// 個の読み取り可能要素を指していること。本コンストラクタはこれを検査しないため、
         /// スパン上の検証済みビュー構築には from_span() を使用すること。
         constexpr MatrixRef(const T* data, std::size_t rows, std::size_t cols) noexcept :
             MatrixRef(data, rows, cols, rows)
@@ -291,7 +294,8 @@ namespace cxxgpr
         /// @param[in] cols 行列の列数。
         /// @param[in] col_stride 連続する列間の要素単位の距離。
         /// @pre rows と cols が非ゼロのとき、data は少なくとも (cols - 1) * col_stride + rows 個の書き込み可能要素を
-        /// 指していること。本コンストラクタはこれを検査しないため、スパン上の検証済みビュー構築には from_span() を使用すること。
+        /// 指していること。本コンストラクタはこれを検査しないため、スパン上の検証済みビュー構築には from_span()
+        /// を使用すること。
         constexpr MatrixMut(T* data, std::size_t rows, std::size_t cols, std::size_t col_stride) noexcept :
             data_(data),
             rows_(rows),
@@ -305,7 +309,8 @@ namespace cxxgpr
         /// @param[in] data 密にパッキングされた列優先バッファへの変更可能ポインタ。
         /// @param[in] rows 行列の行数。
         /// @param[in] cols 行列の列数。
-        /// @pre data は少なくとも rows * cols 個の書き込み可能要素を指していること。本コンストラクタはこれを検査しないため、
+        /// @pre data は少なくとも rows * cols
+        /// 個の書き込み可能要素を指していること。本コンストラクタはこれを検査しないため、
         /// スパン上の検証済みビュー構築には from_span() を使用すること。
         constexpr MatrixMut(T* data, std::size_t rows, std::size_t cols) noexcept : MatrixMut(data, rows, cols, rows) {}
 

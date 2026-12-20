@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // ハウツー: + と * でカーネルを合成し、パラメータベクトルを検査し、RFP グラム行列を評価して
 // Gpr に渡す。出力されるすべての値を手計算の式と照合する。
-#include <cxxgpr/gpr/gpr.hpp>
-#include <cxxgpr/kernel/kernel.hpp>
-#include <cxxgpr/transform/target.hpp>
-
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cxxgpr/gpr/gpr.hpp>
+#include <cxxgpr/kernel/kernel.hpp>
+#include <cxxgpr/transform/target.hpp>
 #include <iostream>
 #include <string_view>
 #include <vector>
@@ -49,14 +48,14 @@ namespace
     {
         switch (mode)
         {
-        case cxxgpr::CoordMode::Dist:
-            return "Dist";
-        case cxxgpr::CoordMode::Points:
-            return "Points";
-        case cxxgpr::CoordMode::Either:
-            return "Either";
-        case cxxgpr::CoordMode::Mixed:
-            return "Mixed";
+            case cxxgpr::CoordMode::Dist:
+                return "Dist";
+            case cxxgpr::CoordMode::Points:
+                return "Points";
+            case cxxgpr::CoordMode::Either:
+                return "Either";
+            case cxxgpr::CoordMode::Mixed:
+                return "Mixed";
         }
         return "?";
     }
@@ -76,7 +75,8 @@ int main()
     // [end]
 
     // 名前付きファクトリによる同じツリー: sum(product(signal, rbf), white)。
-    const KernelSpec same = KernelSpec::sum(KernelSpec::product(KernelSpec(signal), KernelSpec(rbf)), KernelSpec(white));
+    const KernelSpec same =
+        KernelSpec::sum(KernelSpec::product(KernelSpec(signal), KernelSpec(rbf)), KernelSpec(white));
     std::array<double, 3> theta{};
     std::array<double, 3> theta_same{};
     check(spec.get_params(theta));
@@ -90,15 +90,18 @@ int main()
     {
         std::cout << "  parameter " << b.index << " -> leaf " << b.leaf_id << ", local slot " << b.local_index << '\n';
     }
-    std::array<Interval, 3> bounds{Interval::default_positive(), Interval::default_positive(),
-                                   Interval::default_positive()};
+    std::array<Interval, 3> bounds{
+        Interval::default_positive(), Interval::default_positive(), Interval::default_positive()
+    };
     check(spec.bounds_into(bounds));
     std::cout << "coord_mode = " << to_string(spec.coord_mode()) << '\n';
     // [end]
     expect(spec.num_params() == 3, "three parameters");
-    expect(std::abs(theta[0] - std::log(2.0)) < 1e-15 && std::abs(theta[1] - std::log(1.5)) < 1e-15 &&
-               std::abs(theta[2] - std::log(0.1)) < 1e-15,
-           "parameters are stored as logarithms in depth-first order");
+    expect(
+        std::abs(theta[0] - std::log(2.0)) < 1e-15 && std::abs(theta[1] - std::log(1.5)) < 1e-15
+            && std::abs(theta[2] - std::log(0.1)) < 1e-15,
+        "parameters are stored as logarithms in depth-first order"
+    );
     expect(spec.coord_mode() == CoordMode::Dist, "constant * rbf + white needs only distances");
 
     // set_params は原子的である: log(0.1) -> 100 は白色ノイズ分散を e^100 に押し上げ、(1e-5, 1e5) の範囲外となる。
@@ -107,8 +110,10 @@ int main()
     std::array<double, 3> after{};
     check(spec.get_params(after));
     std::cout << "set_params(bad) -> " << (rejected ? "ok" : std::string(rejected.error().message())) << '\n';
-    expect(!rejected && rejected.error().code() == GprErrorCode::InvalidInterval && after == theta,
-           "failed set_params leaves every leaf unchanged");
+    expect(
+        !rejected && rejected.error().code() == GprErrorCode::InvalidInterval && after == theta,
+        "failed set_params leaves every leaf unchanged"
+    );
 
     // 倍精度向けにコンパイルし、実行層のプロパティを確認する。
     // [compile]
@@ -139,16 +144,20 @@ int main()
     const double k10 = 2.0 * std::exp(-1.0 / (2.0 * 1.5 * 1.5));
     const double k20 = 2.0 * std::exp(-4.0 / (2.0 * 1.5 * 1.5));
     expect(std::abs(gram_mut.as_ref()(0, 0) - 2.1) < 1e-6, "diagonal = 2.0 + 0.1");
-    expect(std::abs(gram_mut.as_ref()(1, 0) - k10) < 1e-5 && std::abs(gram_mut.as_ref()(2, 0) - k20) < 1e-5,
-           "off-diagonal = 2 exp(-d2 / 2l^2)");
+    expect(
+        std::abs(gram_mut.as_ref()(1, 0) - k10) < 1e-5 && std::abs(gram_mut.as_ref()(2, 0) - k20) < 1e-5,
+        "off-diagonal = 2 exp(-d2 / 2l^2)"
+    );
     expect(gram_rfp == gram_pts_rfp, "distance and coordinate paths agree");
 
     // クエリ点 2 点との交差共分散: 白色ノイズは異なる点集合間では寄与しない。
     const std::array<double, 2> q_data{0.5, 1.5};
     std::array<double, 6> cross{};
     std::array<double, 6> cross_scratch{};
-    check(kernel.apply_cross_points(MatrixRef<double>(q_data.data(), 2, 1), x, MatrixMut<double>(cross.data(), 2, 3),
-                                    MatrixMut<double>(cross_scratch.data(), 2, 3)));
+    check(kernel.apply_cross_points(
+        MatrixRef<double>(q_data.data(), 2, 1), x, MatrixMut<double>(cross.data(), 2, 3),
+        MatrixMut<double>(cross_scratch.data(), 2, 3)
+    ));
     // 列優先 2 x 3: cross(i, j) = cross[i + 2 j]。要素 (0, 0) は k(0.5, 0)。
     expect(std::abs(cross[0] - 2.0 * std::exp(-0.25 / 4.5)) < 1e-5, "cross-covariance k(0.5, 0)");
     expect(std::abs(cross[1] - 2.0 * std::exp(-2.25 / 4.5)) < 1e-5, "cross-covariance k(1.5, 0)");
@@ -163,8 +172,8 @@ int main()
     const KernelSpec ard_spec(ard);
     const auto ard_kernel = ard_spec.compile<double>();
     const auto no_dist = ard_kernel.apply(d2, gram_mut, scratch_mut);
-    std::cout << "ARD kernel coord_mode = " << to_string(ard_kernel.coord_mode())
-              << ", apply(distances) -> " << (no_dist ? "ok" : std::string(no_dist.error().message())) << '\n';
+    std::cout << "ARD kernel coord_mode = " << to_string(ard_kernel.coord_mode()) << ", apply(distances) -> "
+              << (no_dist ? "ok" : std::string(no_dist.error().message())) << '\n';
     expect(!no_dist && no_dist.error().code() == GprErrorCode::UnsupportedKernelOperation, "ARD needs coordinates");
     // x は 1 列だが、ARD 葉は 3 つの長さスケールを持つ。
     const auto wrong_dims = ard_kernel.apply_points(x, gram_mut, scratch_mut);
@@ -176,8 +185,9 @@ int main()
     std::vector<float> gram_f(rfp_size(3), 0.0F);
     std::vector<float> scratch_f(rfp_size(3), 0.0F);
     const RfpMut<float> gram_f_mut(gram_f.data(), 3);
-    check(kernel_f.apply_points(MatrixRef<float>(xf_data.data(), 3, 1), gram_f_mut,
-                                RfpMut<float>(scratch_f.data(), 3)));
+    check(
+        kernel_f.apply_points(MatrixRef<float>(xf_data.data(), 3, 1), gram_f_mut, RfpMut<float>(scratch_f.data(), 3))
+    );
     expect(std::abs(static_cast<double>(gram_f_mut.as_ref()(1, 0)) - k10) < 1e-4, "float kernel");
 
     // [leaf-level]
@@ -189,8 +199,8 @@ int main()
 
     // [fit]
     // 合成カーネルをトレーナーに渡す: Gpr が独自の観測ノイズを加えるため、ここでは白色ノイズ葉を省いている。
-    const KernelSpec model_kernel = KernelSpec(unwrap(ConstantKernel::create(1.0))) *
-                                    KernelSpec(unwrap(RbfKernel::create(1.0)));
+    const KernelSpec model_kernel =
+        KernelSpec(unwrap(ConstantKernel::create(1.0))) * KernelSpec(unwrap(RbfKernel::create(1.0)));
     std::vector<double> x_train;
     std::vector<double> y_train;
     for (int i = 0; i < 12; ++i)
@@ -198,9 +208,9 @@ int main()
         x_train.push_back(0.5 * i);
         y_train.push_back(std::sin(0.5 * i));
     }
-    const auto likelihood = unwrap(GaussianLikelihood::create(1e-3).and_then(
-        [](const GaussianLikelihood& lik) { return lik.with_bounds(Interval::positive(1e-4, 1.0).value()); }
-    ));
+    const auto likelihood = unwrap(GaussianLikelihood::create(1e-3).and_then([](const GaussianLikelihood& lik) {
+        return lik.with_bounds(Interval::positive(1e-4, 1.0).value());
+    }));
     auto trainer = Gpr<optimizer::NelderMead>(model_kernel)
                        .with_target_transform(transform::StandardizeTarget{})
                        .with_likelihood(likelihood);
@@ -210,8 +220,10 @@ int main()
     std::cout << "predict(1.25) = " << prediction.mean[0] << " (sin = " << std::sin(1.25) << ")\n";
     std::cout << "predict(3.75) = " << prediction.mean[1] << " (sin = " << std::sin(3.75) << ")\n";
     // [end]
-    expect(std::abs(prediction.mean[0] - std::sin(1.25)) < 0.05 && std::abs(prediction.mean[1] - std::sin(3.75)) < 0.05,
-           "the fitted model reproduces sin(x) between training points");
+    expect(
+        std::abs(prediction.mean[0] - std::sin(1.25)) < 0.05 && std::abs(prediction.mean[1] - std::sin(3.75)) < 0.05,
+        "the fitted model reproduces sin(x) between training points"
+    );
 
     return all_ok ? 0 : 1;
 }

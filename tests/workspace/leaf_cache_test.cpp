@@ -14,14 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <numeric>
 #include <vector>
 
 #include "allocation_audit.hpp"
-
-#ifdef _OPENMP
-#    include <omp.h>
-#endif
+#include "omp_guard.hpp"
 
 namespace
 {
@@ -231,13 +227,9 @@ namespace
         const auto compiled = spec.compile<double>();
         const std::size_t rfp_n = cxxgpr::rfp_size(n);
 
-        auto run_all = [&](int threads)
+        auto run_all = [&](std::size_t threads)
         {
-#ifdef _OPENMP
-            omp_set_num_threads(threads);
-#else
-            (void)threads;
-#endif
+            const cxxgpr::test_support::ScopedMaxThreadsGuard guard(threads);
             auto dcache = cxxgpr::DistanceCache<double>::build(x);
             EXPECT_TRUE(dcache.has_value());
 
@@ -275,14 +267,8 @@ namespace
             return combined;
         };
 
-#ifdef _OPENMP
-        const int saved_threads = omp_get_max_threads();
-#endif
-        const auto r1 = run_all(1);
-        const auto r4 = run_all(4);
-#ifdef _OPENMP
-        omp_set_num_threads(saved_threads);
-#endif
+        const auto r1 = run_all(1U);
+        const auto r4 = run_all(4U);
 
         ASSERT_EQ(r1.size(), r4.size());
         for (std::size_t idx = 0; idx < r1.size(); ++idx)

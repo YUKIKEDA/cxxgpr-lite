@@ -3,7 +3,7 @@
 /// @brief 実行レイヤのコンパイル済みカーネル評価器および事前確保済み中間バッファ。
 /// @details ゼロアロケーションでのツリー評価を行う NestedBuffers<T> と、KernelSpec ツリーの
 /// 結合則平坦化、ARD 長さスケールのキャッシュ、Accurate / FastApprox 指数バックエンドの対応、
-/// DistanceCache<T> の利用、および周辺尤度最適化のためのシングルパス重み付き勾配計算を提供する
+/// DistanceCache<T> の利用、および RFP 下三角グラム評価・交差共分散・対角評価を提供する
 /// CompiledKernel<T> を宣言する。
 #pragma once
 
@@ -126,7 +126,7 @@ namespace cxxgpr
         /// @details ネストされた和と積を結合則に従って平坦化し、ARD 長さスケールをキャッシュし、
         /// パラメータとリーフのバインディングおよび必要なネストバッファ深度を事前計算する。
         /// @param[in] spec 変換元の宣言レイヤカーネル式ツリー。
-        /// @return グラム行列および微分評価の準備が整ったコンパイル済み実行レイヤカーネル。
+        /// @return グラム行列および対角評価の準備が整ったコンパイル済み実行レイヤカーネル。
         [[nodiscard]] static CompiledKernel<T> from_spec(const KernelSpec& spec);
 
         /// @brief 独立した可変リーフ状態を持つコンパイル済みカーネルをコピー構築する。

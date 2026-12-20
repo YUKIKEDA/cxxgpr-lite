@@ -26,8 +26,6 @@ namespace
 
     /// @brief GprErrorCode を無名テスト名前空間に導入する。
     using cxxgpr::GprErrorCode;
-    /// @brief 確保の AuditMode 列挙型を無名テスト名前空間に導入する。
-    using cxxgpr::test_support::AuditMode;
     /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
     /// @brief FittedPipeline を無名テスト名前空間に導入する。
@@ -232,7 +230,7 @@ namespace
     }
 
     /// @brief FittedPipeline および FittedTargetPipeline がヒープ確保ゼロで実行されることを検証する。
-    /// @details AuditMode::CppOnly の NoAllocationScope 内で 2 段入力・目的変数パイプラインの
+    /// @details NoAllocationScope 内で 2 段入力・目的変数パイプラインの
     /// すべてのインプレースおよび非インプレースメソッドを監査し、確保増分ゼロを表明する。
     TEST(TransformPipelineTest, HotPathZeroAllocationForPipelines)
     {
@@ -244,7 +242,7 @@ namespace
         std::array<double, 6> x_mut = x;
         std::array<double, 6> x_out{};
         {
-            const NoAllocationScope audit(AuditMode::CppOnly);
+            const NoAllocationScope audit;
             ASSERT_TRUE(fp->apply(x_mut, 3, 2).has_value());
             ASSERT_TRUE(fp->inverse_apply(x_mut, 3, 2).has_value());
             ASSERT_TRUE(fp->apply_into(x, 3, 2, x_out).has_value());
@@ -260,7 +258,7 @@ namespace
         std::array<double, 3> y_mut = y;
         std::array<double, 3> y_out{};
         {
-            const NoAllocationScope audit(AuditMode::CppOnly);
+            const NoAllocationScope audit;
             ASSERT_TRUE(fq->transform(y_mut).has_value());
             ASSERT_TRUE(fq->inverse_transform_mean(y_mut).has_value());
             ASSERT_TRUE(fq->inverse_transform_variance(y_mut).has_value());
@@ -624,7 +622,8 @@ namespace
         const std::array<double, 4> x_src{1.0, 2.0, 3.0, 4.0};
         const std::array<double, 3> y_src{1.0, 2.0, 3.0};
 
-        // 1. Fit 段階: 空またはパススルー入れ子パイプラインの前に出力された NaN は NonFiniteInput で失敗する必要がある。
+        // 1. Fit 段階: 空またはパススルー入れ子パイプラインの前に出力された NaN は NonFiniteInput
+        // で失敗する必要がある。
         {
             const auto res_empty = Pipeline{}.then(CustomUnfittedInput{true}).then(Pipeline{}).fit_typed(x_src, 2, 2);
             ASSERT_FALSE(res_empty.has_value());

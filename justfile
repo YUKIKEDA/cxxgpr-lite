@@ -37,7 +37,7 @@ format-check:
 
 [unix]
 format-check:
-    find include src tests qa benchmarks -type f \( -name '*.hpp' -o -name '*.cpp' \) | xargs -r clang-format --dry-run --Werror
+    find include src tests qa benchmarks docs/examples -type f \( -name '*.hpp' -o -name '*.cpp' \) | xargs -r clang-format --dry-run --Werror
 
 # Format C++ and Python sources.
 [windows]
@@ -46,7 +46,7 @@ format:
 
 [unix]
 format:
-    find include src tests qa benchmarks -type f \( -name '*.hpp' -o -name '*.cpp' \) | xargs -r clang-format -i
+    find include src tests qa benchmarks docs/examples -type f \( -name '*.hpp' -o -name '*.cpp' \) | xargs -r clang-format -i
     uvx ruff check --fix tools
     uvx ruff format tools
 
@@ -123,3 +123,9 @@ docs-coverage: docs-xml
 [windows]
 docs-examples:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/dev/build_examples.ps1
+
+[unix]
+docs-examples:
+    cmake --preset linux-release -DCXXGPR_BUILD_EXAMPLES=ON
+    cmake --build --preset linux-release
+    ctest --preset linux-release -L examples

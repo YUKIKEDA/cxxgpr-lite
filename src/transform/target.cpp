@@ -152,7 +152,8 @@ namespace cxxgpr::transform
     /// @retval GprErrorCode::NonFiniteInput cov のいずれかの要素が NaN または無限大の場合。
     std::expected<void, GprError> FittedTargetTransform::inverse_transform_covariance(std::span<double> cov) const
     {
-        // アフィン写像 y = a*z + b では Cov(y_i, y_j) = a^2 * Cov(z_i, z_j) となり、要素ごとの分散スケーリングと一致する。
+        // アフィン写像 y = a*z + b では Cov(y_i, y_j) = a^2 * Cov(z_i, z_j)
+        // となり、要素ごとの分散スケーリングと一致する。
         return inverse_transform_variance(cov);
     }
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-foreach(_var IN ITEMS CXXGPR_BUILD_DIR CXXGPR_CONFIG CXXGPR_GENERATOR)
+foreach(_var IN ITEMS CXXGPR_BUILD_DIR CXXGPR_CONFIG CXXGPR_GENERATOR CXXGPR_VERSION)
     if(NOT DEFINED "${_var}" OR "${${_var}}" STREQUAL "")
         message(FATAL_ERROR "VerifyPackage.cmake requires ${_var}")
     endif()
@@ -64,10 +64,13 @@ if(MSVC AND NOT DEFINED CMAKE_CXX23_STANDARD_COMPILE_OPTION)
         set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "/std:c++23preview")
     endif()
 endif()
-find_package(cxxgpr 0.4.0 CONFIG REQUIRED)
+find_package(cxxgpr @CXXGPR_VERSION@ CONFIG REQUIRED)
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE cxxgpr::cxxgpr)
 ]=])
+file(READ "${_consumer_src}/CMakeLists.txt" _consumer_cml_tpl)
+string(CONFIGURE "${_consumer_cml_tpl}" _consumer_cml_rendered @ONLY)
+file(WRITE "${_consumer_src}/CMakeLists.txt" "${_consumer_cml_rendered}")
 
 file(WRITE "${_consumer_src}/main.cpp" [=[
 #include <cxxgpr/gpr/gpr.hpp>
@@ -110,11 +113,15 @@ int main() {
 }
 ]=])
 
+set(_prefix_paths "${_install_dir}")
+if(DEFINED CXXGPR_PREFIX_PATH_PIPE AND NOT "${CXXGPR_PREFIX_PATH_PIPE}" STREQUAL "")
+    string(REPLACE "|" ";" _extra_prefixes "${CXXGPR_PREFIX_PATH_PIPE}")
+    list(APPEND _prefix_paths ${_extra_prefixes})
+endif()
 set(_cfg_args
     -S "${_consumer_src}"
     -B "${_consumer_bld}"
     -G "${CXXGPR_GENERATOR}"
-    "-DCMAKE_PREFIX_PATH=${_install_dir}"
     "-DCMAKE_BUILD_TYPE=${CXXGPR_CONFIG}"
     "-DCMAKE_CONFIGURATION_TYPES=${CXXGPR_CONFIG}"
 )
@@ -123,6 +130,12 @@ if(DEFINED CXXGPR_CXX_COMPILER AND NOT "${CXXGPR_CXX_COMPILER}" STREQUAL "")
 endif()
 if(DEFINED CXXGPR_CXX_FLAGS AND NOT "${CXXGPR_CXX_FLAGS}" STREQUAL "")
     list(APPEND _cfg_args "-DCMAKE_CXX_FLAGS=${CXXGPR_CXX_FLAGS}")
+endif()
+if(DEFINED CXXGPR_EXE_LINKER_FLAGS AND NOT "${CXXGPR_EXE_LINKER_FLAGS}" STREQUAL "")
+    list(APPEND _cfg_args "-DCMAKE_EXE_LINKER_FLAGS=${CXXGPR_EXE_LINKER_FLAGS}")
+endif()
+if(DEFINED CXXGPR_CXX_STANDARD_LIBRARIES AND NOT "${CXXGPR_CXX_STANDARD_LIBRARIES}" STREQUAL "")
+    list(APPEND _cfg_args "-DCMAKE_CXX_STANDARD_LIBRARIES=${CXXGPR_CXX_STANDARD_LIBRARIES}")
 endif()
 if(DEFINED CXXGPR_MKL_ROOT AND NOT "${CXXGPR_MKL_ROOT}" STREQUAL "")
     list(APPEND _cfg_args "-DMKL_ROOT=${CXXGPR_MKL_ROOT}")
@@ -144,7 +157,7 @@ elseif(DEFINED CXXGPR_VCPKG_INSTALLED_DIR AND NOT "${CXXGPR_VCPKG_INSTALLED_DIR}
 endif()
 
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" ${_cfg_args}
+    COMMAND "${CMAKE_COMMAND}" "-DCMAKE_PREFIX_PATH=${_prefix_paths}" ${_cfg_args}
     RESULT_VARIABLE _cfg_rc
 )
 if(NOT _cfg_rc EQUAL 0)

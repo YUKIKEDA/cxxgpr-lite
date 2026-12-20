@@ -122,7 +122,7 @@ namespace
     }
 
     /// @brief 1 次元 Forrester の固定 theta、MixedPrecision、L-BFGS、LOO を scikit-learn と比較検証する。
-    /// @details n = 18 の Forrester + コサイン点上で DoublePrecision と MixedPrecision<PromoteStorage> の予測、
+    /// @details n = 18 の Forrester + コサイン点上で倍精度参照値に対する固定混合精度モデルの予測、
     /// MLL、LOO モーメントを scikit-learn 1.9.1 ゴールデン定数と比較する。
     TEST(GoldenVerificationTest, Forrester1dFixedLbfgsAndLooMatchIndependentReference)
     {
@@ -175,12 +175,9 @@ namespace
             EXPECT_NEAR(fixed_loo->variance[i], ref_loo_var[i], 1e-4);
         }
 
-        // MixedPrecision<PromoteStorage> は DoublePrecision 固定参照値と一致する
+        // 固定混合精度（float コレスキー + double 反復改良）は倍精度固定参照値と一致する
         const auto mp_fit =
-            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(fixed_spec)
-                .with_noise_variance(1e-3)
-                .value()
-                .factor(x_ref, y_train);
+            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(fixed_spec).with_noise_variance(1e-3).value().factor(x_ref, y_train);
         ASSERT_TRUE(mp_fit.has_value());
         auto mp_pred = mp_fit->predict(xq_ref);
         ASSERT_TRUE(mp_pred.has_value());
@@ -193,11 +190,12 @@ namespace
         const auto ls_interval = cxxgpr::Interval::positive(0.05, 5.0).value();
         const auto opt_spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
             * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.25, ls_interval).value());
-        const auto opt_fit =
-            cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(opt_spec, cxxgpr::optimizer::NelderMead().with_max_iterations(800U))
-                .with_noise_variance(1e-3)
-                .value()
-                .fit(x_ref, y_train);
+        const auto opt_fit = cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(
+            opt_spec, cxxgpr::optimizer::NelderMead().with_max_iterations(800U)
+        )
+                                 .with_noise_variance(1e-3)
+                                 .value()
+                                 .fit(x_ref, y_train);
         ASSERT_TRUE(opt_fit.has_value());
         // float RFP 目的関数上の Nelder-Mead は L-BFGS 参照値よりわずかに低い値へ収束し得る。
         EXPECT_NEAR(opt_fit->neg_log_marginal_likelihood(), -12.228652965879842, 2e-3);
@@ -276,11 +274,12 @@ namespace
             * cxxgpr::KernelSpec(
                 cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.5, 0.5}, cxxgpr::MaternNu::FiveHalves).value()
             );
-        const auto opt_fit =
-            cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(opt_spec, cxxgpr::optimizer::NelderMead().with_max_iterations(800U))
-                .with_noise_variance(1e-2)
-                .value()
-                .fit(x_ref, y_train);
+        const auto opt_fit = cxxgpr::Gpr<cxxgpr::optimizer::NelderMead>(
+            opt_spec, cxxgpr::optimizer::NelderMead().with_max_iterations(800U)
+        )
+                                 .with_noise_variance(1e-2)
+                                 .value()
+                                 .fit(x_ref, y_train);
         ASSERT_TRUE(opt_fit.has_value());
         EXPECT_NEAR(opt_fit->neg_log_marginal_likelihood(), 3.055176152823967, 1e-3);
 

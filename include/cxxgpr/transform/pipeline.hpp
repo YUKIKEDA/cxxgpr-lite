@@ -58,7 +58,8 @@ namespace cxxgpr::transform
         FittedPipeline& operator=(FittedPipeline&&) noexcept = default;
 
         /// @brief 学習済み入力パイプラインと所有するステップを破棄する。
-        /// @details FittedInputTransform の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
+        /// @details FittedInputTransform
+        /// の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
         ~FittedPipeline() override;
 
         /// @brief 変換ステップの個数を返す。
@@ -93,7 +94,8 @@ namespace cxxgpr::transform
         ) const override;
 
         /// @brief 全ステップを順方向にメモリ確保なしで x から out へ適用する。
-        /// @details ステップ 0 を apply_into(x, ..., out) で適用し、後続のステップ 1..k-1 を out 上でインプレース実行する。
+        /// @details ステップ 0 を apply_into(x, ..., out) で適用し、後続のステップ 1..k-1 を out
+        /// 上でインプレース実行する。
         /// @param[in] x サイズ n_rows * n_cols の読み取り専用列優先特徴量バッファ。
         /// @param[in] n_rows サンプル行数。
         /// @param[in] n_cols 特徴量列数。
@@ -126,7 +128,8 @@ namespace cxxgpr::transform
         ) const override;
 
         /// @brief 全ステップを逆順にメモリ確保なしで x から out へ逆適用する。
-        /// @details 最終ステップを inverse_apply_into で out へ出力し、それ以前のステップを out 上でインプレース実行する。
+        /// @details 最終ステップを inverse_apply_into で out へ出力し、それ以前のステップを out
+        /// 上でインプレース実行する。
         /// @param[in] x サイズ n_rows * n_cols の読み取り専用列優先変換済み特徴量バッファ。
         /// @param[in] n_rows サンプル行数。
         /// @param[in] n_cols 特徴量列数。
@@ -205,7 +208,8 @@ namespace cxxgpr::transform
         Pipeline& operator=(Pipeline&&) noexcept = default;
 
         /// @brief 未学習入力パイプラインと所有するステップを破棄する。
-        /// @details UnfittedInputTransform の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
+        /// @details UnfittedInputTransform
+        /// の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
         ~Pipeline() override;
 
         /// @brief ステップをクローンしてこのパイプラインの末尾に追加する。
@@ -328,7 +332,8 @@ namespace cxxgpr::transform
         FittedTargetPipeline& operator=(FittedTargetPipeline&&) noexcept = default;
 
         /// @brief 学習済み目的変数パイプラインと所有するステップを破棄する。
-        /// @details FittedTargetTransform の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
+        /// @details FittedTargetTransform
+        /// の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
         ~FittedTargetPipeline() override;
 
         /// @brief 目的変数変換ステップの個数を返す。
@@ -356,7 +361,8 @@ namespace cxxgpr::transform
         [[nodiscard]] std::expected<void, GprError> transform(std::span<double> y) const override;
 
         /// @brief 全ステップを順方向にメモリ確保なしで y から out へ適用する。
-        /// @details ステップ 0 を transform_into(y, out) で適用し、後続のステップ 1..k-1 を out 上でインプレース実行する。
+        /// @details ステップ 0 を transform_into(y, out) で適用し、後続のステップ 1..k-1 を out
+        /// 上でインプレース実行する。
         /// @param[in] y 目的変数値の読み取り専用スパン。
         /// @param[out] out 同じ長さの事前確保済み可変出力バッファ。
         /// @return 成功時は空の expected、不正な入力・長さ不一致・null ステップ時は GprError。
@@ -497,7 +503,8 @@ namespace cxxgpr::transform
         TargetPipeline& operator=(TargetPipeline&&) noexcept = default;
 
         /// @brief 未学習目的変数パイプラインと所有するステップを破棄する。
-        /// @details UnfittedTargetTransform の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
+        /// @details UnfittedTargetTransform
+        /// の仮想デストラクタをオーバーライドし、ネストされたパイプラインを反復的に破棄する。
         ~TargetPipeline() override;
 
         /// @brief ステップをクローンしてこの目的変数パイプラインの末尾に追加する。

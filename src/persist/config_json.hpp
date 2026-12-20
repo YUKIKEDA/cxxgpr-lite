@@ -8,10 +8,10 @@
 
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/core/likelihood.hpp"
+#include "cxxgpr/core/views.hpp"
 #include "cxxgpr/kernel/distance_cache.hpp"
 #include "cxxgpr/kernel/spec.hpp"
 #include "cxxgpr/persist/persist.hpp"
-#include "cxxgpr/core/views.hpp"
 #include "cxxgpr/transform/input.hpp"
 #include "cxxgpr/transform/target.hpp"
 
@@ -77,7 +77,8 @@ namespace cxxgpr::persist::detail
     [[nodiscard]] std::expected<std::string, GprError> serialize_config_json(const SaveInput& input);
 
     /// @brief シリアライズ済みの config.json ドキュメントへトップレベル `save_id` フィールドを挿入する。
-    /// @details 計算済みのペアリング ID を追加する際にカスタム `persist_state_json()` コールバックの再呼び出しを回避する。
+    /// @details 計算済みのペアリング ID を追加する際にカスタム `persist_state_json()`
+    /// コールバックの再呼び出しを回避する。
     /// @param[in] config_json serialize_config_json または serialize_distance_config_json により生成された
     /// 整形済み config.json テキスト。
     /// @param[in] save_id トップレベル `save_id` として保存する計算済みペアリング識別子。
@@ -93,7 +94,8 @@ namespace cxxgpr::persist::detail
     /// @param[in] path config.json のファイルシステムパス。
     /// @param[in] registry ユーザー定義カスタムカーネルおよび変換のファクトリを提供するレジストリ。
     /// @return 成功時は構築された ParsedConfig、I/O・スキーマ・バージョン・レジストリ失敗時は GprError。
-    /// @retval GprErrorCode::PersistFailed ファイル I/O、JSON スキーマ、モデル種別、またはレジストリ検索に失敗した場合。
+    /// @retval GprErrorCode::PersistFailed ファイル I/O、JSON
+    /// スキーマ、モデル種別、またはレジストリ検索に失敗した場合。
     /// @retval GprErrorCode::UnsupportedPersistVersion format_version が FORMAT_VERSION と一致しない場合。
     [[nodiscard]] std::expected<ParsedConfig, GprError> parse_config_json(
         const std::filesystem::path& path, const PersistRegistry& registry

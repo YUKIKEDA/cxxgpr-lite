@@ -26,7 +26,7 @@ namespace cxxgpr
     {
         /// @brief エンジン間で共有されるライブラリ非公開のポリシー駆動リーフキャッシュ状態機械。
         struct LeafCacheOps;
-    }
+    }  // namespace detail
 
     /// @brief 静的ブールメンバ uses_change_indices を公開する最適化器型に一致するコンセプト。
     /// @details 増分単一座標目的関数評価のコンパイル時ディスパッチを可能にする。
@@ -151,7 +151,8 @@ namespace cxxgpr
             bool commit_immediately = true
         );
 
-        /// @brief 完全なベースラインパラメータベクトルから全リーフ RFP グラムを評価し、ARD $s^2$ ベースラインをプライムする。
+        /// @brief 完全なベースラインパラメータベクトルから全リーフ RFP グラムを評価し、ARD $s^2$
+        /// ベースラインをプライムする。
         /// @param[in] kernel コンパイル済み実行層カーネルツリー。
         /// @param[in] x 列優先 n x d 学習座標行列。
         /// @param[in] dist_cache 任意の事前計算済み DistanceCache ポインタ、または nullptr。
@@ -171,9 +172,10 @@ namespace cxxgpr
         );
 
         /// @brief evaluate_incremental() によりステージされた保留中の非破壊試行を確定または破棄する。
-        /// @details accepted が true の場合、受容された ARD $s^2$ 更新を変更次元あたり $O(n^2)$ で確定（ステップ飽和時は
-        /// クリーンに再構築）してベースラインパラメータを進める。accepted が false の場合、受容済み ARD $s^2$ ベースラインを
-        /// 変更せずに上書きされたリーフグラムのみを古い状態としてマークし $O(1)$ で破棄する。
+        /// @details accepted が true の場合、受容された ARD $s^2$ 更新を変更次元あたり $O(n^2)$
+        /// で確定（ステップ飽和時は クリーンに再構築）してベースラインパラメータを進める。accepted が false
+        /// の場合、受容済み ARD $s^2$ ベースラインを 変更せずに上書きされたリーフグラムのみを古い状態としてマークし
+        /// $O(1)$ で破棄する。
         /// @param[in] accepted 保留中の試行が受容状態になった場合は true、破棄する場合は false。
         /// @param[in] kernel 保留中の候補パラメータが現在設定されているコンパイル済みカーネル。
         /// @param[in] x 列優先 n x d 学習座標行列。
@@ -193,7 +195,6 @@ namespace cxxgpr
         /// @return 正方グラム行列の次数 n。
         [[nodiscard]] std::size_t order() const noexcept { return order_; }
 
-
         /// @brief `leaf_idx` に対するキャッシュ済みグラム行列の変更可能な通常下三角 RFP ビューを返す。
         /// @details `leaf_idx >= num_leaves()` またはキャッシュが RFP モードでない場合は空の `RfpMut<T>` を返す。
         /// @param[in] leaf_idx `[0, num_leaves())` の範囲の 0 始まりリーフインデックス。
@@ -202,7 +203,8 @@ namespace cxxgpr
 
     private:
         friend struct detail::LeafCacheOps;
-        /// @brief 呼び出し元が ARD 次元なしの 2 引数 resize を使用した際の既定のリーフあたり長さスケールスナップショット容量。
+        /// @brief 呼び出し元が ARD 次元なしの 2 引数 resize
+        /// を使用した際の既定のリーフあたり長さスケールスナップショット容量。
         static constexpr std::size_t k_default_ls_cap_ = 64U;
         /// @brief リーフが ARD $s^2$ キャッシュスロットを所有しないことを示す番兵値。
         static constexpr std::size_t k_no_s2_slot_ = ~std::size_t{0};

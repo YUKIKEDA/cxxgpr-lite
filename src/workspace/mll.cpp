@@ -6,14 +6,10 @@
 
 #include "cxxgpr/core/checked.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <numbers>
 #include <utility>
 
-#include "linalg/blas_backend.hpp"
-#include "linalg/factor_validation.hpp"
-#include "linalg/rfp.hpp"
+#include "core/finite_simd.hpp"
+#include "workspace/predict_common.hpp"
 
 namespace cxxgpr
 {
@@ -74,12 +70,9 @@ namespace cxxgpr
         {
             return std::unexpected(GprError::length_mismatch("training sample count mismatch"));
         }
-        for (const Storage val : y)
+        if (!detail::all_finite_simd(y.data(), y.size()))
         {
-            if (!std::isfinite(val))
-            {
-                return std::unexpected(GprError::non_finite_input());
-            }
+            return std::unexpected(GprError::non_finite_input());
         }
 
         auto dist_ptr = prepare_fit_dist_cache(kernel, x, buffers);
@@ -107,45 +100,7 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(eval_res).error());
         }
-        if (auto diag_res =
-                linalg::rfp::rfp_add_to_diag(buffers.core.k_mut(), static_cast<Storage>(likelihood.noise_variance()));
-            !diag_res.has_value())
-        {
-            return std::unexpected(std::move(diag_res).error());
-        }
-
-        if (auto chol_res = linalg::rfp::rfp_cholesky_in_place(
-                buffers.core.k_mut(), CholeskyStage::Fit, linalg::detail::FactorValidation::AlreadyValidated
-            );
-            !chol_res.has_value())
-        {
-            return std::unexpected(std::move(chol_res).error());
-        }
-
-        std::ranges::copy(y, buffers.core.rhs.begin());
-        if (auto sol_ok = linalg::rfp::rfp_solve_llt_in_place(
-                buffers.core.k_ref(), std::span<Storage>(buffers.core.rhs),
-                linalg::detail::FactorValidation::AlreadyValidated
-            );
-            !sol_ok.has_value())
-        {
-            return std::unexpected(std::move(sol_ok).error());
-        }
-
-        const auto dot_val = detail::dot_accum<double>(y.data(), buffers.core.rhs.data(), n);
-        if (!std::isfinite(dot_val))
-        {
-            return std::unexpected(GprError::non_finite_input());
-        }
-
-        auto logdet_res =
-            linalg::rfp::rfp_log_det_from_l(buffers.core.k_ref(), linalg::detail::FactorValidation::AlreadyValidated);
-        if (!logdet_res.has_value())
-        {
-            return std::unexpected(std::move(logdet_res).error());
-        }
-        const auto n_dbl = static_cast<double>(n);
-        return 0.5 * (dot_val + *logdet_res + (n_dbl * std::log(2.0 * std::numbers::pi)));
+        return detail::factor_assembled_k_rfp_and_mll<Storage, WorkspaceCore, true>(likelihood, y, buffers.core);
     }
 
 }  // namespace cxxgpr

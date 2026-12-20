@@ -18,10 +18,7 @@
 #include <vector>
 
 #include "allocation_audit.hpp"
-
-#ifdef _OPENMP
-#    include <omp.h>
-#endif
+#include "omp_guard.hpp"
 
 namespace
 {
@@ -127,13 +124,9 @@ namespace
         const auto compiled = spec.compile<float>();
         const auto lik = cxxgpr::GaussianLikelihood::create(0.15).value();
 
-        auto run_threads = [&](int threads)
+        auto run_threads = [&](std::size_t threads)
         {
-#ifdef _OPENMP
-            omp_set_num_threads(threads);
-#else
-            (void)threads;
-#endif
+            const cxxgpr::test_support::ScopedMaxThreadsGuard guard(threads);
             auto bufs = cxxgpr::FitBuffers::create(n, true);
             EXPECT_TRUE(bufs.has_value());
             const auto res = cxxgpr::factor_and_mll(compiled, lik, x, y, *bufs);
@@ -141,15 +134,9 @@ namespace
             return *res;
         };
 
-#ifdef _OPENMP
-        const int saved = omp_get_max_threads();
-#endif
-        const double m1 = run_threads(1);
-        const double m4 = run_threads(4);
-        const double m4_rep = run_threads(4);
-#ifdef _OPENMP
-        omp_set_num_threads(saved);
-#endif
+        const double m1 = run_threads(1U);
+        const double m4 = run_threads(4U);
+        const double m4_rep = run_threads(4U);
         EXPECT_EQ(std::bit_cast<std::uint64_t>(m4), std::bit_cast<std::uint64_t>(m4_rep));
         EXPECT_NEAR(m1, m4, 1e-4 * std::max(1.0, std::abs(m1)));
 

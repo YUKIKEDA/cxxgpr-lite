@@ -6,10 +6,7 @@
 
 #include "cxxgpr/linalg/parallel.hpp"
 
-#include "cxxgpr/core/checked.hpp"
-
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <limits>
 
@@ -20,6 +17,7 @@
 namespace cxxgpr::linalg
 {
 
+#ifdef _OPENMP
     namespace
     {
 
@@ -122,49 +120,51 @@ namespace cxxgpr::linalg
         /// @return [0, n] 内の開始列インデックス。
         [[nodiscard]] std::size_t lower_block_start(std::size_t n, std::size_t block_idx, std::size_t n_blocks) noexcept
         {
-        const std::size_t blocks = std::max<std::size_t>(n_blocks, 1);
-        if (block_idx >= blocks || n == 0)
-        {
-            return n;
-        }
-
-        // オーバーフローを避けるため、target = block_idx * area(n, n) と area(n, mid) * blocks を 128 ビットで交差乗算比較する。
-        const auto n64 = static_cast<std::uint64_t>(n);
-        const auto k64 = static_cast<std::uint64_t>(blocks);
-        const Uint128 target = mul_u64_u128(static_cast<std::uint64_t>(block_idx), lower_area_u64(n64, n64));
-
-        std::size_t lo = 0;
-        std::size_t hi = n;
-        while (lo < hi)
-        {
-            const std::size_t mid = lo + ((hi - lo) / 2);
-            const Uint128 lhs = mul_u64_u128(lower_area_u64(n64, static_cast<std::uint64_t>(mid)), k64);
-            if (u128_ge(lhs, target))
+            const std::size_t blocks = std::max<std::size_t>(n_blocks, 1);
+            if (block_idx >= blocks || n == 0)
             {
-                hi = mid;
+                return n;
             }
-            else
-            {
-                lo = mid + 1;
-            }
-        }
 
-        // lo - 1 と lo のうち、割合面積目標に厳密に近い方を選択する。
-        if (lo > 0)
-        {
-            const Uint128 prev_scaled = mul_u64_u128(lower_area_u64(n64, static_cast<std::uint64_t>(lo - 1)), k64);
-            const Uint128 curr_scaled = mul_u64_u128(lower_area_u64(n64, static_cast<std::uint64_t>(lo)), k64);
-            const Uint128 dist_prev = u128_sub(target, prev_scaled);
-            const Uint128 dist_curr = u128_sub(curr_scaled, target);
-            if (u128_lt(dist_prev, dist_curr))
+            // オーバーフローを避けるため、target = block_idx * area(n, n) と area(n, mid) * blocks を 128
+            // ビットで交差乗算比較する。
+            const auto n64 = static_cast<std::uint64_t>(n);
+            const auto k64 = static_cast<std::uint64_t>(blocks);
+            const Uint128 target = mul_u64_u128(static_cast<std::uint64_t>(block_idx), lower_area_u64(n64, n64));
+
+            std::size_t lo = 0;
+            std::size_t hi = n;
+            while (lo < hi)
             {
-                return lo - 1;
+                const std::size_t mid = lo + ((hi - lo) / 2);
+                const Uint128 lhs = mul_u64_u128(lower_area_u64(n64, static_cast<std::uint64_t>(mid)), k64);
+                if (u128_ge(lhs, target))
+                {
+                    hi = mid;
+                }
+                else
+                {
+                    lo = mid + 1;
+                }
             }
-        }
-        return lo;
+
+            // lo - 1 と lo のうち、割合面積目標に厳密に近い方を選択する。
+            if (lo > 0)
+            {
+                const Uint128 prev_scaled = mul_u64_u128(lower_area_u64(n64, static_cast<std::uint64_t>(lo - 1)), k64);
+                const Uint128 curr_scaled = mul_u64_u128(lower_area_u64(n64, static_cast<std::uint64_t>(lo)), k64);
+                const Uint128 dist_prev = u128_sub(target, prev_scaled);
+                const Uint128 dist_curr = u128_sub(curr_scaled, target);
+                if (u128_lt(dist_prev, dist_curr))
+                {
+                    return lo - 1;
+                }
+            }
+            return lo;
         }
 
     }  // namespace
+#endif
 
     /// @brief 実行に利用可能な最大 OpenMP スレッド数を返す。
     /// @details _OPENMP 有効でコンパイルされている場合は omp_get_max_threads() を照会し、最小 1 にクランプする。
@@ -180,15 +180,15 @@ namespace cxxgpr::linalg
     }
 
     /// @brief [0, n) を覆う面積均衡列ブロック上で fn(col_begin, col_end, ctx) を実行する。
-    /// @details OpenMP が有効かつ 2 ブロック以上を使用する場合は面積均衡下三角列区間上で OpenMP static-1 スケジューリングを用い、
-    /// それ以外の場合は [0, n) 上で直列実行する。
+    /// @details OpenMP が有効かつ 2 ブロック以上を使用する場合は面積均衡下三角列区間上で OpenMP static-1
+    /// スケジューリングを用い、 それ以外の場合は [0, n) 上で直列実行する。
     /// @param[in] n 列範囲 [0, n) を指定する行列次数。
     /// @param[in] num_threads 要求スレッド数、または openmp_max_threads() を照会する 0。
     /// @param[in] fn 非空列ブロック [col_begin, col_end) ごとに 1 回呼ばれるコールバック。
     /// @param[in,out] ctx fn へ変更なしで転送される不透明コンテキストポインタ。
     void parallel_for_lower_blocks_raw(
         std::size_t n,
-        std::size_t num_threads,
+        [[maybe_unused]] std::size_t num_threads,
         void (*fn)(std::size_t col_begin, std::size_t col_end, void* ctx),
         void* ctx
     )
@@ -219,8 +219,6 @@ namespace cxxgpr::linalg
             }
             return;
         }
-#else
-        (void)resolve_threads(num_threads);
 #endif
 
         // 単一スレッドまたは非 OpenMP フォールバックでは、範囲 [0, n) 全体を順次実行する。

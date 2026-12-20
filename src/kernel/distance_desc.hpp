@@ -82,7 +82,8 @@ namespace cxxgpr::detail
 
     /// @brief ストアの検証済み訓練テーブルを、スロットごとに下三角パック配列としてエクスポートする。
     /// @details 結果のスロット k はストアを構築したカーネルのスロット順に従う。スカラースロットは
-    /// パック位置 j*n - j(j-1)/2 + (i-j) に n(n+1)/2 個の値を保持し、ARD スロットはその長さのブロックを dims 個保持する。
+    /// パック位置 j*n - j(j-1)/2 + (i-j) に n(n+1)/2 個の値を保持し、ARD スロットはその長さのブロックを dims
+    /// 個保持する。
     /// @tparam T ストアの格納スカラー型。
     /// @param[in] store CompiledDistanceKernel::prepare_square で構築された正方ストア。
     /// @return スロット順のパック配列。

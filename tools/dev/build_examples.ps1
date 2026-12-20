@@ -29,10 +29,17 @@ if (-not $SkipInstall) {
 }
 
 $deps = Join-Path $buildDir 'vcpkg_installed\x64-windows'
-# Ensure OpenBLAS / dependency DLLs are discoverable when running standalone example executables on Windows.
-$depsBin = if ($Config -eq 'Debug') { Join-Path $deps 'debug\bin' } else { Join-Path $deps 'bin' }
-if (Test-Path $depsBin) {
-    $env:PATH = "$depsBin;$env:PATH"
+# Ensure Intel oneMKL / dependency DLLs are discoverable when running standalone example executables on Windows.
+# vcpkg's intel-mkl port places runtime DLLs under bin/ even for Debug builds.
+$dllDirs = @()
+if ($Config -eq 'Debug') {
+    $dllDirs += (Join-Path $deps 'debug\bin')
+}
+$dllDirs += (Join-Path $deps 'bin')
+foreach ($dllDir in $dllDirs) {
+    if (Test-Path -LiteralPath $dllDir) {
+        $env:PATH = "$dllDir;$env:PATH"
+    }
 }
 # Passed through the environment: a "-D...=C:" argument is parsed as a named parameter by pwsh -File.
 $env:CMAKE_PREFIX_PATH = "$prefix;$deps"
