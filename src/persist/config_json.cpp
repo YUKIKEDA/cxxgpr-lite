@@ -114,7 +114,7 @@ namespace cxxgpr::persist::detail
     /// @return 成功時は整形済み JSON テキスト、いずれかのサブツリーまたはカスタムコンポーネントのエンコード失敗時は
     /// GprError。
     /// @retval GprErrorCode::PersistFailed カスタムカーネル／変換が永続化不可、または深度が 128 を超えた場合。
-    std::expected<std::string, GprError> serialize_config_json(const SaveInput& input)
+    std::expected<nlohmann::json, GprError> serialize_config_json_root(const SaveInput& input)
     {
         // カーネルツリーと変換ツリーを順にエンコードする。各パスは最初のエラーで停止する。
         ErrorSlot err;
@@ -178,30 +178,7 @@ namespace cxxgpr::persist::detail
         {
             return std::unexpected(std::move(depth_ok).error());
         }
-        return root.dump(2);
-    }
-
-    /// @brief シリアライズ済みの config.json ドキュメントへトップレベル `save_id` フィールドを挿入する。
-    /// @details カスタム `persist_state_json()` コールバックを再呼び出しせずに検証済み config.json 文字列を再パースし、
-    /// `save_id` を付与して整形済み JSON テキストを返す。
-    /// @param[in] config_json serialize_config_json または serialize_distance_config_json により生成された
-    /// 整形済み config.json テキスト。
-    /// @param[in] save_id トップレベル `save_id` として保存する計算済みペアリング識別子。
-    /// @return `save_id` を含む整形済み JSON 文字列。config_json が有効な JSON オブジェクトでない場合は GprError。
-    /// @retval GprErrorCode::PersistFailed config_json を JSON オブジェクトとしてパースできない場合。
-    std::expected<std::string, GprError> add_save_id_to_config_json(
-        std::string_view config_json, std::string_view save_id
-    )
-    {
-        nlohmann::json root = nlohmann::json::parse(config_json, nullptr, false);
-        if (root.is_discarded() || !root.is_object())
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Config, "failed to re-parse serialized config.json")
-            );
-        }
-        root["save_id"] = std::string(save_id);
-        return root.dump(2);
+        return root;
     }
 
     /// @brief config.json を読み込み、深度検査・パース・検証を行って ParsedConfig 構造体を構築する。
@@ -411,7 +388,7 @@ namespace cxxgpr::persist::detail
     /// @param[in] kernel モデルのカーネル構造記述。
     /// @return 整形済み JSON テキスト。カスタムコンポーネントが永続化不可の場合は GprError。
     /// @retval GprErrorCode::PersistFailed カスタムカーネルまたは変換が永続化不可、またはネストが深すぎる場合。
-    std::expected<std::string, GprError> serialize_distance_config_json(
+    std::expected<nlohmann::json, GprError> serialize_distance_config_json_root(
         const DistanceSaveInput& input, const cxxgpr::detail::DistanceKernelDesc& kernel
     )
     {
@@ -505,7 +482,7 @@ namespace cxxgpr::persist::detail
         {
             return std::unexpected(std::move(depth_ok).error());
         }
-        return root.dump(2);
+        return root;
     }
 
     /// @brief 座標チェックポイントの config.json を読み込み、検証およびパースする。

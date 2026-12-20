@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file spec.hpp
 /// @brief 宣言レイヤの合成可能カーネル式ツリー仕様。
-/// @details CompiledKernel<T> へコンパイルする前に、組み込みおよびカスタムカーネルリーフの
+/// @details CompiledKernel<T> へコンパイルする前に、組み込みカーネルリーフの
 /// 任意の和・積を倍精度で合成するための ParameterBinding、CoordMode、KernelLeaf、および KernelSpec を宣言する。
 ///
 #pragma once
@@ -84,9 +84,9 @@ namespace cxxgpr
     class KernelSpec
     {
     public:
-        /// @brief 任意の組み込みまたはカスタムカーネルリーフからリーフ仕様を構築する。
+        /// @brief 任意の組み込みカーネルリーフからリーフ仕様を構築する。
         /// @details KernelLeaf 内の任意のリーフ型を単一リーフの KernelSpec へ暗黙変換する。
-        /// @param[in] leaf 組み込みまたはカスタムカーネルリーフ値。
+        /// @param[in] leaf 組み込みカーネルリーフ値。
         /* implicit */ KernelSpec(KernelLeaf leaf);
 
         /// @brief 子部分木を共有してカーネル仕様をコピー構築する。

@@ -18,6 +18,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -309,6 +310,70 @@ namespace cxxgpr::detail
         return {};
     }
 
+    /// @brief タイル並列予測の有効スロット数とブロックバッファ容量を検証・拡張する。
+    /// @tparam NestedT ネストスクラッチバッファ型。
+    /// @param[in] n 学習標本数。
+    /// @param[in] m クエリ点数。
+    /// @param[in] block_cols 1 タイルあたりの最大列数。
+    /// @param[in] need_depth64 1 スロットあたりの倍精度ネスト深さ。
+    /// @param[in] n_slots 要求ワーカースロット数。
+    /// @param[in,out] k_block64 スロット別の倍精度交差共分散ブロックバッファ。
+    /// @param[in,out] scratch_block64 スロット別の倍精度交差評価スクラッチバッファ。
+    /// @param[in,out] k_block32 オプションの単精度三角求解用ブロックバッファ（不要時は `nullptr`）。
+    /// @param[in,out] nested64 倍精度ネストバッファプール。
+    /// @param[out] out 予測平均・分散の出力先。
+    /// @param[in] variance_kind 出力する予測分散の種別。
+    /// @return 成功時は `(num_tiles, active_slots, per_slot_bnm)`、オーバーフロー時は `GprError`。
+    template <typename NestedT>
+    [[nodiscard]] inline std::expected<std::tuple<std::size_t, std::size_t, std::size_t>, GprError>
+        prepare_predict_block_buffers(
+            std::size_t n,
+            std::size_t m,
+            std::size_t block_cols,
+            std::size_t need_depth64,
+            std::size_t n_slots,
+            std::vector<double>& k_block64,
+            std::vector<double>& scratch_block64,
+            std::vector<float>* k_block32,
+            NestedT& nested64,
+            Prediction<double>& out,
+            VarianceKind variance_kind
+        )
+    {
+        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
+        const std::size_t active_slots = std::max<std::size_t>(1U, std::min(n_slots, num_tiles));
+        auto per_slot_bnm = checked_mul(n, block_cols);
+        auto total_bnm = checked_mul_all(active_slots, n, block_cols);
+        auto total_depth = checked_mul(active_slots, need_depth64);
+        if (!per_slot_bnm.has_value() || !total_bnm.has_value() || !total_depth.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        if (k_block64.size() < *total_bnm)
+        {
+            k_block64.resize(*total_bnm);
+        }
+        if (scratch_block64.size() < *total_bnm)
+        {
+            scratch_block64.resize(*total_bnm);
+        }
+        if (k_block32 != nullptr && k_block32->size() < *total_bnm)
+        {
+            k_block32->resize(*total_bnm);
+        }
+        if (nested64.depth() < *total_depth || nested64.rows() < n || nested64.cols() < block_cols)
+        {
+            nested64.resize(
+                std::max(nested64.depth(), *total_depth), std::max(nested64.rows(), n),
+                std::max(nested64.cols(), block_cols)
+            );
+        }
+        out.mean.resize(m);
+        out.variance.resize(m);
+        out.variance_kind = variance_kind;
+        return std::tuple<std::size_t, std::size_t, std::size_t>{num_tiles, active_slots, *per_slot_bnm};
+    }
+
     /// @brief 単精度 RFP 因子 `L_f32` と倍精度交差カーネル列ブロック評価を融合したストリーミング予測を実行する。
     /// @tparam NestedT 倍精度ネストスクラッチバッファ型。
     /// @tparam EvalCrossBlockFn `(col_begin, cols_cur, slot_idx, kb64, sb64)` を評価するコールバック型。
@@ -349,44 +414,21 @@ namespace cxxgpr::detail
         EvalCrossBlockFn&& eval_cross_block
     )
     {
-        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
-        const std::size_t active_slots = std::max<std::size_t>(1U, std::min(n_slots, num_tiles));
-        auto per_slot_bnm = checked_mul(n, block_cols);
-        auto total_bnm = checked_mul_all(active_slots, n, block_cols);
-        auto total_depth = checked_mul(active_slots, need_depth64);
-        if (!per_slot_bnm.has_value() || !total_bnm.has_value() || !total_depth.has_value())
+        auto prep = prepare_predict_block_buffers(
+            n, m, block_cols, need_depth64, n_slots, k_block64, scratch_block64, &k_block32, nested64, out,
+            options.variance_kind
+        );
+        if (!prep.has_value())
         {
-            return std::unexpected(GprError::size_overflow());
+            return std::unexpected(std::move(prep).error());
         }
-        if (k_block64.size() < *total_bnm)
-        {
-            k_block64.resize(*total_bnm);
-        }
-        if (scratch_block64.size() < *total_bnm)
-        {
-            scratch_block64.resize(*total_bnm);
-        }
-        if (k_block32.size() < *total_bnm)
-        {
-            k_block32.resize(*total_bnm);
-        }
-        if (nested64.depth() < *total_depth || nested64.rows() < n || nested64.cols() < block_cols)
-        {
-            nested64.resize(
-                std::max(nested64.depth(), *total_depth), std::max(nested64.rows(), n),
-                std::max(nested64.cols(), block_cols)
-            );
-        }
-
-        out.mean.resize(m);
-        out.variance.resize(m);
-        out.variance_kind = options.variance_kind;
+        const auto [num_tiles, active_slots, per_slot_bnm] = *prep;
 
         auto run_tile = [&](std::size_t tile_idx, std::size_t slot_idx) -> std::optional<GprError>
         {
             const std::size_t col_begin = tile_idx * block_cols;
             const std::size_t cols_cur = std::min(block_cols, m - col_begin);
-            const std::size_t slot_off = slot_idx * (*per_slot_bnm);
+            const std::size_t slot_off = slot_idx * per_slot_bnm;
             double* const kb64_ptr = k_block64.data() + slot_off;
             double* const sb64_ptr = scratch_block64.data() + slot_off;
             float* const kb32_ptr = k_block32.data() + slot_off;
@@ -489,40 +531,21 @@ namespace cxxgpr::detail
         EvalCrossBlockFn&& eval_cross_block
     )
     {
-        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
-        const std::size_t active_slots = std::max<std::size_t>(1U, std::min(n_slots, num_tiles));
-        auto per_slot_bnm = checked_mul(n, block_cols);
-        auto total_bnm = checked_mul_all(active_slots, n, block_cols);
-        auto total_depth = checked_mul(active_slots, need_depth64);
-        if (!per_slot_bnm.has_value() || !total_bnm.has_value() || !total_depth.has_value())
+        auto prep = prepare_predict_block_buffers(
+            n, m, block_cols, need_depth64, n_slots, k_block64, scratch_block64, nullptr, nested64, out,
+            options.variance_kind
+        );
+        if (!prep.has_value())
         {
-            return std::unexpected(GprError::size_overflow());
+            return std::unexpected(std::move(prep).error());
         }
-        if (k_block64.size() < *total_bnm)
-        {
-            k_block64.resize(*total_bnm);
-        }
-        if (scratch_block64.size() < *total_bnm)
-        {
-            scratch_block64.resize(*total_bnm);
-        }
-        if (nested64.depth() < *total_depth || nested64.rows() < n || nested64.cols() < block_cols)
-        {
-            nested64.resize(
-                std::max(nested64.depth(), *total_depth), std::max(nested64.rows(), n),
-                std::max(nested64.cols(), block_cols)
-            );
-        }
-
-        out.mean.resize(m);
-        out.variance.resize(m);
-        out.variance_kind = options.variance_kind;
+        const auto [num_tiles, active_slots, per_slot_bnm] = *prep;
 
         auto run_tile = [&](std::size_t tile_idx, std::size_t slot_idx) -> std::optional<GprError>
         {
             const std::size_t col_begin = tile_idx * block_cols;
             const std::size_t cols_cur = std::min(block_cols, m - col_begin);
-            const std::size_t slot_off = slot_idx * (*per_slot_bnm);
+            const std::size_t slot_off = slot_idx * per_slot_bnm;
             MatrixMut<double> kb64(k_block64.data() + slot_off, n, cols_cur, n);
             MatrixMut<double> sb64(scratch_block64.data() + slot_off, n, cols_cur, n);
             if (auto ap64 = eval_cross_block(col_begin, cols_cur, slot_idx, kb64, sb64); !ap64.has_value())
@@ -542,6 +565,55 @@ namespace cxxgpr::detail
             return tiles_ok;
         }
         return finalize_predict_variances(likelihood, options.variance_kind, out.variance);
+    }
+
+    /// @brief ストリーミング座標予測向けにタイル座標バッファと事前対角バッファを拡張する。
+    /// @param[in] n 学習標本数。
+    /// @param[in] m クエリ点数。
+    /// @param[in] d 特徴量次元数。
+    /// @param[in] depth 倍精度カーネルのネスト深さ。
+    /// @param[in,out] query_x_block_f64 タイル別の倍精度クエリ座標バッファ。
+    /// @param[in,out] query_kss_f64 クエリ事前対角バッファ。
+    /// @param[in,out] query_diag_scratch_f64 事前対角評価用スクラッチバッファ。
+    /// @return 成功時は `(block_cols, n_slots, per_slot_bxd)`、オーバーフロー時は `GprError`。
+    [[nodiscard]] inline std::expected<std::tuple<std::size_t, std::size_t, std::size_t>, GprError>
+        ensure_streamed_coord_diag_buffers(
+            std::size_t n,
+            std::size_t m,
+            std::size_t d,
+            std::size_t depth,
+            std::vector<double>& query_x_block_f64,
+            std::vector<double>& query_kss_f64,
+            std::vector<double>& query_diag_scratch_f64
+        )
+    {
+        auto diag_scratch_len = checked_mul(depth + 1U, m);
+        if (!diag_scratch_len.has_value())
+        {
+            return std::unexpected(std::move(diag_scratch_len).error());
+        }
+        const std::size_t block_cols = std::min(m, k_predict_stream_block_cols);
+        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
+        const std::size_t n_slots = select_predict_tile_slots(n, m, num_tiles);
+        auto per_slot_bxd = checked_mul(block_cols, d);
+        auto total_bxd = checked_mul_all(n_slots, block_cols, d);
+        if (!per_slot_bxd.has_value() || !total_bxd.has_value())
+        {
+            return std::unexpected(GprError::size_overflow());
+        }
+        if (query_x_block_f64.size() < *total_bxd)
+        {
+            query_x_block_f64.resize(*total_bxd);
+        }
+        if (query_kss_f64.size() < m)
+        {
+            query_kss_f64.resize(m);
+        }
+        if (query_diag_scratch_f64.size() < *diag_scratch_len)
+        {
+            query_diag_scratch_f64.resize(*diag_scratch_len);
+        }
+        return std::tuple<std::size_t, std::size_t, std::size_t>{block_cols, n_slots, *per_slot_bxd};
     }
 
 }  // namespace cxxgpr::detail

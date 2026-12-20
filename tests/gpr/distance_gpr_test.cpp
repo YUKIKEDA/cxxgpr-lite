@@ -911,4 +911,65 @@ namespace
         }
     }
 
+    /// @brief `FastSimulatedAnnealing` を設定した `DistanceGpr::factor()` が未使用の `LeafCache`
+    /// を確保しないことを検証する。
+    TEST(DistanceGprTest, FactorWithFsaSkipsUnusedLeafCacheAllocation)
+    {
+        constexpr std::size_t n = 16U;
+        std::vector<double> d2_train(n * n, 0.0);
+        std::vector<double> y_train(n, 0.0);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            const double xi = 0.2 * static_cast<double>(i);
+            y_train[i] = std::sin(xi);
+            for (std::size_t j = 0U; j < n; ++j)
+            {
+                const double diff = xi - (0.2 * static_cast<double>(j));
+                d2_train[(j * n) + i] = diff * diff;
+            }
+        }
+        const cxxgpr::ScalarDistance slot;
+        const auto dkernel = cxxgpr::DistanceKernel<cxxgpr::DistanceOnly>(cxxgpr::ConstantKernel::create(1.2).value())
+            * slot.rbf(cxxgpr::RbfKernel::create(0.8).value());
+        cxxgpr::DistanceSource train_src;
+        train_src.bind_scalar(slot.slot(), cxxgpr::MatrixRef<double>(d2_train.data(), n, n, n));
+
+        const auto fixed_trainer =
+            cxxgpr::DistanceGpr(dkernel).with_optimizer(cxxgpr::optimizer::Fixed{}).with_noise_variance(0.05).value();
+        const auto fsa_trainer = cxxgpr::DistanceGpr(dkernel)
+                                     .with_optimizer(cxxgpr::optimizer::FastSimulatedAnnealing{})
+                                     .with_noise_variance(0.05)
+                                     .value();
+
+        const auto fac_est = fsa_trainer.estimate_factor_memory(n);
+        ASSERT_TRUE(fac_est.has_value());
+        EXPECT_EQ(fac_est->leaf_cache_bytes, 0U);
+
+        // ウォームアップ後、Fixed と FastSimulatedAnnealing の factor() 確保回数が一致することを確認する。
+        ASSERT_TRUE(fixed_trainer.factor(train_src, y_train).has_value());
+        std::size_t fixed_allocs = 0U;
+        std::optional<cxxgpr::FittedDistanceGpr<cxxgpr::optimizer::Fixed, cxxgpr::DistanceOnly>> fixed_fitted;
+        {
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditExpectation::Manual);
+            auto res = fixed_trainer.factor(train_src, y_train);
+            fixed_allocs = audit.delta_allocations();
+            ASSERT_TRUE(res.has_value());
+            fixed_fitted.emplace(std::move(*res));
+        }
+
+        std::size_t fsa_allocs = 0U;
+        std::optional<cxxgpr::FittedDistanceGpr<cxxgpr::optimizer::FastSimulatedAnnealing, cxxgpr::DistanceOnly>>
+            fsa_fitted;
+        {
+            const cxxgpr::test_support::NoAllocationScope audit(cxxgpr::test_support::AuditExpectation::Manual);
+            auto res = fsa_trainer.factor(train_src, y_train);
+            fsa_allocs = audit.delta_allocations();
+            ASSERT_TRUE(res.has_value());
+            fsa_fitted.emplace(std::move(*res));
+        }
+
+        EXPECT_LE(fsa_allocs, fixed_allocs);
+        EXPECT_DOUBLE_EQ(fsa_fitted->neg_log_marginal_likelihood(), fixed_fitted->neg_log_marginal_likelihood());
+    }
+
 }  // namespace

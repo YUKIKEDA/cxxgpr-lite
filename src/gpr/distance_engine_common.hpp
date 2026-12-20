@@ -28,7 +28,7 @@ namespace cxxgpr::detail
     /// @retval GprErrorCode::EmptyInput x が空の場合。
     /// @retval GprErrorCode::SizeOverflow rows * cols が std::size_t をオーバーフローする場合。
     /// @retval GprErrorCode::NonFiniteInput x に NaN または Inf が含まれる場合。
-    [[nodiscard]] inline std::expected<void, GprError> copy_distance_points(
+    [[nodiscard]] inline std::expected<void, GprError> copy_point_matrix_col_major(
         detail::PointMatrixRef x_var, std::vector<double>& out
     )
     {
@@ -70,6 +70,17 @@ namespace cxxgpr::detail
             return {};
         }, x_var
         );
+    }
+
+    /// @brief 距離指定モデル向けに座標ビューを列優先の倍精度ベクトルへコピーする。
+    /// @param[in] x_var 元の double または float 列優先ビュー。
+    /// @param[out] out rows * cols にリサイズされる出力先ベクトル。
+    /// @return 成功時は空の expected、失敗時は GprError。
+    [[nodiscard]] inline std::expected<void, GprError> copy_distance_points(
+        detail::PointMatrixRef x_var, std::vector<double>& out
+    )
+    {
+        return copy_point_matrix_col_major(x_var, out);
     }
 
 }  // namespace cxxgpr::detail

@@ -20,7 +20,6 @@ INCLUDE_RE = re.compile(r'^\s*#\s*include\s+([<"])([^>"]+)[>"]')
 CXXGPR_INCLUDE_RE = re.compile(r"^cxxgpr/([a-z_]+)/")
 INTERNAL_MOD_INCLUDE_RE = re.compile(r"^([a-z_]+)/")
 
-EIGEN_MODULES = frozenset({"linalg", "kernel", "workspace", "gpr"})
 OPENMP_MODULES = frozenset({"linalg", "kernel", "workspace", "gpr"})
 JSON_MODULES = frozenset({"persist"})
 BLAS_MODULES = frozenset({"linalg"})
@@ -150,11 +149,7 @@ def check_repository(
                             f"{rel_posix}:{line_no}: disallowed internal dependency "
                             f"'{mod}' -> '{target_mod}'"
                         )
-                if (
-                    target.startswith(("Eigen/", "eigen3/"))
-                    and mod not in EIGEN_MODULES
-                    and rel_under_src != "core/build_info.cpp"
-                ):
+                if target.startswith(("Eigen/", "eigen3/")):
                     errors.append(
                         f"{rel_posix}:{line_no}: Eigen include not permitted in module '{mod}'"
                     )
@@ -171,11 +166,7 @@ def check_repository(
                         f"{rel_posix}:{line_no}: nlohmann/json include "
                         f"not permitted in module '{mod}'"
                     )
-                if (
-                    _is_blas_include(target)
-                    and mod not in BLAS_MODULES
-                    and rel_under_src != "core/build_info.cpp"
-                ):
+                if _is_blas_include(target) and mod not in BLAS_MODULES:
                     errors.append(
                         f"{rel_posix}:{line_no}: BLAS/MKL include not permitted in module '{mod}'"
                     )

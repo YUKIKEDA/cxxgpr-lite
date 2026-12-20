@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <concepts>
 #include <cstddef>
 
 /// @brief 公開ヘッダから隔離された内部 CBLAS/LAPACKE 実装詳細。

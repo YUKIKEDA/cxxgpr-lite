@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "core/finite_simd.hpp"
+#include "gpr/distance_engine_common.hpp"
 #include "gpr/engine_common.hpp"
 #include "gpr/mixed_refine.hpp"
 #include "kernel/cross_level.hpp"
@@ -883,56 +884,8 @@ namespace cxxgpr::detail
             );
         }
 
-        /// @brief 有限性を検査しながら、ストライド付き列優先 double/float MatrixRef を密な double ベクトルへ
-        /// コピーする。
-        /// @details 空または null 入力を拒否し、rows * cols 乗算オーバーフローを防ぎ、@p dst へ拡張する前に
-        /// すべての行列要素について NaN または Inf を検査する。
-        /// @param[in] src_var 元の double または float 列優先行列ビュー。
-        /// @param[out] dst rows * cols にリサイズされる連続列優先 double バッファ。
-        /// @return 成功時は空の expected、不正データ時は EmptyInput・SizeOverflow・NonFiniteInput。
-        [[nodiscard]] std::expected<void, GprError> copy_double_matrix_col_major(
-            PointMatrixRef src_var, std::vector<double>& dst
-        )
-        {
-            return std::visit(
-                [&dst](auto src) -> std::expected<void, GprError>
-            {
-                if (src.is_empty() || src.data() == nullptr)
-                {
-                    return std::unexpected(GprError::empty_input());
-                }
-                auto nm = checked_mul(src.rows(), src.cols());
-                if (!nm.has_value())
-                {
-                    return std::unexpected(std::move(nm).error());
-                }
-                dst.resize(*nm);
-                const std::size_t rows = src.rows();
-                const std::size_t cols = src.cols();
-                for (std::size_t col = 0U; col < cols; ++col)
-                {
-                    const auto* const src_col = &src(0U, col);
-                    if (!all_finite_simd(src_col, rows))
-                    {
-                        return std::unexpected(GprError::non_finite_input());
-                    }
-                    double* const dst_col = dst.data() + (col * rows);
-                    if constexpr (std::same_as<decltype(src), MatrixRef<double>>)
-                    {
-                        std::copy_n(src_col, rows, dst_col);
-                    }
-                    else
-                    {
-                        for (std::size_t row = 0U; row < rows; ++row)
-                        {
-                            dst_col[row] = static_cast<double>(src_col[row]);
-                        }
-                    }
-                }
-                return {};
-            }, src_var
-            );
-        }
+        /// @brief 列優先の特徴量行列検証・拡張コピーヘルパーを導入する。
+        using detail::copy_point_matrix_col_major;
 
         /// @brief double または float の目的変数スパンを検証し、密な double ベクトルへ拡張コピーする。
         /// @param[in] y_var 元の double または float 目的変数スパン。
@@ -972,7 +925,6 @@ namespace cxxgpr::detail
     )
     {
         using Storage = float;
-        using Refine = double;
 
         std::size_t n = 0U;
         std::size_t d = 0U;
@@ -994,7 +946,7 @@ namespace cxxgpr::detail
             return std::unexpected(GprError::length_mismatch("target length must match training row count"));
         }
         std::vector<double> x_f64;
-        if (auto cp = copy_double_matrix_col_major(x, x_f64); !cp.has_value())
+        if (auto cp = copy_point_matrix_col_major(x, x_f64); !cp.has_value())
         {
             return std::unexpected(std::move(cp).error());
         }
@@ -1027,18 +979,16 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(tf).error());
         }
 
-        // 学習向けに、変換済み学習テンソルを Storage および Refine スカラー型へダウンキャストする。
+        // 学習向けに、変換済み学習テンソルを Storage スカラー型へダウンキャストする。
         std::vector<Storage> x_storage(x_f64.size());
         for (std::size_t i = 0; i < x_f64.size(); ++i)
         {
             x_storage[i] = static_cast<Storage>(x_f64[i]);
         }
         std::vector<Storage> y_storage(n);
-        std::vector<Refine> y_refine(n);
         for (std::size_t i = 0; i < n; ++i)
         {
             y_storage[i] = static_cast<Storage>(y_f64[i]);
-            y_refine[i] = static_cast<Refine>(y_f64[i]);
         }
 
         auto compiled = std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(cfg.kernel_spec));
@@ -1059,7 +1009,7 @@ namespace cxxgpr::detail
         double final_mll = 0.0;
         bool has_unshifted_opt_factor = false;
         bool has_f64_opt_factor = false;
-        std::vector<Refine> alpha_out(n);
+        std::vector<double> alpha_out(n);
         std::vector<double> l_factor_f64_out;
         std::optional<RefinementSummary> ref_summary;
         {
@@ -1101,28 +1051,18 @@ namespace cxxgpr::detail
                     l_factor_f64_out = obj.take_fallback_l_f64();
                     alpha_out = obj.take_fallback_alpha();
                     has_f64_opt_factor = true;
-                    if (auto sp = compiled->set_params(std::span<const double>(opt_res.params.data(), nk));
-                        !sp.has_value())
+                    if (auto ap = apply_kernel_and_likelihood_params(*compiled, likelihood, opt_res.params);
+                        !ap.has_value())
                     {
-                        return std::unexpected(std::move(sp).error());
-                    }
-                    if (auto lp = likelihood.set_params(std::span<const double>(opt_res.params.data() + nk, 1U));
-                        !lp.has_value())
-                    {
-                        return std::unexpected(std::move(lp).error());
+                        return std::unexpected(std::move(ap).error());
                     }
                 }
                 else
                 {
-                    if (auto sp = compiled->set_params(std::span<const double>(opt_res.params.data(), nk));
-                        !sp.has_value())
+                    if (auto ap = apply_kernel_and_likelihood_params(*compiled, likelihood, opt_res.params);
+                        !ap.has_value())
                     {
-                        return std::unexpected(std::move(sp).error());
-                    }
-                    if (auto lp = likelihood.set_params(std::span<const double>(opt_res.params.data() + nk, 1U));
-                        !lp.has_value())
-                    {
-                        return std::unexpected(std::move(lp).error());
+                        return std::unexpected(std::move(ap).error());
                     }
                 }
             }
@@ -1186,7 +1126,7 @@ namespace cxxgpr::detail
             .x_raw = std::move(x_raw),
             .y_raw = std::move(y_raw),
             .x_train_f64 = std::move(x_train_f64_out),
-            .y_transformed = std::move(y_refine),
+            .y_transformed = std::move(y_f64),
             .l_factor = std::move(buffers->core.k_matrix),
             .l_factor_f64 = std::move(l_factor_f64_out),
             .alpha = std::move(alpha_out),
@@ -1287,33 +1227,14 @@ namespace cxxgpr::detail
         }
 
         const std::size_t depth = kernel_f64.nested_depth();
-        auto diag_scratch_len = checked_mul(depth + 1U, m);
-        if (!diag_scratch_len.has_value())
+        auto buf_cfg = ensure_streamed_coord_diag_buffers(
+            n, m, d, depth, ws.query_x_block_f64, ws.query_kss_f64, ws.query_diag_scratch_f64
+        );
+        if (!buf_cfg.has_value())
         {
-            return std::unexpected(std::move(diag_scratch_len).error());
+            return std::unexpected(std::move(buf_cfg).error());
         }
-        const std::size_t block_cols = std::min(m, k_predict_stream_block_cols);
-        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
-        const std::size_t n_slots = select_predict_tile_slots(n, m, num_tiles);
-        auto per_slot_bxd = checked_mul(block_cols, d);
-        auto total_bxd = checked_mul_all(n_slots, block_cols, d);
-        if (!per_slot_bxd.has_value() || !total_bxd.has_value())
-        {
-            return std::unexpected(GprError::size_overflow());
-        }
-
-        if (ws.query_x_block_f64.size() < *total_bxd)
-        {
-            ws.query_x_block_f64.resize(*total_bxd);
-        }
-        if (ws.query_kss_f64.size() < m)
-        {
-            ws.query_kss_f64.resize(m);
-        }
-        if (ws.query_diag_scratch_f64.size() < *diag_scratch_len)
-        {
-            ws.query_diag_scratch_f64.resize(*diag_scratch_len);
-        }
+        const auto [block_cols, n_slots, per_slot_bxd] = *buf_cfg;
         if (auto diag = kernel_f64.fill_diag(
                 x_query_f64, std::span<double>(ws.query_kss_f64.data(), m), ws.query_diag_scratch_f64
             );
@@ -1342,7 +1263,7 @@ namespace cxxgpr::detail
             [&](std::size_t query_begin, std::size_t cols_cur, std::size_t slot_idx, MatrixMut<double> kb_mut,
                 MatrixMut<double> sb_mut)
         {
-            double* const x_blk_ptr = ws.query_x_block_f64.data() + (slot_idx * (*per_slot_bxd));
+            double* const x_blk_ptr = ws.query_x_block_f64.data() + (slot_idx * per_slot_bxd);
             for (std::size_t feat = 0U; feat < d; ++feat)
             {
                 std::copy_n(&x_query_f64(query_begin, feat), cols_cur, x_blk_ptr + (feat * cols_cur));
@@ -1533,9 +1454,9 @@ namespace cxxgpr::detail
 
         const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
 
-        // 1. 学習データコピー: x_f64、x_raw、y_raw、y_f64、x_storage、y_storage、y_refine。
+        // 1. 学習データコピー: x_f64、x_raw、y_raw、y_f64、x_storage、y_storage。
         auto x_copy_bytes = checked_mul(nd, (2U * f64_bytes) + s_bytes);
-        auto y_copy_bytes = checked_mul(n_samples, (2U * f64_bytes) + s_bytes + rf_bytes);
+        auto y_copy_bytes = checked_mul(n_samples, (2U * f64_bytes) + s_bytes);
         if (!x_copy_bytes.has_value() || !y_copy_bytes.has_value())
         {
             return std::unexpected(GprError::size_overflow());

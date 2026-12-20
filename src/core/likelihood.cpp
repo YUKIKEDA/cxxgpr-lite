@@ -2,7 +2,7 @@
 /// @file likelihood.cpp
 /// @brief GaussianLikelihood の構築、パラメータ写像、および対角演算の実装。
 /// @details 対数空間とユーザー空間における観測ノイズ分散の変換を検証し、
-/// ノイズ対角の更新および微分を適用する。
+/// ノイズ対角の加算更新を適用する。
 
 #include "cxxgpr/core/likelihood.hpp"
 

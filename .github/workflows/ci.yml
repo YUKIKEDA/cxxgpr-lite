@@ -25,7 +25,6 @@ jobs:
       doc: ${{ steps.scope.outputs.doc }}
       checks: ${{ steps.scope.outputs.checks }}
       test_regex: ${{ steps.scope.outputs.test_regex }}
-      build_targets: ${{ steps.scope.outputs.build_targets }}
       cpp_files: ${{ steps.scope.outputs.cpp_files }}
       format_files: ${{ steps.scope.outputs.format_files }}
     steps:

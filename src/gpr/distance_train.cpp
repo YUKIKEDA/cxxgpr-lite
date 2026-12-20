@@ -57,7 +57,7 @@ namespace cxxgpr
 
         /// @brief 提供距離テーブルに対する負の対数周辺尤度目的関数。
         /// @details コンパイル済みカーネル・検証済みストア・学習目的変数・密バッファを保持し、
-        /// 座標ベースの目的関数とまったく同様に、対数パラメータ空間で値・勾配・ヘッセ行列を実装する。
+        /// 座標ベースの目的関数とまったく同様に、対数パラメータ空間で目的関数値と差分評価を実装する。
         /// @tparam C 距離カーネルの座標有無タグ型。
         template <DistanceModeConcept C> class DistanceObjective final : public optimizer::Objective
         {
@@ -323,7 +323,7 @@ namespace cxxgpr
             }
 
         private:
-            /// @brief カーネルグラム行列の評価に必要なスクラッチのみを拡張する (勾配/ARD バッファは含まない)。
+            /// @brief カーネルグラム行列の評価に必要なネストスクラッチバッファを拡張する。
             /// @return 成功、またはネストワークスペースの準備失敗時は GprError。
             [[nodiscard]] std::expected<void, GprError> ensure_value_scratch()
             {
@@ -1046,7 +1046,6 @@ namespace cxxgpr
         /// @param[in,out] x_f64 倍精度に昇格された入力特徴量データ。
         /// @param[in,out] payload 学習済みモデル状態を保持するペイロード。
         /// @param[out] x_storage `WithPoints` 時に単精度へ変換された学習座標バッファ。
-        /// @param[in,out] y_f64 倍精度の目的変数スパン。
         /// @param[in,out] y_storage ストレージ精度に変換された目的変数バッファ。
         /// @return 成功時は空の `expected`、失敗時は `GprError`。
         template <DistanceModeConcept C>
@@ -1055,12 +1054,10 @@ namespace cxxgpr
             std::vector<double>& x_f64,
             detail::DistanceFittedPayload<C>& payload,
             [[maybe_unused]] std::vector<float>& x_storage,
-            std::vector<double>& y_f64,
             std::vector<float>& y_storage
         )
         {
             using Storage = float;
-            using Refine = double;
             constexpr bool with_points = std::same_as<C, WithPoints>;
 
             if constexpr (with_points)
@@ -1082,24 +1079,21 @@ namespace cxxgpr
                     x_storage[i] = static_cast<Storage>(x_f64[i]);
                 }
             }
-
             auto fitted_tgt = cfg.target_transform.fit(payload.y_raw);
             if (!fitted_tgt.has_value())
             {
                 return std::unexpected(std::move(fitted_tgt).error());
             }
-            y_f64 = payload.y_raw;
-            if (auto tf = (*fitted_tgt)->transform(y_f64); !tf.has_value())
+            payload.y_transformed = payload.y_raw;
+            if (auto tf = (*fitted_tgt)->transform(payload.y_transformed); !tf.has_value())
             {
                 return std::unexpected(std::move(tf).error());
             }
             payload.target_transform = std::shared_ptr<const transform::FittedTargetTransform>(std::move(*fitted_tgt));
             y_storage.resize(payload.n_train);
-            payload.y_transformed.resize(payload.n_train);
             for (std::size_t i = 0; i < payload.n_train; ++i)
             {
-                y_storage[i] = static_cast<Storage>(y_f64[i]);
-                payload.y_transformed[i] = static_cast<Refine>(y_f64[i]);
+                y_storage[i] = static_cast<Storage>(payload.y_transformed[i]);
             }
             return {};
         }
@@ -1163,76 +1157,66 @@ namespace cxxgpr
         {
             GaussianLikelihood likelihood = cfg.likelihood;
             const std::size_t nk = compiled.num_params();
-            DistanceOptOutcome outcome;
+            std::vector<double> init_params(nk + likelihood.num_params());
+            if (auto gp = compiled.get_params(std::span<double>(init_params.data(), nk)); !gp.has_value())
             {
+                return std::unexpected(std::move(gp).error());
+            }
+            if (auto lp = likelihood.get_params(std::span<double>(init_params.data() + nk, 1U)); !lp.has_value())
+            {
+                return std::unexpected(std::move(lp).error());
+            }
+
+            DistanceOptOutcome outcome;
+            if (cfg.optimize)
+            {
+                const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
                 DistanceObjective<C> obj(
                     compiled, likelihood, cfg.kernel, train, shape, active_store, x_ref, y_storage, x_f64_ref, y_f64,
-                    compiled64, store64, buffers, cfg.use_change_indices
+                    compiled64, store64, buffers, use_leaf_cache
                 );
-
-                std::vector<double> init_params(obj.dim());
-                if (auto gp = compiled.get_params(std::span<double>(init_params.data(), nk)); !gp.has_value())
+                auto r = optimize_cb(optimize_ctx, obj, init_params);
+                if (!r.has_value())
                 {
-                    return std::unexpected(std::move(gp).error());
+                    return std::unexpected(std::move(r).error());
                 }
-                if (auto lp = likelihood.get_params(std::span<double>(init_params.data() + nk, 1U)); !lp.has_value())
+                outcome.opt_res = std::move(*r);
+
+                if (obj.matches_last_factor(outcome.opt_res.params))
                 {
-                    return std::unexpected(std::move(lp).error());
+                    outcome.final_mll = obj.last_mll();
+                    outcome.has_unshifted_opt_factor = true;
                 }
-
-                if (cfg.optimize)
+                else if (obj.matches_last_f64_factor(outcome.opt_res.params))
                 {
-                    auto r = optimize_cb(optimize_ctx, obj, init_params);
-                    if (!r.has_value())
+                    outcome.final_mll = obj.last_f64_mll();
+                    outcome.f64_l_factor = obj.take_fallback_l_f64();
+                    outcome.f64_alpha = obj.take_fallback_alpha();
+                    outcome.has_f64_opt_factor = true;
+                    if (auto ap =
+                            detail::apply_kernel_and_likelihood_params(compiled, likelihood, outcome.opt_res.params);
+                        !ap.has_value())
                     {
-                        return std::unexpected(std::move(r).error());
-                    }
-                    outcome.opt_res = std::move(*r);
-
-                    if (obj.matches_last_factor(outcome.opt_res.params))
-                    {
-                        outcome.final_mll = obj.last_mll();
-                        outcome.has_unshifted_opt_factor = true;
-                    }
-                    else if (obj.matches_last_f64_factor(outcome.opt_res.params))
-                    {
-                        outcome.final_mll = obj.last_f64_mll();
-                        outcome.f64_l_factor = obj.take_fallback_l_f64();
-                        outcome.f64_alpha = obj.take_fallback_alpha();
-                        outcome.has_f64_opt_factor = true;
-                        if (auto sp = compiled.set_params(std::span<const double>(outcome.opt_res.params.data(), nk));
-                            !sp.has_value())
-                        {
-                            return std::unexpected(std::move(sp).error());
-                        }
-                        if (auto lp =
-                                likelihood.set_params(std::span<const double>(outcome.opt_res.params.data() + nk, 1U));
-                            !lp.has_value())
-                        {
-                            return std::unexpected(std::move(lp).error());
-                        }
-                    }
-                    else
-                    {
-                        if (auto sp = compiled.set_params(std::span<const double>(outcome.opt_res.params.data(), nk));
-                            !sp.has_value())
-                        {
-                            return std::unexpected(std::move(sp).error());
-                        }
-                        if (auto lp =
-                                likelihood.set_params(std::span<const double>(outcome.opt_res.params.data() + nk, 1U));
-                            !lp.has_value())
-                        {
-                            return std::unexpected(std::move(lp).error());
-                        }
+                        return std::unexpected(std::move(ap).error());
                     }
                 }
                 else
                 {
-                    outcome.opt_res = optimizer::OptimizerResult{
-                        .params = init_params, .value = 0.0, .iterations = 0U, .converged = true
-                    };
+                    if (auto ap =
+                            detail::apply_kernel_and_likelihood_params(compiled, likelihood, outcome.opt_res.params);
+                        !ap.has_value())
+                    {
+                        return std::unexpected(std::move(ap).error());
+                    }
                 }
+            }
+            else
+            {
+                // 単発 factor() では DistanceObjective と LeafCache を構築せず初期パラメータをそのまま採用する。
+                outcome.opt_res = optimizer::OptimizerResult{
+                    .params = std::move(init_params), .value = 0.0, .iterations = 0U, .converged = true
+                };
+                return outcome;
             }
             if (auto sp = payload.kernel.set_params(std::span<const double>(outcome.opt_res.params.data(), nk));
                 !sp.has_value())
@@ -1356,60 +1340,8 @@ namespace cxxgpr
                 return &*store64;
             };
 
-            std::vector<double> alpha64(n, 0.0);
-            bool solved = false;
-            const bool ran_fast_path = cfg.optimize && outcome.has_unshifted_opt_factor;
-            GprError last_chol_err = GprError::cholesky_failed(n, CholeskyStage::Fit);
-
-            if (ran_fast_path)
+            auto dispatch_refine_system = [&](double diag_offset, auto&& run_fn) -> std::expected<void, GprError>
             {
-                for (std::size_t i = 0; i < n; ++i)
-                {
-                    alpha64[i] = static_cast<double>(buffers.core.rhs[i]);
-                }
-                std::vector<Storage>{}.swap(buffers.core.rhs);
-                std::vector<Storage>{}.swap(buffers.core.exp_buf);
-                buffers.core.nested = NestedBuffers<Storage>{};
-                if (!cfg.retain_distances && std::holds_alternative<const DistanceSource*>(train))
-                {
-                    local_store.reset();
-                    active_store = nullptr;
-                }
-
-                const double diag_offset = payload.likelihood.noise_variance();
-                auto run_fast_refine = [&](auto& sys) -> std::expected<void, GprError>
-                {
-                    auto summary = detail::refine_reevaluate_stationary(sys, alpha64);
-                    if (summary.has_value())
-                    {
-                        if (sys.used_f64_fallback())
-                        {
-                            auto mll = sys.fallback_logdet().has_value()
-                                ? detail::compute_mll_from_logdet_and_alpha(*sys.fallback_logdet(), y_f64, alpha64)
-                                : detail::compute_mll_from_factor_and_alpha(buffers.core.k_ref(), y_f64, alpha64);
-                            if (!mll.has_value())
-                            {
-                                return std::unexpected(std::move(mll).error());
-                            }
-                            outcome.final_mll = *mll;
-                            payload.l_factor_f64.owned = sys.take_fallback_l_f64();
-                        }
-                        payload.refinement_summary = *summary;
-                        for (std::size_t i = 0; i < n; ++i)
-                        {
-                            payload.alpha[i] = alpha64[i];
-                        }
-                        solved = true;
-                        return {};
-                    }
-                    if (summary.error().code() != GprErrorCode::CholeskyFailed)
-                    {
-                        return std::unexpected(std::move(summary).error());
-                    }
-                    last_chol_err = std::move(summary).error();
-                    return {};
-                };
-
                 const auto* src_ptr = std::get_if<const DistanceSource*>(&train);
                 if (src_ptr != nullptr && !store64.has_value() && !(*src_ptr)->tidy_tolerance().has_value())
                 {
@@ -1434,25 +1366,75 @@ namespace cxxgpr
                     PreassembledDistanceRefineSystem sys(
                         PreassembledRfpRefineAdapter(std::move(k64_rfp), n), y_f64, buffers.core.k_matrix, diag_offset
                     );
-                    if (auto rr = run_fast_refine(sys); !rr.has_value())
-                    {
-                        return std::unexpected(std::move(rr).error());
-                    }
+                    return run_fn(sys);
                 }
-                else
+                auto s64 = ensure_store64();
+                if (!s64.has_value())
                 {
-                    auto s64 = ensure_store64();
-                    if (!s64.has_value())
+                    return std::unexpected(std::move(s64).error());
+                }
+                DistanceRefineSystem sys(
+                    DistanceRefineAdapter(*compiled64, **s64, x64, n), y_f64, buffers.core.k_matrix, diag_offset
+                );
+                return run_fn(sys);
+            };
+
+            std::vector<double> alpha64(n, 0.0);
+            bool solved = false;
+            const bool ran_fast_path = cfg.optimize && outcome.has_unshifted_opt_factor;
+            GprError last_chol_err = GprError::cholesky_failed(n, CholeskyStage::Fit);
+
+            if (ran_fast_path)
+            {
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    alpha64[i] = static_cast<double>(buffers.core.rhs[i]);
+                }
+                std::vector<Storage>{}.swap(buffers.core.rhs);
+                std::vector<Storage>{}.swap(buffers.core.exp_buf);
+                buffers.core.nested = NestedBuffers<Storage>{};
+                if (!cfg.retain_distances && std::holds_alternative<const DistanceSource*>(train))
+                {
+                    local_store.reset();
+                    active_store = nullptr;
+                }
+
+                const double diag_offset = payload.likelihood.noise_variance();
+                if (auto rr = dispatch_refine_system(
+                        diag_offset,
+                        [&](auto& sys) -> std::expected<void, GprError>
+                {
+                    auto summary = detail::refine_reevaluate_stationary(sys, alpha64);
+                    if (summary.has_value())
                     {
-                        return std::unexpected(std::move(s64).error());
+                        if (sys.used_f64_fallback())
+                        {
+                            auto mll = sys.fallback_logdet().has_value()
+                                ? detail::compute_mll_from_logdet_and_alpha(*sys.fallback_logdet(), y_f64, alpha64)
+                                : detail::compute_mll_from_factor_and_alpha(buffers.core.k_ref(), y_f64, alpha64);
+                            if (!mll.has_value())
+                            {
+                                return std::unexpected(std::move(mll).error());
+                            }
+                            outcome.final_mll = *mll;
+                            payload.l_factor_f64.owned = sys.take_fallback_l_f64();
+                        }
+                        payload.refinement_summary = *summary;
+                        std::copy_n(alpha64.data(), n, payload.alpha.data());
+                        solved = true;
+                        return {};
                     }
-                    DistanceRefineSystem sys(
-                        DistanceRefineAdapter(*compiled64, **s64, x64, n), y_f64, buffers.core.k_matrix, diag_offset
+                    if (summary.error().code() != GprErrorCode::CholeskyFailed)
+                    {
+                        return std::unexpected(std::move(summary).error());
+                    }
+                    last_chol_err = std::move(summary).error();
+                    return {};
+                }
                     );
-                    if (auto rr = run_fast_refine(sys); !rr.has_value())
-                    {
-                        return std::unexpected(std::move(rr).error());
-                    }
+                    !rr.has_value())
+                {
+                    return std::unexpected(std::move(rr).error());
                 }
             }
             else
@@ -1524,7 +1506,9 @@ namespace cxxgpr
                         active_store = nullptr;
                     }
 
-                    auto run_nonfast_refine = [&](auto& sys) -> std::expected<void, GprError>
+                    if (auto rr = dispatch_refine_system(
+                            diag_offset,
+                            [&](auto& sys) -> std::expected<void, GprError>
                     {
                         auto fin = detail::finish_mixed_refine_after_try_chol(
                             *chol_try, buffers.core.k_ref(), y_f64, sys, alpha64, payload.l_factor_f64.owned,
@@ -1532,10 +1516,7 @@ namespace cxxgpr
                         );
                         if (fin.has_value())
                         {
-                            for (std::size_t i = 0; i < n; ++i)
-                            {
-                                payload.alpha[i] = alpha64[i];
-                            }
+                            std::copy_n(alpha64.data(), n, payload.alpha.data());
                             solved = true;
                             return {};
                         }
@@ -1545,47 +1526,11 @@ namespace cxxgpr
                         }
                         last_chol_err = GprError::cholesky_failed(n, CholeskyStage::Fit);
                         return {};
-                    };
-
-                    const auto* src_ptr = std::get_if<const DistanceSource*>(&train);
-                    if (src_ptr != nullptr && !store64.has_value() && !(*src_ptr)->tidy_tolerance().has_value())
-                    {
-                        std::vector<double> k64_rfp(*rfp_len, 0.0);
-                        std::vector<double> scratch_rfp(*rfp_len, 0.0);
-                        auto nst = compiled64->make_rfp_nested_buffers(n);
-                        if (auto ap = detail::distance_apply_source_rfp(
-                                *compiled64, **src_ptr, x64, RfpMut<double>(k64_rfp.data(), n),
-                                RfpMut<double>(scratch_rfp.data(), n), nst
-                            );
-                            !ap.has_value())
-                        {
-                            return std::unexpected(std::move(ap).error());
-                        }
-                        std::vector<double>{}.swap(scratch_rfp);
-                        nst = NestedBuffers<double>{};
-                        PreassembledDistanceRefineSystem sys(
-                            PreassembledRfpRefineAdapter(std::move(k64_rfp), n), y_f64, buffers.core.k_matrix,
-                            diag_offset
-                        );
-                        if (auto rr = run_nonfast_refine(sys); !rr.has_value())
-                        {
-                            return std::unexpected(std::move(rr).error());
-                        }
                     }
-                    else
-                    {
-                        auto s64 = ensure_store64();
-                        if (!s64.has_value())
-                        {
-                            return std::unexpected(std::move(s64).error());
-                        }
-                        DistanceRefineSystem sys(
-                            DistanceRefineAdapter(*compiled64, **s64, x64, n), y_f64, buffers.core.k_matrix, diag_offset
                         );
-                        if (auto rr = run_nonfast_refine(sys); !rr.has_value())
-                        {
-                            return std::unexpected(std::move(rr).error());
-                        }
+                        !rr.has_value())
+                    {
+                        return std::unexpected(std::move(rr).error());
                     }
                 }
                 if (!solved)
@@ -1659,10 +1604,8 @@ namespace cxxgpr
         };
 
         std::vector<Storage> x_storage;
-        std::vector<double> y_f64;
         std::vector<Storage> y_storage;
-        if (auto ft = fit_distance_transforms<C>(cfg, prepared->x_f64, payload, x_storage, y_f64, y_storage);
-            !ft.has_value())
+        if (auto ft = fit_distance_transforms<C>(cfg, prepared->x_f64, payload, x_storage, y_storage); !ft.has_value())
         {
             return std::unexpected(std::move(ft).error());
         }
@@ -1690,8 +1633,8 @@ namespace cxxgpr
             ? &*prepared->local_store
             : std::get<const CheckedDistanceStore<Storage>*>(train);
         auto outcome = optimize_distance_hyperparameters<C>(
-            cfg, train, prepared->shape, *prepared->compiled, *active_store, x_ref, y_storage, x_f64_ref, y_f64,
-            compiled64, store64, *buffers, payload, optimize_cb, optimize_ctx
+            cfg, train, prepared->shape, *prepared->compiled, *active_store, x_ref, y_storage, x_f64_ref,
+            payload.y_transformed, compiled64, store64, *buffers, payload, optimize_cb, optimize_ctx
         );
         if (!outcome.has_value())
         {
@@ -1700,7 +1643,7 @@ namespace cxxgpr
 
         if (auto rf = refine_and_finalize_distance_factor<C>(
                 cfg, train, prepared->shape, *prepared->compiled, prepared->local_store, active_store, x_ref,
-                prepared->x_f64, y_f64, y_storage, compiled64, store64, *buffers, *outcome, payload
+                prepared->x_f64, payload.y_transformed, y_storage, compiled64, store64, *buffers, *outcome, payload
             );
             !rf.has_value())
         {
@@ -1767,11 +1710,6 @@ namespace cxxgpr
         {
             return std::unexpected(std::move(rfp_res).error());
         }
-        auto nn_res = checked_mul(n_samples, n_samples);
-        if (!nn_res.has_value())
-        {
-            return std::unexpected(std::move(nn_res).error());
-        }
         std::size_t nd = 0U;
         if constexpr (with_points)
         {
@@ -1823,9 +1761,9 @@ namespace cxxgpr
         }
         const std::size_t local_store_bytes = cfg.retain_distances ? *store_s_res : 0U;
 
-        // 1. 学習データコピー: y_raw、y_f64、y_storage、y_transformed、alpha (+ x_f64、x_raw、x_storage)。
+        // 1. 学習データコピー: y_raw、y_storage、y_transformed、alpha (+ x_f64、x_raw、x_storage)。
         auto x_copy_res = checked_mul(nd, (2U * f64_bytes) + s_bytes);
-        auto y_copy_res = checked_mul(n_samples, (2U * f64_bytes) + s_bytes + (2U * rf_bytes));
+        auto y_copy_res = checked_mul(n_samples, f64_bytes + s_bytes + (2U * rf_bytes));
         if (!x_copy_res.has_value() || !y_copy_res.has_value())
         {
             return std::unexpected(GprError::size_overflow());
@@ -1838,9 +1776,9 @@ namespace cxxgpr
         const std::size_t training_data_bytes = *td_res;
 
         const std::size_t nested_depth = compiled.nested_depth();
-        const bool need_scratch_b = cfg.optimize && cfg.use_change_indices;
+        const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
         const std::size_t leaf_cache_bufs =
-            need_scratch_b ? (detail::distance_num_leaves(compiled) + detail::distance_ard_leaf_count(compiled)) : 0U;
+            use_leaf_cache ? (detail::distance_num_leaves(compiled) + detail::distance_ard_leaf_count(compiled)) : 0U;
         auto store64_res = checked_mul(packed_dist_elems, f64_bytes);
         if (!store64_res.has_value())
         {
@@ -1868,7 +1806,7 @@ namespace cxxgpr
                 .np = np,
                 .nested_depth = nested_depth,
                 .nested_depth64 = nested_depth64,
-                .rfp_buf_count = 2U + nested_depth + (need_scratch_b ? 1U : 0U),
+                .rfp_buf_count = 2U + nested_depth,
                 .leaf_cache_bufs = leaf_cache_bufs,
                 .training_data_bytes = training_data_bytes,
                 .train_phase_distance_bytes = local_store_bytes,

@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <expected>
 #include <span>
-#include <utility>
 
 #include "linalg/factor_validation.hpp"
 

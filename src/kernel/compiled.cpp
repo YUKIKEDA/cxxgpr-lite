@@ -316,129 +316,16 @@ namespace cxxgpr
         /// @return 複製されたコンパイル済み項。
         [[nodiscard]] static Term clone_term_iterative(const Term& src)
         {
-            if (const auto* leaf = std::get_if<LeafRef>(&src))
-            {
-                return *leaf;
-            }
-
-            struct Frame
-            {
-                const std::vector<Term>* src_terms;
-                std::size_t idx;
-                bool is_sum;
-                std::size_t param_begin;
-                std::size_t param_end;
-                std::vector<Term> dst_terms;
-            };
-
-            std::vector<Frame> stack;
-            auto push_composite = [&stack](const Term& t)
-            {
-                if (const auto* s = std::get_if<SumTerm>(&t))
-                {
-                    stack.push_back(
-                        Frame{
-                            .src_terms = &s->terms,
-                            .idx = 0U,
-                            .is_sum = true,
-                            .param_begin = s->param_begin,
-                            .param_end = s->param_end,
-                            .dst_terms = {},
-                        }
-                    );
-                    stack.back().dst_terms.reserve(s->terms.size());
-                }
-                else
-                {
-                    const auto& p = std::get<ProductTerm>(t);
-                    stack.push_back(
-                        Frame{
-                            .src_terms = &p.terms,
-                            .idx = 0U,
-                            .is_sum = false,
-                            .param_begin = p.param_begin,
-                            .param_end = p.param_end,
-                            .dst_terms = {},
-                        }
-                    );
-                    stack.back().dst_terms.reserve(p.terms.size());
-                }
-            };
-            push_composite(src);
-            while (true)
-            {
-                auto& top = stack.back();
-                if (top.idx >= top.src_terms->size())
-                {
-                    Term finished = top.is_sum ? Term(
-                                                     SumTerm{
-                                                         .terms = std::move(top.dst_terms),
-                                                         .param_begin = top.param_begin,
-                                                         .param_end = top.param_end,
-                                                     }
-                                                 )
-                                               : Term(
-                                                     ProductTerm{
-                                                         .terms = std::move(top.dst_terms),
-                                                         .param_begin = top.param_begin,
-                                                         .param_end = top.param_end,
-                                                     }
-                                                 );
-                    stack.pop_back();
-                    if (stack.empty())
-                    {
-                        return finished;
-                    }
-                    stack.back().dst_terms.push_back(std::move(finished));
-                    continue;
-                }
-                const Term& child = (*top.src_terms)[top.idx++];
-                if (const auto* leaf = std::get_if<LeafRef>(&child))
-                {
-                    top.dst_terms.push_back(*leaf);
-                }
-                else
-                {
-                    push_composite(child);
-                }
-            }
+            return detail::clone_compiled_term_iterative<Term, SumTerm, ProductTerm>(src, [](const Term& t) noexcept {
+                return std::holds_alternative<LeafRef>(t);
+            });
         }
 
         /// @brief 再帰呼び出しなしでネストされた SumTerm/ProductTerm 部分木を反復的に破棄する。
         /// @param[in,out] target 破棄対象のルートコンパイル済み項。
         static void destroy_term_iterative(Term& target) noexcept
         {
-            std::vector<Term> pending;
-            try
-            {
-                pending.push_back(std::move(target));
-                while (!pending.empty())
-                {
-                    Term cur = std::move(pending.back());
-                    pending.pop_back();
-                    if (auto* s = std::get_if<SumTerm>(&cur))
-                    {
-                        for (auto& child : s->terms)
-                        {
-                            pending.push_back(std::move(child));
-                        }
-                        s->terms.clear();
-                    }
-                    else if (auto* p = std::get_if<ProductTerm>(&cur))
-                    {
-                        for (auto& child : p->terms)
-                        {
-                            pending.push_back(std::move(child));
-                        }
-                        p->terms.clear();
-                    }
-                }
-            }
-            catch (...)
-            {
-                // 破棄中に OOM が発生した場合は有界クリーンアップにフォールバックする（noexcept 境界は送出不可）。
-                return;
-            }
+            detail::destroy_compiled_term_iterative<Term, SumTerm, ProductTerm>(target);
         }
 
         /// @brief 現在の ARD リーフハイパーパラメータから `cached_ls` スナップショットを更新する。
@@ -475,50 +362,9 @@ namespace cxxgpr
         /// @return `term` の全部分木にわたって必要なネストバッファ深さの最大値。
         static std::size_t compute_nested_depth(const Term& term) noexcept
         {
-            struct DepthFrame
-            {
-                const Term* node;
-                std::size_t depth;
-            };
-
-            std::vector<DepthFrame> work;
-            std::size_t max_depth = 0U;
-            try
-            {
-                work.push_back(DepthFrame{.node = &term, .depth = 0U});
-                while (!work.empty())
-                {
-                    const DepthFrame cur = work.back();
-                    work.pop_back();
-                    const std::vector<Term>* children = nullptr;
-                    if (const auto* s = std::get_if<SumTerm>(cur.node))
-                    {
-                        children = &s->terms;
-                    }
-                    else if (const auto* p = std::get_if<ProductTerm>(cur.node))
-                    {
-                        children = &p->terms;
-                    }
-                    else
-                    {
-                        continue;
-                    }
-                    for (const auto& child : *children)
-                    {
-                        if (!std::holds_alternative<LeafRef>(child))
-                        {
-                            const std::size_t child_depth = cur.depth + 1U;
-                            max_depth = std::max(max_depth, child_depth);
-                            work.push_back(DepthFrame{.node = &child, .depth = child_depth});
-                        }
-                    }
-                }
-            }
-            catch (...)
-            {
-                return max_depth;
-            }
-            return max_depth;
+            return detail::compute_compiled_nested_depth<Term, SumTerm, ProductTerm>(term, [](const Term& t) noexcept {
+                return std::holds_alternative<LeafRef>(t);
+            });
         }
 
         /// @brief `KernelSpec` AST を平坦化された `Term` 木へ反復的にコンパイルする。
@@ -784,61 +630,41 @@ namespace cxxgpr
 
         // --- 評価ヘルパー ---
 
-        /// @brief 再帰フレームで `GprError` を構築しないよう、アウトオブラインで `err` に WorkspaceTooSmall
-        /// を書き込む。
-        /// @param[out] err 出力先エラースロット。
-        /// @return 常に false。
-        [[nodiscard]] static CXXGPR_NOINLINE bool fail_workspace_too_small(std::optional<GprError>& err) noexcept
-        {
-            err = GprError::workspace_too_small();
-            return false;
-        }
-
         /// @brief 空の合成ノードに対する UnsupportedKernelOperation をアウトオブラインで `err` に書き込む。
         /// @param[out] err 出力先エラースロット。
         /// @return 常に false。
-        [[nodiscard]] static CXXGPR_NOINLINE bool fail_empty_composite(std::optional<GprError>& err)
+        [[nodiscard]] static bool fail_empty_composite(std::optional<GprError>& err)
         {
-            err = GprError::unsupported_kernel_operation("composite kernel has no terms");
-            return false;
+            return detail::fail_tree_empty_composite(err);
         }
 
         /// @brief expected を構築せずに、`nested` が十分なバッファ深さと要素容量を持つか検証する。
-        /// @param[in,out] nested 呼び出し側提供のネストバッファプール。
+        /// @param[in] nested 呼び出し側提供のネストバッファプール。
         /// @param[in] level_idx 必要な 0 始まりバッファ階層インデックス。
         /// @param[in] rows 必要な行容量。
         /// @param[in] cols 必要な列容量。
         /// @param[out] err 失敗時に WorkspaceTooSmall を設定する。
         /// @return `nested` が十分なら true、そうでなければ false。
         [[nodiscard]] bool ensure_nested_ok(
-            NestedBuffers<T>& nested,
+            const NestedBuffers<T>& nested,
             std::size_t level_idx,
             std::size_t rows,
             std::size_t cols,
             std::optional<GprError>& err
         ) const noexcept
         {
-            if (nested.depth() <= level_idx || nested.rows() < rows || nested.cols() < cols)
-            {
-                return fail_workspace_too_small(err);
-            }
-            return true;
+            return detail::ensure_tree_nested_ok(nested, level_idx, rows, cols, err);
         }
 
         /// @brief アウトオブラインヘルパー内で失敗した `std::expected` のエラーを `err` に代入する。
         /// @param[in] res 失敗した expected 結果。
         /// @param[out] err 出力先エラースロット。
         /// @return `res` が成功していれば true、`err` 書き込み後は false。
-        [[nodiscard]] static CXXGPR_NOINLINE bool capture_expected(
+        [[nodiscard]] static bool capture_expected(
             std::expected<void, GprError>&& res, std::optional<GprError>& err
         ) noexcept
         {
-            if (res.has_value())
-            {
-                return true;
-            }
-            err = std::move(res).error();
-            return false;
+            return detail::capture_tree_expected(std::move(res), err);
         }
 
         /// @brief `eval_term_rec` 呼び出し間で単一参照として渡される不変コンテキスト。
@@ -1302,7 +1128,7 @@ namespace cxxgpr
         {
             if (nested.rfp_depth() <= level_idx || nested.rfp_stride() < rfp_size(order))
             {
-                return fail_workspace_too_small(err);
+                return detail::fail_tree_workspace_too_small(err);
             }
             return true;
         }

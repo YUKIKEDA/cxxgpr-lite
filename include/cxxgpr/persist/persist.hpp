@@ -715,10 +715,8 @@ namespace cxxgpr::persist
             std::span<const double> l_f64;
             /// @brief 単精度コレスキー因子 L スパン（Storage == float かつ has_factor でない限り空）。
             std::span<const float> l_f32;
-            /// @brief 倍精度予測重みベクタ alpha スパン（Refine == double でない限り空）。
+            /// @brief 倍精度予測重みベクタ alpha スパン（has_factor でない限り空）。
             std::span<const double> alpha_f64;
-            /// @brief 単精度予測重みベクタ alpha スパン（Refine == float でない限り空）。
-            std::span<const float> alpha_f32;
             /// @brief config.json のトップレベル "optimizer" 配下にシリアライズされる任意の最適化器記述子。
             const OptimizerVariant* optimizer{nullptr};
         };
@@ -741,12 +739,11 @@ namespace cxxgpr::persist
     /// @details 設定、変換、および生の (x, y) データをシリアライズし、ディスク容量を削減する代わりに
     /// 読み込み時に LoadedGpr がコレスキー因子を再構築する。
     /// @tparam O model が保持する最適化器型。
-    /// @tparam K カーネル仕様型（KernelSpec）。
     /// @param[in] model 永続化する学習済み GPR モデル。
     /// @param[in] dir 出力先チェックポイントディレクトリパス。
     /// @param[in] registry 任意のカスタム拡張レジストリ。
     /// @return 成功時は空の expected、永続化不可コンポーネントまたは I/O 失敗時は GprError。
-    /// @retval GprErrorCode::PersistFailed カスタムカーネル/変換が永続化不可、または I/O に失敗した場合。
+    /// @retval GprErrorCode::PersistFailed カスタム最適化器/変換が永続化不可、または I/O に失敗した場合。
     template <typename O>
     [[nodiscard]] std::expected<void, GprError> save(
         const FittedGpr<O>& model,
@@ -774,22 +771,20 @@ namespace cxxgpr::persist
             .l_f64 = {},
             .l_f32 = {},
             .alpha_f64 = {},
-            .alpha_f32 = {},
             .optimizer = &*opt_desc,
         };
         return detail::save_model_impl(input, dir);
     }
 
     /// @brief 因子 L および alpha テンソルを含めて学習済みモデルをアトミックに永続化する（has_factor = true）。
-    /// @details LoadedGpr が F64 因子をゼロコピー mmap で直接マップできるよう、生データと併せて精度ポリシー P に
-    /// 一致する L（F64 または F32）および alpha（F64 または F32）を永続化する。
+    /// @details LoadedGpr が F64 因子をゼロコピー mmap で直接マップできるよう、生データと併せて
+    /// RFP 因子 L（F32 または倍精度フォールバック時の F64）および alpha（F64）を永続化する。
     /// @tparam O model が保持する最適化器型。
-    /// @tparam K カーネル仕様型（KernelSpec）。
     /// @param[in] model 永続化する学習済み GPR モデル。
     /// @param[in] dir 出力先チェックポイントディレクトリパス。
     /// @param[in] registry 任意のカスタム拡張レジストリ。
     /// @return 成功時は空の expected、永続化不可コンポーネントまたは I/O 失敗時は GprError。
-    /// @retval GprErrorCode::PersistFailed カスタムカーネル/変換が永続化不可、または I/O に失敗した場合。
+    /// @retval GprErrorCode::PersistFailed カスタム最適化器/変換が永続化不可、または I/O に失敗した場合。
     template <typename O>
     [[nodiscard]] std::expected<void, GprError> save_with_factor(
         const FittedGpr<O>& model,
@@ -814,8 +809,6 @@ namespace cxxgpr::persist
         {
             l_f32 = model.l_factor().as_span();
         }
-        const std::span<const double> alpha_f64 = model.alpha();
-        const std::span<const float> alpha_f32{};
         const detail::SaveInput input{
             .n_train = n,
             .n_features = model.n_features(),
@@ -830,8 +823,7 @@ namespace cxxgpr::persist
             .y_raw = model.y_raw(),
             .l_f64 = l_f64,
             .l_f32 = l_f32,
-            .alpha_f64 = alpha_f64,
-            .alpha_f32 = alpha_f32,
+            .alpha_f64 = model.alpha(),
             .optimizer = &*opt_desc,
         };
         return detail::save_model_impl(input, dir);
@@ -934,8 +926,8 @@ namespace cxxgpr::persist
             bool has_factor{false};
             /// @brief モデルのカーネル（そのモードにより DistanceOnly または WithPoints が決まる）。
             std::variant<const DistanceKernel<DistanceOnly>*, const DistanceKernel<WithPoints>*> kernel;
-            /// @brief 検証済み学習テーブル（スカラ型により格納精度が決まる）。
-            std::variant<const CheckedDistanceStore<double>*, const CheckedDistanceStore<float>*> store;
+            /// @brief 検証済み単精度学習距離テーブル。
+            const CheckedDistanceStore<float>* store{nullptr};
             /// @brief 学習済みノイズ分散を持つ尤度。
             const GaussianLikelihood& likelihood;
             /// @brief 未学習座標変換。
@@ -954,10 +946,8 @@ namespace cxxgpr::persist
             std::span<const double> l_f64;
             /// @brief float のコレスキー因子（因子付きの float 格納でない限り空）。
             std::span<const float> l_f32;
-            /// @brief double の重み（因子付きの double 反復改良でない限り空）。
+            /// @brief double の重み（has_factor でない限り空）。
             std::span<const double> alpha_f64;
-            /// @brief float の重み（因子付きの float 反復改良でない限り空）。
-            std::span<const float> alpha_f32;
             /// @brief config.json のトップレベル "optimizer" 配下にシリアライズされる任意の最適化器記述子。
             const OptimizerVariant* optimizer{nullptr};
         };
@@ -1000,7 +990,6 @@ namespace cxxgpr::persist
             std::span<const double> l_f64;
             std::span<const float> l_f32;
             std::span<const double> alpha_f64;
-            std::span<const float> alpha_f32;
             if (with_factor)
             {
                 if (model.uses_f64_factor())
@@ -1029,7 +1018,6 @@ namespace cxxgpr::persist
                 .l_f64 = l_f64,
                 .l_f32 = l_f32,
                 .alpha_f64 = alpha_f64,
-                .alpha_f32 = alpha_f32,
                 .optimizer = &*opt_desc,
             };
             return save_distance_model_impl(input, dir);

@@ -33,8 +33,8 @@ N/A
 - [ ] 各決定に、独立な参照による試験と負対照がある。許容差は数値で書き、出典を添えた
 - [ ] 試験が検出する変異を入れて、落ちることを確かめた（何を入れたかを Verification に書いた）
 - [ ] 失敗の後、`const` メソッドや親オブジェクトが不変であることを試験した
-- [ ] 繰り返し呼ばれる経路（MLL+grad、`predict_into`）で確保していない。OpenMP 並列は逐次・スレッド数変更間で決定的に一致する
-- [ ] 公開ヘッダ（`include/cxxgpr/`）に Eigen・nlohmann/json・OpenMP が露出していない
+- [ ] 繰り返し呼ばれる経路（MLL 評価、`predict_into`）で確保していない。OpenMP 並列がスレッド数に依らず決定的に動作する
+- [ ] 公開ヘッダ（`include/cxxgpr/`）に Intel oneMKL・nlohmann/json・OpenMP が露出していない
 - [ ] 数値試験は確かめる決定IDを記し、`just trace-check` / `just arch-check` / `just doc-check` が通る
 - [ ] 基準結果は変わらない。変わるなら、結果変更記録を足し、所有者の承認を得た（QA-04）
 - [ ] 採用仕様からの逸脱、見つけた仕様欠陥を書いた（なければ「なし」）

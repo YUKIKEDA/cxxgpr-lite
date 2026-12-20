@@ -33,10 +33,10 @@ The canonical source for repository layout and naming conventions. A PR that add
 
 ## Documentation languages
 
-- User documentation (`docs/ja/`, `README.md`) is maintained in Japanese only.
+- User documentation (`docs/ja/`, `README.md`) and C++ Doxygen / inline comments are maintained in Japanese.
 - Developer documentation (`docs/internal/`, `CONTRIBUTING.md`) is English only.
 - Agent configuration (`.agents/rules/`, `AGENTS.md`, `CLAUDE.md`, Skills) is written in Japanese.
-- Code, Doxygen comments, and commit subjects are English.
+- C++ identifiers, PR titles, and commit subjects are English.
 
 ## Product modules
 
@@ -45,13 +45,13 @@ Dependency directions follow [docs/internal/architecture.md](architecture.md).
 | Module | Responsibility | Introduced in |
 |---|---|---|
 | `core` | `BuildInfo`, `GprError`, `Interval`, `BoundedParam`, `GaussianLikelihood`, checked dimensions, `Xoshiro256++`, `MatrixRef`/`MatrixMut`, `std::expected` helpers | M0-2 (`BuildInfo`), M1-1 |
-| `precision` | `MixedPrecision<ReevaluateKernel>`, iterative-refinement control constants and engine | `cxxgpr` |
+| `precision` | Mixed-precision iterative-refinement control constants and `RefineSystem` engine | `cxxgpr` |
 | `linalg` | Intel oneMKL RFP Cholesky (`dpftrf`/`spftrf`, `dtfsm`/`stfsm`, `dpftri`/`spftri`), deterministic OpenMP helpers | `cxxgpr::linalg` |
 | `transform` | `Identity`/`Standardize`/`MinMax`/`Pipeline`/`ColumnwiseInput`, target inverse transforms, custom interface | M1-4 |
 | `kernel` | The 10 built-in kernel leaves, `KernelSpec` to `CompiledKernel`, `DistanceKernel`, fast SIMD exponential (`fast_exp_f64`/`fast_exp_f32`) | `cxxgpr` |
-| `workspace` | `WorkspaceCore`, `FitBuffers`, `QueryWorkspace`, `HessianScratch`, `LeafCache`, `CholeskyBuffer` | M2-E to M3-B |
+| `workspace` | `WorkspaceCore`, `FitBuffers`, `QueryWorkspace`, `LeafCache`, `factor_and_mll`, low-level inference | M2-E to M3-B |
 | `optimizer` | Value-only `Objective`, `NelderMead`, `FastSimulatedAnnealing`, `Fixed`, logit-bounded transforms | `cxxgpr::optimizer` |
-| `gpr` | `Gpr`, `FittedGpr`, `GprObjective`, LOO, covariance, sampling, `predict_into` | M3-C, M4-B |
+| `gpr` | `Gpr`, `FittedGpr`, `DistanceGpr`, `FittedDistanceGpr`, LOO, covariance, sampling, `predict_into` | M3-C, M4-B |
 | `persist` | `save`/`save_with_factor`, `LoadedGpr`/`LoadedDistanceGpr`, `config.json`/`model.safetensors`, `mmap`, `PersistRegistry` | M4-C |
 
 M0 builds the repository foundation and the build and QA infrastructure; M1 onward implements the modules in order.
@@ -61,6 +61,6 @@ M0 builds the repository foundation and the build and QA infrastructure; M1 onwa
 - **CMake targets**: `cxxgpr` (static library); the test helper `cxxgpr_add_test(<module>.<topic> ...)`.
 - **Namespaces**: `cxxgpr` (`cxxgpr::kernel`, `cxxgpr::transform`, `cxxgpr::persist`). Internal details live in `cxxgpr::detail`.
 - **C++ identifiers**: types in `PascalCase`; functions, methods, local variables, and constants in `snake_case`; a trailing `_` on private members; the macro prefix `CXXGPR_`.
-- **Doxygen comment convention**: every C++ file uses English `///` Doxygen with `@file`, `@defgroup`/`@ingroup`, `@brief`, `@details`, `@tparam`, `@param[in]`/`@param[out]`/`@param[in,out]`, `@return`, `@retval`, `@pre`, `@post`, `@note`, `@warning`, `@attention`, `@code`/`@endcode`, and `@see` (the canonical source for details is the [dev-docs rule](../../.agents/rules/dev-docs.mdc); every `@param` must carry `[in]`/`[out]`/`[in,out]`).
+- **Doxygen comment convention**: every C++ file uses Japanese `///` Doxygen with `@file`, `@defgroup`/`@ingroup`, `@brief`, `@details`, `@tparam`, `@param[in]`/`@param[out]`/`@param[in,out]`, `@return`, `@retval`, `@pre`, `@post`, `@note`, `@warning`, `@attention`, `@code`/`@endcode`, and `@see` (the canonical source for details is the [dev-docs rule](../../.agents/rules/dev-docs.mdc); every `@param` must carry `[in]`/`[out]`/`[in,out]`).
 - **Roadmap row IDs**: `M0-1` to `M5-4`, `REL-1` to `REL-11`.
 - **Specification and quality IDs**: requirements `REQ-01` to `REQ-12`, design decisions `DES-01` to `DES-21`, persistence `FMT-01` to `FMT-09`, quality `QA-01` to `QA-10`.

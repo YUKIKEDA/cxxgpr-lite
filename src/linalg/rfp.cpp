@@ -246,15 +246,6 @@ namespace cxxgpr::linalg::rfp
             return require_span_finite(std::span<const T>(rhs));
         }
 
-        /// @brief 生のインプレース RFP コレスキー分解 (`DPFTRF` / `SPFTRF` 相当) を実行する。
-        /// @tparam T スカラー型 (`double` または `float`)。
-        /// @param[in,out] a インプレースで `L` に上書きされる検証済み RFP 行列。
-        /// @return 成功時は 0、非 SPD 失敗時は 1 始まりの失敗列インデックス、オーバーフロー時は `size_t::max()`。
-        template <KernelScalarConcept T> [[nodiscard]] std::size_t run_rfp_cholesky_raw(RfpMut<T> a) noexcept
-        {
-            return cxxgpr::detail::blas_rfp_cholesky_in_place(a.order(), a.data());
-        }
-
         /// @brief 検証済み RFP `L` と行列 `rhs` に対するネイティブ MKL 前進代入 `L * rhs = b`。
         /// @tparam T スカラー型 (`double` または `float`)。
         /// @param[in] l 読み取り専用 RFP コレスキー因子。
@@ -543,7 +534,7 @@ namespace cxxgpr::linalg::rfp
                 }
             }
         }
-        const std::size_t fail = run_rfp_cholesky_raw(a);
+        const std::size_t fail = cxxgpr::detail::blas_rfp_cholesky_in_place(a.order(), a.data());
         if (fail != 0U)
         {
             return false;
@@ -690,10 +681,7 @@ namespace cxxgpr::linalg::rfp
             return std::unexpected(GprError::length_mismatch("out_diag length must match L order"));
         }
 
-        if (auto cp = rfp_copy(l, z_rfp_scratch); !cp.has_value())
-        {
-            return cp;
-        }
+        std::copy_n(l.data(), rfp_size(n), z_rfp_scratch.data());
         if (!cxxgpr::detail::blas_rfp_invert_in_place(n, z_rfp_scratch.data()))
         {
             return std::unexpected(GprError::non_positive_definite_matrix());

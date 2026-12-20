@@ -16,6 +16,7 @@
 #include "kernel/distance_desc.hpp"
 #include "kernel/distance_internal.hpp"
 #include "kernel/leaf_eval.hpp"
+#include "kernel/spec_tree_common.hpp"
 
 namespace cxxgpr
 {
@@ -38,25 +39,7 @@ namespace cxxgpr
             const KernelLeaf& leaf, std::span<double> out, std::size_t offset, std::expected<void, GprError>& status
         )
         {
-            const std::size_t count = detail::leaf_num_params(leaf);
-            status = detail::leaf_get_params(leaf, out.subspan(offset, count));
-            return offset + count;
-        }
-
-        /// @brief 1 つのリーフの開区間を、独立したスタックフレームで offset 位置に書き込む。
-        /// @details リーフ問い合わせ時の std::expected 一時オブジェクトを再帰走査のフレーム外に保つ。
-        /// @param[in] leaf 問い合わせ対象のカーネルリーフ。
-        /// @param[out] out 平坦化された出力区間スパン全体。
-        /// @param[in] offset leaf の先頭区間に対応する out 内のインデックス。
-        /// @param[out] status リーフ問い合わせが失敗した場合にエラーを設定する。
-        /// @return leaf の区間直後のオフセット。
-        CXXGPR_NOINLINE std::size_t fill_leaf_bounds(
-            const KernelLeaf& leaf, std::span<Interval> out, std::size_t offset, std::expected<void, GprError>& status
-        )
-        {
-            const std::size_t count = detail::leaf_num_params(leaf);
-            status = detail::leaf_bounds_into(leaf, out.subspan(offset, count));
-            return offset + count;
+            return detail::fill_leaf_params_step(leaf, out, offset, status);
         }
 
     }  // namespace
@@ -75,14 +58,7 @@ namespace cxxgpr
             work.push_back(std::move(root_));
             auto push_unique = [&work](std::shared_ptr<const InternalNode>& child)
             {
-                if (child && child.use_count() == 1L)
-                {
-                    work.push_back(std::move(child));
-                }
-                else
-                {
-                    child.reset();
-                }
+                detail::push_unique_spec_child(work, child);
             };
             while (!work.empty())
             {
@@ -173,6 +149,27 @@ namespace cxxgpr
             return std::make_shared<const Node<WithPoints>>(Node<WithPoints>{.data = std::move(pnode)});
         }
 
+        /// @brief `node` がリーフノードであれば保持する `KernelLeaf` へのポインタを返す。
+        /// @tparam Mode 距離カーネルモードタグ。
+        /// @param[in] node 検査対象の AST ノード。
+        /// @return リーフノードの場合は `KernelLeaf` ポインタ、合成ノードの場合は `nullptr`。
+        template <DistanceModeConcept Mode> static const KernelLeaf* leaf_of(const Node<Mode>& node) noexcept
+        {
+            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
+            {
+                return &s->leaf;
+            }
+            if (const auto* a = std::get_if<SuppliedArdNode>(&node.data))
+            {
+                return &a->leaf;
+            }
+            if (const auto* c = std::get_if<CoordLeafNode>(&node.data))
+            {
+                return &c->leaf;
+            }
+            return nullptr;
+        }
+
         /// @brief `node` 配下の対数空間ハイパーパラメータ総数を再帰的に数える。
         /// @details 深さ優先・左から右の順序でリーフのパラメータ数を合算する。
         /// @tparam Mode 距離カーネルモードタグ。
@@ -180,17 +177,9 @@ namespace cxxgpr
         /// @return `node` 配下のハイパーパラメータ総数。
         template <DistanceModeConcept Mode> static std::size_t count_params(const Node<Mode>& node) noexcept
         {
-            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
+            if (const KernelLeaf* leaf = leaf_of<Mode>(node); leaf != nullptr)
             {
-                return detail::leaf_num_params(s->leaf);
-            }
-            if (const auto* a = std::get_if<SuppliedArdNode>(&node.data))
-            {
-                return detail::leaf_num_params(a->leaf);
-            }
-            if (const auto* c = std::get_if<CoordLeafNode>(&node.data))
-            {
-                return detail::leaf_num_params(c->leaf);
+                return detail::leaf_num_params(*leaf);
             }
             if (const auto* sum = std::get_if<typename Node<Mode>::Sum>(&node.data))
             {
@@ -220,20 +209,7 @@ namespace cxxgpr
             {
                 return offset;
             }
-            const KernelLeaf* leaf = nullptr;
-            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
-            {
-                leaf = &s->leaf;
-            }
-            else if (const auto* a = std::get_if<SuppliedArdNode>(&node.data))
-            {
-                leaf = &a->leaf;
-            }
-            else if (const auto* c = std::get_if<CoordLeafNode>(&node.data))
-            {
-                leaf = &c->leaf;
-            }
-            if (leaf != nullptr)
+            if (const KernelLeaf* leaf = leaf_of<Mode>(node); leaf != nullptr)
             {
                 return fill_leaf_params(*leaf, out, offset, status);
             }
@@ -267,22 +243,9 @@ namespace cxxgpr
             {
                 return offset;
             }
-            const KernelLeaf* leaf = nullptr;
-            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
+            if (const KernelLeaf* leaf = leaf_of<Mode>(node); leaf != nullptr)
             {
-                leaf = &s->leaf;
-            }
-            else if (const auto* a = std::get_if<SuppliedArdNode>(&node.data))
-            {
-                leaf = &a->leaf;
-            }
-            else if (const auto* c = std::get_if<CoordLeafNode>(&node.data))
-            {
-                leaf = &c->leaf;
-            }
-            if (leaf != nullptr)
-            {
-                return fill_leaf_bounds(*leaf, out, offset, status);
+                return detail::fill_leaf_bounds_step(*leaf, out, offset, status);
             }
             if (const auto* sum = std::get_if<typename Node<Mode>::Sum>(&node.data))
             {
@@ -440,33 +403,9 @@ namespace cxxgpr
             std::vector<ParameterBinding>& out
         )
         {
-            const KernelLeaf* leaf = nullptr;
-            if (const auto* s = std::get_if<SuppliedScalarNode>(&node.data))
+            if (const KernelLeaf* leaf = leaf_of<Mode>(node); leaf != nullptr)
             {
-                leaf = &s->leaf;
-            }
-            else if (const auto* a = std::get_if<SuppliedArdNode>(&node.data))
-            {
-                leaf = &a->leaf;
-            }
-            else if (const auto* c = std::get_if<CoordLeafNode>(&node.data))
-            {
-                leaf = &c->leaf;
-            }
-            if (leaf != nullptr)
-            {
-                const std::size_t count = detail::leaf_num_params(*leaf);
-                const std::size_t leaf_id = next_leaf_id++;
-                for (std::size_t local = 0; local < count; ++local)
-                {
-                    out.push_back(
-                        ParameterBinding{
-                            .index = next_param_idx++,
-                            .leaf_id = leaf_id,
-                            .local_index = local,
-                        }
-                    );
-                }
+                detail::append_leaf_bindings(*leaf, next_leaf_id, next_param_idx, out);
                 return;
             }
             if (const auto* sum = std::get_if<typename Node<Mode>::Sum>(&node.data))
@@ -1048,8 +987,7 @@ namespace cxxgpr
     }
 
     /// @brief `slot` に対する単精度スカラー二乗距離テーブル束縛を追加する。
-    /// @details `SinglePrecision` モデルでは変換なしで使用され、`DoublePrecision` または
-    /// `MixedPrecision` モデルでは倍精度へ拡幅される。
+    /// @details 単精度評価では変換なしで使用され、倍精度反復改良またはフォールバック時は倍精度へ拡幅される。
     /// @param[in] slot スカラースロット識別子。
     /// @param[in] d2 単精度の外部提供二乗距離行列ビュー（正方は `n x n`、クロスは `n x m`）。
     /// @return メソッドチェーン用の `*this` への参照。
@@ -1073,8 +1011,7 @@ namespace cxxgpr
     }
 
     /// @brief `slot` に対する次元別の単精度 ARD 二乗距離テーブル群を追加する。
-    /// @details `SinglePrecision` モデルでは変換なしで使用され、`DoublePrecision` または
-    /// `MixedPrecision` モデルでは倍精度へ拡幅される。
+    /// @details 単精度評価では変換なしで使用され、倍精度反復改良またはフォールバック時は倍精度へ拡幅される。
     /// @param[in] slot ARD スロット識別子。
     /// @param[in] d2_per_dim 単精度の次元別二乗距離行列ビュースパン。
     /// @return メソッドチェーン用の `*this` への参照。

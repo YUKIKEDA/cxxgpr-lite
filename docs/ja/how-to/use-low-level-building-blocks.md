@@ -105,7 +105,7 @@ same value under both policies: 1
 | `k_matrix`、`k_mut()`、`k_ref()` | normal lower RFP 形式（$n(n+1)/2$ 要素）の $A = K + \sigma_n^2 I$。`factor_and_mll` の後は $L$ |
 | `exp_buf`、`exp_mut()` | カーネル評価と求解のための RFP スクラッチ（$n(n+1)/2$ 要素） |
 | `rhs` | 求解前は $y$、求解後は $\alpha$ |
-| `theta` | 因子分解の失敗後にパラメータを戻すためのバックアップ |
+| `nested` | ツリー評価のための中間 `NestedBuffers<Storage>` |
 
 
 ## `LeafCache` で増分的にグラム行列を更新する

@@ -6,12 +6,8 @@
 
 #pragma once
 
-#include "cxxgpr/core/error.hpp"
-
 #include <cstddef>
-#include <expected>
 #include <memory>
-#include <span>
 
 /// @brief cxxgpr 用の密行列および分解済み線形代数プリミティブ。
 namespace cxxgpr::linalg

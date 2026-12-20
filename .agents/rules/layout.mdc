@@ -9,7 +9,7 @@ alwaysApply: true
 
 ```text
 include/cxxgpr/<module>/  公開 C++23 ヘッダ（第三者ヘッダ非露出）
-src/<module>/             静的ライブラリの実装（Eigen / nlohmann / OpenMP はここ）
+src/<module>/             静的ライブラリの実装（oneMKL / nlohmann / OpenMP はここ）
 tests/<module>/           GoogleTest による製品試験
 tests/support/            確保監査・比較補助など試験共通ハーネス
 benchmarks/               Google Benchmark（製品や CTest へリンクしない）

@@ -173,15 +173,17 @@ namespace cxxgpr
 
         /// @brief float 交差ストアを構築せず、保持された L_f64 RFP を用いて厳密な倍精度予測を計算する。
         /// @tparam C 距離モード (`DistanceOnly` または `WithPoints`)。
-        /// @param[in] payload 保持された `l_factor_f64` を持つ学習済み距離モデルペイロード。
+        /// @tparam UseF64Factor 倍精度フォールバック因子 `l_factor_f64` を用いる場合は `true`、単精度 `l_factor`
+        /// の場合は `false`。
+        /// @param[in] payload 学習済み距離モデルペイロード。
         /// @param[in,out] scratch 呼び出し間で再利用されるクエリ用スクラッチバッファ。
         /// @param[in] cross 交差距離ソースまたは事前検証済みストア。
         /// @param[in] cross_shape 交差供給の行列形状 `(n_train, m_query)`。
         /// @param[in] options オプションの予測分散制御。
         /// @param[out] out 元の目的変数スケールで格納される出力先予測構造体。
         /// @return 成功時は空の expected、失敗時は `GprError`。
-        template <DistanceModeConcept C>
-        [[nodiscard]] std::expected<void, GprError> predict_distance_f64_fallback_into(
+        template <DistanceModeConcept C, bool UseF64Factor>
+        [[nodiscard]] std::expected<void, GprError> predict_distance_streamed_impl(
             const detail::DistanceFittedPayload<C>& payload,
             detail::DistanceQueryScratch<float>& scratch,
             detail::DistanceTableRef<float> cross,
@@ -198,142 +200,41 @@ namespace cxxgpr
             const auto* src_ptr = std::get_if<const DistanceSource*>(&cross);
             const bool direct_source = (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value());
             const CheckedDistanceStore<double>* active_cross64 = nullptr;
-            if (direct_source)
+            if constexpr (UseF64Factor)
             {
-                if (auto val = detail::validate_cross_distance_source_values<double>(*payload.compiled64, **src_ptr);
-                    !val.has_value())
-                {
-                    return val;
-                }
-            }
-            else
-            {
-                auto active_cross64_res =
-                    build_cross_store64<Storage>(*payload.compiled64, cross, cross_shape, scratch);
-                if (!active_cross64_res.has_value())
-                {
-                    return std::unexpected(std::move(active_cross64_res).error());
-                }
-                active_cross64 = *active_cross64_res;
-            }
-
-            std::optional<MatrixRef<double>> x_train64;
-            std::optional<MatrixRef<double>> xq_f64;
-            if constexpr (std::same_as<C, WithPoints>)
-            {
-                x_train64 = MatrixRef<double>(payload.x_train_f64.data(), n, d_feat, n);
-                xq_f64 = MatrixRef<double>(scratch.xq_double.data(), m, d_feat, m);
-            }
-
-            const std::size_t block_cols = std::min(m, detail::k_predict_stream_block_cols);
-            const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
-            const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
-            const std::size_t need_depth64 = payload.compiled64->nested_depth();
-            if constexpr (std::same_as<C, WithPoints>)
-            {
-                auto total_bxd = detail::checked_mul_all(n_slots, block_cols, d_feat);
-                if (!total_bxd.has_value())
-                {
-                    return std::unexpected(std::move(total_bxd).error());
-                }
-                if (scratch.xq_block64.size() < *total_bxd)
-                {
-                    scratch.xq_block64.resize(*total_bxd);
-                }
-            }
-            if (scratch.k_ss64.size() < m)
-            {
-                scratch.k_ss64.resize(m);
-            }
-            if (auto diag = detail::fill_distance_diag<double>(
-                    *payload.compiled64, m, xq_f64, std::span<double>(scratch.k_ss64.data(), m), scratch.diag_scratch64
-                );
-                !diag.has_value())
-            {
-                return diag;
-            }
-
-            const RfpRef<double> l_f64_ref(payload.l_factor_f64.view().data(), n);
-            if (auto res = detail::run_f64_fallback_predict_blocks(
-                    n, m, block_cols, need_depth64, l_f64_ref, payload.alpha,
-                    std::span<const double>(scratch.k_ss64.data(), m), payload.likelihood, options, scratch.k_block64,
-                    scratch.scratch_block64, scratch.nested64, out, n_slots,
-                    [&](std::size_t col_begin, std::size_t cols_cur, std::size_t slot_idx, MatrixMut<double> kb64,
-                        MatrixMut<double> sb64)
-            {
-                std::optional<MatrixRef<double>> xq_block_f64;
-                if constexpr (std::same_as<C, WithPoints>)
-                {
-                    double* const xq_slot = scratch.xq_block64.data() + (slot_idx * block_cols * d_feat);
-                    for (std::size_t feat = 0U; feat < d_feat; ++feat)
-                    {
-                        std::copy_n(
-                            scratch.xq_double.data() + (feat * m) + col_begin, cols_cur, xq_slot + (feat * cols_cur)
-                        );
-                    }
-                    xq_block_f64 = MatrixRef<double>(xq_slot, cols_cur, d_feat, cols_cur);
-                }
-                const detail::ScopedCrossEvalHint cross_hint(slot_idx * need_depth64, true);
                 if (direct_source)
                 {
-                    return detail::distance_apply_source_cross_col_block(
-                        *payload.compiled64, **src_ptr, x_train64, xq_block_f64, col_begin, col_begin + cols_cur, kb64,
-                        sb64, scratch.nested64
-                    );
+                    if (auto val =
+                            detail::validate_cross_distance_source_values<double>(*payload.compiled64, **src_ptr);
+                        !val.has_value())
+                    {
+                        return val;
+                    }
                 }
-                return detail::distance_apply_cross_col_block<double>(
-                    *payload.compiled64, *active_cross64, x_train64, xq_block_f64, col_begin, col_begin + cols_cur,
-                    kb64, sb64, scratch.nested64
-                );
-            }
-                );
-                !res.has_value())
-            {
-                return res;
-            }
-            return detail::apply_target_inverse_prediction(*payload.target_transform, out);
-        }
-
-        /// @brief 単精度 L 因子と倍精度ブロック交差評価を融合し、二重コピーと二重カーネル評価を省く。
-        /// @tparam C 距離モード (`DistanceOnly` または `WithPoints`)。
-        /// @param[in] payload 学習済み距離モデルペイロード。
-        /// @param[in,out] scratch 再利用可能なクエリ用スクラッチバッファ。
-        /// @param[in] cross 交差距離ソースまたは事前検証済みストア。
-        /// @param[in] cross_shape 検証済みの交差形状 `(n_train, m_query)`。
-        /// @param[in] options 予測分散オプション。
-        /// @param[out] out 出力予測構造体。
-        /// @return 成功時は空の expected、失敗時は `GprError`。
-        template <DistanceModeConcept C>
-        [[nodiscard]] std::expected<void, GprError> predict_distance_mixed_streamed_into(
-            const detail::DistanceFittedPayload<C>& payload,
-            detail::DistanceQueryScratch<float>& scratch,
-            detail::DistanceTableRef<float> cross,
-            detail::DistanceTableShape cross_shape,
-            const PredictOptions& options,
-            Prediction<double>& out
-        )
-        {
-            using Storage = float;
-            const std::size_t n = payload.n_train;
-            const std::size_t m = cross_shape.cols;
-            const std::size_t d_feat = payload.n_features;
-
-            const auto* src_ptr = std::get_if<const DistanceSource*>(&cross);
-            const bool direct_source = (src_ptr != nullptr && !(*src_ptr)->tidy_tolerance().has_value());
-            const CheckedDistanceStore<double>* active_cross64 = nullptr;
-            if (direct_source)
-            {
-                if (auto val = detail::validate_cross_distance_source_values<Storage>(*payload.compiled, **src_ptr);
-                    !val.has_value())
+                else
                 {
-                    return val;
+                    auto active_cross64_res =
+                        build_cross_store64<Storage>(*payload.compiled64, cross, cross_shape, scratch);
+                    if (!active_cross64_res.has_value())
+                    {
+                        return std::unexpected(std::move(active_cross64_res).error());
+                    }
+                    active_cross64 = *active_cross64_res;
                 }
             }
             else
             {
-                // tidy 有効時は単精度オーバーフロー検証も満たすため cross_store を経由して倍精度へ昇格する。
-                if (src_ptr != nullptr)
+                if (direct_source)
                 {
+                    if (auto val = detail::validate_cross_distance_source_values<Storage>(*payload.compiled, **src_ptr);
+                        !val.has_value())
+                    {
+                        return val;
+                    }
+                }
+                else if (src_ptr != nullptr)
+                {
+                    // tidy 有効時は単精度オーバーフロー検証も満たすため cross_store を経由して倍精度へ昇格する。
                     auto c32 = detail::fill_distance_store(
                         *payload.compiled, **src_ptr, cross_shape, false, scratch.cross_store
                     );
@@ -399,13 +300,8 @@ namespace cxxgpr
                 return diag;
             }
 
-            const RfpRef<Storage> l_ref(payload.l_factor.data(), n);
-            if (auto res = detail::run_mixed_streamed_predict_blocks(
-                    n, m, block_cols, need_depth64, l_ref, payload.alpha,
-                    std::span<const double>(scratch.k_ss64.data(), m), payload.likelihood, options, scratch.k_block64,
-                    scratch.scratch_block64, scratch.k_star, scratch.nested64, out, n_slots,
-                    [&](std::size_t col_begin, std::size_t cols_cur, std::size_t slot_idx, MatrixMut<double> kb64,
-                        MatrixMut<double> sb64)
+            auto eval_cross_tile = [&](std::size_t col_begin, std::size_t cols_cur, std::size_t slot_idx,
+                                       MatrixMut<double> kb64, MatrixMut<double> sb64)
             {
                 std::optional<MatrixRef<double>> xq_block_f64;
                 if constexpr (std::same_as<C, WithPoints>)
@@ -431,9 +327,28 @@ namespace cxxgpr
                     *payload.compiled64, *active_cross64, x_train64, xq_block_f64, col_begin, col_begin + cols_cur,
                     kb64, sb64, scratch.nested64
                 );
-            }
+            };
+
+            std::expected<void, GprError> res;
+            if constexpr (UseF64Factor)
+            {
+                const RfpRef<double> l_f64_ref(payload.l_factor_f64.view().data(), n);
+                res = detail::run_f64_fallback_predict_blocks(
+                    n, m, block_cols, need_depth64, l_f64_ref, payload.alpha,
+                    std::span<const double>(scratch.k_ss64.data(), m), payload.likelihood, options, scratch.k_block64,
+                    scratch.scratch_block64, scratch.nested64, out, n_slots, eval_cross_tile
                 );
-                !res.has_value())
+            }
+            else
+            {
+                const RfpRef<Storage> l_ref(payload.l_factor.view().data(), n);
+                res = detail::run_mixed_streamed_predict_blocks(
+                    n, m, block_cols, need_depth64, l_ref, payload.alpha,
+                    std::span<const double>(scratch.k_ss64.data(), m), payload.likelihood, options, scratch.k_block64,
+                    scratch.scratch_block64, scratch.k_star, scratch.nested64, out, n_slots, eval_cross_tile
+                );
+            }
+            if (!res.has_value())
             {
                 return res;
             }
@@ -472,9 +387,9 @@ namespace cxxgpr
         }
         if (!payload.l_factor_f64.view().empty())
         {
-            return predict_distance_f64_fallback_into<C>(payload, scratch, cross, *cross_shape, options, out);
+            return predict_distance_streamed_impl<C, true>(payload, scratch, cross, *cross_shape, options, out);
         }
-        return predict_distance_mixed_streamed_into<C>(payload, scratch, cross, *cross_shape, options, out);
+        return predict_distance_streamed_impl<C, false>(payload, scratch, cross, *cross_shape, options, out);
     }
 
     /// @brief 提供距離モデル上で元の目的変数スケールの閉形式 Leave-One-Out 予測を計算する。

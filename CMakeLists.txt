@@ -124,11 +124,6 @@ target_include_directories(cxxgpr
         ${CXXGPR_GENERATED_INCLUDE_DIR}
 )
 
-target_compile_definitions(cxxgpr
-    PRIVATE
-        CXXGPR_HAS_MKL=1
-)
-
 target_link_libraries(cxxgpr
     PRIVATE
         nlohmann_json::nlohmann_json

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
 #include "cxxgpr/optimizer/fixed.hpp"
@@ -22,6 +23,7 @@
 #include <utility>
 #include <variant>
 
+#include "checkpoint_io.hpp"
 #include "config_json.hpp"
 #include "persist/save_id.hpp"
 #include "safetensors.hpp"
@@ -150,6 +152,82 @@ namespace cxxgpr::persist::detail
             }
         }, opt
         );
+    }
+
+    /// @brief 出力ディレクトリを作成し、再パースなしで `save_id` を付与してチェックポイント一式を書き出す。
+    /// @param[in] dir 出力先ディレクトリパス。
+    /// @param[in,out] cfg_root 検証済みの `config.json` ルートオブジェクト（`save_id` が挿入される）。
+    /// @param[in] tensors 書き出す Safetensors テンソル一覧。
+    /// @return 成功時は空の expected、ディレクトリ作成またはファイル書き出し失敗時は `GprError`。
+    [[nodiscard]] inline std::expected<void, GprError> finalize_and_write_checkpoint(
+        const std::filesystem::path& dir, nlohmann::json& cfg_root, std::span<const TensorWriteView> tensors
+    )
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec)
+        {
+            return std::unexpected(
+                GprError::persist_failed(PersistErrorKind::Io, "failed to create target persistence directory")
+            );
+        }
+        const std::string canonical_cfg = cfg_root.dump(2);
+        const std::string sid = compute_save_id(canonical_cfg, tensors);
+        cfg_root["save_id"] = sid;
+        return write_checkpoint_files(dir, cfg_root.dump(2), tensors, sid);
+    }
+
+    /// @brief マップ済み Safetensors から保存済み RFP コレスキー因子 `l` と倍精度重み `alpha` のビューを読み取る。
+    /// @param[in] st マップ済み Safetensors リーダー。
+    /// @param[in] n 学習サンプル数。
+    /// @param[out] out_is_mmap `l` が F64 ゼロコピー mmap の場合に `true` が設定される。
+    /// @return 成功時は `(l_f32_or_f64_span, alpha_f64_span)`、欠落または検証失敗時は `GprError`。
+    [[nodiscard]] inline std::expected<
+        std::pair<std::variant<std::span<const float>, std::span<const double>>, std::span<const double>>,
+        GprError>
+        read_saved_factor_and_alpha_views(const MappedSafetensors& st, std::size_t n, bool& out_is_mmap)
+    {
+        auto rfp_len = checked_rfp_size(n);
+        if (!rfp_len.has_value())
+        {
+            return std::unexpected(std::move(rfp_len).error());
+        }
+        const std::array<std::size_t, 1> rfp_shape{*rfp_len};
+        const std::array<std::size_t, 1> a_shape{n};
+        const auto dtype = st.dtype_of("l");
+        if (!dtype.has_value())
+        {
+            return std::unexpected(
+                GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
+            );
+        }
+        std::variant<std::span<const float>, std::span<const double>> l_var;
+        if (*dtype == TensorDtype::F64)
+        {
+            auto l_sp = st.read_f64("l", rfp_shape);
+            if (!l_sp.has_value())
+            {
+                return std::unexpected(std::move(l_sp).error());
+            }
+            l_var = *l_sp;
+            out_is_mmap = true;
+        }
+        else
+        {
+            auto l_sp = st.read_f32("l", rfp_shape);
+            if (!l_sp.has_value())
+            {
+                return std::unexpected(std::move(l_sp).error());
+            }
+            l_var = *l_sp;
+            out_is_mmap = false;
+        }
+        auto a_sp = st.read_f64("alpha", a_shape);
+        if (!a_sp.has_value())
+        {
+            return std::unexpected(std::move(a_sp).error());
+        }
+        return std::pair{l_var, *a_sp};
     }
 
 }  // namespace cxxgpr::persist::detail

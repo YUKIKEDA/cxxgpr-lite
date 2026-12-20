@@ -15,6 +15,8 @@
 #include "cxxgpr/transform/input.hpp"
 #include "cxxgpr/transform/target.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -68,25 +70,13 @@ namespace cxxgpr::persist::detail
     /// @return JSON シリアライザが text を文字列値として受理できる場合は true。
     [[nodiscard]] bool is_valid_utf8(std::string_view text);
 
-    /// @brief モデルメタデータ、カーネルツリー、尤度、および変換を config.json テキストへシリアライズする。
+    /// @brief モデルメタデータ、カーネルツリー、尤度、および変換を検証済み JSON オブジェクトへシリアライズする。
     /// @details 開区間付きの有界パラメータをエンコードし、ネスト深度および persist_id 規則を強制しながら
-    /// カスタムカーネル／変換状態のシリアライズを委譲する。
+    /// カスタム変換／最適化器状態のシリアライズを委譲する。
     /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
-    /// @return 成功時は整形済み JSON 文字列、シリアライズまたは検証失敗時は GprError。
+    /// @return 成功時は検証済み JSON オブジェクト、シリアライズまたは検証失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed カスタムコンポーネントが永続化不可または深度上限を超過した場合。
-    [[nodiscard]] std::expected<std::string, GprError> serialize_config_json(const SaveInput& input);
-
-    /// @brief シリアライズ済みの config.json ドキュメントへトップレベル `save_id` フィールドを挿入する。
-    /// @details 計算済みのペアリング ID を追加する際にカスタム `persist_state_json()`
-    /// コールバックの再呼び出しを回避する。
-    /// @param[in] config_json serialize_config_json または serialize_distance_config_json により生成された
-    /// 整形済み config.json テキスト。
-    /// @param[in] save_id トップレベル `save_id` として保存する計算済みペアリング識別子。
-    /// @return `save_id` を含む整形済み JSON 文字列。config_json をオブジェクトとしてパースできない場合は GprError。
-    /// @retval GprErrorCode::PersistFailed config_json が有効な JSON オブジェクトでない場合。
-    [[nodiscard]] std::expected<std::string, GprError> add_save_id_to_config_json(
-        std::string_view config_json, std::string_view save_id
-    );
+    [[nodiscard]] std::expected<nlohmann::json, GprError> serialize_config_json_root(const SaveInput& input);
 
     /// @brief 永続化された config.json ファイルを読み込み、検証して ParsedConfig へパースする。
     /// @details パース前に MAX_JSON_NESTING_DEPTH を強制し、format_version と factor_kind を検証し、
@@ -101,12 +91,12 @@ namespace cxxgpr::persist::detail
         const std::filesystem::path& path, const PersistRegistry& registry
     );
 
-    /// @brief 距離指定モデルを整形済み config.json テキストへシリアライズする。
+    /// @brief 距離指定モデルを検証済み config.json オブジェクトへシリアライズする。
     /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
     /// @param[in] kernel モデルのカーネル構造記述。
-    /// @return 整形済み JSON テキスト。カスタムコンポーネントが永続化不可の場合は GprError。
-    /// @retval GprErrorCode::PersistFailed カスタムカーネルまたは変換が永続化不可、またはネストが深すぎる場合。
-    [[nodiscard]] std::expected<std::string, GprError> serialize_distance_config_json(
+    /// @return 検証済み JSON オブジェクト。カスタムコンポーネントが永続化不可の場合は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタム変換が永続化不可、またはネストが深すぎる場合。
+    [[nodiscard]] std::expected<nlohmann::json, GprError> serialize_distance_config_json_root(
         const DistanceSaveInput& input, const cxxgpr::detail::DistanceKernelDesc& kernel
     );
 

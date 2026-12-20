@@ -21,8 +21,6 @@
 namespace
 {
 
-    /// @brief GprErrorCode を無名テスト名前空間に導入する。
-    using cxxgpr::GprErrorCode;
     /// @brief RAII の NoAllocationScope ガードを無名テスト名前空間に導入する。
     using cxxgpr::test_support::NoAllocationScope;
 
