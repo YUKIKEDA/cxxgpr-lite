@@ -41,7 +41,6 @@ namespace cxxgpr::persist::detail
     {
         /// @brief 距離指定チェックポイントの distance セクションおよび距離カーネルをパースする。
         /// @param[in] root パース済みの config.json ルートオブジェクト。
-        /// @param[in] registry カスタムリーフを再生成するために使用するレジストリ。
         /// @param[in,out] cfg 距離カーネル記述とモードを受け取る設定構造体。
         /// @return 成功時は空の expected、セクションが不正または不整合な場合は GprError。
         [[nodiscard]] std::expected<void, GprError> parse_distance_section(
@@ -107,13 +106,12 @@ namespace cxxgpr::persist::detail
 
     }  // namespace
 
-    /// @brief SaveInput バンドルを整形済み config.json テキストへシリアライズする。
-    /// @details カーネル AST、境界付き尤度、未学習／学習済み変換、
-    /// 反復改良サマリ、および距離キャッシュポリシーをエンコードする。
+    /// @brief SaveInput バンドルを `save_id` 未付与の config.json ルートオブジェクトへシリアライズする。
+    /// @details カーネル AST、境界付き尤度、未学習／学習済み変換、および省略可能な最適化器設定をエンコードする。
     /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
-    /// @return 成功時は整形済み JSON テキスト、いずれかのサブツリーまたはカスタムコンポーネントのエンコード失敗時は
-    /// GprError。
-    /// @retval GprErrorCode::PersistFailed カスタムカーネル／変換が永続化不可、または深度が 128 を超えた場合。
+    /// @return 成功時は検証済み JSON ルートオブジェクト、いずれかのサブツリーまたはカスタムコンポーネントの
+    /// エンコード失敗時は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタム拡張／変換が永続化不可、または深度が 128 を超えた場合。
     std::expected<nlohmann::json, GprError> serialize_config_json_root(const SaveInput& input)
     {
         // カーネルツリーと変換ツリーを順にエンコードする。各パスは最初のエラーで停止する。
@@ -186,7 +184,7 @@ namespace cxxgpr::persist::detail
     /// format_version と factor_kind == "llt" を検証して、カーネル、
     /// 尤度、および変換をデシリアライズする。
     /// @param[in] path config.json のファイルシステムパス。
-    /// @param[in] registry カスタムカーネルおよび変換のデシリアライズファクトリを提供するレジストリ。
+    /// @param[in] registry カスタム拡張および変換のデシリアライズファクトリを提供するレジストリ。
     /// @param[in] distance 距離指定チェックポイントをパースする場合は true、座標チェックポイントの場合は false。
     /// @return 成功時は検証済み ParsedConfig、I/O・JSON・バージョン・スキーマ失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON
@@ -381,13 +379,13 @@ namespace cxxgpr::persist::detail
         return cfg;
     }
 
-    /// @brief 距離指定モデルを整形済み config.json テキストへシリアライズする。
+    /// @brief 距離指定モデルを `save_id` 未付与の config.json ルートオブジェクトへシリアライズする。
     /// @details 座標モデルと同じセクションを書き出し、カーネルツリーに距離ノードを含め、
     /// モードとスロットを示す追加の distance セクションを出力する。
     /// @param[in] input シリアライズ対象のモデル設定および変換への借用参照。
     /// @param[in] kernel モデルのカーネル構造記述。
-    /// @return 整形済み JSON テキスト。カスタムコンポーネントが永続化不可の場合は GprError。
-    /// @retval GprErrorCode::PersistFailed カスタムカーネルまたは変換が永続化不可、またはネストが深すぎる場合。
+    /// @return 成功時は検証済み JSON ルートオブジェクト、カスタムコンポーネントが永続化不可の場合は GprError。
+    /// @retval GprErrorCode::PersistFailed カスタム拡張または変換が永続化不可、またはネストが深すぎる場合。
     std::expected<nlohmann::json, GprError> serialize_distance_config_json_root(
         const DistanceSaveInput& input, const cxxgpr::detail::DistanceKernelDesc& kernel
     )
@@ -487,7 +485,7 @@ namespace cxxgpr::persist::detail
 
     /// @brief 座標チェックポイントの config.json を読み込み、検証およびパースする。
     /// @param[in] path config.json のファイルシステムパス。
-    /// @param[in] registry カスタムカーネルおよび変換のデシリアライズファクトリを提供するレジストリ。
+    /// @param[in] registry カスタム拡張および変換のデシリアライズファクトリを提供するレジストリ。
     /// @return 成功時は検証済み ParsedConfig、I/O・JSON・バージョン・スキーマ失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON
     /// 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。
@@ -501,7 +499,7 @@ namespace cxxgpr::persist::detail
 
     /// @brief 距離指定チェックポイントの config.json を読み込み、検証およびパースする。
     /// @param[in] path config.json のファイルシステムパス。
-    /// @param[in] registry カスタムカーネルおよび変換のデシリアライズファクトリを提供するレジストリ。
+    /// @param[in] registry カスタム拡張および変換のデシリアライズファクトリを提供するレジストリ。
     /// @return 成功時は検証済み ParsedConfig、I/O・JSON・バージョン・スキーマ失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed ファイル読み込み、JSON
     /// 深度／構文、スキーマ、モデル種別、またはレジストリに失敗した場合。

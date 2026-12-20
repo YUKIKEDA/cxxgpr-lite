@@ -2,8 +2,7 @@
 /// @file gpr_engine.cpp
 /// @brief アウトオブラインの学習、最適化目的関数、混合精度反復改良、および推論エンジン。
 /// @details GprObjective (オプションの差分 LeafCache 評価付き)、列ブロック化混合精度カーネル
-/// 再評価・反復改良、train_or_factor_payload、および対応する 4 種すべての精度ポリシーに対して
-/// 明示的実体化される学習済み推論ルーチンを実装する。
+/// 再評価・反復改良、train_or_factor_payload、および学習済み推論ルーチンを実装する。
 
 #include "cxxgpr/core/checked.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
@@ -35,8 +34,8 @@ namespace cxxgpr::detail
 {
     namespace
     {
-        /// @brief GPR ハイパーパラメータ最適化向けの 2 階微分可能な負の対数周辺尤度目的関数。
-        /// @details CompiledKernel、GaussianLikelihood、および FitBuffers を optimizer::TwiceDifferentiable
+        /// @brief GPR ハイパーパラメータ最適化向けの微分不要な負の対数周辺尤度目的関数。
+        /// @details CompiledKernel、GaussianLikelihood、および FitBuffers を optimizer::Objective
         /// インタフェースに適合させ、value_at_changes() 呼び出し時のオプション差分 LeafCache 評価をサポートする。
         class GprObjective final : public optimizer::Objective
         {
@@ -480,7 +479,7 @@ namespace cxxgpr::detail
         /// 幅 detail::refinement_sym_block_cols(n) の下三角カーネルパネルをストリーミング処理する。
         /// @param[in] kernel_f64 倍精度コンパイル済みカーネル評価器。
         /// @param[in] x_f64 倍精度の変換済み学習特徴量 (n x d)。
-        /// @param[in] diag_offset 対角要素に加算される観測ノイズ分散と採択済みジッタの合計。
+        /// @param[in] diag_offset 対角要素に加算される観測ノイズ分散。
         /// @param[in] v 長さ n の倍精度入力ベクトル。
         /// @param[out] out_bv 長さ n の出力行列ベクトル積 B_f64 * v。
         /// @param[in] compute_b_inf B_f64 * v と併せて ||B_f64||_inf を計算して返す場合に true。
@@ -887,29 +886,6 @@ namespace cxxgpr::detail
         /// @brief 列優先の特徴量行列検証・拡張コピーヘルパーを導入する。
         using detail::copy_point_matrix_col_major;
 
-        /// @brief double または float の目的変数スパンを検証し、密な double ベクトルへ拡張コピーする。
-        /// @param[in] y_var 元の double または float 目的変数スパン。
-        /// @param[out] dst 出力先の double ベクトル。
-        /// @return 成功時は空の expected、非有限要素があれば NonFiniteInput。
-        [[nodiscard]] std::expected<void, GprError> copy_double_targets(TargetSpanRef y_var, std::vector<double>& dst)
-        {
-            return std::visit(
-                [&dst](auto y) -> std::expected<void, GprError>
-            {
-                if (!y.empty() && !all_finite_simd(y.data(), y.size()))
-                {
-                    return std::unexpected(GprError::non_finite_input());
-                }
-                dst.resize(y.size());
-                for (std::size_t i = 0U; i < y.size(); ++i)
-                {
-                    dst[i] = static_cast<double>(y[i]);
-                }
-                return {};
-            }, y_var
-            );
-        }
-
     }  // namespace
 
     /// @brief 学習入力を検証し、変換を学習し、ハイパーパラメータを最適化または分解して
@@ -952,7 +928,7 @@ namespace cxxgpr::detail
         }
         std::vector<double> x_raw = x_f64;
         std::vector<double> y_raw;
-        if (auto cy = copy_double_targets(y, y_raw); !cy.has_value())
+        if (auto cy = detail::copy_target_span_to_double(y, y_raw); !cy.has_value())
         {
             return std::unexpected(std::move(cy).error());
         }
@@ -979,19 +955,21 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(tf).error());
         }
 
-        // 学習向けに、変換済み学習テンソルを Storage スカラー型へダウンキャストする。
-        std::vector<Storage> x_storage(x_f64.size());
-        for (std::size_t i = 0; i < x_f64.size(); ++i)
+        // 最適化時または事前構築 RFP 上限超過時にのみ変換済み学習特徴量を Storage スカラー型へダウンキャストする。
+        const bool need_x_storage = cfg.optimize || (n > k_gpr_preassembled_rfp_max_n);
+        std::vector<Storage> x_storage;
+        MatrixRef<Storage> x_train_ref{};
+        if (need_x_storage)
         {
-            x_storage[i] = static_cast<Storage>(x_f64[i]);
-        }
-        std::vector<Storage> y_storage(n);
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            y_storage[i] = static_cast<Storage>(y_f64[i]);
+            x_storage.resize(x_f64.size());
+            for (std::size_t i = 0; i < x_f64.size(); ++i)
+            {
+                x_storage[i] = static_cast<Storage>(x_f64[i]);
+            }
+            x_train_ref = MatrixRef<Storage>(x_storage.data(), n, d, n);
         }
 
-        auto compiled = std::make_shared<CompiledKernel<Storage>>(CompiledKernel<Storage>::from_spec(cfg.kernel_spec));
+        CompiledKernel<Storage> compiled = CompiledKernel<Storage>::from_spec(cfg.kernel_spec);
 
         // 最適化時は距離キャッシュと差分リーフキャッシュを有効化し、単発 factor() ではスキップする。
         const bool use_leaf_cache = cfg.optimize && cfg.use_change_indices;
@@ -1001,10 +979,20 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(buffers).error());
         }
 
-        const MatrixRef<Storage> x_train_ref(x_storage.data(), n, d, n);
         const MatrixRef<double> x_f64_ref(x_f64.data(), n, d, n);
         GaussianLikelihood likelihood = cfg.likelihood;
-        const std::size_t nk = compiled->num_params();
+        const std::size_t nk = compiled.num_params();
+        const std::size_t total_params = nk + 1U;
+        std::vector<double> init_params(total_params);
+        if (auto gp = compiled.get_params(std::span<double>(init_params.data(), nk)); !gp.has_value())
+        {
+            return std::unexpected(std::move(gp).error());
+        }
+        if (auto lp = likelihood.get_params(std::span<double>(init_params.data() + nk, 1U)); !lp.has_value())
+        {
+            return std::unexpected(std::move(lp).error());
+        }
+
         optimizer::OptimizerResult opt_res;
         double final_mll = 0.0;
         bool has_unshifted_opt_factor = false;
@@ -1012,75 +1000,69 @@ namespace cxxgpr::detail
         std::vector<double> alpha_out(n);
         std::vector<double> l_factor_f64_out;
         std::optional<RefinementSummary> ref_summary;
+
+        // ハイパーパラメータ最適化または単発 factor() 経路を実行する (因子求解は下の混合精度反復改良パスへ遅延する)。
+        if (cfg.optimize)
         {
+            std::vector<Storage> y_storage(n);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                y_storage[i] = static_cast<Storage>(y_f64[i]);
+            }
+
             GprObjective obj(
-                *compiled, likelihood, cfg.kernel_spec, x_train_ref, y_storage, x_f64_ref, y_f64, *buffers,
+                compiled, likelihood, cfg.kernel_spec, x_train_ref, y_storage, x_f64_ref, y_f64, *buffers,
                 use_leaf_cache
             );
 
-            const std::size_t total_params = obj.dim();
-            std::vector<double> init_params(total_params);
-            if (auto gp = compiled->get_params(std::span<double>(init_params.data(), nk)); !gp.has_value())
+            auto r = optimize_cb(optimize_ctx, obj, init_params);
+            if (!r.has_value())
             {
-                return std::unexpected(std::move(gp).error());
+                return std::unexpected(std::move(r).error());
             }
-            if (auto lp = likelihood.get_params(std::span<double>(init_params.data() + nk, 1U)); !lp.has_value())
+            opt_res = std::move(*r);
+
+            if (obj.matches_last_factor(opt_res.params))
             {
-                return std::unexpected(std::move(lp).error());
+                final_mll = obj.last_factored_mll();
+                has_unshifted_opt_factor = true;
             }
-
-            // ハイパーパラメータ最適化または単発の目的関数評価を実行する (ReevaluateKernel の因子求解は
-            // 下のシフト前処理器 / FGMRES-IR パスへ遅延する)。
-            if (cfg.optimize)
+            else if (obj.matches_last_f64_factor(opt_res.params))
             {
-                auto r = optimize_cb(optimize_ctx, obj, init_params);
-                if (!r.has_value())
+                final_mll = obj.last_f64_factored_mll();
+                l_factor_f64_out = obj.take_fallback_l_f64();
+                alpha_out = obj.take_fallback_alpha();
+                has_f64_opt_factor = true;
+                if (auto ap = apply_kernel_and_likelihood_params(compiled, likelihood, opt_res.params); !ap.has_value())
                 {
-                    return std::unexpected(std::move(r).error());
-                }
-                opt_res = std::move(*r);
-
-                if (obj.matches_last_factor(opt_res.params))
-                {
-                    final_mll = obj.last_factored_mll();
-                    has_unshifted_opt_factor = true;
-                }
-                else if (obj.matches_last_f64_factor(opt_res.params))
-                {
-                    final_mll = obj.last_f64_factored_mll();
-                    l_factor_f64_out = obj.take_fallback_l_f64();
-                    alpha_out = obj.take_fallback_alpha();
-                    has_f64_opt_factor = true;
-                    if (auto ap = apply_kernel_and_likelihood_params(*compiled, likelihood, opt_res.params);
-                        !ap.has_value())
-                    {
-                        return std::unexpected(std::move(ap).error());
-                    }
-                }
-                else
-                {
-                    if (auto ap = apply_kernel_and_likelihood_params(*compiled, likelihood, opt_res.params);
-                        !ap.has_value())
-                    {
-                        return std::unexpected(std::move(ap).error());
-                    }
+                    return std::unexpected(std::move(ap).error());
                 }
             }
             else
             {
-                opt_res = optimizer::OptimizerResult{
-                    .params = init_params,
-                    .value = 0.0,
-                    .iterations = 0U,
-                    .converged = true,
-                };
+                if (auto ap = apply_kernel_and_likelihood_params(compiled, likelihood, opt_res.params); !ap.has_value())
+                {
+                    return std::unexpected(std::move(ap).error());
+                }
             }
+        }
+        else
+        {
+            opt_res = optimizer::OptimizerResult{
+                .params = std::move(init_params),
+                .value = 0.0,
+                .iterations = 0U,
+                .converged = true,
+            };
         }
 
         KernelSpec updated_spec = cfg.kernel_spec;
-        if (auto sp = updated_spec.set_params(std::span<const double>(opt_res.params.data(), nk)); !sp.has_value())
+        if (cfg.optimize)
         {
-            return std::unexpected(std::move(sp).error());
+            if (auto sp = updated_spec.set_params(std::span<const double>(opt_res.params.data(), nk)); !sp.has_value())
+            {
+                return std::unexpected(std::move(sp).error());
+            }
         }
 
         std::shared_ptr<const CompiledKernel<double>> compiled64 =
@@ -1103,7 +1085,7 @@ namespace cxxgpr::detail
         else
         {
             if (auto ref_res = solve_mixed_reevaluate_payload(
-                    *compiled64, *compiled, likelihood, x_f64_ref, x_train_ref, y_f64, *buffers,
+                    *compiled64, compiled, likelihood, x_f64_ref, x_train_ref, y_f64, *buffers,
                     cfg.optimize && has_unshifted_opt_factor, alpha_out, l_factor_f64_out, ref_summary, final_mll
                 );
                 !ref_res.has_value())

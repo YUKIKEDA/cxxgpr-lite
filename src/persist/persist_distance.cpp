@@ -35,29 +35,6 @@ namespace cxxgpr::persist
 
     namespace
     {
-        /// @brief オーバーフローせずにパック済み下三角の長さ n (n + 1) / 2 を計算する。
-        /// @param[in] n 対称行列の次数。
-        /// @return パック長。std::size_t に収まらない場合は GprError。
-        /// @retval GprErrorCode::SizeOverflow n (n + 1) / 2 が std::size_t を超える場合。
-        [[nodiscard]] std::expected<std::size_t, GprError> checked_packed_length(std::size_t n)
-        {
-            if (n == std::numeric_limits<std::size_t>::max())
-            {
-                return std::unexpected(GprError::size_overflow());
-            }
-            // 結果が収まる限り積が正確になるよう、偶数の因数を先に 2 で割る。
-            return (n % 2U == 0U) ? checked_mul(n / 2U, n + 1U) : checked_mul(n, (n + 1U) / 2U);
-        }
-
-        /// @brief スパンの全要素が有限であるかを返す。
-        /// @tparam T 浮動小数点要素型。
-        /// @param[in] s 走査対象のスパン。
-        /// @return NaN または無限大の要素が 1 つもなければ true。
-        template <typename T> [[nodiscard]] bool all_finite(std::span<const T> s) noexcept
-        {
-            return cxxgpr::detail::all_finite_simd(s.data(), s.size());
-        }
-
         /// @brief 単精度で保存された距離テーブルテンソルを読み込み、double へ拡幅する。
         /// @param[in] st マップ済みの safetensors ファイル。
         /// @param[in] name テンソル名。
@@ -127,10 +104,25 @@ namespace cxxgpr::persist
             {
                 return std::unexpected(GprError::empty_input());
             }
-            if (!all_finite(input.x_raw) || !all_finite(input.y_raw) || !all_finite(input.l_f64)
-                || !all_finite(input.l_f32) || !all_finite(input.alpha_f64))
+            if (auto ok = detail::check_finite_span(input.x_raw); !ok.has_value())
             {
-                return std::unexpected(GprError::non_finite_input());
+                return ok;
+            }
+            if (auto ok = detail::check_finite_span(input.y_raw); !ok.has_value())
+            {
+                return ok;
+            }
+            if (auto ok = detail::check_finite_span(input.l_f64); !ok.has_value())
+            {
+                return ok;
+            }
+            if (auto ok = detail::check_finite_span(input.l_f32); !ok.has_value())
+            {
+                return ok;
+            }
+            if (auto ok = detail::check_finite_span(input.alpha_f64); !ok.has_value())
+            {
+                return ok;
             }
 
             const cxxgpr::detail::DistanceKernelDesc desc = std::visit([](const auto* kernel) {
@@ -147,7 +139,7 @@ namespace cxxgpr::persist
                 cxxgpr::detail::export_packed_distance_tables(*input.store);
 
             const std::size_t n = input.n_train;
-            const auto packed_len_or = checked_packed_length(n);
+            const auto packed_len_or = checked_rfp_size(n);
             if (!packed_len_or.has_value())
             {
                 return std::unexpected(packed_len_or.error());
@@ -239,12 +231,31 @@ namespace cxxgpr::persist
         std::optional<detail::OptimizerVariant> optimizer;
         /// @brief 検査／ログ出力用の、永続化された最適化器セクションのコンパクトな JSON テキスト。
         std::optional<std::string> optimizer_config_json;
+
+        /// @brief 解決済み最適化器ハンドルを用いて、LoadedDistanceGpr<C>::Impl を再学習する。
+        /// @param[in] train 正方の学習距離テーブル群。
+        /// @param[in] x 省略可能な学習座標（WithPoints の場合に指定）。
+        /// @param[in] y 新しい学習ターゲット。
+        /// @param[in] registry カスタム最適化器用のレジストリ。
+        /// @return 成功時は新しい LoadedDistanceGpr<C>::Impl、失敗時は GprError。
+        [[nodiscard]] std::expected<std::unique_ptr<Impl>, GprError> refit_with(
+            const DistanceSource& train,
+            std::optional<cxxgpr::detail::PointMatrixRef> x,
+            std::span<const double> y,
+            const PersistRegistry& registry
+        ) const;
+
+        /// @brief 因子テンソルを含めるか除外して LoadedDistanceGpr<C>::Impl を保存する。
+        /// @param[in] dir 出力先ディレクトリ。
+        /// @param[in] with_factor L および alpha テンソルを書き出すかどうか。
+        /// @return 成功時は空の expected、失敗時は GprError。
+        [[nodiscard]] std::expected<void, GprError> save_to(const std::filesystem::path& dir, bool with_factor) const;
     };
 
     namespace
     {
 
-        /// @brief パース済みチェックポイントから精度ポリシー P の学習済みモデルを構築する。
+        /// @brief パース済みチェックポイントから混合精度の学習済みモデルを構築する。
         /// @tparam C 距離モード。
         /// @param[in,out] cfg パース済み設定（変換はモデルへムーブされる）。
         /// @param[in] kernel 学習済みハイパーパラメータを保持する再構築済みカーネル。
@@ -339,7 +350,7 @@ namespace cxxgpr::persist
     /// 保存済み d2.<k> テーブルを検証・展開して、保存精度の学習済みモデルを復元する。
     /// @tparam C 呼び出し側が期待する距離モード。
     /// @param[in] dir config.json と model.safetensors を格納するディレクトリ。
-    /// @param[in] registry カスタムカーネルおよび変換を再生成するレジストリ。
+    /// @param[in] registry カスタム拡張および変換を再生成するレジストリ。
     /// @return 読み込み済みモデル、または GprError。
     /// @retval GprErrorCode::PersistFailed ファイルが読めない・不正である、テンソルが欠落している、または
     /// チェックポイントが別種別のモデルを保持している場合。
@@ -405,7 +416,7 @@ namespace cxxgpr::persist
 
         // 保存されたすべてのテーブルを完全な対称行列へ展開し、新しいスロットへバインドする。
         // n は config.json 由来のため、メモリ確保の前に n に関するサイズ演算を検査する。
-        const auto packed_len_or = checked_packed_length(n);
+        const auto packed_len_or = checked_rfp_size(n);
         if (!packed_len_or.has_value())
         {
             return std::unexpected(packed_len_or.error());
@@ -626,136 +637,125 @@ namespace cxxgpr::persist
         return impl_->optimizer.has_value() ? &*impl_->optimizer : nullptr;
     }
 
-    namespace
-    {
-
-        /// @brief 解決済み最適化器ハンドルを用いて、有効な精度バリアントで LoadedDistanceGpr<C> を再学習する。
-        /// @tparam C 距離モード。
-        /// @tparam ImplT LoadedDistanceGpr<C>::Impl 型。
-        /// @param[in] src 元の LoadedDistanceGpr<C>::Impl。
-        /// @param[in] train 正方の学習距離テーブル群。
-        /// @param[in] x 省略可能な学習座標（WithPoints の場合に指定）。
-        /// @param[in] y 新しい学習ターゲット。
-        /// @param[in] registry カスタム最適化器用のレジストリ。
-        /// @return 成功時は新しい LoadedDistanceGpr<C>::Impl、失敗時は GprError。
-        template <DistanceModeConcept C, typename ImplT>
-        [[nodiscard]] std::expected<std::unique_ptr<ImplT>, GprError> refit_distance_impl(
-            const ImplT& src,
+    /// @brief 解決済み最適化器ハンドルを用いて、LoadedDistanceGpr<C>::Impl を再学習する。
+    /// @tparam C 距離モード。
+    /// @param[in] train 正方の学習距離テーブル群。
+    /// @param[in] x 省略可能な学習座標（WithPoints の場合に指定）。
+    /// @param[in] y 新しい学習ターゲット。
+    /// @param[in] registry カスタム最適化器用のレジストリ。
+    /// @return 成功時は新しい LoadedDistanceGpr<C>::Impl、失敗時は GprError。
+    template <DistanceModeConcept C>
+    std::expected<std::unique_ptr<typename LoadedDistanceGpr<C>::Impl>, GprError> LoadedDistanceGpr<C>::Impl::
+        refit_with(
             const DistanceSource& train,
             std::optional<cxxgpr::detail::PointMatrixRef> x,
             std::span<const double> y,
             const PersistRegistry& registry
-        )
+        ) const
+    {
+        if (!optimizer.has_value())
         {
-            if (!src.optimizer.has_value())
-            {
-                return std::unexpected(
-                    GprError::persist_failed(
-                        PersistErrorKind::Config, "checkpoint does not contain a persisted optimizer configuration"
-                    )
-                );
-            }
-            auto resolved = detail::resolve_optimizer_handle(*src.optimizer, registry);
-            if (!resolved.has_value())
-            {
-                return std::unexpected(std::move(resolved).error());
-            }
-            auto& [handle, should_opt] = *resolved;
-            auto cb = [](void* ctx, optimizer::Objective& obj,
-                          std::span<const double> init) -> std::expected<optimizer::OptimizerResult, GprError>
-            {
-                return (*static_cast<CustomOptimizerHandle*>(ctx)).optimize(obj, init);
-            };
-
-            using Storage = float;
-            const auto& m = src.model;
-            const auto& old_payload = *detail::DistanceModelAccess::payload(m);
-            const cxxgpr::detail::DistanceTrainConfig<C> train_cfg{
-                .kernel = old_payload.kernel,
-                .likelihood = old_payload.likelihood,
-                .input_transform = detail::DistanceModelAccess::unfitted_input(m),
-                .target_transform = detail::DistanceModelAccess::unfitted_target(m),
-                .retain_distances = true,
-                .optimize = should_opt,
-                .use_change_indices = handle.uses_change_indices,
-            };
-            auto payload = cxxgpr::detail::train_distance_payload<C>(
-                train_cfg, cxxgpr::detail::DistanceTableRef<Storage>(&train), x, cxxgpr::detail::TargetSpanRef(y), +cb,
-                &handle
+            return std::unexpected(
+                GprError::persist_failed(
+                    PersistErrorKind::Config, "checkpoint does not contain a persisted optimizer configuration"
+                )
             );
-            if (!payload.has_value())
-            {
-                return std::unexpected(std::move(payload).error());
-            }
-            const std::size_t new_n = payload->n_train;
-            const std::size_t new_d = payload->n_features;
-            auto fitted = detail::DistanceModelAccess::make<optimizer::NelderMead, C>(
-                std::make_shared<const cxxgpr::detail::DistanceFittedPayload<C>>(std::move(*payload)),
-                optimizer::NelderMead{}, detail::DistanceModelAccess::unfitted_input(m).clone(),
-                detail::DistanceModelAccess::unfitted_target(m).clone()
-            );
-            return std::make_unique<ImplT>(ImplT{
-                .model = std::move(fitted),
-                .n = new_n,
-                .d = new_d,
-                .has_factor = true,
-                .has_mmap_factor = false,
-                .optimizer = src.optimizer,
-                .optimizer_config_json = src.optimizer_config_json,
-            });
         }
-
-        /// @brief 因子テンソルを含めるか除外して LoadedDistanceGpr<C> を保存する。
-        /// @tparam C 距離モード。
-        /// @tparam ImplT LoadedDistanceGpr<C>::Impl 型。
-        /// @param[in] impl 永続化対象の LoadedDistanceGpr<C>::Impl。
-        /// @param[in] dir 出力先ディレクトリ。
-        /// @param[in] with_factor L および alpha テンソルを書き出すかどうか。
-        /// @return 成功時は空の expected、失敗時は GprError。
-        template <DistanceModeConcept C, typename ImplT>
-        [[nodiscard]] std::expected<void, GprError> save_loaded_distance_impl(
-            const ImplT& impl, const std::filesystem::path& dir, bool with_factor
-        )
+        auto resolved = detail::resolve_optimizer_handle(*optimizer, registry);
+        if (!resolved.has_value())
         {
-            const auto& m = impl.model;
-            const auto& payload = *detail::DistanceModelAccess::payload(m);
-            std::span<const double> l_f64;
-            std::span<const float> l_f32;
-            std::span<const double> alpha_f64;
-            if (with_factor)
-            {
-                if (m.uses_f64_factor())
-                {
-                    l_f64 = payload.l_factor_f64.view();
-                }
-                else
-                {
-                    l_f32 = payload.l_factor.view();
-                }
-                alpha_f64 = payload.alpha;
-            }
-            const detail::DistanceSaveInput input{
-                .n_train = payload.n_train,
-                .n_features = payload.n_features,
-                .has_factor = with_factor,
-                .kernel = &payload.kernel,
-                .store = payload.store.get(),
-                .likelihood = payload.likelihood,
-                .unfitted_input = detail::DistanceModelAccess::unfitted_input(m),
-                .fitted_input = payload.input_transform.get(),
-                .unfitted_target = detail::DistanceModelAccess::unfitted_target(m),
-                .fitted_target = *payload.target_transform,
-                .x_raw = payload.x_raw,
-                .y_raw = payload.y_raw,
-                .l_f64 = l_f64,
-                .l_f32 = l_f32,
-                .alpha_f64 = alpha_f64,
-                .optimizer = impl.optimizer.has_value() ? &*impl.optimizer : nullptr,
-            };
-            return detail::save_distance_model_impl(input, dir);
+            return std::unexpected(std::move(resolved).error());
         }
+        auto& [handle, should_opt] = *resolved;
+        auto cb = [](void* ctx, optimizer::Objective& obj,
+                      std::span<const double> init) -> std::expected<optimizer::OptimizerResult, GprError>
+        {
+            return (*static_cast<CustomOptimizerHandle*>(ctx)).optimize(obj, init);
+        };
 
-    }  // namespace
+        using Storage = float;
+        const auto& old_payload = *detail::DistanceModelAccess::payload(model);
+        const cxxgpr::detail::DistanceTrainConfig<C> train_cfg{
+            .kernel = old_payload.kernel,
+            .likelihood = old_payload.likelihood,
+            .input_transform = detail::DistanceModelAccess::unfitted_input(model),
+            .target_transform = detail::DistanceModelAccess::unfitted_target(model),
+            .retain_distances = true,
+            .optimize = should_opt,
+            .use_change_indices = handle.uses_change_indices,
+        };
+        auto payload = cxxgpr::detail::train_distance_payload<C>(
+            train_cfg, cxxgpr::detail::DistanceTableRef<Storage>(&train), x, cxxgpr::detail::TargetSpanRef(y), +cb,
+            &handle
+        );
+        if (!payload.has_value())
+        {
+            return std::unexpected(std::move(payload).error());
+        }
+        const std::size_t new_n = payload->n_train;
+        const std::size_t new_d = payload->n_features;
+        auto fitted = detail::DistanceModelAccess::make<optimizer::NelderMead, C>(
+            std::make_shared<const cxxgpr::detail::DistanceFittedPayload<C>>(std::move(*payload)),
+            optimizer::NelderMead{}, detail::DistanceModelAccess::unfitted_input(model).clone(),
+            detail::DistanceModelAccess::unfitted_target(model).clone()
+        );
+        return std::make_unique<Impl>(Impl{
+            .model = std::move(fitted),
+            .n = new_n,
+            .d = new_d,
+            .has_factor = true,
+            .has_mmap_factor = false,
+            .optimizer = optimizer,
+            .optimizer_config_json = optimizer_config_json,
+        });
+    }
+
+    /// @brief 因子テンソルを含めるか除外して LoadedDistanceGpr<C>::Impl を保存する。
+    /// @tparam C 距離モード。
+    /// @param[in] dir 出力先ディレクトリ。
+    /// @param[in] with_factor L および alpha テンソルを書き出すかどうか。
+    /// @return 成功時は空の expected、失敗時は GprError。
+    template <DistanceModeConcept C>
+    std::expected<void, GprError> LoadedDistanceGpr<C>::Impl::save_to(
+        const std::filesystem::path& dir, bool with_factor
+    ) const
+    {
+        const auto& payload = *detail::DistanceModelAccess::payload(model);
+        std::span<const double> l_f64;
+        std::span<const float> l_f32;
+        std::span<const double> alpha_f64;
+        if (with_factor)
+        {
+            if (model.uses_f64_factor())
+            {
+                l_f64 = payload.l_factor_f64.view();
+            }
+            else
+            {
+                l_f32 = payload.l_factor.view();
+            }
+            alpha_f64 = payload.alpha;
+        }
+        const detail::DistanceSaveInput input{
+            .n_train = payload.n_train,
+            .n_features = payload.n_features,
+            .has_factor = with_factor,
+            .kernel = &payload.kernel,
+            .store = payload.store.get(),
+            .likelihood = payload.likelihood,
+            .unfitted_input = detail::DistanceModelAccess::unfitted_input(model),
+            .fitted_input = payload.input_transform.get(),
+            .unfitted_target = detail::DistanceModelAccess::unfitted_target(model),
+            .fitted_target = *payload.target_transform,
+            .x_raw = payload.x_raw,
+            .y_raw = payload.y_raw,
+            .l_f64 = l_f64,
+            .l_f32 = l_f32,
+            .alpha_f64 = alpha_f64,
+            .optimizer = optimizer.has_value() ? &*optimizer : nullptr,
+        };
+        return detail::save_distance_model_impl(input, dir);
+    }
 
     /// @brief 永続化された最適化器を用いて DistanceOnly の LoadedDistanceGpr を再学習する。
     /// @tparam C 距離モード（DistanceOnly）。
@@ -769,7 +769,7 @@ namespace cxxgpr::persist
     ) const
         requires std::same_as<C, DistanceOnly>
     {
-        auto next = refit_distance_impl<C>(*impl_, train, std::nullopt, y, registry);
+        auto next = impl_->refit_with(train, std::nullopt, y, registry);
         if (!next.has_value())
         {
             return std::unexpected(std::move(next).error());
@@ -790,7 +790,7 @@ namespace cxxgpr::persist
     ) const
         requires std::same_as<C, WithPoints>
     {
-        auto next = refit_distance_impl<C>(*impl_, train, cxxgpr::detail::PointMatrixRef(x), y, registry);
+        auto next = impl_->refit_with(train, cxxgpr::detail::PointMatrixRef(x), y, registry);
         if (!next.has_value())
         {
             return std::unexpected(std::move(next).error());
@@ -811,7 +811,7 @@ namespace cxxgpr::persist
         [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_distance_impl<C>(*model.impl_, dir, false);
+        return model.impl_->save_to(dir, false);
     }
 
     /// @brief 型消去された LoadedDistanceGpr を因子および重みとともに保存する。
@@ -827,7 +827,7 @@ namespace cxxgpr::persist
         [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_distance_impl<C>(*model.impl_, dir, true);
+        return model.impl_->save_to(dir, true);
     }
 
     /// @brief DistanceOnly モデルのクエリ点における平均と分散を予測する。
@@ -884,7 +884,7 @@ namespace cxxgpr::persist
         return impl_->model.loo_predict(options);
     }
 
-    /// @brief 精度ポリシー P に対する共有学習済み状態を返す。
+    /// @brief 共有学習済み状態を返す。
     /// @tparam C 距離モード。
     /// @return 共有学習済み状態。
     template <DistanceModeConcept C>

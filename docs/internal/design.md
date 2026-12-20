@@ -88,7 +88,7 @@ Internal linear algebra is standardized on Intel oneMKL (`LAPACKE_dpftrf`/`LAPAC
 ### DES-04 Observation noise `GaussianLikelihood`
 
 - **`GaussianLikelihood`**: a concrete class holding the log-space $\theta_{\text{noise}} = \log(\sigma_n^2)$ over an `Interval` (default `(1e-5, 1e5)`).
-- **Direct unshifted factorization**: `cxxgpr-lite` omits adaptive jitter retry policies on training systems. Training always attempts the lower-triangular `float` RFP Cholesky factorization of $A = K + \sigma_n^2 I$ directly; if `float` RFP Cholesky fails (`RefinementStatus::FloatFactorFailed`) or stationary iterative refinement contracts too slowly, it falls back directly to the `double` RFP Cholesky factorization of the same unshifted system $K_{\text{f64}} + \sigma_n^2 I$ (DES-05). Only if that `double` RFP Cholesky itself fails is `CholeskyFailed` returned. Posterior `sample()` retains a small adaptive diagonal stabilization strictly for positive-semidefinite predictive covariance draws.
+- **Direct unshifted factorization**: `cxxgpr-lite` omits adaptive jitter retry policies on training systems. Training always attempts the lower-triangular `float` RFP Cholesky factorization of $A = K + \sigma_n^2 I$ directly; if `float` RFP Cholesky fails (`RefinementStatus::FloatFactorFailed`) or stationary iterative refinement contracts too slowly, it falls back directly to the `double` RFP Cholesky factorization of the same unshifted system $K_{\text{f64}} + \sigma_n^2 I$ (DES-05). Only if that `double` RFP Cholesky itself fails is `CholeskyFailed` returned.
 
 ### DES-05 Fixed mixed-precision iterative refinement (IR)
 
@@ -99,7 +99,7 @@ Internal linear algebra is standardized on Intel oneMKL (`LAPACKE_dpftrf`/`LAPAC
   - Maximum stationary correction iterations: `10` (`max_refinement_corrections = 10`).
   - Stopping criterion: $\|B\|_\infty \|w_k\|_\infty + \|b\|_\infty > 0$ and $\|r_k\|_\infty / (\|B\|_\infty \|w_k\|_\infty + \|b\|_\infty) < 10 \cdot n \cdot \varepsilon_{64}$.
   - If unshifted `float` RFP Cholesky fails (`RefinementStatus::FloatFactorFailed`) or stationary IR contracts too slowly (`r_inf / prev_r_inf > 0.25`) or stagnates, transient `float` buffers are released and the system is solved via direct `double` RFP Cholesky (`n(n+1)/2` `double`s), **retaining `L_f64` directly** (`uses_f64_factor() == true`, `l_factor_f64()`, while `l_factor()` is empty).
-  - During prediction (`predict`, `predict_into`, `predict_covariance`, `sample`, `loo_predict`), whenever `uses_f64_factor()` is `true`, all moments use `L_f64` and `CompiledKernel<double>` / `CompiledDistanceKernel<double>`; otherwise posterior mean $\mu_* = K_{*,\text{f64}}^\top \alpha$ uses width-`32` streamed `double` kernel blocks while variance/covariance/LOO use `l_f32` RFP with zero post-warmup heap allocations in `predict_into`.
+  - During prediction (`predict`, `predict_into`, `loo_predict`), whenever `uses_f64_factor()` is `true`, all moments use `L_f64` and `CompiledKernel<double>` / `CompiledDistanceKernel<double>`; otherwise posterior mean $\mu_* = K_{*,\text{f64}}^\top \alpha$ uses width-`32` streamed `double` kernel blocks while variance/LOO use `l_f32` RFP with zero post-warmup heap allocations in `predict_into`.
 
 ---
 
@@ -170,7 +170,7 @@ Built-in kernels evaluate $\exp$ via a self-contained, 1–2 ULP range-reduced E
 `DistanceGpr<O = optimizer::NelderMead, C = DistanceOnly>` and `FittedDistanceGpr<O, C>` (`C` in `{DistanceOnly, WithPoints}`) mirror the lifecycle, validation order (DES-02), fixed mixed-precision refinement and `double` RFP fallback (DES-05), zero-allocation `predict_into` contract (REQ-11), and persistence (`FMT-07`) of `Gpr` / `FittedGpr`.
 
 - **Builder methods**: `with_likelihood`, `with_noise_variance`, `with_target_transform`, `with_optimizer`, `with_retain_distances(bool)` (default `true`; when `false`, inference and `refit` work without retaining training tables while `save` / `save_with_factor` returns `PersistFailed(NotPersistable)`), and `with_input_transform` (for `C = WithPoints`).
-- **Inputs & queries**: `fit`, `factor`, `refit`, `predict`, `predict_into`, `predict_covariance`, `sample`, and `loo_predict` accept `DistanceSource` or pre-validated `CheckedDistanceStore<float>` (plus `double` or `float` targets `y` and `WithPoints` coordinates `x` / `xq`).
+- **Inputs & queries**: `fit`, `factor`, `refit`, `predict`, `predict_into`, and `loo_predict` accept `DistanceSource` or pre-validated `CheckedDistanceStore<float>` (plus `double` or `float` targets `y` and `WithPoints` coordinates `x` / `xq`).
 
 ## 5. Exact GPR numerical algorithms, buffers, and inference (DES-13 to DES-17)
 
@@ -196,13 +196,12 @@ Analytic second derivatives and `HessianScratch` are intentionally omitted in `c
 - **Speed preference (`with_prefer_speed()`, default)**: sets `DistanceCachePolicy::Cached` so pairwise and ARD training distances are cached across optimization iterations.
 - **Memory preference (`with_prefer_memory()`)**: sets `DistanceCachePolicy::Uncached` so training distance caches are omitted and kernel evaluations stream directly from coordinates.
 
-### DES-16 Inference API, covariance, sampling, `float` boundary inputs, and LOO
+### DES-16 Inference API, `float` boundary inputs, and LOO
 
 A fitted model `FittedGpr<O>` holds RFP `L` (`l_factor()` in `float`, or `l_factor_f64()` in `double` after fallback), `alpha` (`double`), training coordinates, compiled kernel, likelihood, and fitted transforms:
 
 - **`float` matrix and target overloads**: `Gpr`, `FittedGpr`, `LoadedGpr`, `DistanceGpr`, `FittedDistanceGpr`, and `LoadedDistanceGpr` accept both `double` and `float` spans / `MatrixRef`s; `predict_into` widens `MatrixRef<float>` into monotonically grown `QueryWorkspace` storage with zero post-warmup allocations (`REQ-11`).
 - `predict` / `predict_with` / `predict_into` / `predict_with_into`: compute posterior mean $\mu_* = K_*^\top \alpha$ and variance $v_* = \max(0, \operatorname{diag}(K_{**}) - \|L^{-1} K_*\|_2^2)$ (plus $\sigma_n^2$ for `VarianceKind::Observation`), rejecting `NaN`/`±∞` latent variance before clamping with `NonFiniteKernelValue`, and applying closed-form affine inverse target scaling.
-- `predict_covariance` / `predict_covariance_with` and `sample` / `sample_with`: return full $m \times m$ posterior covariance and deterministic posterior draws via `Xoshiro256++` + Box–Muller normals.
 - `loo_predict` / `loo_predict_with` (GPML §5.4.2):
 
 $$

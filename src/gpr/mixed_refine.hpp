@@ -369,7 +369,7 @@ namespace cxxgpr::detail
     /// @param[in] col_begin このパネルのグローバル開始行・列インデックス。
     /// @param[in] rows_cur パネル高さ (`n - col_begin`)。
     /// @param[in] cols_cur パネル幅 (`min(block_cols, rows_cur)`)。
-    /// @param[in] diag_offset 対角に加算されるノイズ分散と因子ジッタの合計。
+    /// @param[in] diag_offset 対角に加算される観測ノイズ分散。
     /// @param[in] compute_b_inf `uabs_ptr` と `dabs_ptr` を更新する場合に true。
     /// @param[in,out] usum_ptr 長さ `n` の狭義上三角行和バッファ。
     /// @param[in,out] dterm_ptr 長さ `n` の対角積バッファ。
@@ -608,7 +608,7 @@ namespace cxxgpr::detail
         return {.relative_residual = rel, .converged = rel < tol};
     }
 
-    /// @brief 定常反復改良と早期フォールバック判定を用いて MixedPrecision<ReevaluateKernel> 下で alpha を改良する。
+    /// @brief 定常反復改良と早期フォールバック判定を用いて混合精度反復改良により alpha を改良する。
     /// @details 厳密なブロック化倍精度行列ベクトル積に対し、スケール付き float RFP 三角求解を用いて最大
     /// max_refinement_corrections 回の定常ステップを実行する。収縮が遅い (`r_inf / prev_r_inf > 0.25`)、非有限残差、
     /// 求解失敗、または max_refinement_corrections 超過時には即座に改良スクラッチを解放して

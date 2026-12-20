@@ -578,6 +578,22 @@ namespace cxxgpr::persist
         std::optional<detail::OptimizerVariant> optimizer;
         /// @brief 検査／ログ出力用の、永続化された最適化器セクションのコンパクトな JSON テキスト。
         std::optional<std::string> optimizer_config_json;
+
+        /// @brief 型消去された再学習を実行し、新しい LoadedGpr::Impl を構築する。
+        /// @param[in] x 新しい学習特徴量。
+        /// @param[in] y 新しい学習ターゲット。
+        /// @param[in,out] handle 解決済みの最適化器コールバックおよびトレイトフラグ。
+        /// @param[in] should_optimize Fixed 最適化器の場合は false、それ以外は true。
+        /// @return 成功時は新しい LoadedGpr::Impl、失敗時は GprError。
+        [[nodiscard]] std::expected<std::shared_ptr<const Impl>, GprError> refit_with_handle(
+            MatrixRef<double> x, std::span<const double> y, CustomOptimizerHandle& handle, bool should_optimize
+        ) const;
+
+        /// @brief 因子テンソルを含めるか除外して LoadedGpr::Impl を保存する。
+        /// @param[in] dir 出力先チェックポイントディレクトリパス。
+        /// @param[in] with_factor L および alpha テンソルを永続化するかどうか。
+        /// @return 成功時は空の expected、失敗時は GprError。
+        [[nodiscard]] std::expected<void, GprError> save_to(const std::filesystem::path& dir, bool with_factor) const;
     };
 
     /// @brief LoadedGpr::Impl が完全型である翻訳単位で LoadedGpr をアウトオブライン破棄する。
@@ -588,7 +604,7 @@ namespace cxxgpr::persist
     /// 有効な LoadedTypedState を初期化する（F64 因子はゼロコピー mmap、has_factor が false の場合は
     /// Cholesky 再構築を行う）。
     /// @param[in] dir config.json と model.safetensors を格納するディレクトリ。
-    /// @param[in] registry カスタムカーネルおよび変換のファクトリを提供する拡張レジストリ。
+    /// @param[in] registry カスタム拡張および変換のファクトリを提供する拡張レジストリ。
     /// @return 成功時は LoadedGpr ハンドル、I/O・スキーマ・バージョン・テンソル・因子失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed 設定、safetensors、またはレジストリ解決に失敗した場合。
     /// @retval GprErrorCode::UnsupportedPersistVersion アーティファクトの format_version != FORMAT_VERSION の場合。
@@ -768,110 +784,98 @@ namespace cxxgpr::persist
             return st;
         }
 
-        /// @brief 単一の精度ポリシー P に対して型消去された再学習を実行し、新しい LoadedGpr::Impl を構築する。
-        /// @tparam ImplT LoadedGpr::Impl 型。
-        /// @param[in] src 元の LoadedGpr::Impl。
-        /// @param[in] x 新しい学習特徴量。
-        /// @param[in] y 新しい学習ターゲット。
-        /// @param[in] handle 解決済みの最適化器コールバックおよびトレイトフラグ。
-        /// @param[in] should_optimize Fixed 最適化器の場合は false、それ以外は true。
-        /// @return 成功時は新しい LoadedGpr::Impl、失敗時は GprError。
-        template <typename ImplT>
-        [[nodiscard]] std::expected<std::shared_ptr<const ImplT>, GprError> refit_for_precision(
-            const ImplT& src,
-            MatrixRef<double> x,
-            std::span<const double> y,
-            CustomOptimizerHandle& handle,
-            bool should_optimize
-        )
-        {
-            const cxxgpr::detail::TrainConfig cfg{
-                .kernel_spec = src.kernel_spec,
-                .likelihood = src.likelihood,
-                .input_transform = *src.x_unfitted,
-                .target_transform = *src.y_unfitted,
-                .optimize = should_optimize,
-                .use_change_indices = handle.uses_change_indices,
-            };
-            auto cb = [](void* ctx, optimizer::Objective& obj,
-                          std::span<const double> init) -> std::expected<optimizer::OptimizerResult, GprError>
-            {
-                return (*static_cast<CustomOptimizerHandle*>(ctx)).optimize(obj, init);
-            };
-            auto payload = cxxgpr::detail::train_or_factor_payload(cfg, x, y, cb, &handle);
-            if (!payload.has_value())
-            {
-                return std::unexpected(std::move(payload).error());
-            }
-
-            LoadedTypedState next_state = typed_state_from_payload(*payload);
-            return std::make_shared<ImplT>(ImplT{
-                .n = payload->n_train,
-                .d = payload->n_features,
-                .has_factor = true,
-                .has_mmap_factor = false,
-                .kernel_spec = std::move(payload->kernel_spec),
-                .likelihood = payload->likelihood,
-                .x_unfitted = src.x_unfitted->clone(),
-                .x_transform = std::move(payload->input_transform),
-                .y_unfitted = src.y_unfitted->clone(),
-                .y_transform = std::move(payload->target_transform),
-                .safetensors = nullptr,
-                .x_raw = std::move(payload->x_raw),
-                .y_raw = std::move(payload->y_raw),
-                .state = std::move(next_state),
-                .optimizer = src.optimizer,
-                .optimizer_config_json = src.optimizer_config_json,
-            });
-        }
-
-        /// @brief 因子テンソルを含めるか除外して LoadedGpr を保存する。
-        /// @tparam ImplT LoadedGpr::Impl 型。
-        /// @param[in] impl 不変の LoadedGpr 実装。
-        /// @param[in] dir 出力先チェックポイントディレクトリパス。
-        /// @param[in] with_factor L および alpha テンソルを永続化するかどうか。
-        /// @return 成功時は空の expected、失敗時は GprError。
-        template <typename ImplT>
-        [[nodiscard]] std::expected<void, GprError> save_loaded_impl(
-            const ImplT& impl, const std::filesystem::path& dir, bool with_factor
-        )
-        {
-            std::span<const double> l_f64;
-            std::span<const float> l_f32;
-            std::span<const double> alpha_f64;
-            if (with_factor)
-            {
-                if (!impl.state.l_f64_view.empty())
-                {
-                    l_f64 = impl.state.l_f64_view;
-                }
-                else
-                {
-                    l_f32 = impl.state.l_view;
-                }
-                alpha_f64 = impl.state.alpha_view;
-            }
-            const detail::SaveInput input{
-                .n_train = impl.n,
-                .n_features = impl.d,
-                .has_factor = with_factor,
-                .kernel_spec = impl.kernel_spec,
-                .likelihood = impl.likelihood,
-                .unfitted_input = *impl.x_unfitted,
-                .fitted_input = *impl.x_transform,
-                .unfitted_target = *impl.y_unfitted,
-                .fitted_target = *impl.y_transform,
-                .x_raw = impl.x_raw,
-                .y_raw = impl.y_raw,
-                .l_f64 = l_f64,
-                .l_f32 = l_f32,
-                .alpha_f64 = alpha_f64,
-                .optimizer = impl.optimizer.has_value() ? &*impl.optimizer : nullptr,
-            };
-            return detail::save_model_impl(input, dir);
-        }
-
     }  // namespace
+
+    /// @brief 型消去された再学習を実行し、新しい LoadedGpr::Impl を構築する。
+    /// @param[in] x 新しい学習特徴量。
+    /// @param[in] y 新しい学習ターゲット。
+    /// @param[in,out] handle 解決済みの最適化器コールバックおよびトレイトフラグ。
+    /// @param[in] should_optimize Fixed 最適化器の場合は false、それ以外は true。
+    /// @return 成功時は新しい LoadedGpr::Impl、失敗時は GprError。
+    std::expected<std::shared_ptr<const LoadedGpr::Impl>, GprError> LoadedGpr::Impl::refit_with_handle(
+        MatrixRef<double> x, std::span<const double> y, CustomOptimizerHandle& handle, bool should_optimize
+    ) const
+    {
+        const cxxgpr::detail::TrainConfig cfg{
+            .kernel_spec = kernel_spec,
+            .likelihood = likelihood,
+            .input_transform = *x_unfitted,
+            .target_transform = *y_unfitted,
+            .optimize = should_optimize,
+            .use_change_indices = handle.uses_change_indices,
+        };
+        auto cb = [](void* ctx, optimizer::Objective& obj,
+                      std::span<const double> init) -> std::expected<optimizer::OptimizerResult, GprError>
+        {
+            return (*static_cast<CustomOptimizerHandle*>(ctx)).optimize(obj, init);
+        };
+        auto payload = cxxgpr::detail::train_or_factor_payload(cfg, x, y, cb, &handle);
+        if (!payload.has_value())
+        {
+            return std::unexpected(std::move(payload).error());
+        }
+
+        LoadedTypedState next_state = typed_state_from_payload(*payload);
+        return std::make_shared<LoadedGpr::Impl>(LoadedGpr::Impl{
+            .n = payload->n_train,
+            .d = payload->n_features,
+            .has_factor = true,
+            .has_mmap_factor = false,
+            .kernel_spec = std::move(payload->kernel_spec),
+            .likelihood = payload->likelihood,
+            .x_unfitted = x_unfitted->clone(),
+            .x_transform = std::move(payload->input_transform),
+            .y_unfitted = y_unfitted->clone(),
+            .y_transform = std::move(payload->target_transform),
+            .safetensors = nullptr,
+            .x_raw = std::move(payload->x_raw),
+            .y_raw = std::move(payload->y_raw),
+            .state = std::move(next_state),
+            .optimizer = optimizer,
+            .optimizer_config_json = optimizer_config_json,
+        });
+    }
+
+    /// @brief 因子テンソルを含めるか除外して LoadedGpr::Impl を保存する。
+    /// @param[in] dir 出力先チェックポイントディレクトリパス。
+    /// @param[in] with_factor L および alpha テンソルを永続化するかどうか。
+    /// @return 成功時は空の expected、失敗時は GprError。
+    std::expected<void, GprError> LoadedGpr::Impl::save_to(const std::filesystem::path& dir, bool with_factor) const
+    {
+        std::span<const double> l_f64;
+        std::span<const float> l_f32;
+        std::span<const double> alpha_f64;
+        if (with_factor)
+        {
+            if (!state.l_f64_view.empty())
+            {
+                l_f64 = state.l_f64_view;
+            }
+            else
+            {
+                l_f32 = state.l_view;
+            }
+            alpha_f64 = state.alpha_view;
+        }
+        const detail::SaveInput input{
+            .n_train = n,
+            .n_features = d,
+            .has_factor = with_factor,
+            .kernel_spec = kernel_spec,
+            .likelihood = likelihood,
+            .unfitted_input = *x_unfitted,
+            .fitted_input = *x_transform,
+            .unfitted_target = *y_unfitted,
+            .fitted_target = *y_transform,
+            .x_raw = x_raw,
+            .y_raw = y_raw,
+            .l_f64 = l_f64,
+            .l_f32 = l_f32,
+            .alpha_f64 = alpha_f64,
+            .optimizer = optimizer.has_value() ? &*optimizer : nullptr,
+        };
+        return detail::save_model_impl(input, dir);
+    }
 
     /// @brief 永続化された精度ポリシーと最適化器を用いて、新しい学習データ上でこの LoadedGpr を再学習する。
     /// @param[in] x 列優先の学習特徴量行列（n x d）。
@@ -896,7 +900,7 @@ namespace cxxgpr::persist
             return std::unexpected(std::move(resolved).error());
         }
         auto& [handle, should_opt] = *resolved;
-        auto next = refit_for_precision(*impl_, x, y, handle, should_opt);
+        auto next = impl_->refit_with_handle(x, y, handle, should_opt);
         if (!next.has_value())
         {
             return std::unexpected(std::move(next).error());
@@ -913,7 +917,7 @@ namespace cxxgpr::persist
         const LoadedGpr& model, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_impl(*model.impl_, dir, false);
+        return model.impl_->save_to(dir, false);
     }
 
     /// @brief 因子 L および重み alpha とともに LoadedGpr をアトミックに永続化する。
@@ -925,7 +929,7 @@ namespace cxxgpr::persist
         const LoadedGpr& model, const std::filesystem::path& dir, [[maybe_unused]] const PersistRegistry& registry
     )
     {
-        return save_loaded_impl(*model.impl_, dir, true);
+        return model.impl_->save_to(dir, true);
     }
 
     /// @brief double 昇格された事後平均および分散を計算して out へ書き込む。
@@ -1163,33 +1167,25 @@ namespace cxxgpr::persist
                 return std::unexpected(GprError::empty_input());
             }
             // ディレクトリを作成する前に、すべての生スパンおよび省略可能な因子／alpha スパンの有限性を検証する。
-            auto check_finite_span = [](auto sp) -> std::expected<void, GprError>
-            {
-                if (!cxxgpr::detail::all_finite_simd(sp.data(), sp.size()))
-                {
-                    return std::unexpected(GprError::non_finite_input());
-                }
-                return {};
-            };
-            if (auto ok = check_finite_span(input.x_raw); !ok.has_value())
+            if (auto ok = detail::check_finite_span(input.x_raw); !ok.has_value())
             {
                 return ok;
             }
-            if (auto ok = check_finite_span(input.y_raw); !ok.has_value())
+            if (auto ok = detail::check_finite_span(input.y_raw); !ok.has_value())
             {
                 return ok;
             }
             if (input.has_factor)
             {
-                if (auto ok = check_finite_span(input.l_f64); !ok.has_value())
+                if (auto ok = detail::check_finite_span(input.l_f64); !ok.has_value())
                 {
                     return ok;
                 }
-                if (auto ok = check_finite_span(input.l_f32); !ok.has_value())
+                if (auto ok = detail::check_finite_span(input.l_f32); !ok.has_value())
                 {
                     return ok;
                 }
-                if (auto ok = check_finite_span(input.alpha_f64); !ok.has_value())
+                if (auto ok = detail::check_finite_span(input.alpha_f64); !ok.has_value())
                 {
                     return ok;
                 }

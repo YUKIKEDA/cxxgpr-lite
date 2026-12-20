@@ -28,33 +28,6 @@ namespace cxxgpr
 
     namespace
     {
-        /// @brief double または float の目的変数スパンを double ベクトルへコピーし、非有限要素を拒否する。
-        /// @param[in] y_var 元の double または float 目的変数スパン。
-        /// @param[out] out 出力先の double ベクトル。
-        /// @return 成功時は空の expected、エラー時は EmptyInput / NonFiniteInput。
-        [[nodiscard]] std::expected<void, GprError> copy_targets(detail::TargetSpanRef y_var, std::vector<double>& out)
-        {
-            return std::visit(
-                [&](auto y) -> std::expected<void, GprError>
-            {
-                if (y.empty())
-                {
-                    return std::unexpected(GprError::empty_input());
-                }
-                if (!detail::all_finite_simd(y.data(), y.size()))
-                {
-                    return std::unexpected(GprError::non_finite_input());
-                }
-                out.resize(y.size());
-                for (std::size_t i = 0U; i < y.size(); ++i)
-                {
-                    out[i] = static_cast<double>(y[i]);
-                }
-                return {};
-            }, y_var
-            );
-        }
-
         /// @brief 提供距離テーブルに対する負の対数周辺尤度目的関数。
         /// @details コンパイル済みカーネル・検証済みストア・学習目的変数・密バッファを保持し、
         /// 座標ベースの目的関数とまったく同様に、対数パラメータ空間で目的関数値と差分評価を実装する。
@@ -603,19 +576,17 @@ namespace cxxgpr
                     }
                     if (leaf_cache_f64_.has_value())
                     {
+                        detail::DoubleFallbackWorkspace& fb = *fallback_f64_;
+                        LeafCache<double>& lc = *leaf_cache_f64_;
                         auto eval_res = use_incremental ? evaluate_leaves_incremental_f64(params, changed_indices)
                                                         : prime_leaf_cache_f64(params);
                         if (!eval_res.has_value())
                         {
                             return std::unexpected(std::move(eval_res).error());
                         }
-                        if (!fallback_f64_.has_value() || !leaf_cache_f64_.has_value())
-                        {
-                            return std::unexpected(GprError::empty_input());
-                        }
                         last_eval_used_f64_leaf_cache_ = true;
-                        auto mll = detail::factor_assembled_k_rfp_and_mll<double>(likelihood_, y_f64_, *fallback_f64_);
-                        if (mll.has_value() && !detail::LeafCacheOps::has_ard_incremental_drift(*leaf_cache_f64_))
+                        auto mll = detail::factor_assembled_k_rfp_and_mll<double>(likelihood_, y_f64_, fb);
+                        if (mll.has_value() && !detail::LeafCacheOps::has_ard_incremental_drift(lc))
                         {
                             last_f64_factor_.record(params, *mll);
                         }
@@ -734,7 +705,7 @@ namespace cxxgpr
             std::optional<detail::DoubleFallbackWorkspace> fallback_f64_;
         };
 
-        /// @brief 混合精度ポリシー下での提供距離モデル向け列ブロック再評価反復改良アダプタ。
+        /// @brief 混合精度反復改良向けの提供距離モデル向け列ブロック再評価反復改良アダプタ。
         /// @details float RFP 因子を前処理子として用い、倍精度距離テーブルおよび座標から構築された厳密な倍精度
         /// グラム行列ブロックで残差を評価する。停滞時や非収束時は直接倍精度 RFP 分解へフォールバックする。
         struct DistanceRefineAdapter
@@ -1006,14 +977,14 @@ namespace cxxgpr
                 d = x_cols;
             }
             std::vector<double> y_raw_f64;
-            if (auto cy = copy_targets(y, y_raw_f64); !cy.has_value())
+            if (auto cy = detail::copy_target_span_to_double(y, y_raw_f64); !cy.has_value())
             {
                 return std::unexpected(std::move(cy).error());
             }
             std::vector<double> x_f64;
             if constexpr (with_points)
             {
-                if (auto cp = detail::copy_distance_points(*x, x_f64); !cp.has_value())
+                if (auto cp = detail::copy_point_matrix_col_major(*x, x_f64); !cp.has_value())
                 {
                     return std::unexpected(std::move(cp).error());
                 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /// @file rfp.hpp
-/// @brief 内部 LAPACK Rectangular Full Packed (RFP) ビュー、分解、三角求解、および W 計算。
+/// @brief 内部 LAPACK Rectangular Full Packed (RFP) ビュー、分解、および三角求解。
 /// @details `n * (n + 1) / 2` スカラーを占有する列優先 normal 下三角 RFP 格納 (`TRANSR='N'`, `UPLO='L'`) を用い、
 /// 中間の `n x n` ヒープ確保なしに Intel oneMKL の BLAS-3/LAPACKE カーネルへ
 /// ディスパッチする。

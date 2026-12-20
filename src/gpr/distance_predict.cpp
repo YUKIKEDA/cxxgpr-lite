@@ -135,7 +135,7 @@ namespace cxxgpr
                 {
                     return std::unexpected(GprError::empty_input());
                 }
-                if (auto cp = detail::copy_distance_points(*xq, scratch.xq_double); !cp.has_value())
+                if (auto cp = detail::copy_point_matrix_col_major(*xq, scratch.xq_double); !cp.has_value())
                 {
                     return std::unexpected(std::move(cp).error());
                 }
@@ -610,7 +610,7 @@ namespace cxxgpr
         return payload;
     }
 
-    // すべての精度ポリシーおよびカーネルモードに対する提供距離エンジンの明示的実体化。
+    // 各距離モードに対する提供距離エンジンの明示的実体化。
 
     template std::expected<void, GprError> detail::predict_distance_into<DistanceOnly>(
         const DistanceFittedPayload<DistanceOnly>&,

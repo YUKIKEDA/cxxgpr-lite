@@ -685,7 +685,7 @@ namespace cxxgpr
         [[nodiscard]] bool uses_f64_factor() const noexcept { return !payload_->l_factor_f64.view().empty(); }
 
         /// @brief 最終重みに対する混合精度反復改良サマリを返す。
-        /// @return サマリ。精度ポリシーが倍精度反復改良を行わない場合は std::nullopt。
+        /// @return サマリ。チェックポイント復元時などサマリ未保持の場合は std::nullopt。
         [[nodiscard]] const std::optional<RefinementSummary>& refinement_summary() const noexcept
         {
             return payload_->refinement_summary;

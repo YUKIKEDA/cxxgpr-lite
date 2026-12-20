@@ -13,7 +13,6 @@
 #include "cxxgpr/core/views.hpp"
 #include "cxxgpr/gpr/distance_gpr.hpp"
 #include "cxxgpr/gpr/gpr.hpp"
-#include "cxxgpr/kernel/distance_cache.hpp"
 #include "cxxgpr/kernel/spec.hpp"
 #include "cxxgpr/optimizer/optimizer.hpp"
 #include "cxxgpr/transform/input.hpp"
@@ -63,7 +62,7 @@ namespace cxxgpr::persist
     };
 
     /// @brief チェックポイント永続化に対応する呼び出し側定義の最適化器が満たすコンセプト。
-    /// @details カスタムカーネルおよび変換で用いられる persist_id() および persist_state_json() 契約を反映する。
+    /// @details カスタム最適化器および変換で用いられる persist_id() および persist_state_json() 契約を反映する。
     /// @tparam O 候補となる最適化器型。
     template <typename O>
     concept PersistableOptimizerConcept = requires(const O& opt) {
@@ -361,7 +360,7 @@ namespace cxxgpr::persist
         /// @details 設定をパースし、model.safetensors をメモリマップし、テンソル形状と有限性を検証したうえで、
         /// has_factor に応じてコレスキー因子をバインドまたは再構築する。
         /// @param[in] dir config.json と model.safetensors を含むディレクトリ。
-        /// @param[in] registry カスタムカーネルおよび変換用の任意カスタム拡張レジストリ。
+        /// @param[in] registry カスタム拡張用の任意レジストリ。
         /// @return 検証済みの LoadedGpr ハンドル、または I/O・スキーマ・バージョン・因子失敗時は GprError。
         /// @retval GprErrorCode::PersistFailed
         /// ディレクトリファイル、JSON、テンソル、またはレジストリ検索に失敗した場合。
@@ -1064,7 +1063,7 @@ namespace cxxgpr::persist
     }
 
     /// @brief ディスクから復元された外部提供距離モデル。
-    /// @details 4 つの精度ポリシーのいずれかの学習済み状態を保持する。読み込まれたカーネルは新規発行された
+    /// @details 混合精度の学習済みモデル状態を保持する。読み込まれたカーネルは新規発行された
     /// スロットを所有するため、kernel().slots()
     /// から取得してクエリテーブルをバインドする。コピーは独立したクエリバッファを所有する。
     /// @tparam C チェックポイント保存時の距離モード。
@@ -1073,7 +1072,7 @@ namespace cxxgpr::persist
     public:
         /// @brief 外部提供距離チェックポイントを読み込む。
         /// @param[in] dir config.json と model.safetensors を保持するディレクトリ。
-        /// @param[in] registry カスタムカーネルおよび変換を再生成するレジストリ。
+        /// @param[in] registry カスタム拡張および変換を再生成するレジストリ。
         /// @return 読み込まれたモデル、または GprError。
         /// @retval GprErrorCode::PersistFailed
         /// ファイルが読み取り不可・形式不正、または別種別のモデルを保持している場合。
@@ -1259,7 +1258,7 @@ namespace cxxgpr::persist
         /// @param[in] impl 復元された状態。
         explicit LoadedDistanceGpr(std::unique_ptr<Impl> impl) noexcept;
 
-        /// @brief 精度ポリシー P に対する共有学習済み状態を返す。
+        /// @brief 共有学習済み状態を返す。
         /// @return 共有された学習済み状態。
         [[nodiscard]] std::shared_ptr<const cxxgpr::detail::DistanceFittedPayload<C>> fitted_payload() const;
 
