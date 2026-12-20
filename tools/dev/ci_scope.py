@@ -20,7 +20,7 @@ BUILD_ROOT_FILES = frozenset(
         ".clang-format",
     }
 )
-PYTHON_CONFIG_FILES = frozenset({"ruff.toml", "pyrightconfig.json", "pyproject.toml"})
+PYTHON_CONFIG_FILES = frozenset({"ruff.toml", "pyrightconfig.json"})
 BUILD_PREFIXES = ("include/", "src/", "tests/", "qa/", "cmake/", "docs/examples/")
 BENCH_PREFIXES = ("benchmarks/", "include/", "src/", "cmake/")
 CPP_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"})
@@ -124,9 +124,9 @@ def select(paths: list[str], *, full: bool = False) -> dict[str, bool]:
 
 
 def test_scope(paths: list[str], *, full: bool = False) -> dict[str, str]:
-    """Compute filtered CTest regex, build targets, and C++ file lists."""
+    """Compute filtered CTest regex and C++ file lists."""
     if full:
-        return {"test_regex": "", "build_targets": "", "cpp_files": "", "format_files": ""}
+        return {"test_regex": "", "cpp_files": "", "format_files": ""}
 
     cpp_roots = ("include/", "src/", "tests/", "qa/", "benchmarks/")
     tu_roots = ("src/", "tests/", "qa/")
@@ -171,7 +171,6 @@ def test_scope(paths: list[str], *, full: bool = False) -> dict[str, str]:
 
     return {
         "test_regex": test_regex,
-        "build_targets": "",
         "cpp_files": cpp_str,
         "format_files": format_str,
     }

@@ -233,11 +233,6 @@ namespace cxxgpr::persist::detail
         {
             return std::unexpected(std::move(file).error());
         }
-        if (file->size() < 8U)
-        {
-            return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "safetensors header truncated"));
-        }
-
         // リトルエンディアンの uint64 ヘッダバイト長を読み込み、データセクションの 8 バイトアライメントを検証する。
         std::uint64_t header_len_u64 = 0U;
         std::memcpy(&header_len_u64, file->data(), sizeof(std::uint64_t));
@@ -441,49 +436,84 @@ namespace cxxgpr::persist::detail
     /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
     /// @return mmap ビューに裏付けられた double 値の読み取り専用スパン、または PersistFailed(Tensor)。
     /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または NaN/Inf を含む場合。
+    namespace
+    {
+
+        /// @brief マップ済みメモリから型付きゼロコピースパンを検証して取得する共通ヘルパ。
+        /// @tparam T 要素スカラー型（`double` または `float`）。
+        /// @param[in] records パース済みテンソルレコード辞書。
+        /// @param[in] base_ptr ファイルマッピング先頭バイトポインタ。
+        /// @param[in] data_base_offset データセクション開始オフセット。
+        /// @param[in] name 検索するテンソルキー名。
+        /// @param[in] expected_dtype 期待する `TensorDtype`。
+        /// @param[in] expected_shape 期待するテンソル次元列。
+        /// @param[in] dtype_msg dtype 不一致時のエラーメッセージ。
+        /// @param[in] align_msg アライメント違反時のエラーメッセージ。
+        /// @param[in] nonfinite_msg 非有限値検出時のエラーメッセージ。
+        /// @return 検証済みゼロコピー読み取り専用スパン、または `PersistFailed(Tensor)`。
+        template <typename T>
+        [[nodiscard]] std::expected<std::span<const T>, GprError> read_typed_safetensors_span(
+            const std::unordered_map<std::string, TensorRecord>& records,
+            const std::byte* base_ptr,
+            std::size_t data_base_offset,
+            std::string_view name,
+            TensorDtype expected_dtype,
+            std::span<const std::size_t> expected_shape,
+            const char* dtype_msg,
+            const char* align_msg,
+            const char* nonfinite_msg
+        )
+        {
+            const auto it = records.find(std::string(name));
+            if (it == records.end())
+            {
+                return std::unexpected(
+                    GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
+                );
+            }
+            const TensorRecord& rec = it->second;
+            if (rec.dtype != expected_dtype)
+            {
+                return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, dtype_msg));
+            }
+            if (!std::ranges::equal(rec.shape, expected_shape))
+            {
+                return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "tensor shape mismatch"));
+            }
+            const std::byte* ptr = base_ptr + data_base_offset + rec.byte_offset;
+            if ((reinterpret_cast<std::uintptr_t>(ptr) % alignof(T)) != 0U)
+            {
+                return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, align_msg));
+            }
+            const auto count = rec.byte_length / sizeof(T);
+            const std::span<const T> view(reinterpret_cast<const T*>(ptr), count);
+            for (const T v : view)
+            {
+                if (!std::isfinite(v))
+                {
+                    return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, nonfinite_msg));
+                }
+            }
+            return view;
+        }
+
+    }  // namespace
+
+    /// @brief マップ済みメモリを直接参照する検証済みのゼロコピー F64 スパンを返す。
+    /// @details テンソルの存在、dtype F64、シェイプ一致、8 バイトアライメント、および全要素の有限性を検査する。
+    /// @param[in] name 検索するテンソルキー名。
+    /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
+    /// @return mmap ビューに裏付けられた double 値の読み取り専用スパン、または PersistFailed(Tensor)。
+    /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または NaN/Inf を含む場合。
     std::expected<std::span<const double>, GprError> MappedSafetensors::read_f64(
         std::string_view name, std::span<const std::size_t> expected_shape
     ) const
     {
-        const auto it = records_.find(std::string(name));
-        if (it == records_.end())
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
-            );
-        }
-        const TensorRecord& rec = it->second;
-        if (rec.dtype != TensorDtype::F64)
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Tensor, "tensor dtype mismatch (expected F64)")
-            );
-        }
-        if (!std::ranges::equal(rec.shape, expected_shape))
-        {
-            return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "tensor shape mismatch"));
-        }
-        // 型付き std::span<const double> ビューを作成する前に実行時ポインタアライメントを検証する。
-        const std::byte* ptr = file_.data() + data_base_offset_ + rec.byte_offset;
-        if ((reinterpret_cast<std::uintptr_t>(ptr) % alignof(double)) != 0U)
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Tensor, "F64 tensor pointer is not 8-byte aligned")
-            );
-        }
-        const auto count = rec.byte_length / sizeof(double);
-        const std::span<const double> view(reinterpret_cast<const double*>(ptr), count);
-        // ゼロコピービューを推論ルーチンへ公開する前に NaN または +/-Inf スカラーを拒否する。
-        for (const double v : view)
-        {
-            if (!std::isfinite(v))
-            {
-                return std::unexpected(
-                    GprError::persist_failed(PersistErrorKind::Tensor, "non-finite value in F64 tensor")
-                );
-            }
-        }
-        return view;
+        return read_typed_safetensors_span<double>(
+            records_, file_.data(), data_base_offset_, name, TensorDtype::F64, expected_shape,
+            "tensor dtype mismatch (expected F64)", "F64 tensor pointer is not 8-byte aligned",
+            "non-finite value in F64 tensor"
+        );
     }
 
     /// @brief マップ済みメモリを直接参照する検証済みのゼロコピー F32 スパンを返す。
@@ -496,44 +526,11 @@ namespace cxxgpr::persist::detail
         std::string_view name, std::span<const std::size_t> expected_shape
     ) const
     {
-        const auto it = records_.find(std::string(name));
-        if (it == records_.end())
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
-            );
-        }
-        const TensorRecord& rec = it->second;
-        if (rec.dtype != TensorDtype::F32)
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Tensor, "tensor dtype mismatch (expected F32)")
-            );
-        }
-        if (!std::ranges::equal(rec.shape, expected_shape))
-        {
-            return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, "tensor shape mismatch"));
-        }
-        // 型付き std::span<const float> ビューを作成する前に実行時ポインタアライメントを検証する。
-        const std::byte* ptr = file_.data() + data_base_offset_ + rec.byte_offset;
-        if ((reinterpret_cast<std::uintptr_t>(ptr) % alignof(float)) != 0U)
-        {
-            return std::unexpected(
-                GprError::persist_failed(PersistErrorKind::Tensor, "F32 tensor pointer is not aligned")
-            );
-        }
-        const auto count = rec.byte_length / sizeof(float);
-        const std::span<const float> view(reinterpret_cast<const float*>(ptr), count);
-        for (const float v : view)
-        {
-            if (!std::isfinite(v))
-            {
-                return std::unexpected(
-                    GprError::persist_failed(PersistErrorKind::Tensor, "non-finite value in F32 tensor")
-                );
-            }
-        }
-        return view;
+        return read_typed_safetensors_span<float>(
+            records_, file_.data(), data_base_offset_, name, TensorDtype::F32, expected_shape,
+            "tensor dtype mismatch (expected F32)", "F32 tensor pointer is not aligned",
+            "non-finite value in F32 tensor"
+        );
     }
 
     /// @brief テンソル列を 8 バイトアライメントされた Safetensors バイナリファイルへシリアライズする。

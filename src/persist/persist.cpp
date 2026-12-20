@@ -211,53 +211,24 @@ namespace cxxgpr::persist
 
             if (has_factor)
             {
-                auto rfp_len = checked_rfp_size(n);
-                if (!rfp_len.has_value())
+                auto fa = detail::read_saved_factor_and_alpha_views(*st, n, out_is_mmap);
+                if (!fa.has_value())
                 {
-                    return std::unexpected(std::move(rfp_len).error());
+                    return std::unexpected(std::move(fa).error());
                 }
-                const std::array<std::size_t, 1> rfp_shape{*rfp_len};
-                const std::array<std::size_t, 1> a_shape{n};
-                const auto dtype = st->dtype_of("l");
-                if (!dtype.has_value())
-                {
-                    return std::unexpected(
-                        GprError::persist_failed(PersistErrorKind::Tensor, "missing tensor in model.safetensors")
-                    );
-                }
-                const bool load_f64_for_mixed = (*dtype == detail::TensorDtype::F64);
-                // F64 フォールバックには永続化された RFP 因子 L をゼロコピー mmap で直接バインドし、F32 Storage
-                // はコピーする。
+                const bool load_f64_for_mixed = out_is_mmap;
                 if (load_f64_for_mixed)
                 {
-                    auto l_sp = st->read_f64("l", rfp_shape);
-                    if (!l_sp.has_value())
-                    {
-                        return std::unexpected(std::move(l_sp).error());
-                    }
-                    state.l_f64_view = *l_sp;
-                    out_is_mmap = true;
+                    state.l_f64_view = std::get<std::span<const double>>(fa->first);
                 }
                 else
                 {
-                    auto l_sp = st->read_f32("l", rfp_shape);
-                    if (!l_sp.has_value())
-                    {
-                        return std::unexpected(std::move(l_sp).error());
-                    }
-                    state.l_owned.assign(l_sp->begin(), l_sp->end());
+                    const auto l_sp = std::get<std::span<const float>>(fa->first);
+                    state.l_owned.assign(l_sp.begin(), l_sp.end());
                     state.l_view = state.l_owned;
-                    out_is_mmap = false;
                 }
-                {
-                    auto a_sp = st->read_f64("alpha", a_shape);
-                    if (!a_sp.has_value())
-                    {
-                        return std::unexpected(std::move(a_sp).error());
-                    }
-                    state.alpha_owned.assign(a_sp->begin(), a_sp->end());
-                    state.alpha_view = state.alpha_owned;
-                }
+                state.alpha_owned.assign(fa->second.begin(), fa->second.end());
+                state.alpha_view = state.alpha_owned;
 
                 // RfpRef 経由で Cholesky 対角成分の正値性を検証し、抽出ペイロード用に MLL を計算する。
                 auto accumulate_factor_mll = [&](auto l_rfp) -> std::expected<double, GprError>
@@ -572,7 +543,7 @@ namespace cxxgpr::persist
 
     /// @brief LoadedGpr のコピー間で共有される不変チェックポイント実装。
     /// @details 復元された設定、変換、マップ済み Safetensors ハンドル、生学習データ、および
-    /// precision_kind に対応する単一の構築済み精度型付き状態 optional を所有する。
+    /// 混合精度推論状態 `LoadedTypedState` を所有する。
     struct LoadedGpr::Impl
     {
         /// @brief 学習サンプル数 n。
@@ -601,8 +572,8 @@ namespace cxxgpr::persist
         std::vector<double> x_raw;
         /// @brief 所有する生倍精度学習ターゲット（n）。
         std::vector<double> y_raw;
-        /// @brief MixedPrecision<ReevaluateKernel> 用の有効な型付き状態。
-        std::optional<LoadedTypedState> mixed_reeval_state;
+        /// @brief MixedPrecision<ReevaluateKernel> 用の推論状態。
+        LoadedTypedState state;
         /// @brief config.json から復元された省略可能な最適化器設定。
         std::optional<detail::OptimizerVariant> optimizer;
         /// @brief 検査／ログ出力用の、永続化された最適化器セクションのコンパクトな JSON テキスト。
@@ -611,29 +582,6 @@ namespace cxxgpr::persist
 
     /// @brief LoadedGpr::Impl が完全型である翻訳単位で LoadedGpr をアウトオブライン破棄する。
     LoadedGpr::~LoadedGpr() = default;
-
-    namespace
-    {
-
-        /// @brief impl 内の impl.precision_kind に一致する有効な LoadedTypedState を訪問する。
-        /// @tparam ImplT LoadedGpr::Impl 型。
-        /// @tparam Fn const LoadedTypedState& を受け取る多相呼び出し可能オブジェクト。
-        /// @param[in] impl 不変の LoadedGpr 実装インスタンス。
-        /// @param[in] fn 有効な型付き状態 optional に対して呼び出される汎用ビジター。
-        /// @return fn が返した結果。期待される型付き状態が未設定の場合は PersistFailed(Config)。
-        template <typename ImplT, typename Fn> [[nodiscard]] auto with_typed_state(const ImplT& impl, Fn&& fn)
-        {
-            using Ret = decltype(fn(*impl.mixed_reeval_state));
-            if (!impl.mixed_reeval_state.has_value())
-            {
-                return Ret(
-                    std::unexpected(GprError::persist_failed(PersistErrorKind::Config, "missing typed precision state"))
-                );
-            }
-            return fn(*impl.mixed_reeval_state);
-        }
-
-    }  // namespace
 
     /// @brief 永続化された Exact GPR ディレクトリ（config.json および model.safetensors）を読み込み検証する。
     /// @details config.json をパースし、model.safetensors をメモリマップして生の x および y F64 テンソルを検証し、
@@ -682,11 +630,22 @@ namespace cxxgpr::persist
             );
         }
 
+        std::vector<double> x_raw(x_sp->begin(), x_sp->end());
+        std::vector<double> y_raw(y_sp->begin(), y_sp->end());
+        bool has_mmap_factor = false;
+        auto s = build_typed_state(
+            cfg->n, cfg->d, cfg->has_factor, *cfg->kernel_spec, *cfg->likelihood, *cfg->x_transform, *cfg->y_transform,
+            *st, x_raw, y_raw, has_mmap_factor
+        );
+        if (!s.has_value())
+        {
+            return std::unexpected(std::move(s).error());
+        }
         auto impl = std::make_shared<Impl>(Impl{
             .n = cfg->n,
             .d = cfg->d,
             .has_factor = cfg->has_factor,
-            .has_mmap_factor = false,
+            .has_mmap_factor = has_mmap_factor,
             .kernel_spec = std::move(*cfg->kernel_spec),
             .likelihood = *cfg->likelihood,
             .x_unfitted = std::move(cfg->x_unfitted),
@@ -694,23 +653,12 @@ namespace cxxgpr::persist
             .y_unfitted = std::move(cfg->y_unfitted),
             .y_transform = std::move(cfg->y_transform),
             .safetensors = *st,
-            .x_raw = std::vector<double>(x_sp->begin(), x_sp->end()),
-            .y_raw = std::vector<double>(y_sp->begin(), y_sp->end()),
-            .mixed_reeval_state = std::nullopt,
+            .x_raw = std::move(x_raw),
+            .y_raw = std::move(y_raw),
+            .state = std::move(*s),
             .optimizer = std::move(cfg->optimizer),
             .optimizer_config_json = std::move(cfg->optimizer_config_json),
         });
-
-        auto s = build_typed_state(
-            impl->n, impl->d, impl->has_factor, impl->kernel_spec, impl->likelihood, *impl->x_transform,
-            *impl->y_transform, *st, impl->x_raw, impl->y_raw, impl->has_mmap_factor
-        );
-        if (!s.has_value())
-        {
-            return std::unexpected(std::move(s).error());
-        }
-        impl->mixed_reeval_state = std::move(*s);
-
         return LoadedGpr(std::move(impl));
     }
 
@@ -736,7 +684,7 @@ namespace cxxgpr::persist
     }
 
     /// @brief Cholesky 因子が読み取り専用 mmap ビューに直接裏付けられている場合は true を返す。
-    /// @return has_factor == true で読み込まれた DoublePrecision チェックポイントの場合は true。
+    /// @return has_factor == true で読み込まれた倍精度因子が mmap を直接参照している場合は true。
     bool LoadedGpr::has_mmap_factor() const noexcept
     {
         return impl_->has_mmap_factor;
@@ -856,7 +804,8 @@ namespace cxxgpr::persist
                 return std::unexpected(std::move(payload).error());
             }
 
-            auto next = std::make_shared<ImplT>(ImplT{
+            LoadedTypedState next_state = typed_state_from_payload(*payload);
+            return std::make_shared<ImplT>(ImplT{
                 .n = payload->n_train,
                 .d = payload->n_features,
                 .has_factor = true,
@@ -870,12 +819,10 @@ namespace cxxgpr::persist
                 .safetensors = nullptr,
                 .x_raw = std::move(payload->x_raw),
                 .y_raw = std::move(payload->y_raw),
-                .mixed_reeval_state = std::nullopt,
+                .state = std::move(next_state),
                 .optimizer = src.optimizer,
                 .optimizer_config_json = src.optimizer_config_json,
             });
-            next->mixed_reeval_state = typed_state_from_payload(*payload);
-            return next;
         }
 
         /// @brief 因子テンソルを含めるか除外して LoadedGpr を保存する。
@@ -892,40 +839,17 @@ namespace cxxgpr::persist
             std::span<const double> l_f64;
             std::span<const float> l_f32;
             std::span<const double> alpha_f64;
-            std::span<const float> alpha_f32;
             if (with_factor)
             {
-                auto bind_res = with_typed_state(
-                    impl, [&](const auto& st) -> std::expected<void, GprError>
+                if (!impl.state.l_f64_view.empty())
                 {
-                    using StateT = std::decay_t<decltype(st)>;
-                    if constexpr (std::same_as<typename StateT::Storage, double>)
-                    {
-                        l_f64 = st.l_view;
-                    }
-                    else if (!st.l_f64_view.empty())
-                    {
-                        l_f64 = st.l_f64_view;
-                    }
-                    else
-                    {
-                        l_f32 = st.l_view;
-                    }
-                    if constexpr (std::same_as<typename StateT::Refine, double>)
-                    {
-                        alpha_f64 = st.alpha_view;
-                    }
-                    else
-                    {
-                        alpha_f32 = st.alpha_view;
-                    }
-                    return {};
+                    l_f64 = impl.state.l_f64_view;
                 }
-                );
-                if (!bind_res.has_value())
+                else
                 {
-                    return std::unexpected(std::move(bind_res).error());
+                    l_f32 = impl.state.l_view;
                 }
+                alpha_f64 = impl.state.alpha_view;
             }
             const detail::SaveInput input{
                 .n_train = impl.n,
@@ -942,7 +866,6 @@ namespace cxxgpr::persist
                 .l_f64 = l_f64,
                 .l_f32 = l_f32,
                 .alpha_f64 = alpha_f64,
-                .alpha_f32 = alpha_f32,
                 .optimizer = impl.optimizer.has_value() ? &*impl.optimizer : nullptr,
             };
             return detail::save_model_impl(input, dir);
@@ -1014,14 +937,9 @@ namespace cxxgpr::persist
         MatrixRef<double> xs, Prediction<double>& out, const PredictOptions& options
     ) const
     {
-        return with_typed_state(
-            *impl_, [&](const auto& st)
-        {
-            return loaded_predict_typed(
-                st, impl_->likelihood, *impl_->x_transform, *impl_->y_transform, impl_->n, impl_->d,
-                cxxgpr::detail::PointMatrixRef(xs), options, out
-            );
-        }
+        return loaded_predict_typed(
+            impl_->state, impl_->likelihood, *impl_->x_transform, *impl_->y_transform, impl_->n, impl_->d,
+            cxxgpr::detail::PointMatrixRef(xs), options, out
         );
     }
 
@@ -1034,14 +952,9 @@ namespace cxxgpr::persist
         MatrixRef<float> xs, Prediction<double>& out, const PredictOptions& options
     ) const
     {
-        return with_typed_state(
-            *impl_, [&](const auto& st)
-        {
-            return loaded_predict_typed(
-                st, impl_->likelihood, *impl_->x_transform, *impl_->y_transform, impl_->n, impl_->d,
-                cxxgpr::detail::PointMatrixRef(xs), options, out
-            );
-        }
+        return loaded_predict_typed(
+            impl_->state, impl_->likelihood, *impl_->x_transform, *impl_->y_transform, impl_->n, impl_->d,
+            cxxgpr::detail::PointMatrixRef(xs), options, out
         );
     }
 
@@ -1118,7 +1031,7 @@ namespace cxxgpr::persist
             return out;
         };
 
-        return with_typed_state(*impl_, loo_typed);
+        return loo_typed(impl_->state);
     }
 
     /// @brief mmap 生存期間から切り離された所有 FittedPayload へ復元状態をコピーする。
@@ -1133,11 +1046,7 @@ namespace cxxgpr::persist
         out_unfitted_in = impl_->x_unfitted->clone();
         out_unfitted_tgt = impl_->y_unfitted->clone();
 
-        if (!impl_->mixed_reeval_state.has_value())
-        {
-            return std::unexpected(GprError::invalid_config("missing mixed reevaluate state"));
-        }
-        const auto& st = *impl_->mixed_reeval_state;
+        const auto& st = impl_->state;
 
         // FittedGpr がマップ済みメモリに依存しないよう、l_view と alpha_view を所有ベクタへコピーする。
         return cxxgpr::detail::FittedPayload{
@@ -1284,27 +1193,14 @@ namespace cxxgpr::persist
                 {
                     return ok;
                 }
-                if (auto ok = check_finite_span(input.alpha_f32); !ok.has_value())
-                {
-                    return ok;
-                }
             }
-            auto cfg_str = serialize_config_json(input);
-            if (!cfg_str.has_value())
+            auto cfg_root = serialize_config_json_root(input);
+            if (!cfg_root.has_value())
             {
-                return std::unexpected(std::move(cfg_str).error());
+                return std::unexpected(std::move(cfg_root).error());
             }
 
-            std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
-            if (ec)
-            {
-                return std::unexpected(
-                    GprError::persist_failed(PersistErrorKind::Io, "failed to create target persistence directory")
-                );
-            }
-
-            // 生の F64 テンソルと precision_kind に対応する省略可能な L / alpha テンソルを組み立てる。
+            // 生の F64 テンソルと省略可能な L（F64 または F32）/ alpha（F64）テンソルを組み立てる。
             std::vector<TensorWriteView> tensors;
             tensors.push_back(
                 TensorWriteView{
@@ -1351,37 +1247,17 @@ namespace cxxgpr::persist
                         }
                     );
                 }
-                if (!input.alpha_f64.empty())
-                {
-                    tensors.push_back(
-                        TensorWriteView{
-                            .name = "alpha",
-                            .dtype = TensorDtype::F64,
-                            .shape = {input.n_train},
-                            .bytes = detail::as_bytes(input.alpha_f64),
-                        }
-                    );
-                }
-                else
-                {
-                    tensors.push_back(
-                        TensorWriteView{
-                            .name = "alpha",
-                            .dtype = TensorDtype::F32,
-                            .shape = {input.n_train},
-                            .bytes = detail::as_bytes(input.alpha_f32),
-                        }
-                    );
-                }
+                tensors.push_back(
+                    TensorWriteView{
+                        .name = "alpha",
+                        .dtype = TensorDtype::F64,
+                        .shape = {input.n_train},
+                        .bytes = detail::as_bytes(input.alpha_f64),
+                    }
+                );
             }
 
-            const std::string sid = compute_save_id(*cfg_str, tensors);
-            auto cfg_with_id = add_save_id_to_config_json(*cfg_str, sid);
-            if (!cfg_with_id.has_value())
-            {
-                return std::unexpected(std::move(cfg_with_id).error());
-            }
-            return write_checkpoint_files(dir, *cfg_with_id, tensors, sid);
+            return finalize_and_write_checkpoint(dir, *cfg_root, tensors);
         }
 
     }  // namespace detail

@@ -427,7 +427,7 @@ namespace cxxgpr::detail
     /// @param[in] col_begin このパネルのグローバル開始行・列インデックス (`rows_cur == n - col_begin`)。
     /// @param[in] rows_cur パネル高さ (`n - col_begin`)。
     /// @param[in] cols_cur パネル幅 (`min(block_cols, rows_cur)`)。
-    /// @param[in] diag_offset 対角要素に加算される観測ノイズ分散と因子ジッタの合計。
+    /// @param[in] diag_offset 対角要素に加算される観測ノイズ分散オフセット。
     /// @param[in] diag_override オプションの長さ `n` 対角カーネルベクトル (`Gpr` で使用、`DistanceGpr` では空)。
     /// @param[in] v 長さ `n` の入力ベクトル。
     /// @param[in] compute_b_inf 行 l1 和を `lower_abs`、`diag_abs`、`upper_abs` に累積する場合に true。

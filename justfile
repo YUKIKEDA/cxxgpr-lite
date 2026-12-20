@@ -84,7 +84,7 @@ trace-matrix:
 arch-check:
     python -X utf8 tools/qa/arch_check.py
 
-# Verify English Doxygen coverage, zero internal ID leaks, and markdown links.
+# Verify Doxygen coverage, zero internal ID leaks, and markdown links.
 doc-check:
     python -X utf8 tools/qa/doc_check.py
 

@@ -277,7 +277,7 @@ namespace cxxgpr
     };
 
     /// @brief 列優先行列バッファに対する非所有の変更可能ビュー。
-    /// @details カスタムカーネル実装およびゼロアロケーションワークスペースバッファ向けに、
+    /// @details 線形代数演算およびゼロアロケーションワークスペースバッファ向けに、
     /// 読み書き可能な列優先アクセスと MatrixRef<T> への暗黙変換を提供する。
     /// @tparam T 行列要素のスカラー型。
     template <typename T> class MatrixMut

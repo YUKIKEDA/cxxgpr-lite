@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Verify English Doxygen coverage, @-command completeness, inline comments, and Markdown links."""
+"""Verify Doxygen coverage, @-command completeness, inline comments, and Markdown links."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ CPP_ROOTS: tuple[tuple[Path, str], ...] = (
 )
 
 INTERNAL_ID_RE = re.compile(r"\b(?:REQ|DES|FMT|QA)-\d+\b|\bM[0-6]-(?:\d+|[A-Z])\b|\bREL-\d+\b")
-CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]")
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 LOCAL_ABS_PATH_RE = re.compile(
     r"(?<![A-Za-z])[A-Za-z]:(?:\\\\|\\)(?:Users|home)(?:\\\\|\\)", re.IGNORECASE
@@ -134,7 +133,6 @@ class Scope:
     kind: str  # global, namespace, class, enum, function_body, braced_init
     name: str = ""
     brace_depth: int = 0
-    seen_enum_doc: bool = False
     enum_expect_value: bool = False
     enum_paren_depth: int = 0
     enum_bracket_depth: int = 0

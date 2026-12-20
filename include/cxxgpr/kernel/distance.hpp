@@ -118,7 +118,7 @@ namespace cxxgpr
     /// @tparam T カーネル評価のスカラ型（double または float）。
     template <KernelScalarConcept T> class CompiledDistanceKernel;
 
-    /// @brief 等方性の組み込みまたはカスタムカーネルリーフをバインドする外部提供等方性二乗距離スロット。
+    /// @brief 等方性の組み込みカーネルリーフをバインドする外部提供等方性二乗距離スロット。
     /// @details 各 ScalarDistance インスタンスは固有の SlotId を所有し、そのスカラ距離テーブルを読み取る
     /// 単一リーフ DistanceKernel<DistanceOnly> 式のファクトリとして機能する。
     class ScalarDistance

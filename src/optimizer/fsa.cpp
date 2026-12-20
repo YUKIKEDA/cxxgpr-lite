@@ -109,7 +109,7 @@ namespace cxxgpr::optimizer
             Xoshiro256PlusPlus rng(seed);
             const double inv_d = 1.0 / static_cast<double>(d);
 
-            const double inv_max_iter = 1.0 / static_cast<double>(max_iterations);
+            const double inv_max_iter = (max_iterations > 0U) ? (1.0 / static_cast<double>(max_iterations)) : 0.0;
             for (std::size_t iter = 0; iter < max_iterations; ++iter)
             {
                 // Ingber 指数冷却スケジュール T(k) = T_0 * exp(-c * (k / K)^(1 / d)) とコーシー提案。

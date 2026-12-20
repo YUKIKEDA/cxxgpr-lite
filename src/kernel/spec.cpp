@@ -13,6 +13,7 @@
 
 #include "core/noinline.hpp"
 #include "kernel/leaf_eval.hpp"
+#include "kernel/spec_tree_common.hpp"
 
 namespace cxxgpr
 {
@@ -56,14 +57,7 @@ namespace cxxgpr
             std::vector<std::shared_ptr<const KernelSpec>> work;
             auto push_unique = [&work](std::shared_ptr<const KernelSpec>& child)
             {
-                if (child && child.use_count() == 1L)
-                {
-                    work.push_back(std::move(child));
-                }
-                else
-                {
-                    child.reset();
-                }
+                detail::push_unique_spec_child(work, child);
             };
             if (auto* s = std::get_if<SumNode>(&node_))
             {
@@ -104,37 +98,10 @@ namespace cxxgpr
         /// @brief 共通の座標モード結合ヘルパーを導入する。
         using detail::combine_coord_mode;
 
-        /// @brief 独立したスタックフレーム内で1つのリーフの対数空間パラメータを `offset` 位置に書き込みます。
-        /// @details リーフ照会の一時オブジェクト std::expected を再帰走査のスタックフレーム外に分離します。
-        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
-        /// @param[out] out 平坦化された全出力パラメータスパン。
-        /// @param[in] offset `out` における `leaf` 先頭パラメータのインデックス。
-        /// @param[out] status リーフ照会が失敗した際にエラーが設定されます。
-        /// @return `leaf` のパラメータ直後のオフセット。
-        CXXGPR_NOINLINE std::size_t fill_leaf_params(
-            const KernelLeaf& leaf, std::span<double> out, std::size_t offset, std::expected<void, GprError>& status
-        )
-        {
-            const std::size_t count = detail::leaf_num_params(leaf);
-            status = detail::leaf_get_params(leaf, out.subspan(offset, count));
-            return offset + count;
-        }
-
-        /// @brief 独立したスタックフレーム内で1つのリーフの開区間を `offset` 位置に書き込みます。
-        /// @details リーフ照会の一時オブジェクト std::expected を再帰走査のスタックフレーム外に分離します。
-        /// @param[in] leaf 照会対象のカーネルリーフバリアント。
-        /// @param[out] out 平坦化された全出力区間スパン。
-        /// @param[in] offset `out` における `leaf` 先頭区間のインデックス。
-        /// @param[out] status リーフ照会が失敗した際にエラーが設定されます。
-        /// @return `leaf` の区間直後のオフセット。
-        CXXGPR_NOINLINE std::size_t fill_leaf_bounds(
-            const KernelLeaf& leaf, std::span<Interval> out, std::size_t offset, std::expected<void, GprError>& status
-        )
-        {
-            const std::size_t count = detail::leaf_num_params(leaf);
-            status = detail::leaf_bounds_into(leaf, out.subspan(offset, count));
-            return offset + count;
-        }
+        /// @brief 共通のリーフ境界区間書き込みヘルパーを導入する。
+        using detail::fill_leaf_bounds_step;
+        /// @brief 共通のリーフ対数パラメータ書き込みヘルパーを導入する。
+        using detail::fill_leaf_params_step;
 
         /// @brief 独立したスタックフレーム内で対数空間パラメータを置き換えた1つのリーフのコピーを作成します。
         /// @details 変更前にリーフを複製するため、スライスが拒否されても共有木は一切変更されません。
@@ -202,7 +169,7 @@ namespace cxxgpr
             // パラメータオフセットが正規順序を保つよう、深さ優先・左から右の順で走査します。
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
             {
-                return fill_leaf_params(*leaf, out, offset, status);
+                return fill_leaf_params_step(*leaf, out, offset, status);
             }
             if (const auto* s = std::get_if<KernelSpec::SumNode>(&spec.node_))
             {
@@ -232,7 +199,7 @@ namespace cxxgpr
             // 平坦化パラメータインデックスと一致するよう、深さ優先・左から右の順で走査します。
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
             {
-                return fill_leaf_bounds(*leaf, out, offset, status);
+                return fill_leaf_bounds_step(*leaf, out, offset, status);
             }
             if (const auto* s = std::get_if<KernelSpec::SumNode>(&spec.node_))
             {
@@ -319,18 +286,7 @@ namespace cxxgpr
             // 正規の深さ優先リーフIDおよび連続したローカルパラメータインデックスを割り当てます。
             if (const auto* leaf = std::get_if<KernelLeaf>(&spec.node_))
             {
-                const std::size_t count = detail::leaf_num_params(*leaf);
-                const std::size_t leaf_id = next_leaf_id++;
-                for (std::size_t local = 0; local < count; ++local)
-                {
-                    out.push_back(
-                        ParameterBinding{
-                            .index = next_param_idx++,
-                            .leaf_id = leaf_id,
-                            .local_index = local,
-                        }
-                    );
-                }
+                detail::append_leaf_bindings(*leaf, next_leaf_id, next_param_idx, out);
                 return;
             }
             if (const auto* s = std::get_if<KernelSpec::SumNode>(&spec.node_))
@@ -345,9 +301,9 @@ namespace cxxgpr
         }
     };
 
-    /// @brief 任意の組み込みまたはカスタムカーネルリーフからリーフ仕様を構築します。
+    /// @brief 任意の組み込みカーネルリーフからリーフ仕様を構築します。
     /// @details `leaf` を基底の `NodeVariant` へムーブします。
-    /// @param[in] leaf 組み込みまたはカスタムカーネルリーフ値。
+    /// @param[in] leaf 組み込みカーネルリーフ値。
     KernelSpec::KernelSpec(KernelLeaf leaf) : node_(std::move(leaf)) {}
 
     /// @brief 2つのカーネル仕様の和を構築します。

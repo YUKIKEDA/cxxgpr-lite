@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ci_scope import select, test_scope, verify_needs
 
@@ -57,6 +61,7 @@ class CiScopeTest(unittest.TestCase):
 
     def test_test_scope_single_module_narrows_regex(self) -> None:
         scope = test_scope(["tests/core/build_info_test.cpp"])
+        self.assertEqual(set(scope), {"test_regex", "cpp_files", "format_files"})
         self.assertEqual(scope["test_regex"], "^core\\.")
         self.assertEqual(scope["cpp_files"], "tests/core/build_info_test.cpp")
 

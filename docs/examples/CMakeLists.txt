@@ -27,11 +27,6 @@ if(NOT PROJECT_NAME STREQUAL "cxxgpr")
 
     if(WIN32 AND NOT CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
         set(_cxxgpr_example_dll_candidates "")
-        foreach(_var IN ITEMS MKL_DLL_DIR OMP_DLL_DIR MKL_ENV_PATH)
-            if(DEFINED ${_var} AND NOT "${${_var}}" STREQUAL "")
-                list(APPEND _cxxgpr_example_dll_candidates ${${_var}})
-            endif()
-        endforeach()
         if(DEFINED MKL_ROOT AND NOT "${MKL_ROOT}" STREQUAL "")
             list(APPEND _cxxgpr_example_dll_candidates
                 "${MKL_ROOT}/bin"
@@ -74,7 +69,7 @@ foreach(_src IN LISTS CXXGPR_EXAMPLE_SOURCES)
         target_compile_options(cxxgpr_example_${_name} PRIVATE -Wall -Wextra -Wpedantic -Werror $<$<CXX_COMPILER_ID:Clang>:-Wno-defaulted-function-deleted>)
     endif()
     add_test(NAME example.${_name} COMMAND $<TARGET_FILE:cxxgpr_example_${_name}>)
-    set_tests_properties(example.${_name} PROPERTIES LABELS "integration" TIMEOUT 120
+    set_tests_properties(example.${_name} PROPERTIES LABELS "integration;examples" TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32 AND CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)
         foreach(_dll_dir IN LISTS CXXGPR_WINDOWS_RUNTIME_DLL_DIRS)

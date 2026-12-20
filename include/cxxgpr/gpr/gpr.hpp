@@ -35,17 +35,14 @@
 namespace cxxgpr
 {
 
-    /// @brief 最適化器、精度ポリシー、およびカーネル仕様でパラメータ化された未学習の厳密ガウス過程回帰
-    /// トレーナー。
+    /// @brief 最適化器でパラメータ化された未学習の厳密ガウス過程回帰トレーナー。
     /// @details FittedGpr とのフレンド宣言および相互参照を可能にする前方宣言。
     /// @tparam O 最適化器ポリシー型（例: optimizer::NelderMead、optimizer::FastSimulatedAnnealing、optimizer::Fixed）。
-    /// @tparam K カーネル仕様型（現在は KernelSpec）。
     template <typename O> class Gpr;
 
     /// @brief 予測、サンプリング、および LOO をサポートする学習済み厳密ガウス過程回帰モデル。
     /// @details Gpr::fit()、Gpr::factor()、および永続化との相互運用を可能にする前方宣言。
     /// @tparam O refit() および into_trainer() のために保持される最適化器ポリシー型。
-    /// @tparam K カーネル仕様型（現在は KernelSpec）。
     template <typename O> class FittedGpr;
 
     /// @ingroup cxxgpr_gpr
@@ -66,9 +63,9 @@ namespace cxxgpr
         std::size_t training_data_bytes{0};
         /// @brief キャッシュされたペアワイズ／ARD 距離テーブルまたは所有距離ストア用のピークヒープバイト数。
         std::size_t distance_cache_bytes{0};
-        /// @brief グラム／コレスキー行列、W、RFP 評価スクラッチ、およびコアベクトル用のピークヒープバイト数。
+        /// @brief グラム／コレスキー行列、RFP 評価スクラッチ、およびコアベクトル用のピークヒープバイト数。
         std::size_t kernel_matrix_bytes{0};
-        /// @brief 増分 LeafCache、ARD s^2 キャッシュ、および積随伴バッファ用のピークヒープバイト数。
+        /// @brief 増分 LeafCache および ARD s^2 キャッシュ用のピークヒープバイト数。
         std::size_t leaf_cache_bytes{0};
         /// @brief 最適化器固有スクラッチ用のピークヒープバイト数。
         std::size_t optimizer_scratch_bytes{0};
@@ -115,7 +112,7 @@ namespace cxxgpr
             std::vector<double> x_train_f64;
             /// @brief Refine 精度へキャストされた変換済み学習目的変数（n_train）。
             std::vector<Refine> y_transformed;
-            /// @brief 通常下三角 RFP ストレージにおける K + (sigma_n^2 + j) I の下三角コレスキー因子 L。
+            /// @brief 通常下三角 RFP ストレージにおける K + sigma_n^2 I の下三角コレスキー因子 L。
             std::vector<Storage> l_factor;
             /// @brief 倍精度フォールバック解法後に保持される倍精度通常下三角 RFP 因子 L。
             std::vector<double> l_factor_f64;
@@ -827,7 +824,6 @@ namespace cxxgpr
     /// @details 不変な学習済みペイロード状態と再利用可能な QueryWorkspace を保持し、同規模以上の
     /// クエリバッチで一度ウォームアップすれば predict_into() でのヒープ確保をゼロにする。
     /// @tparam O into_trainer() および refit() のために保持される最適化器ポリシー型。
-    /// @tparam K カーネル仕様型（KernelSpec）。
     template <typename O = optimizer::NelderMead> class FittedGpr
     {
     public:

@@ -62,6 +62,44 @@ namespace cxxgpr::transform
     /// @retval GprErrorCode::DimensionMismatch n_cols != size() の場合。
     /// @retval GprErrorCode::NonFiniteInput x のいずれかの要素が NaN または無限大の場合。
     /// @retval GprErrorCode::InvalidConfig maps() のいずれかのエントリがヌルの場合。
+    namespace
+    {
+
+        /// @brief 検証済み列優先バッファの各列に対して学習済み列マップを順番に適用する。
+        /// @tparam Fn `(const FittedInputTransform&, std::size_t col)` を受け取り `std::expected<void, GprError>`
+        /// を返す関数型。
+        /// @param[in] maps 列ごとの学習済み変換ポインタ配列。
+        /// @param[in] n_cols 処理する特徴量列数。
+        /// @param[in] fn 各列マップへディスパッチするコールバック。
+        /// @return 全列成功時は空の expected、ヌルエントリまたは列適用失敗時は GprError。
+        template <typename Fn>
+        [[nodiscard]] std::expected<void, GprError> for_each_fitted_column_map(
+            const std::vector<std::unique_ptr<FittedInputTransform>>& maps, std::size_t n_cols, Fn&& fn
+        )
+        {
+            // 列優先格納では各列が連続ブロック [col * n_rows, (col + 1) * n_rows) を占める。
+            for (std::size_t col = 0; col < n_cols; ++col)
+            {
+                if (maps[col] == nullptr)
+                {
+                    return std::unexpected(GprError::invalid_config("columnwise map contains null entry"));
+                }
+                if (auto res = fn(*maps[col], col); !res)
+                {
+                    return res;
+                }
+            }
+            return {};
+        }
+
+    }  // namespace
+
+    /// @brief 各列の学習済みマップを列優先バッファ x へインプレースで適用する。
+    /// @details 行列パッキングおよび列数一致を検証した後、各連続列スライスを apply へディスパッチする。
+    /// @param[in,out] x サイズ n_rows * n_cols の列優先特徴量バッファ。
+    /// @param[in] n_rows サンプル行数。
+    /// @param[in] n_cols 特徴量列数（size() と一致しなければならない）。
+    /// @return 成功時は空の expected、検証または列マップ失敗時は GprError。
     std::expected<void, GprError> FittedColumnwiseInput::apply(
         std::span<double> x, std::size_t n_rows, std::size_t n_cols
     ) const
@@ -71,19 +109,9 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // 列優先格納では各列が連続ブロック [col * n_rows, (col + 1) * n_rows) を占める。
-        for (std::size_t col = 0; col < n_cols; ++col)
-        {
-            if (maps_[col] == nullptr)
-            {
-                return std::unexpected(GprError::invalid_config("columnwise map contains null entry"));
-            }
-            if (auto res = maps_[col]->apply(x.subspan(col * n_rows, n_rows), n_rows, 1); !res)
-            {
-                return res;
-            }
-        }
-        return {};
+        return for_each_fitted_column_map(maps_, n_cols, [&](const FittedInputTransform& map, std::size_t col) {
+            return map.apply(x.subspan(col * n_rows, n_rows), n_rows, 1);
+        });
     }
 
     /// @brief メモリ確保を行わずに各列の学習済みマップを x から out へ適用する。
@@ -108,22 +136,9 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // 各連続列スライスを対応する出力列スライスへ直接ディスパッチする。
-        for (std::size_t col = 0; col < n_cols; ++col)
-        {
-            if (maps_[col] == nullptr)
-            {
-                return std::unexpected(GprError::invalid_config("columnwise map contains null entry"));
-            }
-            if (auto res = maps_[col]->apply_into(
-                    x.subspan(col * n_rows, n_rows), n_rows, 1, out.subspan(col * n_rows, n_rows)
-                );
-                !res)
-            {
-                return res;
-            }
-        }
-        return {};
+        return for_each_fitted_column_map(maps_, n_cols, [&](const FittedInputTransform& map, std::size_t col) {
+            return map.apply_into(x.subspan(col * n_rows, n_rows), n_rows, 1, out.subspan(col * n_rows, n_rows));
+        });
     }
 
     /// @brief 各列の学習済みマップを対応する列上でインプレース逆変換する。
@@ -147,19 +162,9 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        // 列別マップには列間の結合がないため、各列を独立に逆変換する。
-        for (std::size_t col = 0; col < n_cols; ++col)
-        {
-            if (maps_[col] == nullptr)
-            {
-                return std::unexpected(GprError::invalid_config("columnwise map contains null entry"));
-            }
-            if (auto res = maps_[col]->inverse_apply(x.subspan(col * n_rows, n_rows), n_rows, 1); !res)
-            {
-                return res;
-            }
-        }
-        return {};
+        return for_each_fitted_column_map(maps_, n_cols, [&](const FittedInputTransform& map, std::size_t col) {
+            return map.inverse_apply(x.subspan(col * n_rows, n_rows), n_rows, 1);
+        });
     }
 
     /// @brief メモリ確保を行わずに各列の学習済みマップを x から out へ逆変換する。
@@ -184,21 +189,11 @@ namespace cxxgpr::transform
         {
             return check;
         }
-        for (std::size_t col = 0; col < n_cols; ++col)
-        {
-            if (maps_[col] == nullptr)
-            {
-                return std::unexpected(GprError::invalid_config("columnwise map contains null entry"));
-            }
-            if (auto res = maps_[col]->inverse_apply_into(
-                    x.subspan(col * n_rows, n_rows), n_rows, 1, out.subspan(col * n_rows, n_rows)
-                );
-                !res)
-            {
-                return res;
-            }
-        }
-        return {};
+        return for_each_fitted_column_map(maps_, n_cols, [&](const FittedInputTransform& map, std::size_t col) {
+            return map.inverse_apply_into(
+                x.subspan(col * n_rows, n_rows), n_rows, 1, out.subspan(col * n_rows, n_rows)
+            );
+        });
     }
 
     /// @brief この学習済み列別変換の多相ディープコピーを返す。

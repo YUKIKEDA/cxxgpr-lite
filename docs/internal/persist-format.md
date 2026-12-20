@@ -86,10 +86,10 @@ When verifying or using the file directly from NumPy, 2D column-major tensors su
 
 ## FMT-06 Custom extension registration and `PersistRegistry`
 
-`PersistRegistry` is provided to save and restore non-built-in `KernelTerm`s and custom input and target transforms.
+`PersistRegistry` is provided to save and restore custom input/target transforms and custom optimizers.
 
 - **`persist_id` constraints**: the empty string, IDs starting with the reserved prefix `"cxxgpr."` (`RESERVED_PREFIX`), and IDs that are not valid UTF-8 (they could not be written into `config.json`) are forbidden. On violation, `PersistFailed(InvalidPersistId)` is returned at `save` time and at registration time. Duplicate registration in the same category is also `InvalidPersistId`.
-- **Registration functions** (5 categories: unfitted/fitted input/target transforms and custom optimizers): `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target` (5 registration functions in total: 2 each for input and target before and after fitting, plus 1 for kernels).
+- **Registration functions** (5 categories: unfitted/fitted input/target transforms and custom optimizers): `register_unfitted_input`, `register_fitted_input`, `register_unfitted_target`, `register_fitted_target`, and `register_optimizer`.
 - **Custom state encoding**: the text returned by `persist_state_json()` is stored under `state` in one of two ways.
   - Text that parses as a JSON value other than a string is stored as that value, and the factory receives its compact re-serialization, which in general differs from the original text: numbers take the serializer's shortest round-trip form (`2.500000` → `2.5`, `1e2` → `100.0`, `-0` → `0`), an integer outside the 64-bit range becomes the nearest `double` (`12345678901234567890123` → `1.2345678901234568e+22`), whitespace outside strings is dropped, object keys are sorted, and of duplicate keys only the last is kept. If the value is nested so deeply that `config.json` would exceed 128 levels, `save` returns `PersistFailed(Config)` (`FMT-02`).
   - Every other text is stored as a JSON string holding the original text, and the factory receives it byte for byte. This covers text that does not parse and text that is itself a JSON string literal (for example `"abc"`, which is handed back with its quotes). Such text must be valid UTF-8, because `config.json` is UTF-8 JSON; otherwise `save` returns `PersistFailed(NotPersistable)`.

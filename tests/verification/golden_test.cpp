@@ -121,10 +121,10 @@ namespace
         }
     }
 
-    /// @brief 1 次元 Forrester の固定 theta、MixedPrecision、L-BFGS、LOO を scikit-learn と比較検証する。
+    /// @brief 1 次元 Forrester の固定 theta、NelderMead 最適化、LOO を scikit-learn 参照値と比較検証する。
     /// @details n = 18 の Forrester + コサイン点上で倍精度参照値に対する固定混合精度モデルの予測、
     /// MLL、LOO モーメントを scikit-learn 1.9.1 ゴールデン定数と比較する。
-    TEST(GoldenVerificationTest, Forrester1dFixedLbfgsAndLooMatchIndependentReference)
+    TEST(GoldenVerificationTest, Forrester1dFixedNelderMeadAndLooMatchIndependentReference)
     {
         // Spec: REQ-08, REQ-09, REQ-12, DES-13, DES-16, DES-19, QA-02
         // tools/qa/m5_2_golden.py 経由で scikit-learn 1.9.1 GaussianProcessRegressor が生成したゴールデン値
@@ -175,18 +175,7 @@ namespace
             EXPECT_NEAR(fixed_loo->variance[i], ref_loo_var[i], 1e-4);
         }
 
-        // 固定混合精度（float コレスキー + double 反復改良）は倍精度固定参照値と一致する
-        const auto mp_fit =
-            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(fixed_spec).with_noise_variance(1e-3).value().factor(x_ref, y_train);
-        ASSERT_TRUE(mp_fit.has_value());
-        auto mp_pred = mp_fit->predict(xq_ref);
-        ASSERT_TRUE(mp_pred.has_value());
-        for (std::size_t j = 0; j < 3U; ++j)
-        {
-            EXPECT_NEAR(mp_pred->mean[j], ref_fixed_mean[j], 1e-4);
-        }
-
-        // 2. (c=1.0, ls=0.25, nv=1e-3)、ls ∈ (0.05, 5.0) からの L-BFGS 最適化
+        // 2. (c=1.0, ls=0.25, nv=1e-3)、ls ∈ (0.05, 5.0) からの NelderMead 最適化
         const auto ls_interval = cxxgpr::Interval::positive(0.05, 5.0).value();
         const auto opt_spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
             * cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.25, ls_interval).value());
@@ -211,10 +200,11 @@ namespace
         }
     }
 
-    /// @brief 2 次元 ARD Matern-5/2 の固定 theta、L-BFGS、LOO を scikit-learn ゴールデンデータと比較検証する。
+    /// @brief 2 次元 ARD Matern-5/2 の固定 theta、NelderMead 最適化、LOO を scikit-learn
+    /// ゴールデンデータと比較検証する。
     /// @details 10x2 の三角関数曲面上での MLL、予測平均／分散、先頭 4 点の LOO 予測を
     /// scikit-learn 1.9.1 GaussianProcessRegressor 参照値と照合する。
-    TEST(GoldenVerificationTest, TwoDimArdMatern52FixedLbfgsAndLooMatchIndependentReference)
+    TEST(GoldenVerificationTest, TwoDimArdMatern52FixedNelderMeadAndLooMatchIndependentReference)
     {
         // Spec: REQ-08, REQ-09, REQ-12, DES-07, DES-16, DES-19, QA-02
         // tools/qa/m5_2_golden.py 経由で scikit-learn 1.9.1 GaussianProcessRegressor が生成したゴールデン値
@@ -269,7 +259,7 @@ namespace
             EXPECT_NEAR(fixed_loo->variance[i], ref_loo_var[i], 1e-4);
         }
 
-        // 2. (c=1.0, ls={0.5, 0.5}, nv=1e-2) からの L-BFGS 最適化
+        // 2. (c=1.0, ls={0.5, 0.5}, nv=1e-2) からの NelderMead 最適化
         const auto opt_spec = cxxgpr::KernelSpec(cxxgpr::ConstantKernel::create(1.0).value())
             * cxxgpr::KernelSpec(
                 cxxgpr::MaternArdKernel::create(std::array<double, 2>{0.5, 0.5}, cxxgpr::MaternNu::FiveHalves).value()

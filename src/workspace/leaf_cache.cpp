@@ -352,8 +352,7 @@ namespace cxxgpr
         {
             return {};
         }
-        const std::size_t mat_len = rfp_size(order_);
-        return {storage_.data() + (leaf_idx * mat_len), order_};
+        return {storage_.data() + (leaf_idx * ard_per_dim_), order_};
     }
 
     template class LeafCache<double>;

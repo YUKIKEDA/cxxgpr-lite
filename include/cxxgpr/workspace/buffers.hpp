@@ -23,8 +23,7 @@ namespace cxxgpr
 {
 
     /// @brief 周辺尤度評価間で共有される再利用可能なコア学習バッファ。
-    /// @details k_matrix、exp_buf、コレスキー方程式の右辺 rhs／解 alpha、パラメータロールバック用
-    /// バッファ、およびツリー評価用バッファを所有する。
+    /// @details k_matrix、exp_buf、コレスキー方程式の右辺 rhs／解 alpha、およびツリー評価用バッファを所有する。
     struct WorkspaceCore
     {
         /// @brief コレスキー因子およびカーネル行列の格納スカラー型。
@@ -64,8 +63,6 @@ namespace cxxgpr
         std::vector<Storage> exp_buf;
         /// @brief 右辺ベクトル y、その後はコレスキー解 alpha（長さ n）。
         std::vector<Storage> rhs;
-        /// @brief 分解失敗時のロールバック用スクラッチパラメータベクトル。
-        std::vector<double> theta;
         /// @brief ツリー評価用の事前確保済みネスト中間バッファ。
         NestedBuffers<Storage> nested;
     };

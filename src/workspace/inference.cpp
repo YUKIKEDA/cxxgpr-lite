@@ -207,34 +207,15 @@ namespace cxxgpr
             return std::unexpected(GprError::dimension_mismatch(x_query_f64.cols(), d));
         }
 
-        const std::size_t block_cols = std::min(m, detail::k_predict_stream_block_cols);
-        const std::size_t num_tiles = (m + block_cols - 1U) / block_cols;
-        const std::size_t n_slots = detail::select_predict_tile_slots(n, m, num_tiles);
         const std::size_t depth = kernel_f64.nested_depth();
-        auto diag_scratch_len = checked_mul(depth + 1U, m);
-        auto per_slot_bxd = checked_mul(block_cols, d);
-        auto total_bxd = detail::checked_mul_all(n_slots, block_cols, d);
-        if (!diag_scratch_len.has_value())
+        auto buf_cfg = detail::ensure_streamed_coord_diag_buffers(
+            n, m, d, depth, ws.query_x_block_f64, ws.query_kss_f64, ws.query_diag_scratch_f64
+        );
+        if (!buf_cfg.has_value())
         {
-            return std::unexpected(std::move(diag_scratch_len).error());
+            return std::unexpected(std::move(buf_cfg).error());
         }
-        if (!per_slot_bxd.has_value() || !total_bxd.has_value())
-        {
-            return std::unexpected(GprError::size_overflow());
-        }
-
-        if (ws.query_x_block_f64.size() < *total_bxd)
-        {
-            ws.query_x_block_f64.resize(*total_bxd);
-        }
-        if (ws.query_kss_f64.size() < m)
-        {
-            ws.query_kss_f64.resize(m);
-        }
-        if (ws.query_diag_scratch_f64.size() < *diag_scratch_len)
-        {
-            ws.query_diag_scratch_f64.resize(*diag_scratch_len);
-        }
+        const auto [block_cols, n_slots, per_slot_bxd] = *buf_cfg;
         if (auto diag = kernel_f64.fill_diag(
                 x_query_f64, std::span<double>(ws.query_kss_f64.data(), m), ws.query_diag_scratch_f64
             );
@@ -264,7 +245,7 @@ namespace cxxgpr
             [&](std::size_t query_begin, std::size_t cols_cur, std::size_t slot_idx, MatrixMut<double> kb64_mut,
                 MatrixMut<double> sb64_mut)
         {
-            double* const x_blk_ptr = ws.query_x_block_f64.data() + (slot_idx * (*per_slot_bxd));
+            double* const x_blk_ptr = ws.query_x_block_f64.data() + (slot_idx * per_slot_bxd);
             for (std::size_t feat = 0U; feat < d; ++feat)
             {
                 std::copy_n(&x_query_f64(query_begin, feat), cols_cur, x_blk_ptr + (feat * cols_cur));
