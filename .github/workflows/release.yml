@@ -120,8 +120,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stage = "$env:GITHUB_WORKSPACE/out/stage"
-          $deps = "$env:GITHUB_WORKSPACE/out/build/windows-msvc/vcpkg_installed/x64-windows"
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'out\stage'
+          $deps = Join-Path $env:GITHUB_WORKSPACE 'out\build\windows-msvc\vcpkg_installed\x64-windows'
+          $depsBin = Join-Path $deps 'bin'
+          if (Test-Path -LiteralPath $depsBin) {
+            $env:PATH = "$depsBin;$env:PATH"
+          }
           # Passed through the environment: a "-D...=C:" argument is parsed as a named parameter by pwsh -File.
           $env:CMAKE_PREFIX_PATH = "$stage;$deps"
           pwsh -NoProfile -File tools/dev/msvc.ps1 cmake -S docs/examples -B out/examples-build -G "Ninja Multi-Config" -DCMAKE_CXX_COMPILER=cl
