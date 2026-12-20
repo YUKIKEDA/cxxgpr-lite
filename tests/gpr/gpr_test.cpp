@@ -439,4 +439,69 @@ namespace
         EXPECT_NEAR(pred->mean[1], y_data[1024], 5e-2);
     }
 
+    /// @brief n <= 2048 での factor()（FastSimulatedAnnealing / Fixed）と Fixed fit() が
+    /// 同一の負の対数周辺尤度・重み alpha・事後予測（平均および分散）を返すことを検証する。
+    TEST(GprTest, FactorAndFixedFitMatchExactly)
+    {
+        constexpr std::size_t n = 32U;
+        constexpr std::size_t d = 2U;
+        std::vector<double> x_data(n * d);
+        std::vector<double> y_data(n);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            const double t = static_cast<double>(i) * 0.1;
+            const double x0 = t;
+            const double x1 = std::cos(t * 0.7);
+            x_data[i] = x0;
+            x_data[n + i] = x1;
+            y_data[i] = std::sin(x0) + (0.25 * x1);
+        }
+        const cxxgpr::MatrixRef<double> x_ref(x_data.data(), n, d, n);
+        const auto spec = cxxgpr::KernelSpec(cxxgpr::RbfKernel::create(0.8).value())
+            + cxxgpr::KernelSpec(cxxgpr::WhiteKernel::create(1e-3).value());
+
+        auto f_fixed =
+            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(1e-2).value().factor(x_ref, y_data);
+        auto fit_fixed =
+            cxxgpr::Gpr<cxxgpr::optimizer::Fixed>(spec).with_noise_variance(1e-2).value().fit(x_ref, y_data);
+        auto f_fsa =
+            cxxgpr::Gpr<cxxgpr::optimizer::FastSimulatedAnnealing>(spec).with_noise_variance(1e-2).value().factor(
+                x_ref, y_data
+            );
+
+        ASSERT_TRUE(f_fixed.has_value()) << f_fixed.error().message();
+        ASSERT_TRUE(fit_fixed.has_value()) << fit_fixed.error().message();
+        ASSERT_TRUE(f_fsa.has_value()) << f_fsa.error().message();
+
+        EXPECT_DOUBLE_EQ(f_fixed->neg_log_marginal_likelihood(), fit_fixed->neg_log_marginal_likelihood());
+        EXPECT_DOUBLE_EQ(f_fsa->neg_log_marginal_likelihood(), f_fixed->neg_log_marginal_likelihood());
+
+        const auto alpha_fixed = f_fixed->alpha();
+        const auto alpha_fit = fit_fixed->alpha();
+        const auto alpha_fsa = f_fsa->alpha();
+        ASSERT_EQ(alpha_fixed.size(), alpha_fit.size());
+        ASSERT_EQ(alpha_fixed.size(), alpha_fsa.size());
+        for (std::size_t i = 0U; i < alpha_fixed.size(); ++i)
+        {
+            EXPECT_DOUBLE_EQ(alpha_fixed[i], alpha_fit[i]);
+            EXPECT_DOUBLE_EQ(alpha_fsa[i], alpha_fixed[i]);
+        }
+
+        const std::array<double, 6> xq{0.15, 1.25, 2.55, 0.9, 0.4, -0.3};
+        const cxxgpr::MatrixRef<double> xq_ref(xq.data(), 3U, d, 3U);
+        auto p_fixed = f_fixed->predict(xq_ref);
+        auto p_fit = fit_fixed->predict(xq_ref);
+        auto p_fsa = f_fsa->predict(xq_ref);
+        ASSERT_TRUE(p_fixed.has_value()) << p_fixed.error().message();
+        ASSERT_TRUE(p_fit.has_value()) << p_fit.error().message();
+        ASSERT_TRUE(p_fsa.has_value()) << p_fsa.error().message();
+        for (std::size_t i = 0U; i < p_fixed->mean.size(); ++i)
+        {
+            EXPECT_DOUBLE_EQ(p_fixed->mean[i], p_fit->mean[i]);
+            EXPECT_DOUBLE_EQ(p_fixed->variance[i], p_fit->variance[i]);
+            EXPECT_DOUBLE_EQ(p_fsa->mean[i], p_fixed->mean[i]);
+            EXPECT_DOUBLE_EQ(p_fsa->variance[i], p_fixed->variance[i]);
+        }
+    }
+
 }  // namespace

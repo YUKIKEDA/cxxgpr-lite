@@ -25,12 +25,27 @@
 
 #include "checkpoint_io.hpp"
 #include "config_json.hpp"
+#include "core/finite_simd.hpp"
 #include "persist/save_id.hpp"
 #include "safetensors.hpp"
 
 /// @brief 内部実装名前空間 `cxxgpr::persist::detail`。
 namespace cxxgpr::persist::detail
 {
+
+    /// @brief 連続した型付き読み取り専用スパンの全要素が有限であるか検査する。
+    /// @tparam T 浮動小数点要素型（`double` または `float`）。
+    /// @param[in] sp 検査対象の読み取り専用スパン。
+    /// @return 全要素が有限または空スパンの場合は空の `expected`、非有限要素を含む場合は `NonFiniteInput`。
+    template <typename T>
+    [[nodiscard]] inline std::expected<void, GprError> check_finite_span(std::span<const T> sp) noexcept
+    {
+        if (!cxxgpr::detail::all_finite_simd(sp.data(), sp.size()))
+        {
+            return std::unexpected(GprError::non_finite_input());
+        }
+        return {};
+    }
 
     /// @brief 連続した型付き読み取り専用スパンを Safetensors 出力用の生バイトビューとして再解釈する。
     /// @tparam T 評価スカラー型（`double` または `float`）。

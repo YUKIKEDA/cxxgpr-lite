@@ -103,11 +103,11 @@ namespace cxxgpr
         Config,
         /// @brief 永続化された safetensors のヘッダ、dtype、形状、またはペイロードが無効である。
         Tensor,
-        /// @brief カスタムカーネルの永続化識別子が形式検証に失敗した。
+        /// @brief カスタム拡張の永続化識別子が形式検証に失敗した。
         InvalidPersistId,
-        /// @brief モデルまたはカスタムカーネルが永続化に対応していない。
+        /// @brief モデルまたはカスタム拡張が永続化に対応していない。
         NotPersistable,
-        /// @brief 永続化されたカスタムカーネル識別子に対応するローダーファクトリが登録されていない。
+        /// @brief 永続化されたカスタム拡張識別子に対応するローダーファクトリが登録されていない。
         UnregisteredId,
         /// @brief 成果物の精度モードまたはモデルファミリが対象のモデル型と一致しない。
         WrongModel,

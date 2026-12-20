@@ -843,12 +843,11 @@ namespace cxxgpr::detail
 
         const std::size_t block_cols = detail::refinement_sym_block_cols(in.n_samples);
         auto k_f32_bytes = checked_mul_all(in.rfp_len, f32_bytes);
-        auto col_partials_bytes = checked_mul_all(3U, in.n_samples, f64_bytes);
-        if (!k_f32_bytes.has_value() || !col_partials_bytes.has_value())
+        if (!k_f32_bytes.has_value())
         {
             return std::unexpected(GprError::size_overflow());
         }
-        auto live_base = checked_add_all(in.refine_live_base_bytes, *k_f32_bytes, *col_partials_bytes);
+        auto live_base = checked_add(in.refine_live_base_bytes, *k_f32_bytes);
         if (!live_base.has_value())
         {
             return std::unexpected(std::move(live_base).error());
@@ -896,7 +895,7 @@ namespace cxxgpr::detail
             return std::unexpected(std::move(refine_phase_bytes).error());
         }
         const std::size_t peak_bytes = std::max(train_phase_bytes, *refine_phase_bytes);
-        auto fallback_phase_bytes = checked_add_all(in.refine_live_base_bytes, *col_partials_bytes, *fb_rfp_bytes);
+        auto fallback_phase_bytes = checked_add(in.refine_live_base_bytes, *fb_rfp_bytes);
         if (!fallback_phase_bytes.has_value())
         {
             return std::unexpected(std::move(fallback_phase_bytes).error());

@@ -72,15 +72,42 @@ namespace cxxgpr::detail
         );
     }
 
-    /// @brief 距離指定モデル向けに座標ビューを列優先の倍精度ベクトルへコピーする。
-    /// @param[in] x_var 元の double または float 列優先ビュー。
-    /// @param[out] out rows * cols にリサイズされる出力先ベクトル。
+    /// @brief double または float の目的変数スパンを検証し、倍精度ベクトルへ拡張コピーする。
+    /// @param[in] y_var 元の double または float 目的変数スパン。
+    /// @param[out] out y と同じ長さにリサイズされる出力先の double ベクトル。
     /// @return 成功時は空の expected、失敗時は GprError。
-    [[nodiscard]] inline std::expected<void, GprError> copy_distance_points(
-        detail::PointMatrixRef x_var, std::vector<double>& out
+    /// @retval GprErrorCode::EmptyInput y が空の場合。
+    /// @retval GprErrorCode::NonFiniteInput y に NaN または Inf が含まれる場合。
+    [[nodiscard]] inline std::expected<void, GprError> copy_target_span_to_double(
+        detail::TargetSpanRef y_var, std::vector<double>& out
     )
     {
-        return copy_point_matrix_col_major(x_var, out);
+        return std::visit(
+            [&](auto y) -> std::expected<void, GprError>
+        {
+            if (y.empty())
+            {
+                return std::unexpected(GprError::empty_input());
+            }
+            if (!detail::all_finite_simd(y.data(), y.size()))
+            {
+                return std::unexpected(GprError::non_finite_input());
+            }
+            out.resize(y.size());
+            if constexpr (std::same_as<decltype(y), std::span<const double>>)
+            {
+                std::copy_n(y.data(), y.size(), out.data());
+            }
+            else
+            {
+                for (std::size_t i = 0U; i < y.size(); ++i)
+                {
+                    out[i] = static_cast<double>(y[i]);
+                }
+            }
+            return {};
+        }, y_var
+        );
     }
 
 }  // namespace cxxgpr::detail

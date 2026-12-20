@@ -19,6 +19,7 @@
 #include <fstream>
 #include <utility>
 
+#include "core/finite_simd.hpp"
 #include "json_depth.hpp"
 #include "persist/save_id.hpp"
 
@@ -430,12 +431,6 @@ namespace cxxgpr::persist::detail
         return it->second.dtype;
     }
 
-    /// @brief マップ済みメモリを直接参照する検証済みのゼロコピー F64 スパンを返す。
-    /// @details テンソルの存在、dtype F64、シェイプ一致、8 バイトアライメント、および全要素の有限性を検査する。
-    /// @param[in] name 検索するテンソルキー名。
-    /// @param[in] expected_shape 期待されるテンソルの各次元サイズ。
-    /// @return mmap ビューに裏付けられた double 値の読み取り専用スパン、または PersistFailed(Tensor)。
-    /// @retval GprErrorCode::PersistFailed テンソルが欠落、不一致、アライメント違反、または NaN/Inf を含む場合。
     namespace
     {
 
@@ -487,12 +482,9 @@ namespace cxxgpr::persist::detail
             }
             const auto count = rec.byte_length / sizeof(T);
             const std::span<const T> view(reinterpret_cast<const T*>(ptr), count);
-            for (const T v : view)
+            if (!view.empty() && !cxxgpr::detail::all_finite_simd(view.data(), view.size()))
             {
-                if (!std::isfinite(v))
-                {
-                    return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, nonfinite_msg));
-                }
+                return std::unexpected(GprError::persist_failed(PersistErrorKind::Tensor, nonfinite_msg));
             }
             return view;
         }

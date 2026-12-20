@@ -9,7 +9,6 @@
 #include "cxxgpr/core/error.hpp"
 #include "cxxgpr/core/likelihood.hpp"
 #include "cxxgpr/core/views.hpp"
-#include "cxxgpr/kernel/distance_cache.hpp"
 #include "cxxgpr/kernel/spec.hpp"
 #include "cxxgpr/persist/persist.hpp"
 #include "cxxgpr/transform/input.hpp"
@@ -82,7 +81,7 @@ namespace cxxgpr::persist::detail
     /// @details パース前に MAX_JSON_NESTING_DEPTH を強制し、format_version と factor_kind を検証し、
     /// 非互換な距離専用または非 Exact チェックポイントを拒否して、registry 経由でカスタム拡張を復元する。
     /// @param[in] path config.json のファイルシステムパス。
-    /// @param[in] registry ユーザー定義カスタムカーネルおよび変換のファクトリを提供するレジストリ。
+    /// @param[in] registry ユーザー定義カスタム最適化器および変換のファクトリを提供するレジストリ。
     /// @return 成功時は構築された ParsedConfig、I/O・スキーマ・バージョン・レジストリ失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed ファイル I/O、JSON
     /// スキーマ、モデル種別、またはレジストリ検索に失敗した場合。
@@ -102,7 +101,7 @@ namespace cxxgpr::persist::detail
 
     /// @brief 距離指定チェックポイントの config.json を読み込み、検証およびパースする。
     /// @param[in] path config.json のファイルシステムパス。
-    /// @param[in] registry カスタムカーネルおよび変換のファクトリを提供するレジストリ。
+    /// @param[in] registry カスタム最適化器および変換のファクトリを提供するレジストリ。
     /// @return 距離カーネル記述を含む構築済み ParsedConfig、または失敗時は GprError。
     /// @retval GprErrorCode::PersistFailed ファイル、JSON スキーマ、またはレジストリ検索に失敗した場合、もしくは
     /// チェックポイントが座標モデルまたは非 Exact モデル（WrongModel）の場合。

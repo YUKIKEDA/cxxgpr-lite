@@ -2,7 +2,7 @@
 /// @file compiled.hpp
 /// @brief 実行レイヤのコンパイル済みカーネル評価器および事前確保済み中間バッファ。
 /// @details ゼロアロケーションでのツリー評価を行う NestedBuffers<T> と、KernelSpec ツリーの
-/// 結合則平坦化、ARD 長さスケールのキャッシュ、Accurate / FastApprox 指数バックエンドの対応、
+/// 結合則平坦化、ARD 長さスケールのキャッシュ、インライン SIMD 指数評価の対応、
 /// DistanceCache<T> の利用、および RFP 下三角グラム評価・交差共分散・対角評価を提供する
 /// CompiledKernel<T> を宣言する。
 #pragma once
